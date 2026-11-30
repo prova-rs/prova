@@ -38,6 +38,11 @@ pub(crate) fn red() -> ExitCode {
     ExitCode::from(EXIT_RED)
 }
 
+/// The number `code` exits with (`ExitCode` itself only compares).
+pub(crate) fn number(code: ExitCode) -> u8 {
+    (0..=u8::MAX).find(|n| ExitCode::from(*n) == code).unwrap_or(EXIT_INTERNAL)
+}
+
 /// An uncaught panic in `main` is prova's own bug (E m/14379, m/14392): Rust's default hook prints it as ever, and
 /// `main`'s body runs under `catch_unwind`, so one that unwinds out of it exits [`EXIT_INTERNAL`] (70) rather than
 /// Rust's 101, which no caller reads. A panic someone joins or catches on purpose (a topology holder's thread in MCP,

@@ -327,6 +327,8 @@ const MCP_SPELLINGS: &[(&str, &str)] = &[
     // is no warm half: a CLI process holds nothing across invocations); increment 7
     // (docs/plans/query-consolidation.md) unifies the vocabulary.
     ("status", "the MCP `status` tool lists held topologies — the server's own, plus the package's detached ones; at the CLI that view is `prova ps`"),
+    // A job is how MCP starts a plant without holding the call; at the CLI the plant is the command itself.
+    ("job", "the MCP `job` tool asks what became of a plant MCP's `run { falsify, patch }` started; at the CLI the plant runs in the foreground: `prova tests falsify --patch <diff>`"),
 ];
 
 /// `prova --help`, assembled from the verb table so the two cannot disagree.
@@ -439,7 +441,8 @@ fn read_manifest(home: &home::Home) -> Result<Manifest, ExitCode> {
 }
 
 fn main() -> ExitCode {
-    crate::exit::panics_in_main_are_internal(main_body)
+    // A plant started as a job keeps its record for its whole life; every other prova is itself.
+    plant::job::run(|| crate::exit::panics_in_main_are_internal(main_body))
 }
 
 fn main_body() -> ExitCode {
@@ -739,8 +742,9 @@ mod tests {
         // `capture`'s CLI spelling is the lane driver `prova specs capture` (one verified write,
         // two spellings; drivers are lane-scoped, tools are flat). `status` is the held-topology
         // view whose CLI twin is `ps`; increment 7 unifies the topology lifecycle vocabulary.
+        // `job` asks after a plant MCP started detached; the CLI runs its own in the foreground.
         // (`introspect` graduated: it now has a `prova introspect` CLI verb — increment 8.)
-        const KNOWN_MCP_ONLY: &[&str] = &["status", "capture"];
+        const KNOWN_MCP_ONLY: &[&str] = &["status", "capture", "job"];
         let known: std::collections::BTreeSet<&str> = VERBS.iter().map(|v| v.name).collect();
 
         // Read the LIVE router (never a hand-kept list) — a tool added or renamed in a `#[tool]`

@@ -60,6 +60,10 @@ use blocking::{
     switches_blocking, up_blocking, warm_eval_blocking, warm_run_blocking,
 };
 
+/// A plant as a named job: `run { falsify, patch }` and `job`.
+mod planting;
+use planting::{asks_plant, job_blocking, start_plant_blocking};
+
 /// Resolve the server's environment once at startup: filesystem layout, the prova home, the
 /// manifest's answers, and the `-P` package layer. Same home/manifest resolution as the run path.
 /// A missing manifest is fine at startup — `eval` still works with the built-ins; `run`/`list`
@@ -91,7 +95,18 @@ fn resolve_mcp_env(
 
     let (mut packages_resolved, sources, proofs, declared, jobs, capabilities, topologies, switches) = match &home {
         Some(home) => {
-            let r = crate::resolve_from_manifest(home, profile, None, None, None, &layout, false, false, true, &[])?;
+            let r = crate::resolve_from_manifest(
+                home,
+                profile.clone(),
+                None,
+                None,
+                None,
+                &layout,
+                false,
+                false,
+                true,
+                &[],
+            )?;
             (r.dependencies, r.sources, r.proofs, r.suites, r.jobs, r.capabilities, r.topologies, r.switches)
         }
         None => (
@@ -110,6 +125,7 @@ fn resolve_mcp_env(
     Ok(Arc::new(McpEnv {
         layout,
         home,
+        profile,
         cli_packages,
         proofs,
         declared,
@@ -153,8 +169,9 @@ pub fn run(args: Vec<String>) -> ExitCode {
                      serve Prova as an MCP stdio server. Tools mirror the CLI one-to-one:\n\
                      \x20 run   {{ keywords?, keyword_excludes?, tags?, tag_excludes?, nodes?,\n\
                      \x20         last_failed?, promises?, due?, profile?, jobs?,\n\
-                     \x20         topology?, package? }}\n\
+                     \x20         topology?, package?, falsify?, patch?, runs?, cases? }}\n\
                      \x20                                            ↔  prova + selection flags\n\
+                     \x20 job   {{ name, wait_s?, package? }}         what became of a plant `run` started\n\
                      \x20 list  {{ same selection fields, package? }}  ↔  prova --list\n\
                      \x20 eval  {{ code, topology?, package? }}       ↔  prova eval '<code>'\n\
                      \x20 up/down/status · evidence/owed {{ package? }} · attest {{ address, package? }}\n\
@@ -234,6 +251,8 @@ pub fn run(args: Vec<String>) -> ExitCode {
 struct McpEnv {
     layout: XdgSystemLayout,
     home: Option<Home>,
+    /// `--profile`, as the server was started: what a plant's child resolves with when its call names none.
+    profile: Option<String>,
     /// `-P name=source` server args, re-layered when a call re-resolves with a `profile`.
     cli_packages: Vec<String>,
     /// Manifest `[run] proofs` (empty when there is no manifest).
@@ -411,6 +430,28 @@ struct RunRequest {
     /// live instance instead of provisioning — millisecond re-runs. The topology must already be
     /// held; this never provisions implicitly.
     topology: Option<String>,
+    /// With `falsify = true`: plant this unified diff in the CLEAN working tree and judge the selection
+    /// under it (CLI `prova tests falsify --patch <diff>`). A path; a relative one is read from `package`
+    /// (or the server's directory). The plant runs as a detached job: the call answers at once with its
+    /// name, and `job { name }` says what became of it.
+    patch: Option<String>,
+    /// Judge the plant over N runs, each its own run id (CLI `--runs N`; default 1, at most 32).
+    runs: Option<u32>,
+    /// A deputed conduct's adopted cases the plant must turn red, judged one by one (CLI `--case`,
+    /// repeatable): substrings of `suite#name`.
+    cases: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct JobRequest {
+    /// The job's name, as `run { falsify = true, patch }` answered it.
+    name: String,
+    /// How many seconds to wait, inside this call, for the job to end: 10 by default, 20 at most, 0 to
+    /// look once. The answer comes as soon as it ends.
+    wait_s: Option<u64>,
+    /// The `package` the job was started with. Omit to ask in the server's startup package.
+    package: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -814,9 +855,18 @@ impl ProvaMcpServer {
 
     #[tool(
         name = "run",
-        description = "Run the package's test suite with an optional selection (the MCP mirror of the CLI's -k/--tags/--node/--last-failed/--promises/--due/--profile/--jobs flags). Burndown: promises=true selects only promised tests (proofs authored ahead of implementation); with due=true they fall due and fail loud — the implementing agent's inner loop (see learn { topic = \"promises\" }). Vacuity hunt: falsify=true selects only tests declaring `falsified_by`, applies each mutation and INVERTS the verdict — a body that still passes with its falsifier applied is asserting nothing and fails as vacuous (see learn { topic = \"falsify\" }). With `topology`, run WARM against a topology held by a prior `up`: t:use resolves the held live instance instead of provisioning (never provisions implicitly — an un-held topology is an error). Returns compact JSON: { passed, failed, skipped, promised, deselected, duration_ms, failures: [{ path, message, file?, line? }] } (promised = open promises — red-by-definition proofs awaiting implementation) (file/line = the failing test's declaration site, when known). The result is marked isError when any node failed, and a selection that matches NOTHING is an error (usually a typo — mirror of the CLI's default; the CLI's --allow-empty has no MCP counterpart). Also records the failed nodes so a later run with last_failed=true (or CLI --last-failed) re-runs exactly them; last_failed with no recorded state runs everything and says so in a `note` field. Pass `package` (a directory or manifest path) to target ANOTHER package anywhere on disk — the server's startup package is only the default, and a `package` resolves fresh, so a manifest you just scaffolded works without a restart."
+        description = "Run the package's test suite with an optional selection (the MCP mirror of the CLI's -k/--tags/--node/--last-failed/--promises/--due/--profile/--jobs flags). Burndown: promises=true selects only promised tests (proofs authored ahead of implementation); with due=true they fall due and fail loud — the implementing agent's inner loop (see learn { topic = \"promises\" }). Vacuity hunt: falsify=true selects only tests declaring `falsified_by`, applies each mutation and INVERTS the verdict — a body that still passes with its falsifier applied is asserting nothing and fails as vacuous (see learn { topic = \"falsify\" }). A defect in the CODE: with falsify=true, `patch` (a unified diff's path) plants it in the CLEAN working tree, judges every selected row under it over `runs` runs (`cases` names deputed cases) and restores the tree; it runs as a detached JOB, so the call returns at once with { job, state: \"running\", log, said } — e.g. run { falsify = true, patch = \"/tmp/no-bounds-check.diff\", nodes = [\"orders › rejects an empty cart\"], runs = 3 } — and you ask what became of it with job { name = \"plant-…\" } (see learn { topic = \"plant\" }). With `topology`, run WARM against a topology held by a prior `up`: t:use resolves the held live instance instead of provisioning (never provisions implicitly — an un-held topology is an error). Returns compact JSON: { passed, failed, skipped, promised, deselected, duration_ms, failures: [{ path, message, file?, line? }] } (promised = open promises — red-by-definition proofs awaiting implementation) (file/line = the failing test's declaration site, when known). The result is marked isError when any node failed, and a selection that matches NOTHING is an error (usually a typo — mirror of the CLI's default; the CLI's --allow-empty has no MCP counterpart). Also records the failed nodes so a later run with last_failed=true (or CLI --last-failed) re-runs exactly them; last_failed with no recorded state runs everything and says so in a `note` field. Pass `package` (a directory or manifest path) to target ANOTHER package anywhere on disk — the server's startup package is only the default, and a `package` resolves fresh, so a manifest you just scaffolded works without a restart."
     )]
     async fn run(&self, Parameters(req): Parameters<RunRequest>) -> CallToolResult {
+        // A plant is another process's work: it waits for no call here, and answers with its job's name.
+        match asks_plant(&req) {
+            Ok(false) => {}
+            Ok(true) => {
+                let env = self.env.clone();
+                return blocking(move || start_plant_blocking(&env, req)).await;
+            }
+            Err(why) => return CallToolResult::error(vec![Content::text(why)]),
+        }
         let _serialized = self.run_lock.lock().await;
         let env = self.env.clone();
         if let Some(topology) = req.topology.clone() {
@@ -824,6 +874,15 @@ impl ProvaMcpServer {
             return blocking(move || warm_run_blocking(&env, &warm, &topology, req)).await;
         }
         blocking(move || run_blocking(&env, req)).await
+    }
+
+    #[tool(
+        name = "job",
+        description = "What became of a plant that run { falsify = true, patch } started, by its job's name — e.g. job { name = \"plant-1764391234567-4242\" }. Waits inside the call up to `wait_s` seconds (default 10, at most 20) and answers as soon as the job ends: { job, state, log, … } where state is `running` (ask again), `done` with { exit, pass, last_line, runs: [{ run_id, verdict }] } (pass = every run was red for every selected row; verdict is red | vacuous | vacuous-hang | no-build; isError when not a pass), or `died` (its process is gone and left no outcome; isError, read the log). Asking is repeatable, and outlives this server: the record is on disk. An unknown name is refused, listing the jobs there are. Pass the `package` the job was started with. See learn { topic = \"plant\" }."
+    )]
+    async fn job(&self, Parameters(req): Parameters<JobRequest>) -> CallToolResult {
+        let env = self.env.clone();
+        blocking(move || job_blocking(&env, req)).await
     }
 
     #[tool(

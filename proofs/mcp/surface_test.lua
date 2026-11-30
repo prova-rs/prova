@@ -154,7 +154,7 @@ prova.test("the tool surface mirrors the CLI verbs, warm holder included",
   -- the warm holder. `tests` is the tests lane (formerly `list`); `status` is the held-registry
   -- view (increment 7 reconciles its name with the CLI's `ps`).
   for _, expected in ipairs({
-    "run", "tests", "specs", "reminders", "switches", "eval", "learn", "introspect",
+    "run", "job", "tests", "specs", "reminders", "switches", "eval", "learn", "introspect",
     "capabilities", "packages", "attest", "evidence", "owed", "up", "down", "status",
   }) do
     t:expect(names[expected], "tool " .. expected .. " is served"):is_truthy()
@@ -188,10 +188,13 @@ prova.test("every MCP tool name, typed at the CLI, dispatches or teaches — nev
       :never():contains("No such file or directory")
   end
 
-  -- The two divergent spellings teach their CLI twin by name, and refuse rather than dispatch.
+  -- The three divergent spellings teach their CLI twin by name, and refuse rather than dispatch.
   local cap = shell.run(prova.bin .. " capture", { cwd = root, merge_stderr = true })
   t:expect(cap.code, "a teaching redirect refuses"):equals(78)
   t:expect(cap.stdout, "capture teaches its lane driver"):contains("specs capture")
+  local job = shell.run(prova.bin .. " job", { cwd = root, merge_stderr = true })
+  t:expect(job.code):equals(78)
+  t:expect(job.stdout, "job teaches the foreground plant"):contains("prova tests falsify --patch")
   local st = shell.run(prova.bin .. " status", { cwd = root, merge_stderr = true })
   t:expect(st.code):equals(78)
   t:expect(st.stdout, "status teaches the detached-topology view"):contains("prova ps")

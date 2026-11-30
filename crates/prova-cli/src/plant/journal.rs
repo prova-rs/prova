@@ -138,7 +138,7 @@ fn sync_parent(path: &Path) -> std::io::Result<()> {
 
 /// Write `bytes` to `abs` whole: a temp file beside it, its mode set, fsynced, renamed over `abs`, and
 /// the directory fsynced. A crash leaves `abs` with its bytes from before or from after, never a mix.
-fn write_whole(abs: &Path, tmp: &Path, bytes: &[u8], mode: Option<u32>) -> std::io::Result<()> {
+pub(super) fn write_whole(abs: &Path, tmp: &Path, bytes: &[u8], mode: Option<u32>) -> std::io::Result<()> {
     if let Some(parent) = abs.parent() {
         std::fs::create_dir_all(parent)?;
     }

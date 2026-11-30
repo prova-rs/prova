@@ -53,6 +53,7 @@ doors: `up` stands up a `[topologies]` registration on both transports, and noth
 | Capability | CLI | MCP tool | Notes |
 |---|---|---|---|
 | Run a selection | `prova -k … --tags … --node … --last-failed` | `run { keywords?, tags?, nodes?, last_failed?, profile?, jobs?, topology?, package? }` | Same `Selection` struct; returns one compact JSON summary `{ passed, failed, skipped, deselected, duration_ms, failures: [{ path, message, file?, line? }] }` |
+| Plant a defect | `prova tests falsify --patch <diff> [--runs N] [--case …]` | `run { falsify = true, patch, runs?, cases?, … }`, then `job { name, wait_s?, package? }` | A long verb is a named job: `run` answers at once with the name of a detached child, `job` asks what became of it within a bound (`prova learn plant`) |
 | Discover | `prova --list` | `list { selection? }` | MCP returns nodes with path/tags/requires/file |
 | One-shot code | `prova eval '<lua>'` *(new, ships with this work)* | `eval { code, topology? }` | Full environment (modules + packages). In MCP, `topology:` runs the snippet **inside a held env** — interactive queries against live seeded state |
 | Hold an env | `prova up <name>` / `start` / `down` / `ps` | `up { name, fixed?, package? }` / `down { name }` / `status { package? }` | Server-held; endpoints in the result. `status` also reports the *detached* holds under the package it is aimed at — `ps`'s view, from the MCP side |
@@ -185,12 +186,13 @@ before answering with the address. Recorded 2026-08-08; landed in full 2026-08-1
 <!-- claim: cli-mcp-verb-parity recorded=2026-08-11 -->
 **Every MCP tool name, typed at the CLI, dispatches or teaches — a first-try call never lands
 on the run path's "No such file or directory".** Most tools share their verb's name and
-dispatch. The two whose CLI spelling differs redirect by name: `capture` teaches its lane
+dispatch. The three whose CLI spelling differs redirect by name: `capture` teaches its lane
 driver `prova specs capture` (the same verified write — refuse-unscanned-path,
 refuse-duplicate-id, rescan-to-prove-it-landed — on both transports, keeping the "anything
 the server can do cold, the CLI can do" non-goal true); `status` teaches `prova ps` and the
 held-vs-detached distinction (their unification is the topology-lifecycle increment,
-docs/plans/query-consolidation.md §7). Drift is caught structurally: the
+docs/plans/query-consolidation.md §7); `job` teaches the foreground `prova tests falsify --patch`,
+since only MCP starts a plant detached. Drift is caught structurally: the
 `mcp_tools_are_real_verbs` unit gate reads the live tool router and fails on any tool name
 that neither dispatches nor sits in the teaching table with a reason. (Field report
 2026-08-11: an agent that learned the MCP names typed `prova status` and got a file error.)

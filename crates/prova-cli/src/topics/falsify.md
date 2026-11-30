@@ -30,8 +30,9 @@ FAIL  two plus two
     the mutation breaks. Sharpen the assertion, or fix the falsifier.
 ```
 
-**A defect in the code:** `prova tests falsify --patch /tmp/no-check.diff --node "…" --runs 3` plants a
-unified diff in the clean tree, runs every selected row under it, inverts, restores — `prova learn plant`.
+**A defect in the code:** `prova tests falsify --patch /tmp/no-check.diff --node "…" --runs 3` plants a diff
+in the clean tree, runs the selected rows under it, inverts, restores: `prova learn plant`. Over MCP, a job:
+`run { falsify = true, patch = "/tmp/no-check.diff", nodes = ["…"] }`, then `job { name = "plant-…" }`.
 
 ## A mutant that hangs — `VACUOUS-HANG`
 
@@ -83,8 +84,7 @@ refuses everything satisfies a great many carelessly-written assertions.
 A falsifier that raises is reported as a failure of the *mutation*, not of the proof — otherwise a
 broken falsifier would masquerade as a body that correctly went red.
 
-`falsified_by` is test-level, like `spec` and `proves`: a group or flow has no assertion of its own
-for a mutation to invalidate.
+`falsified_by` is test-level, like `spec` and `proves`: a group or flow has no assertion to invalidate.
 
 See also: `prova learn promises` (the proofs most needing it) · `prova learn authoring` (where
 falsified_by lives) · `prova learn pdd` (why green is not evidence)

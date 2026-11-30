@@ -166,10 +166,11 @@ fn polled(done: impl Fn() -> bool) -> bool {
 }
 
 /// A row that says it is up (`<base>/up`) and waits, bounded, for `<base>/go`, whenever `when` holds.
+/// Its shell ends with its directory too: a row whose prova was killed has nothing left to bound it.
 fn waiting_row(when: &str) -> String {
     format!(
         "prova.test(\"waits\", function(t)\n  local base = prova.root .. \"/..\"\n  local value = fs.read(prova.root .. \"/value.txt\")\n  \
-         if {when} then\n    shell.run({{ \"sh\", \"-c\", \"touch up; until [ -e go ]; do sleep 0.05; done\" }}, {{ cwd = base, timeout = \"120s\" }})\n  end\n  \
+         if {when} then\n    shell.run({{ \"sh\", \"-c\", \"touch up; until [ -e go ] || [ ! -e up ]; do sleep 0.05; done\" }}, {{ cwd = base, timeout = \"120s\" }})\n  end\n  \
          t:expect(value):equals(\"good\\n\")\nend)\n"
     )
 }

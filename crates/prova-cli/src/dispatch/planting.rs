@@ -12,16 +12,13 @@ impl Cli {
             self.cases.push(v);
         } else if let Some(v) = value_flag(arg, args, &["--runs"]) {
             match v.parse::<usize>() {
-                // Each run is kept by id, and `runs/` keeps only the newest: more would prune the plant's own.
-                Ok(n) if n > record::KEPT_RUNS_MAX => {
-                    eprintln!(
-                        "prova: --runs {n}: at most {} (prova keeps that many runs by id, and every planted run's id \
-                         must stay readable)",
-                        record::KEPT_RUNS_MAX
-                    );
-                    return Err(crate::exit::config());
+                Ok(n) if n >= 1 => {
+                    if let Some(why) = crate::plant::runs_refused(n) {
+                        eprintln!("prova: --runs {why}");
+                        return Err(crate::exit::config());
+                    }
+                    self.runs = Some(n);
                 }
-                Ok(n) if n >= 1 => self.runs = Some(n),
                 _ => {
                     eprintln!("prova: --runs expects a positive integer, got {v:?}");
                     return Err(crate::exit::config());

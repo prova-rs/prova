@@ -52,4 +52,21 @@ prova tests falsify --patch /tmp/no-bounds-check.diff --node "orders › rejects
 The last line says what the plant left; the exit is 0 only when every run was red for every
 selected row.
 
+## Over MCP — a named job
+
+A plant takes as long as its runs do, so over MCP it is a detached job: `run` with a `patch` starts
+`prova tests falsify --patch …` with the same selection fields and answers at once, and `job` asks
+what became of it, waiting inside the call up to `wait_s` seconds (default 10, at most 20):
+
+```
+run { falsify = true, patch = "/tmp/no-bounds-check.diff", nodes = ["orders › rejects an empty cart"], runs = 3 }
+# → { job: "plant-1764391234567-4242", state: "running", log: "…/running/plant-….log", said: "ask with job { … }" }
+job { name = "plant-1764391234567-4242" }
+# → { state: "done", exit: 0, pass: true, last_line: "plant …: red on 3 of 3 runs (…); tree restored", runs: [{ run_id, verdict }] }
+```
+
+`state` is `running` (ask again), `done`, or `died`: its process is gone and left no outcome, so read
+its log — the next prova in the tree restores what it planted. Asking is repeatable, and the record
+(`<var>/running/<job>.json`) outlives the server. Started with a `package`, ask with the same one.
+
 See also: `prova learn falsify` (the inversion, `VACUOUS-HANG`) · `prova learn record` (`run show`)

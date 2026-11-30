@@ -15,6 +15,8 @@
 //! clean tree's fingerprint is never its key, so a planted red is no flake of the clean tree, and no
 //! resume or reuse ever crosses between them.
 
+/// A plant as a named job (`prova mcp`'s `run { falsify, patch }`).
+pub(crate) mod job;
 mod journal;
 mod owner;
 mod patch;
@@ -143,13 +145,14 @@ impl Guard {
                     let taken = held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
                     let said = taken.map(|h| (h.journal.id.clone(), h.restore()));
                     if let Some((id, restored)) = said {
-                        match restored {
-                            Ok(()) => {
-                                eprintln!("prova: plant {id}: stopped by a signal; tree restored")
-                            }
-                            Err(why) => eprintln!("prova: plant {id}: stopped by a signal; tree NOT restored: {why}"),
-                        }
+                        let line = match restored {
+                            Ok(()) => format!("plant {id}: stopped by a signal; tree restored"),
+                            Err(why) => format!("plant {id}: stopped by a signal; tree NOT restored: {why}"),
+                        };
+                        eprintln!("prova: {line}");
+                        job::note(&line, &[]);
                     }
+                    job::end(130);
                     std::process::exit(130);
                 }
                 std::thread::sleep(std::time::Duration::from_millis(25));
@@ -186,6 +189,17 @@ fn inner_args(args: &[String]) -> Vec<String> {
         }
     }
     out
+}
+
+/// Why a plant takes no `runs`, or `None`. Each run is kept by id, and `runs/` keeps only the newest: more
+/// would prune the plant's own.
+pub(crate) fn runs_refused(runs: usize) -> Option<String> {
+    let most = crate::record::KEPT_RUNS_MAX;
+    (runs > most).then(|| {
+        format!(
+            "{runs}: at most {most} (prova keeps that many runs by id, and every planted run's id must stay readable)"
+        )
+    })
 }
 
 /// Everything a plant needs before it touches the tree, or the refusal that says why not.
@@ -346,11 +360,15 @@ fn finish(
                 Ok(()) => "tree restored".to_string(),
                 Err(e) => format!("tree NOT restored: {e} (journal kept at {journal})"),
             };
-            println!("plant {id}: {why}; {tail}");
+            let line = format!("plant {id}: {why}; {tail}");
+            println!("{line}");
+            job::note(&line, &[]);
             return if restored.is_ok() { no_verdict_code() } else { crate::exit::host() };
         }
     };
-    println!("{}", verdict::last_line(id, &verdicts, restored, journal));
+    let line = verdict::last_line(id, &verdicts, restored, journal);
+    println!("{line}");
+    job::note(&line, &verdicts);
     if restored.is_err() {
         crate::exit::host()
     } else if verdicts.iter().all(|v| v.kind == verdict::Kind::Red) {

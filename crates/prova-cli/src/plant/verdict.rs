@@ -21,6 +21,18 @@ pub(crate) enum Kind {
     NoBuild,
 }
 
+impl Kind {
+    /// The word a job's record and the MCP face say it with.
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Kind::Red => "red",
+            Kind::Vacuous => "vacuous",
+            Kind::Hang => "vacuous-hang",
+            Kind::NoBuild => "no-build",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RunVerdict {
     pub run_id: String,

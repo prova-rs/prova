@@ -222,6 +222,10 @@ pub fn list(home: &Home) -> Vec<Entry> {
             let Some(name) = p.file_stem().and_then(|s| s.to_str()).map(str::to_string) else {
                 continue;
             };
+            // A plant's job (crate::plant::job) keeps its record here too; it holds no topology.
+            if crate::plant::job::is_name(&name) {
+                continue;
+            }
             let held = match std::fs::read_to_string(&p) {
                 Ok(t) => match serde_json::from_str::<Record>(&t) {
                     Ok(rec) => Held::Record(Box::new(rec)),
