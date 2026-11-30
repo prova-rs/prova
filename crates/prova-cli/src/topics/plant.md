@@ -44,7 +44,9 @@ prova tests falsify --patch /tmp/no-bounds-check.diff --node "orders › rejects
   the last run, with the tree back: a planted run without it (`plant: null`) proves nothing.
 - **A row that fails for its environment is unjudged, never red**: `prova.infra` under a plant (a tool
   that can't read what the plant broke, a daemon that went down) keeps its cause and is not inverted. So is
-  a row that reads an account (`junit.load`) that held cases on the clean tree and none here.
+  a row that reads an account (`junit.load`) that held cases on the clean tree and none here. Accounts
+  are compared by the path asked for, so two readers still look red where the build broke: one whose
+  path differs each run (a fresh temp file), and one that parses the XML without `junit.load`.
 - **Deputed rows** (`prova run ut`, `cargo.verify`): the conduct runs the whole module, fresh (the
   conduct cache never serves a plant). `--case <pattern>` (repeatable, a substring of
   `suite#name`) names the adopted cases the plant must turn red, judged one by one: a named case
