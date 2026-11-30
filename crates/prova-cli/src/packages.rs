@@ -639,10 +639,11 @@ pub(crate) fn fetch_git(
     let resolved = match archetect_git_cache::resolve(url, gitref, &cache_root, &opts) {
         Ok(resolved) => resolved,
         // Stale if the check errs (ergon:E/stale-if-error-package-cache): past the TTL, a freshness check the network
-        // or a hermetic gate refuses (`transport 'ssh' not allowed`) says nothing against a ref already cached, so it
-        // is used, said once. Uncached stays the error it was, and so does a forced update (`-U`), which asked for the
-        // remote by name.
-        Err(online) if !opts.offline && !opts.force => {
+        // or a hermetic gate refuses (`transport 'ssh' not allowed`) says nothing against a pinned ref already cached,
+        // so it is used, said once. Only a pin, a tag or a rev, falls back: a branch (or the default branch) is meant to
+        // move, so its stale copy is older code a gate would judge by, and its failed check stays the error (D m/56808).
+        // Uncached stays the error it was, and so does a forced update (`-U`), which asked for the remote by name.
+        Err(online) if !opts.offline && !opts.force && (detail.tag.is_some() || detail.rev.is_some()) => {
             let cached = FetchOptions { offline: true, ..opts };
             match archetect_git_cache::resolve(url, gitref, &cache_root, &cached) {
                 Ok(resolved) => {
@@ -784,6 +785,24 @@ mod tests {
         // A ref never cached has nothing to fall back on.
         let other = PackageDetail { git: Some(url.clone()), tag: Some("v2".into()), ..Default::default() };
         assert!(fetch_git(&url, &other, &layout, &opts).is_err(), "an uncached ref is still an error");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// D m/56808: a branch is meant to move, so a cached branch whose freshness check fails is never judged by its stale
+    /// copy: the failed check stays the error, as it was.
+    #[test]
+    fn a_cached_branch_whose_freshness_check_is_refused_stays_an_error() {
+        let dir = std::env::temp_dir().join(format!("prova-stale-branch-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let url = tagged_remote(&dir);
+        let layout = RootedSystemLayout::new(dir.join("home"));
+        let detail = PackageDetail { git: Some(url.clone()), branch: Some("main".into()), ..Default::default() };
+        let opts = GitFetchOptions::default();
+        fetch_git(&url, &detail, &layout, &opts).expect("the first fetch clones");
+        std::fs::remove_dir_all(dir.join("remote.git")).unwrap();
+        lapse_ttl(&layout.package_cache_dir());
+        assert!(fetch_git(&url, &detail, &layout, &opts).is_err(), "a branch's failed check is the error");
         std::fs::remove_dir_all(&dir).ok();
     }
 
