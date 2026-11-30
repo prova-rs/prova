@@ -929,6 +929,13 @@ impl Manifest {
                 None => format!("invalid prova.toml: {raw}"),
             }
         })?;
+        // A held topology's record and a plant's job share `<var>/running/`, told apart by name.
+        if let Some(name) = manifest.topologies.keys().find(|name| crate::plant::job::is_name(name)) {
+            return Err(format!(
+                "invalid prova.toml: [topologies] {name:?} has the shape of a plant job's name \
+                 (plant-<digits>-<digits>), so `ps` and `down` could not see it held; name it something else"
+            ));
+        }
         crate::deprecations::warn_deprecated_spellings(text);
         Ok(manifest)
     }
@@ -1300,6 +1307,17 @@ redis = "acme:prova-redis@v1"
         assert_eq!(t["vm"].package, "parallels");
         assert_eq!(t["vm"].factory.as_deref(), Some("topologies.linux_vm"));
         assert_eq!(t["vm"].topology, None);
+    }
+
+    /// A topology named as a plant's job is refused where it is named: `ps` and `down` skip job records.
+    #[test]
+    fn a_topology_named_as_a_plant_job_is_refused() {
+        let named = |name: &str| format!("[topologies]\n{name} = {{ package = \"p\", factory = \"a.b\" }}\n");
+        let why = Manifest::parse(&named("plant-12-34")).expect_err("a job's name");
+        assert!(why.contains("\"plant-12-34\"") && why.contains("name it something else"), "{why}");
+        for fine in ["plant", "plant-12", "plant-a-1", "orders"] {
+            assert!(Manifest::parse(&named(fine)).is_ok(), "{fine}");
+        }
     }
 
     /// The sharing scope a registration declares (docs/design/topologies.md#run-wide-topology-is-provisioned-once):

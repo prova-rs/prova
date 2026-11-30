@@ -64,10 +64,12 @@ use blocking::{
 mod planting;
 use planting::{asks_plant, job_blocking, start_plant_blocking};
 
-/// Resolve the server's environment once at startup: filesystem layout, the prova home, the
-/// manifest's answers, and the `-P` package layer. Same home/manifest resolution as the run path.
-/// A missing manifest is fine at startup — `eval` still works with the built-ins; `run`/`list`
-/// report the absence per call.
+/// The startup package, resolved once and never from a planted tree.
+mod snapshot;
+use snapshot::Snapshot;
+
+/// The server's environment: filesystem layout, how it was started, and, resolved once, its startup
+/// package ([`Snapshot`]).
 fn resolve_mcp_env(
     profile: Option<String>,
     manifest_path: Option<String>,
@@ -80,61 +82,9 @@ fn resolve_mcp_env(
             return Err(crate::exit::host());
         }
     };
-
-    let home: Option<Home> = if let Some(path) = &manifest_path {
-        Some(crate::home::from_manifest_path(Path::new(path)))
-    } else {
-        match crate::home::find(Path::new(".")) {
-            Ok(h) => h,
-            Err(e) => {
-                eprintln!("prova: {e}");
-                return Err(crate::exit::config());
-            }
-        }
-    };
-
-    let (mut packages_resolved, sources, proofs, declared, jobs, capabilities, topologies, switches) = match &home {
-        Some(home) => {
-            let r = crate::resolve_from_manifest(
-                home,
-                profile.clone(),
-                None,
-                None,
-                None,
-                &layout,
-                false,
-                false,
-                true,
-                &[],
-            )?;
-            (r.dependencies, r.sources, r.proofs, r.suites, r.jobs, r.capabilities, r.topologies, r.switches)
-        }
-        None => (
-            packages::ResolvedPackages::default(),
-            BTreeMap::new(),
-            Vec::new(),
-            BTreeMap::new(),
-            1,
-            prova_core::Capabilities::default(),
-            BTreeMap::new(),
-            Vec::new(),
-        ),
-    };
-    crate::layer_cli_packages(&cli_packages, &layout, &sources, &mut packages_resolved)?;
-
-    Ok(Arc::new(McpEnv {
-        layout,
-        home,
-        profile,
-        cli_packages,
-        proofs,
-        declared,
-        jobs,
-        dependencies: packages_resolved,
-        capabilities,
-        topologies,
-        switches,
-    }))
+    let env = McpEnv { layout, manifest_path, profile, cli_packages, snapshot: std::sync::OnceLock::new() };
+    env.start()?;
+    Ok(Arc::new(env))
 }
 
 /// `prova mcp [--profile NAME] [--manifest PATH] [-P name=source]` — resolve the environment once
@@ -246,28 +196,17 @@ pub fn run(args: Vec<String>) -> ExitCode {
     }
 }
 
-/// The environment resolved once at server startup — the exact inputs a CLI run would use from
-/// this working directory. Shared (read-only) across tool calls.
+/// What every tool call shares (read-only): how the server was started, and its startup package.
 struct McpEnv {
     layout: XdgSystemLayout,
-    home: Option<Home>,
+    /// `--manifest`, as the server was started.
+    manifest_path: Option<String>,
     /// `--profile`, as the server was started: what a plant's child resolves with when its call names none.
     profile: Option<String>,
     /// `-P name=source` server args, re-layered when a call re-resolves with a `profile`.
     cli_packages: Vec<String>,
-    /// Manifest `[run] proofs` (empty when there is no manifest).
-    proofs: Vec<String>,
-    /// Manifest `[suites.*]` declarations.
-    declared: BTreeMap<String, SuiteDecl>,
-    jobs: usize,
-    dependencies: packages::ResolvedPackages,
-    /// Capabilities the startup package's `prova.lua` registered. Per-package calls re-resolve their
-    /// own (see `CallEnv`), so two packages served by one warm server never share a vocabulary.
-    capabilities: prova_core::Capabilities,
-    /// Manifest `[topologies]` registrations — the only door the inhabited `up` resolves through.
-    topologies: BTreeMap<String, TopologyDecl>,
-    /// The startup resolution's thrown switches (`[run] switches`, plus the startup profile's).
-    switches: Vec<String>,
+    /// The startup package, once resolved ([`McpEnv::snapshot`]).
+    snapshot: std::sync::OnceLock<Snapshot>,
 }
 
 /// The manifest-resolved inputs one tool call runs with.
@@ -302,7 +241,7 @@ impl McpEnv {
     /// snapshot — scaffold a `prova.toml` and target it in the same session, no restart.
     fn locate(&self, package: Option<&str>) -> Result<Option<Home>, String> {
         let Some(p) = package else {
-            return Ok(self.home.clone());
+            return self.startup_home();
         };
         let path = Path::new(p);
         if path.is_file() {
@@ -322,17 +261,20 @@ impl McpEnv {
         })?;
         // The startup snapshot is only valid for the startup home with no profile override.
         match if package.is_some() { Some(profile.unwrap_or_default()) } else { profile } {
-            None => Ok(CallEnv {
-                home: home.clone(),
-                base_dir: home.dir.clone(),
-                proofs: self.proofs.clone(),
-                declared: self.declared.clone(),
-                jobs: self.jobs,
-                dependencies: self.dependencies.clone(),
-                capabilities: self.capabilities.clone(),
-                topologies: self.topologies.clone(),
-                switches: self.switches.clone(),
-            }),
+            None => {
+                let startup = self.snapshot()?;
+                Ok(CallEnv {
+                    home: home.clone(),
+                    base_dir: home.dir.clone(),
+                    proofs: startup.proofs.clone(),
+                    declared: startup.declared.clone(),
+                    jobs: startup.jobs,
+                    dependencies: startup.dependencies.clone(),
+                    capabilities: startup.capabilities.clone(),
+                    topologies: startup.topologies.clone(),
+                    switches: startup.switches.clone(),
+                })
+            }
             Some(p) => {
                 let p = if p.is_empty() { None } else { Some(p.to_string()) };
                 // `resolve_from_manifest` reports detail on stderr (the diagnostic channel).
@@ -847,7 +789,7 @@ impl ProvaMcpServer {
 
     /// The learn environment for the server's startup package (the default the other tools share).
     fn learn_env(&self) -> crate::learn::RenderEnv {
-        match &self.env.home {
+        match self.env.startup_home().ok().flatten() {
             Some(home) => crate::learn::RenderEnv::at(&home.dir),
             None => crate::learn::RenderEnv::at(Path::new(".")),
         }
@@ -873,7 +815,7 @@ impl ProvaMcpServer {
             let warm = self.warm.clone();
             return blocking(move || warm_run_blocking(&env, &warm, &topology, req)).await;
         }
-        blocking(move || run_blocking(&env, req)).await
+        judging(env, req.selection.package.clone(), move |env| run_blocking(env, req)).await
     }
 
     #[tool(
@@ -892,7 +834,7 @@ impl ProvaMcpServer {
     async fn tests(&self, Parameters(req): Parameters<SelectionArgs>) -> CallToolResult {
         let _serialized = self.run_lock.lock().await;
         let env = self.env.clone();
-        blocking(move || list_blocking(&env, req)).await
+        judging(env, req.package.clone(), move |env| list_blocking(env, req)).await
     }
 
     #[tool(
@@ -906,8 +848,12 @@ impl ProvaMcpServer {
         let env = self.env.clone();
         blocking(move || {
             let package_roots: Vec<PathBuf> = match req.package.as_deref() {
-                Some(package) => env.resolve_call(None, Some(package))?.dependencies.roots.values().cloned().collect(),
-                None => env.dependencies.roots.values().cloned().collect(),
+                // Resolving reads the package's tree; the stubs alone read none.
+                Some(package) => {
+                    let _tree = env.hold(Some(package))?;
+                    env.resolve_call(None, Some(package))?.dependencies.roots.values().cloned().collect()
+                }
+                None => env.snapshot.get().map_or_else(Vec::new, |s| s.dependencies.roots.values().cloned().collect()),
             };
             let all = prova_core::help::entries_with_packages(package_roots.iter().map(|p| p.as_path()));
             let entries = match req.filter.as_deref().map(str::trim) {
@@ -953,7 +899,7 @@ impl ProvaMcpServer {
             let warm = self.warm.clone();
             return blocking(move || warm_eval_blocking(&warm, &topology, req.code)).await;
         }
-        blocking(move || eval_blocking(&env, req.code, req.package)).await
+        judging(env, req.package.clone(), move |env| eval_blocking(env, req.code, req.package)).await
     }
 
     #[tool(
@@ -963,7 +909,7 @@ impl ProvaMcpServer {
     async fn attest(&self, Parameters(req): Parameters<AttestRequest>) -> CallToolResult {
         let _serialized = self.run_lock.lock().await;
         let env = self.env.clone();
-        blocking(move || attest_blocking(&env, req)).await
+        judging(env, req.package.clone(), move |env| attest_blocking(env, req)).await
     }
 
     #[tool(
@@ -973,7 +919,7 @@ impl ProvaMcpServer {
     async fn evidence(&self, Parameters(req): Parameters<EvidenceRequest>) -> CallToolResult {
         let _serialized = self.run_lock.lock().await;
         let env = self.env.clone();
-        blocking(move || evidence_blocking(&env, req)).await
+        judging(env, req.package.clone(), move |env| evidence_blocking(env, req)).await
     }
 
     #[tool(
@@ -983,7 +929,7 @@ impl ProvaMcpServer {
     async fn owed(&self, Parameters(req): Parameters<OwedRequest>) -> CallToolResult {
         let _serialized = self.run_lock.lock().await;
         let env = self.env.clone();
-        blocking(move || owed_blocking(&env, req)).await
+        judging(env, req.package.clone(), move |env| owed_blocking(env, req)).await
     }
 
     #[tool(
@@ -993,7 +939,7 @@ impl ProvaMcpServer {
     async fn capabilities(&self) -> CallToolResult {
         let _serialized = self.run_lock.lock().await;
         let env = self.env.clone();
-        blocking(move || capabilities_blocking(&env)).await
+        judging(env, None, capabilities_blocking).await
     }
 
     #[tool(
@@ -1003,7 +949,7 @@ impl ProvaMcpServer {
     async fn specs(&self, Parameters(req): Parameters<SpecsRequest>) -> CallToolResult {
         let _serialized = self.run_lock.lock().await;
         let env = self.env.clone();
-        blocking(move || specs_blocking(&env, req)).await
+        judging(env, req.package.clone(), move |env| specs_blocking(env, req)).await
     }
 
     #[tool(
@@ -1013,7 +959,7 @@ impl ProvaMcpServer {
     async fn capture(&self, Parameters(req): Parameters<CaptureRequest>) -> CallToolResult {
         let _serialized = self.run_lock.lock().await;
         let env = self.env.clone();
-        blocking(move || capture_blocking(&env, req)).await
+        judging(env, req.package.clone(), move |env| capture_blocking(env, req)).await
     }
 
     #[tool(
@@ -1023,7 +969,7 @@ impl ProvaMcpServer {
     async fn reminders(&self, Parameters(req): Parameters<RemindersRequest>) -> CallToolResult {
         let _serialized = self.run_lock.lock().await;
         let env = self.env.clone();
-        blocking(move || reminders_blocking(&env, req)).await
+        judging(env, req.package.clone(), move |env| reminders_blocking(env, req)).await
     }
 
     #[tool(
@@ -1033,7 +979,7 @@ impl ProvaMcpServer {
     async fn switches(&self, Parameters(req): Parameters<SwitchesRequest>) -> CallToolResult {
         let _serialized = self.run_lock.lock().await;
         let env = self.env.clone();
-        blocking(move || switches_blocking(&env, req)).await
+        judging(env, req.package.clone(), move |env| switches_blocking(env, req)).await
     }
 
     #[tool(
@@ -1054,7 +1000,7 @@ impl ProvaMcpServer {
         let _serialized = self.run_lock.lock().await;
         let env = self.env.clone();
         let warm = self.warm.clone();
-        blocking(move || up_blocking(&env, &warm, req)).await
+        judging(env, req.package.clone(), move |env| up_blocking(env, &warm, req)).await
     }
 
     #[tool(
@@ -1082,6 +1028,21 @@ impl ProvaMcpServer {
 /// Endpoints as the `resources` JSON array every warm result shape shares.
 fn endpoints_json(endpoints: &[Endpoint]) -> Vec<serde_json::Value> {
     endpoints.iter().map(|e| json!({ "name": e.name, "url": e.url })).collect()
+}
+
+/// [`blocking`] for a tool that reads, lists, evaluates or judges its package's tree: the tree is held
+/// from before anything of it is resolved until the answer, so a live plant refuses it by name and none
+/// lands under it. Tools that read no tree (`job`, `learn`, `introspect`, `packages`, `status`, `down`)
+/// call [`blocking`] and answer beside one.
+async fn judging<F>(env: Arc<McpEnv>, package: Option<String>, f: F) -> CallToolResult
+where
+    F: FnOnce(&McpEnv) -> Result<(serde_json::Value, bool), String> + Send + 'static,
+{
+    blocking(move || {
+        let _tree = env.hold(package.as_deref())?;
+        f(&env)
+    })
+    .await
 }
 
 /// Run a blocking engine call off the async executor (the engine builds its own runtimes

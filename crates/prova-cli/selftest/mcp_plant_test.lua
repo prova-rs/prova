@@ -7,8 +7,9 @@ local prova_bin = assert(prova.bin, "prova.bin not injected by the runtime")
 
 local PATCH = "--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-good\n+bad\n"
 
---- A clean scratch repository holding one package, and the patch beside it. Its row `waits` is up
---- (`<base>/up`) and holds, bounded, for `<base>/go` (or for its scratch to go away); `the value is good` reads what the patch changes.
+--- A clean scratch repository holding one package, and the patch beside it. Its row `waits`, once the tree is
+--- planted, is up (`<base>/up`) and holds, bounded, for `<base>/go` (or for its scratch to go away); `the value
+--- is good` reads what the patch changes.
 local scratch = prova.fixture("mcp-plant-repo", Scope.Test, function(ctx)
   local base = ctx:tempdir("plant")
   local repo = base .. "/repo"
@@ -22,9 +23,11 @@ prova.test("the value is good", function(t)
   t:expect(fs.read(prova.root .. "/value.txt")):equals("good\n")
 end)
 prova.test("waits", function(t)
-  local base = prova.root .. "/.."
-  shell.run({ "sh", "-c", "touch up; until [ -e go ] || [ ! -e up ]; do sleep 0.05; done" }, { cwd = base, timeout = "120s" })
-  t:expect(fs.read(prova.root .. "/value.txt")):equals("good\n")
+  local base, value = prova.root .. "/..", fs.read(prova.root .. "/value.txt")
+  if value ~= "good\n" then
+    shell.run({ "sh", "-c", "touch up; until [ -e go ] || [ ! -e up ]; do sleep 0.05; done" }, { cwd = base, timeout = "120s" })
+  end
+  t:expect(value):equals("good\n")
 end)
 ]])
   local made = shell.run("git init -q && git add -A && "
@@ -46,15 +49,26 @@ local function server(t, dir)
   sess:recv({ where = { id = 1 }, timeout = "60s" })
   sess:send({ jsonrpc = "2.0", method = "notifications/initialized" })
   local id = 1
-  return function(name, arguments)
+  local function call(method, params)
     id = id + 1
-    sess:send({ jsonrpc = "2.0", id = id, method = "tools/call", params = { name = name, arguments = arguments } })
+    sess:send({ jsonrpc = "2.0", id = id, method = method, params = params })
     local reply = sess:recv({ where = { id = id }, timeout = "30s" })
     assert(reply.result, json.encode(reply.error or {}))
-    local text = reply.result.content[1].text
-    local ok, value = pcall(json.decode, text)
-    return ok and value or text, reply.result.isError == true, text
+    return reply.result
   end
+  local function tool(name, arguments)
+    local result = call("tools/call", { name = name, arguments = arguments })
+    local text = result.content[1].text
+    local ok, value = pcall(json.decode, text)
+    return ok and value or text, result.isError == true, text
+  end
+  --- The server's own tools, by name.
+  local function listed()
+    local names = {}
+    for _, each in ipairs(call("tools/list", {}).tools) do names[each.name] = true end
+    return names
+  end
+  return tool, listed
 end
 
 --- Ask after `name` until it has ended: each ask is bounded by the tool itself, and so are the asks.
@@ -152,6 +166,112 @@ prova.group("prova mcp: a plant is a named job", { requires = { "git", "unix" } 
     t:expect(err):is_true()
     t:expect(died.said):contains("died without an outcome; its log is " .. began.log)
     t:expect(tool("job", { name = began.job, wait_s = 0 }).state, "as often as it is asked"):equals("died")
+  end)
+
+  --- The id of the plant that owns `repo` now, from the journal it holds there.
+  local function plant_id(repo)
+    local journals = fs.glob(repo.dir, ".prova/plant/plant-*.json")
+    assert(#journals == 1, "one live plant")
+    return journals[1]:match("(plant%-%d+%-%d+)%.json$")
+  end
+
+  -- E's must (m/55800): a client that restarts its server mid-plant still has a prova. Every tool is here, on
+  -- one side or the other, so a new one is classified or this row is red.
+  g:test("a server started mid-plant answers what reads no tree, and refuses the rest by the plant's id", function(t)
+    local repo = t:use(scratch)
+    local began = waiting_plant(server(t, repo.dir), repo)
+    local id = plant_id(repo)
+    local tool, listed = server(t, repo.dir)
+    local answers = {
+      job = { name = began.job, wait_s = 0 }, learn = { topic = "plant" }, introspect = { filter = "fs.read" }, status = {},
+    }
+    local refuses = {
+      run = {}, tests = {}, eval = { code = "return 1" }, attest = { address = "docs/x.md#y" }, evidence = {}, owed = {},
+      capabilities = {}, specs = {}, reminders = {}, switches = {}, up = { name = "orders" },
+      capture = { state = "backlog", id = "x", prose = "y", file = "docs/x.md" },
+    }
+    -- Not called here: a registry read that may fetch, and a teardown of what this server holds (nothing).
+    local elsewhere = { packages = true, down = true }
+    for name in pairs(listed()) do
+      t:expect((answers[name] and 1 or 0) + (refuses[name] and 1 or 0) + (elsewhere[name] and 1 or 0),
+        name .. " is classified once"):equals(1)
+    end
+    for name, arguments in pairs(answers) do
+      local _, err, text = tool(name, arguments)
+      t:expect(err, name .. " answers: " .. text):equals(false)
+    end
+    for name, arguments in pairs(refuses) do
+      local _, err, text = tool(name, arguments)
+      t:expect(err, name .. " is refused: " .. text):is_true()
+      t:expect(text, name):contains("a plant is running here: " .. id)
+    end
+    -- A package resolved for its stubs is a tree read, and a second plant is no job at all.
+    for _, case in ipairs({ { "introspect", { package = repo.dir } }, { "run", { falsify = true, patch = repo.patch } } }) do
+      local _, err, text = tool(case[1], case[2])
+      t:expect(err, text):is_true()
+      t:expect(text):contains("a plant is running here: " .. id)
+    end
+    t:expect(#fs.glob(repo.dir, ".prova/var/running/plant-*.json"), "no second job"):equals(1)
+    -- At the CLI too, the verbs that read no tree answer beside it, and a run does not.
+    for _, args in ipairs({ { "learn", "plant" }, { "ps" }, { "--help" }, { "--version" } }) do
+      local out = shell.run({ prova_bin, table.unpack(args) }, { cwd = repo.dir, merge_stderr = true })
+      t:expect(out.code, out.stdout):equals(0)
+    end
+    t:expect(shell.run({ prova_bin }, { cwd = repo.dir, merge_stderr = true }).code):equals(2)
+
+    fs.write(repo.base .. "/go", "")
+    t:expect(ended(tool, began.job).pass):is_true()
+    local nodes, err, text = tool("tests", {})
+    t:expect(err, text):equals(false)
+    t:expect(#nodes.nodes, "the same server, once the tree is back"):equals(2)
+  end)
+
+  g:test("a topology held before a plant takes no run and no snippet beside it, and can be put down", function(t)
+    local repo = t:use(scratch)
+    fs.mkdir(repo.dir .. "/.prova/packages/held")
+    fs.write(repo.dir .. "/.gitignore", "/.luarc.json\n/.prova/\n")
+    fs.write(repo.dir .. "/.prova/packages/held/init.lua",
+      'return { factory = function() return { url = "mem://held" } end }\n')
+    fs.write(repo.dir .. "/prova.toml", '[run]\nproofs = ["tests"]\npackages = ".prova/packages"\n\n'
+      .. '[topologies]\nheldtop = { package = "held", factory = "factory" }\n')
+    local made = shell.run("git add -A && git -c user.name=t -c user.email=t@t commit -q -m held",
+      { cwd = repo.dir, merge_stderr = true })
+    t:expect(made.code, made.stdout):equals(0)
+    local tool = server(t, repo.dir)
+    local _, up_err, up = tool("up", { name = "heldtop" })
+    t:expect(up_err, up):equals(false)
+    local began = waiting_plant(tool, repo)
+    local id = plant_id(repo)
+    for _, case in ipairs({ { "run", {} }, { "eval", { code = "return 1" } } }) do
+      case[2].topology = "heldtop"
+      local _, err, text = tool(case[1], case[2])
+      t:expect(err, text):is_true()
+      t:expect(text, "warm " .. case[1]):contains("a plant is running here: " .. id)
+    end
+    local _, down_err, down = tool("down", { name = "heldtop" })
+    t:expect(down_err, down):equals(false)
+    fs.write(repo.base .. "/go", "")
+    t:expect(ended(tool, began.job).state):equals("done")
+  end)
+
+  g:test("a server started mid-plant never keeps the planted manifest", function(t)
+    local repo = t:use(scratch)
+    fs.mkdir(repo.dir .. "/extra")
+    fs.write(repo.dir .. "/extra/extra_test.lua", 'prova.test("planted row", function(t) t:expect(1):equals(1) end)\n')
+    local made = shell.run("git add -A && git -c user.name=t -c user.email=t@t commit -q -m extra",
+      { cwd = repo.dir, merge_stderr = true })
+    t:expect(made.code, made.stdout):equals(0)
+    fs.write(repo.patch, '--- a/prova.toml\n+++ b/prova.toml\n@@ -1,2 +1,2 @@\n [run]\n-proofs = ["tests"]\n+proofs = ["tests", "extra"]\n'
+      .. "--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-good\n+bad\n")
+    local began = waiting_plant(server(t, repo.dir), repo)
+    t:expect(fs.read(repo.dir .. "/prova.toml"), "planted"):contains("extra")
+    local tool = server(t, repo.dir)
+    fs.write(repo.base .. "/go", "")
+    ended(tool, began.job)
+    local _, err, text = tool("tests", {})
+    t:expect(err, text):equals(false)
+    t:expect(text):contains("the value is good")
+    t:expect(text, "the clean manifest's rows alone"):never():contains("planted row")
   end)
 
   g:test("an unknown job is refused, listing the jobs there are", function(t)

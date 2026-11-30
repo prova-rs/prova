@@ -36,6 +36,8 @@ pub(super) fn asks_plant(req: &RunRequest) -> Result<bool, String> {
 /// Start the plant `req` asks for in its package, and name its job.
 pub(super) fn start_plant_blocking(env: &McpEnv, req: RunRequest) -> Result<(serde_json::Value, bool), String> {
     let package = req.selection.package.as_deref();
+    // Said here, before a job is made of it; the child's own take of the tree is what decides.
+    drop(env.hold(package)?);
     let home = job_home(env, package)?;
     let patch = patch_path(req.patch.as_deref().unwrap_or_default(), package)?;
     let argv = plant_argv(env, &home, &req, &patch)?;

@@ -69,4 +69,7 @@ job { name = "plant-1764391234567-4242" }
 its log — the next prova in the tree restores what it planted. Asking is repeatable, and the record
 (`<var>/running/<job>.json`) outlives the server. Started with a `package`, ask with the same one.
 
+A server may start beside a live plant. `job`, `learn`, `introspect`, `packages`, `status` and `down`
+answer; whatever reads the tree is refused by the plant's id until it is back.
+
 See also: `prova learn falsify` (the inversion, `VACUOUS-HANG`) · `prova learn record` (`run show`)

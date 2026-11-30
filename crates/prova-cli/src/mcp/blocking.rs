@@ -31,8 +31,6 @@ fn provision_for_run(home: &crate::home::Home) -> Result<(), String> {
 
 pub(super) fn run_blocking(env: &McpEnv, req: RunRequest) -> Result<(serde_json::Value, bool), String> {
     let call = env.resolve_call(req.selection.profile.as_deref(), req.selection.package.as_deref())?;
-    // One tree, one owner (crate::plant): held for the run, refused by name while a plant owns it.
-    let _tree = crate::plant::hold_for_run(&call.home.dir)?;
     provision_for_run(&call.home)?;
 
     let mut selection = to_selection(&req.selection);
@@ -275,7 +273,10 @@ pub(super) fn eval_blocking(
     // through `resolve_call`, which requires one. A `package` still targets another suite: resolve
     // its home + plugins so `require(...)` and `prova.root` mean what they mean *there*.
     let (home, plugins) = match package.as_deref() {
-        None => (env.home.clone(), env.dependencies.clone()),
+        None => {
+            let startup = env.snapshot()?;
+            (startup.home.clone(), startup.dependencies.clone())
+        }
         Some(p) => {
             let call = env.resolve_call(None, Some(p))?;
             (Some(call.home), call.dependencies)
@@ -621,7 +622,10 @@ pub(super) fn warm_eval_blocking(
     if code.trim().is_empty() {
         return Err("eval: the snippet is empty".into());
     }
-    let tx = warm_lock(warm)?.get(topology).map(|h| h.tx.clone()).ok_or_else(|| not_held(topology))?;
+    let (tx, home) =
+        warm_lock(warm)?.get(topology).map(|h| (h.tx.clone(), h.home.clone())).ok_or_else(|| not_held(topology))?;
+    // A snippet reads the held topology's package as a run does, so a live plant there refuses it by name.
+    let _tree = crate::plant::hold_for_run(&home.dir)?;
 
     let (reply_tx, reply_rx) = std::sync::mpsc::channel();
     tx.send(WarmCmd::Eval { code, reply: reply_tx }).map_err(|_| not_held(topology))?;

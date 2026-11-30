@@ -95,8 +95,8 @@ fn refused_by_journal(root: &Path) -> Option<String> {
 }
 
 /// Every prova start, before dispatch: restore any plant a dead run left in this tree, and refuse to
-/// run while a live plant holds one. `Some(code)` stops the command. A journal that cannot be restored
-/// is said, and stops every verb but those that read no tree.
+/// run while a live plant holds one. `Some(code)` stops the command. A live plant, or a journal that
+/// cannot be restored, is said, and stops every verb but those that read no tree.
 pub(crate) fn boot() -> Option<ExitCode> {
     let cwd = std::env::current_dir().ok()?;
     let root = root_of(&cwd)?;
@@ -106,15 +106,20 @@ pub(crate) fn boot() -> Option<ExitCode> {
     let why = refused_by_journal(&root)?;
     eprintln!("prova: {why}");
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if reads_no_tree(&args) && !why.starts_with("a plant is running here") {
+    if reads_no_tree(&args) {
         return None;
     }
     Some(crate::exit::host())
 }
 
-/// Whether an invocation answers without judging any tree: `learn`, `skill`, the janitor, help, version.
+/// The verbs that read no tree: teachings, the janitor, the topology records (`ps`, `down`; over MCP
+/// `status`, `down`), and `mcp`, which must start beside a plant to be asked what became of it: each of
+/// its tools that reads the tree holds it, and is refused, itself.
+const READS_NO_TREE: [&str; 8] = ["learn", "skill", "reap", "ps", "down", "job", "status", "mcp"];
+
+/// Whether an invocation answers without judging any tree: one of those verbs, or help or version.
 fn reads_no_tree(args: &[String]) -> bool {
-    let verb = args.first().is_some_and(|a| ["learn", "skill", "reap"].contains(&a.as_str()));
+    let verb = args.first().is_some_and(|a| READS_NO_TREE.contains(&a.as_str()));
     verb || args.iter().take_while(|a| *a != "--").any(|a| ["-h", "--help", "-V", "--version"].contains(&a.as_str()))
 }
 
