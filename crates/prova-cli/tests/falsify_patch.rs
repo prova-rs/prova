@@ -1,0 +1,539 @@
+//! End-to-end (hermetic: git, no docker, no network): `prova tests falsify --patch <diff>` plants a
+//! defect in a clean tree, runs the selection under it `--runs` times, inverts the verdict, restores
+//! the tree byte for byte and says what it left on its last line; a planted run's record names the
+//! planted tree; a dirty tree or a patch that does not apply exactly is refused before anything is
+//! written; and a journal a dead run left is restored by the next prova, while a live one is not. A
+//! plant proves only what it turns red: a row not green on the clean tree, a row that only fails because
+//! a child `prova` was refused, and a conduct that does not build are no proof. One plant or any number
+//! of runs holds a tree, never both; and a signalled plant restores it.
+
+use std::path::PathBuf;
+use std::process::{Child, Command, Output, Stdio};
+
+use sha2::{Digest, Sha256};
+
+const GOOD: &str = "good\n";
+const PATCH: &str = "--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-good\n+bad\n";
+
+/// A scratch git repository holding a one-file package, committed clean; removed on drop.
+struct Repo {
+    base: PathBuf,
+}
+
+impl Repo {
+    fn new(tag: &str) -> Repo {
+        let base = std::env::temp_dir().join(format!("prova-plant-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = Repo { base };
+        let dir = repo.dir();
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        std::fs::write(dir.join("prova.toml"), "[run]\nproofs = [\"tests\"]\n").unwrap();
+        std::fs::write(dir.join(".gitignore"), "/.x/\n/.luarc.json\n").unwrap();
+        std::fs::write(dir.join("value.txt"), GOOD).unwrap();
+        std::fs::write(
+            dir.join("tests/value_test.lua"),
+            "prova.test(\"the value is good\", function(t)\n  t:expect(fs.read(prova.root .. \"/value.txt\")):equals(\"good\\n\")\nend)\n\n\
+             prova.test(\"one is one\", function(t)\n  t:expect(1):equals(1)\nend)\n",
+        )
+        .unwrap();
+        repo.git(&["init", "-q"]);
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "-m", "clean"]);
+        std::fs::write(repo.patch(), PATCH).unwrap();
+        repo
+    }
+
+    fn dir(&self) -> PathBuf {
+        self.base.join("repo")
+    }
+
+    /// Outside the repository, so the patch itself never dirties the tree.
+    fn patch(&self) -> PathBuf {
+        self.base.join("plant.diff")
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(self.dir())
+            .output()
+            .expect("git starts");
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// Another package in place of the one `new` made: `files` (path, text), committed clean.
+    fn with(tag: &str, files: &[(&str, &str)]) -> Repo {
+        let repo = Repo::new(tag);
+        for (path, text) in files {
+            let path = repo.dir().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "-m", "the row's own files"]);
+        repo
+    }
+
+    fn prova(&self, args: &[&str]) -> Output {
+        self.command(args).output().expect("run prova")
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let x = self.base.join("xdg");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_prova"));
+        command
+            .current_dir(self.dir())
+            .args(args)
+            .env("XDG_CACHE_HOME", x.join("cache"))
+            .env("XDG_DATA_HOME", x.join("data"))
+            .env("XDG_CONFIG_HOME", x.join("config"))
+            .env_remove("PROVA_PROFILE")
+            .env_remove("PROVA_VAR_DIR")
+            .env_remove("GITHUB_ACTIONS")
+            .env_remove("PROVA_PLANT")
+            // A conduct's build goes with the scratch repository, never to the host's shared build dirs.
+            .env("CARGO_TARGET_DIR", self.base.join("target"))
+            .env("CARGO_BUILD_BUILD_DIR", self.base.join("target"));
+        command
+    }
+
+    fn falsify(&self, extra: &[&str]) -> Output {
+        self.falsify_command(extra).output().expect("run prova")
+    }
+
+    fn falsify_command(&self, extra: &[&str]) -> Command {
+        let patch = self.patch();
+        let mut args = vec!["tests", "falsify", "--patch", patch.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        self.command(&args)
+    }
+
+    /// `command` started, and waited for (bounded) until its row has touched `<base>/up`.
+    fn in_flight(&self, mut command: Command) -> Child {
+        let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("start prova");
+        let up = self.base.join("up");
+        if !polled(|| up.exists()) {
+            let _ = child.kill();
+            panic!("the row never came up: {}", said(&child.wait_with_output().unwrap()));
+        }
+        child
+    }
+
+    /// Let the row `in_flight` waits in go on, and the whole run end.
+    fn release(&self, child: Child) -> Output {
+        std::fs::write(self.base.join("go"), "").unwrap();
+        child.wait_with_output().expect("the run ends")
+    }
+
+    /// Clean again: the file's bytes, no journal, nothing changed or left over.
+    fn assert_restored(&self) {
+        assert_eq!(self.value(), GOOD, "restored byte for byte");
+        assert!(self.journals().is_empty(), "no journal is left");
+        assert_eq!(self.git(&["status", "--porcelain", "--untracked-files=normal"]), "", "the tree is clean");
+    }
+
+    fn value(&self) -> String {
+        std::fs::read_to_string(self.dir().join("value.txt")).unwrap()
+    }
+
+    fn journals(&self) -> Vec<PathBuf> {
+        match std::fs::read_dir(self.dir().join(".prova/plant")) {
+            Ok(rd) => rd
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.extension().is_some_and(|x| x == "json"))
+                .collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+}
+
+impl Drop for Repo {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+/// Whether `done` came true within a minute, looked at every 25 ms.
+fn polled(done: impl Fn() -> bool) -> bool {
+    (0..2400).any(|_| {
+        done() || {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            false
+        }
+    })
+}
+
+/// A row that says it is up (`<base>/up`) and waits, bounded, for `<base>/go`, whenever `when` holds.
+fn waiting_row(when: &str) -> String {
+    format!(
+        "prova.test(\"waits\", function(t)\n  local base = prova.root .. \"/..\"\n  local value = fs.read(prova.root .. \"/value.txt\")\n  \
+         if {when} then\n    shell.run({{ \"sh\", \"-c\", \"touch up; until [ -e go ]; do sleep 0.05; done\" }}, {{ cwd = base, timeout = \"120s\" }})\n  end\n  \
+         t:expect(value):equals(\"good\\n\")\nend)\n"
+    )
+}
+
+fn said(out: &Output) -> String {
+    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+}
+
+fn last_line(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).lines().last().unwrap_or_default().to_string()
+}
+
+/// The run ids a `red on …` last line names.
+fn run_ids(line: &str) -> Vec<String> {
+    line.split(['(', ')', ',', ' ']).filter(|w| w.starts_with("run-")).map(str::to_string).collect()
+}
+
+#[test]
+fn a_plant_that_bites_is_red_on_every_run_and_the_tree_comes_back() {
+    let repo = Repo::new("bites");
+    let out = repo.falsify(&["-k", "value is good", "--runs", "2"]);
+    let line = last_line(&out);
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(
+        line.starts_with("plant plant-")
+            && line.contains(": red on 2 of 2 runs (")
+            && line.ends_with("; tree restored"),
+        "{line}"
+    );
+    assert_eq!(repo.value(), GOOD, "restored byte for byte");
+    assert!(repo.journals().is_empty(), "the journal goes with the plant");
+    assert_eq!(repo.git(&["status", "--porcelain", "--untracked-files=normal"]), "", "the tree is clean again");
+
+    let ids = run_ids(&line);
+    assert_eq!(ids.len(), 2, "each run its own id: {line}");
+    assert_ne!(ids[0], ids[1]);
+    let clean = String::from_utf8_lossy(&repo.prova(&["tree", "--rev", "HEAD"]).stdout).trim().to_string();
+    let planted = format!("{clean}+plant:{}", hex::encode(Sha256::digest(PATCH.as_bytes())));
+    for id in &ids {
+        let shown = repo.prova(&["run", "show", id, "--format", "json"]);
+        let json: serde_json::Value =
+            serde_json::from_slice(&shown.stdout).unwrap_or_else(|e| panic!("{e}: {}", said(&shown)));
+        assert_eq!(json["tree"].as_str(), Some(planted.as_str()), "{json}");
+    }
+}
+
+#[test]
+fn a_row_that_survives_the_plant_is_vacuous_and_the_run_is_red() {
+    let repo = Repo::new("survives");
+    let out = repo.falsify(&[]);
+    let line = last_line(&out);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        line.contains("red on 0 of 1 run;") && line.contains("VACUOUS on run-") && line.contains("one is one"),
+        "{line}"
+    );
+    assert!(line.ends_with("; tree restored"), "{line}");
+    assert_eq!(repo.value(), GOOD);
+}
+
+#[test]
+fn a_dirty_tree_is_refused_by_name_before_anything_is_written() {
+    let repo = Repo::new("dirty");
+    std::fs::write(repo.dir().join("scratch.txt"), "untracked").unwrap();
+    let out = repo.falsify(&[]);
+    assert_eq!(out.status.code(), Some(78), "{}", said(&out));
+    let text = said(&out);
+    assert!(text.contains("scratch.txt") && text.contains("commit or stash"), "{text}");
+    assert_eq!(repo.value(), GOOD);
+    assert!(repo.journals().is_empty());
+}
+
+#[test]
+fn a_patch_that_does_not_apply_exactly_plants_nothing() {
+    let repo = Repo::new("mismatch");
+    std::fs::write(repo.patch(), "--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-gooood\n+bad\n").unwrap();
+    let out = repo.falsify(&[]);
+    assert_eq!(out.status.code(), Some(78), "{}", said(&out));
+    assert!(said(&out).contains("value.txt: hunk 1 does not match"), "{}", said(&out));
+    assert_eq!(repo.value(), GOOD);
+    assert!(repo.journals().is_empty());
+}
+
+/// A journal as a dead plant leaves it: the planted bytes on disk, the originals in the journal.
+fn dead_plant(repo: &Repo, id: &str) -> PathBuf {
+    std::fs::write(repo.dir().join("value.txt"), "bad\n").unwrap();
+    let dir = repo.dir().join(".prova/plant");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(".gitignore"), "*\n").unwrap();
+    let journal = serde_json::json!({
+        "schema": 1, "id": id, "pid": 1, "patch_sha256": "00",
+        "files": [{
+            "path": "value.txt",
+            "before_hex": hex::encode(GOOD),
+            "before_sha256": hex::encode(Sha256::digest(GOOD.as_bytes())),
+            "after_sha256": hex::encode(Sha256::digest(b"bad\n")),
+        }],
+    });
+    let path = dir.join(format!("{id}.json"));
+    std::fs::write(&path, serde_json::to_vec(&journal).unwrap()).unwrap();
+    path
+}
+
+#[test]
+fn the_next_prova_restores_a_dead_runs_plant_by_name() {
+    let repo = Repo::new("dead");
+    let path = dead_plant(&repo, "plant-1-1");
+    let out = repo.prova(&["tests"]);
+    assert!(said(&out).contains("restored plant plant-1-1 left by a dead run"), "{}", said(&out));
+    assert!(out.status.success(), "the command then runs: {}", said(&out));
+    assert_eq!(repo.value(), GOOD);
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_live_plant_is_never_restored_and_nothing_runs_beside_it() {
+    use fs2::FileExt;
+    let repo = Repo::new("live");
+    let path = dead_plant(&repo, "plant-2-2");
+    let held = std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
+    held.lock_exclusive().unwrap();
+    let out = repo.prova(&["tests"]);
+    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+    assert!(said(&out).contains("a plant is running here: plant-2-2"), "{}", said(&out));
+    assert_eq!(repo.value(), "bad\n", "the live plant's bytes stay");
+    assert!(path.exists());
+    drop(held);
+}
+
+#[test]
+fn the_plants_flags_belong_to_falsify() {
+    let repo = Repo::new("flags");
+    let patch = repo.patch();
+    let out = repo.prova(&["--patch", patch.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(78), "{}", said(&out));
+    assert!(said(&out).contains("prova tests falsify --patch"), "{}", said(&out));
+    let out = repo.prova(&["--runs", "2"]);
+    assert_eq!(out.status.code(), Some(78), "{}", said(&out));
+}
+
+/// The plant's own children run in its tree: a row that shells out to `prova` there is judged on what
+/// it asserts, never turned red by a refusal of its own child (a red the inversion would call a proof).
+#[test]
+fn a_row_that_runs_prova_in_the_planted_tree_is_vacuous_when_it_never_reads_the_plant() {
+    let row = |name: &str, args: &str| {
+        format!(
+            "prova.test(\"{name}\", function(t)\n  local r = shell.run({{ \"{bin}\", {args} }}, {{ cwd = prova.root }})\n  \
+             t:expect(r.code):equals(0)\nend)\n",
+            bin = env!("CARGO_BIN_EXE_prova")
+        )
+    };
+    let learns = row("child learns", "\"learn\"");
+    let runs = row("child runs", "\"-k\", \"one is one\"");
+    let repo = Repo::with("children", &[("tests/child_test.lua", &format!("{learns}{runs}"))]);
+    let clean = repo.prova(&["-k", "child"]);
+    assert!(clean.status.success(), "green on the clean tree: {}", said(&clean));
+    let out = repo.falsify(&["-k", "child"]);
+    let line = last_line(&out);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    for name in ["child learns", "child runs"] {
+        assert!(line.contains("VACUOUS on run-") && line.contains(&format!("{name} survived the plant")), "{line}");
+    }
+    repo.assert_restored();
+}
+
+#[test]
+fn a_row_red_on_the_clean_tree_refuses_the_plant_by_name() {
+    let repo = Repo::with(
+        "baseline",
+        &[
+            ("tests/red_test.lua", "prova.test(\"always red\", function(t)\n  t:expect(1):equals(2)\nend)\n"),
+            ("notes.txt", "a\n"),
+        ],
+    );
+    std::fs::write(repo.patch(), "--- a/notes.txt\n+++ b/notes.txt\n@@ -1 +1 @@\n-a\n+b\n").unwrap();
+    let out = repo.falsify(&["-k", "always red"]);
+    let text = said(&out);
+    assert_eq!(out.status.code(), Some(78), "{text}");
+    assert!(
+        text.contains("not green on the clean tree, so nothing was planted") && text.contains("always red is failed"),
+        "{text}"
+    );
+    assert!(!text.contains("file(s) planted"), "{text}");
+    repo.assert_restored();
+}
+
+#[test]
+fn a_run_in_flight_refuses_a_plant_by_name() {
+    let repo = Repo::with("run-first", &[("tests/wait_test.lua", &waiting_row("true"))]);
+    let run = repo.in_flight(repo.command(&["-k", "waits"]));
+    let out = repo.falsify(&["-k", "value is good"]);
+    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+    assert!(said(&out).contains("a prova run is in flight in this tree"), "{}", said(&out));
+    let ran = repo.release(run);
+    assert!(ran.status.success(), "{}", said(&ran));
+    let out = repo.falsify(&["-k", "value is good"]);
+    assert!(out.status.success(), "the tree is free once the run is over: {}", said(&out));
+}
+
+/// The plant owns the tree from before its clean run: no journal is there yet, and nothing else runs.
+#[test]
+fn a_plant_in_flight_refuses_a_second_plant_and_a_run_by_name() {
+    let repo = Repo::with("plant-first", &[("tests/wait_test.lua", &waiting_row("true"))]);
+    let plant = repo.in_flight(repo.falsify_command(&["-k", "waits"]));
+    assert!(repo.journals().is_empty(), "still in the run of the clean tree");
+    for out in [repo.falsify(&["-k", "value is good"]), repo.prova(&["-k", "one is one"])] {
+        assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+        assert!(said(&out).contains("a plant is running here: plant-"), "{}", said(&out));
+    }
+    let planted = repo.release(plant);
+    assert!(planted.status.success(), "{}", said(&planted));
+    repo.assert_restored();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_signalled_plant_restores_the_tree_and_leaves_no_journal() {
+    let repo = Repo::with("sigint", &[("tests/wait_test.lua", &waiting_row("value ~= \"good\\n\""))]);
+    let mut plant = repo.in_flight(repo.falsify_command(&["-k", "waits"]));
+    assert_eq!(repo.value(), "bad\n", "planted");
+    assert_eq!(repo.journals().len(), 1);
+    // SAFETY: a signal to the child this test started and has not yet reaped.
+    assert_eq!(unsafe { libc::kill(plant.id() as i32, libc::SIGINT) }, 0);
+    let ended = std::cell::Cell::new(None);
+    let child = std::cell::RefCell::new(&mut plant);
+    polled(|| {
+        ended.set(child.borrow_mut().try_wait().unwrap());
+        ended.get().is_some()
+    });
+    std::fs::write(repo.base.join("go"), "").unwrap();
+    assert_eq!(ended.get().and_then(|s| s.code()), Some(130));
+    let out = plant.wait_with_output().unwrap();
+    assert!(said(&out).contains("stopped by a signal; tree restored"), "{}", said(&out));
+    repo.assert_restored();
+}
+
+#[test]
+fn a_journal_that_cannot_be_restored_says_what_to_do_and_stops_only_what_reads_the_tree() {
+    let repo = Repo::new("broken");
+    let path = dead_plant(&repo, "plant-3-3");
+    std::fs::write(repo.dir().join("value.txt"), "someone's edit\n").unwrap();
+    for judged in [repo.prova(&["tests"]), repo.prova(&[])] {
+        assert_eq!(judged.status.code(), Some(2), "{}", said(&judged));
+        assert!(
+            said(&judged).contains(&format!("{}'", path.file_name().unwrap().to_string_lossy())),
+            "{}",
+            said(&judged)
+        );
+        assert!(said(&judged).contains("rm '") && said(&judged).contains("before_hex"), "{}", said(&judged));
+    }
+    for args in [&["learn"][..], &["--help"], &["--version"], &["tests", "falsify", "--help"]] {
+        let out = repo.prova(args);
+        assert!(out.status.success() && !out.stdout.is_empty(), "{args:?} answers: {}", said(&out));
+    }
+    assert_eq!(repo.value(), "someone's edit\n");
+    std::fs::write(&path, "{ not json").unwrap();
+    assert!(repo.prova(&["learn"]).status.success());
+    let out = repo.prova(&["tests"]);
+    assert!(out.status.code() == Some(2) && said(&out).contains("rm '"), "{}", said(&out));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_patch_through_a_symlink_is_refused_by_name() {
+    let repo = Repo::new("symlink");
+    let outside = repo.base.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("a.txt"), "a\n").unwrap();
+    std::os::unix::fs::symlink(&outside, repo.dir().join("linked")).unwrap();
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-q", "-m", "a link"]);
+    std::fs::write(repo.patch(), "--- a/linked/a.txt\n+++ b/linked/a.txt\n@@ -1 +1 @@\n-a\n+b\n").unwrap();
+    let out = repo.falsify(&[]);
+    assert_eq!(out.status.code(), Some(78), "{}", said(&out));
+    assert!(said(&out).contains("linked/a.txt: linked is a symlink"), "{}", said(&out));
+    assert_eq!(std::fs::read_to_string(outside.join("a.txt")).unwrap(), "a\n");
+}
+
+/// A one-crate cargo workspace whose `ut` proof adopts its two cases (`cargo.verify`), or `None` (said)
+/// where this host has no cargo-nextest.
+fn nextest_repo(tag: &str) -> Option<Repo> {
+    if !Command::new("cargo").args(["nextest", "--version"]).output().is_ok_and(|o| o.status.success()) {
+        eprintln!("skipped: this host has no cargo-nextest");
+        return None;
+    }
+    let repo = Repo::with(
+        tag,
+        &[
+            ("prova.toml", "[run]\nproofs = [\"proofs\"]\n[modules]\nfrom = [\"cargo\"]\n"),
+            (".gitignore", "/.x/\n/.luarc.json\ntarget/\n"),
+            ("Cargo.toml", "[workspace]\nmembers = [\"a\"]\nresolver = \"2\"\n"),
+            (".config/nextest.toml", "[profile.prova]\njunit = { path = \"junit.xml\" }\n"),
+            ("a/Cargo.toml", "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+            ("a/src/lib.rs", "#[cfg(test)]\nmod tests {\n#[test]\nfn breaks() { assert_eq!(1, 1); }\n#[test]\nfn holds() {}\n}\n"),
+            (
+                "a/proofs/a_test.lua",
+                "local cargo = require(\"prova.cargo\")\ncargo.configure{ profile = \"prova\" }\n\
+                 prova.test(\"a's cases pass\", { locks = { prova.writes(\"cargo\") } }, function(t) cargo.verify(t) end)\n",
+            ),
+        ],
+    );
+    let locked = Command::new("cargo").args(["generate-lockfile", "--offline"]).current_dir(repo.dir()).output();
+    let locked = locked.expect("cargo starts");
+    assert!(locked.status.success(), "{}", said(&locked));
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-q", "-m", "the lock file"]);
+    Some(repo)
+}
+
+/// `nextest_repo`'s patch: `breaks`'s body becomes `body`.
+fn plant_body(repo: &Repo, body: &str) {
+    let patch = format!(
+        "--- a/a/src/lib.rs\n+++ b/a/src/lib.rs\n@@ -4 +4 @@\n-fn breaks() {{ assert_eq!(1, 1); }}\n+fn breaks() {{ {body} }}\n"
+    );
+    std::fs::write(repo.patch(), patch).unwrap();
+}
+
+#[test]
+fn a_named_case_of_a_real_conduct_is_judged_alone() {
+    let Some(repo) = nextest_repo("case") else { return };
+    plant_body(&repo, "assert_eq!(1, 2);");
+    let out = repo.falsify(&["--case", "tests::breaks"]);
+    let line = last_line(&out);
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(line.contains("red on 1 of 1 run (run-") && line.ends_with("; tree restored"), "{line}");
+    assert!(!line.contains("holds"), "the unnamed case, green under the plant, is not judged: {line}");
+    let out = repo.falsify(&["--case", "tests::holds"]);
+    let line = last_line(&out);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(line.contains("tests::holds passed under the plant"), "{line}");
+    assert_eq!(repo.git(&["status", "--porcelain"]), "");
+}
+
+#[test]
+fn a_plant_that_does_not_build_is_no_proof_with_or_without_a_case() {
+    let Some(repo) = nextest_repo("no-build") else { return };
+    plant_body(&repo, "let _n: u32 = \"words\";");
+    for extra in [&[][..], &["--case", "tests::breaks"][..]] {
+        let out = repo.falsify(extra);
+        let line = last_line(&out);
+        assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+        assert!(line.contains("the plant does not build on run-") && line.contains("a adopted no case"), "{line}");
+        assert!(line.contains("red on 0 of 1 run"), "{line}");
+    }
+    assert_eq!(repo.git(&["status", "--porcelain"]), "");
+}
+
+#[test]
+fn a_file_the_clean_run_itself_changes_is_never_planted_on() {
+    let row = "prova.test(\"rewrites notes\", function(t)\n  fs.write(prova.root .. \"/notes.txt\", \"a\\nb\\nmine\\n\")\n  t:expect(1):equals(1)\nend)\n";
+    let repo = Repo::with("rewrites", &[("notes.txt", "a\nb\n"), ("tests/rewrite_test.lua", row)]);
+    std::fs::write(repo.patch(), "--- a/notes.txt\n+++ b/notes.txt\n@@ -1 +1 @@\n-a\n+A\n").unwrap();
+    let out = repo.falsify(&["-k", "rewrites notes"]);
+    assert_eq!(out.status.code(), Some(78), "{}", said(&out));
+    assert!(said(&out).contains("changed during the run of the clean tree"), "{}", said(&out));
+    assert_eq!(std::fs::read_to_string(repo.dir().join("notes.txt")).unwrap(), "a\nb\nmine\n");
+    assert!(repo.journals().is_empty());
+}
+
+#[test]
+fn the_help_and_the_topic_say_a_planted_hang_meets_the_thirty_minute_wall() {
+    let repo = Repo::new("wall");
+    for args in [&["tests", "falsify", "--help"][..], &["learn", "plant"]] {
+        let text = said(&repo.prova(args));
+        assert!(text.contains("30-minute wall") && !text.contains("only bound"), "{args:?}: {text}");
+    }
+}

@@ -95,7 +95,66 @@ fn the_tree(root: &Path, mut paths: Vec<String>, var: Option<&Path>) -> Vec<Stri
 /// untracked files counted. Matched at any depth, since a package can sit below its repository's root.
 fn prova_writes(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    name == ".luarc.json" || path.starts_with(".prova/var/") || path.contains("/.prova/var/")
+    name == ".luarc.json"
+        || path.starts_with(".prova/var/")
+        || path.contains("/.prova/var/")
+        || path.starts_with(".prova/plant/")
+        || path.contains("/.prova/plant/")
+}
+
+/// The root of the repository containing `start`: where a plant's paths and journals are rooted.
+pub fn repo_root(start: &Path) -> Option<PathBuf> {
+    match detect(start)? {
+        Vcs::Jj(root) | Vcs::Git(root) => Some(root),
+    }
+}
+
+/// Every path the working copy changes against its parent, untracked non-ignored files included, by
+/// name (`prova tests falsify --patch` refuses a dirty tree, since restoring it is restoring THAT):
+/// git's `status --porcelain --untracked-files=normal`, or jj's working-copy change, which must be
+/// empty. What prova writes itself never counts. `Err` names the repository and why it can't be read.
+pub fn dirty_paths(start: &Path) -> Result<Vec<String>, String> {
+    let vcs = detect(start).ok_or_else(|| {
+        format!("{} is not inside a jj or git repository, so a plant has no clean tree to restore", start.display())
+    })?;
+    let (root, mut cmd, tool) = match &vcs {
+        Vcs::Jj(root) => {
+            let mut c = Command::new("jj");
+            c.args(["diff", "--name-only", "-r", "@", "--color", "never"]);
+            (root, c, "jj diff --name-only -r @")
+        }
+        Vcs::Git(root) => {
+            let mut c = Command::new("git");
+            c.args(["status", "--porcelain", "--untracked-files=normal", "-z"]);
+            (root, c, "git status --porcelain --untracked-files=normal")
+        }
+    };
+    cmd.current_dir(root);
+    let out =
+        bounded_output(&mut cmd, None, VCS_PATIENCE).map_err(|why| format!("{tool} in {}: {why}", root.display()))?;
+    let mut paths = match vcs {
+        Vcs::Jj(_) => String::from_utf8_lossy(&out).lines().map(str::to_string).filter(|l| !l.is_empty()).collect(),
+        Vcs::Git(_) => porcelain_paths(&out),
+    };
+    paths.retain(|p: &String| !prova_writes(p));
+    Ok(paths)
+}
+
+/// The paths of `git status --porcelain -z`: `XY path`, with a rename's or copy's source as its own
+/// record after it (skipped: the destination names the change).
+fn porcelain_paths(out: &[u8]) -> Vec<String> {
+    let mut records = out.split(|b| *b == 0).filter(|r| !r.is_empty());
+    let mut paths = Vec::new();
+    while let Some(r) = records.next() {
+        if r.len() < 4 {
+            continue;
+        }
+        paths.push(String::from_utf8_lossy(&r[3..]).into_owned());
+        if matches!(r[0], b'R' | b'C') {
+            records.next();
+        }
+    }
+    paths
 }
 
 /// Digest the tracked tree containing `start`: `<vcs>:<24 hex>`. `Err` says why there is no

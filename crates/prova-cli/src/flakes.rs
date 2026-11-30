@@ -10,6 +10,10 @@
 //! deputed failures (`History::deputed`). A leaf that passes here but failed there is `flaky`; so is
 //! a deputed case, and so is any case the deputy itself marked flaky (a retry, or a `junit.merge`
 //! that replaced a red with a re-run pass).
+//!
+//! A PLANTED tree is never the clean one (crate::plant): a run under `prova tests falsify --patch`
+//! records `<clean fingerprint>+plant:<sha256 of the patch>`, so the reds a plant causes never pair
+//! with the clean tree's passes, and no flake, resume or reuse ever crosses between the two.
 
 use std::collections::BTreeMap;
 
@@ -297,6 +301,28 @@ mod tests {
         let cases = registry.lock().unwrap();
         assert_eq!(cases[2].outcome, "flaky", "the record shows the re-marked case as flaky");
         assert_eq!(cases[3].outcome, "passed");
+    }
+
+    /// A planted red is no flake of the clean tree: the plant's run records the planted tree, so its
+    /// failures lend nothing to the next clean run, and the clean case passing again is no flake.
+    #[test]
+    fn a_planted_red_is_not_a_flake_of_the_clean_tree() {
+        let clean = "git:abc";
+        let planted = crate::plant::planted_tree(clean, b"--- a/x\n+++ b/x\n");
+        let rec: prova_core::ledger::Record = serde_json::from_value(serde_json::json!({
+            "schema": 5, "version": "x", "binary": "bin", "run_id": "run-1", "tree": planted, "selection": [],
+            "duration_ms": 0, "summary": {}, "executed": {}, "skipped": [], "deselected": [],
+            "deputed": [{ "verifier": "junit", "suite": "s", "name": "t", "outcome": "failed", "file": "j" }],
+        }))
+        .unwrap();
+        let history = History { leaves: Default::default(), deputed: History::deputed_from(&rec, clean, "bin") };
+        assert!(history.deputed.is_empty(), "the planted record lends the clean tree nothing");
+        let registry: prova_core::DeputedRegistry = std::sync::Arc::default();
+        registry.lock().unwrap().push(case("t", "passed", None));
+        let mut w = Watch::new(history, "run-2".into(), Some(clean.into()), "bin".into(), false, Some(registry));
+        w.settle_deputed();
+        assert!(w.events.is_empty(), "no flake: {:?}", w.events);
+        assert_eq!(History::deputed_from(&rec, &planted, "bin").len(), 1, "the same plant again does pair");
     }
 
     /// A prior record lends its deputed failures only over the same tree AND binary.

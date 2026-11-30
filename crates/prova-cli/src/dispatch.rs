@@ -9,6 +9,8 @@ mod journaling;
 use journaling::{open_journal, plan_journal, JournalPlan};
 mod conclude;
 use conclude::conclude_run;
+mod planting;
+use planting::{drive_plant, hold_then_provision};
 
 /// Everything the flag loop can set — one struct instead of thirty locals.
 struct Cli {
@@ -46,6 +48,16 @@ struct Cli {
     promises_only: bool,
     proofs_only: bool,
     falsify: bool,
+    /// `--patch <file>` (`prova tests falsify --patch`): plant this unified diff in the clean working
+    /// tree, run the selection under it, invert the verdict and restore the tree (crate::plant).
+    patch: Option<String>,
+    /// `--runs N` under `--patch`: how many runs the plant judges, each its own run and record.
+    runs: Option<usize>,
+    /// `--case <pattern>` under `--patch` (repeatable): adopted deputed cases the plant must turn red,
+    /// judged one by one (a substring of `suite#name`).
+    cases: Vec<String>,
+    /// Set by the plant's driver, never by a flag: this run executes under a live plant.
+    plant: Option<crate::plant::PlantRun>,
     // Held-topology attach (docs/design/topologies.md#attach-binds-by-name): `--fresh` opts a run
     // out of attaching to held topologies; `--topology NAME` insists on attaching to NAME.
     fresh: bool,
@@ -112,6 +124,10 @@ impl Default for Cli {
             promises_only: false,
             proofs_only: false,
             falsify: false,
+            patch: None,
+            runs: None,
+            cases: Vec::new(),
+            plant: None,
             fresh: false,
             require_topology: None,
             due: false,
@@ -139,7 +155,7 @@ fn parse_cli(cli_args: Vec<String>) -> Result<Cli, ExitCode> {
     let mut cli = Cli::default();
     let mut args = cli_args.into_iter();
     while let Some(arg) = args.next() {
-        if cli.run_flag(&arg, &mut args)? || cli.output_flag(&arg, &mut args)? {
+        if cli.run_flag(&arg, &mut args)? || cli.output_flag(&arg, &mut args)? || cli.plant_flag(&arg, &mut args)? {
             continue;
         }
         cli.bare_flag(&arg)?;
@@ -566,6 +582,7 @@ fn build_config(
             .with_promises_only(cli.promises_only)
             .with_proofs_only(cli.proofs_only)
             .with_falsify(cli.falsify)
+            .with_planted(cli.plant.as_ref().is_some_and(|p| !p.baseline))
             .with_timeout_cap(cli.timeout_cap)
             // A machine report owns stdout, one record per line: a suite's print goes to stderr (E, 2026-11-19).
             .with_print_to_stderr(!matches!(env.env.format, Format::Console))
@@ -1175,10 +1192,31 @@ fn answer_query(
 }
 
 pub(crate) fn run(cli_args: Vec<String>) -> ExitCode {
+    run_with(cli_args, None)
+}
+
+/// One run under a live plant (crate::plant's driver): its record carries the planted tree.
+pub(crate) fn run_planted(cli_args: Vec<String>, plant: crate::plant::PlantRun) -> ExitCode {
+    run_with(cli_args, Some(plant))
+}
+
+/// The invocation parsed, with the live plant this run executes under, if any. `--patch` is handed to the plant's
+/// driver here, whose own exit ends the command (`Err`), as does a parse or plant-flag refusal.
+fn planted_or_parsed(cli_args: Vec<String>, plant: Option<crate::plant::PlantRun>) -> Result<Cli, ExitCode> {
+    let raw = cli_args.clone();
+    let mut cli = parse_cli(cli_args)?;
+    cli.plant = plant;
+    match cli.plant_ask()? {
+        Some(ask) => Err(drive_plant(raw, cli, ask)),
+        None => Ok(cli),
+    }
+}
+
+fn run_with(cli_args: Vec<String>, plant: Option<crate::plant::PlantRun>) -> ExitCode {
     // The run holds its build dir's lease from the volume's sweep for its whole life, and names it in its record and
     // its run_finished (D m/34505): the lease is this run's, never a process-wide value.
     let lease = crate::build_lease::hold();
-    let mut cli = match parse_cli(cli_args) {
+    let mut cli = match planted_or_parsed(cli_args, plant) {
         Ok(cli) => cli,
         Err(code) => return code,
     };
@@ -1190,10 +1228,12 @@ pub(crate) fn run(cli_args: Vec<String>) -> ExitCode {
     // A run is TESTING, so the binary under test provisions here — just in time, only when
     // asked (docs/design/manifest.md#runner-is-the-subject-not-the-conductor). Query verbs never
     // reach this path (MCP's `run` provisions on its own); `-U` forces a fresh rebuild; pure
-    // discoveries (`--list`, the switches census) execute nothing and skip it.
-    if let Some(code) = provision_if_testing(&cli, home.as_ref()) {
-        return code;
-    }
+    // discoveries (`--list`, the switches census) execute nothing and skip it. The tree is held
+    // first and for the run's life (one tree, one owner: crate::plant), so no plant lands under it.
+    let _tree = match hold_then_provision(&cli, home.as_ref()) {
+        Ok(held) => held,
+        Err(code) => return code,
+    };
     let suites = match collect_run_suites(&env, from_manifest) {
         Ok(suites) => suites,
         Err(code) => return code,
@@ -1273,7 +1313,7 @@ pub(crate) fn run(cli_args: Vec<String>) -> ExitCode {
     let mut reporter = reporter;
     reporter.build_dir = lease.dir();
     reporter.journal = open_journal(journal_plan.as_ref(), &home);
-    reporter.flakes = journaling::flake_watch(journal_plan.as_ref(), cli.resume, &accounts.deputed);
+    reporter.flakes = journaling::flake_watch(journal_plan.as_ref(), &cli, &accounts.deputed);
     let outcome = run_suites(&suites, &mut reporter, &config);
     // The run is over, so the run-wide instances are reaped here — before the summary, because a
     // teardown that takes a minute must not look like a hung reporter, and after every suite,

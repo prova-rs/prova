@@ -10,10 +10,49 @@ use super::*;
 /// never will. It is, however, worth noticing, which is what the empty tally says. (The tests-lane
 /// driver; the retired top-level `prova falsify` is gone.)
 pub(crate) fn falsify_subcommand(args: Vec<String>) -> ExitCode {
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        println!("{FALSIFY_HELP}");
+        return ExitCode::SUCCESS;
+    }
     let mut full = vec!["--falsify".to_string(), "--allow-empty".to_string()];
     full.extend(args);
     run(full)
 }
+
+/// `prova tests falsify --help`.
+const FALSIFY_HELP: &str = "usage: prova tests falsify [<selection>] [run options]
+       prova tests falsify --patch <diff> [<selection>] [--runs N] [--case <pattern>]...
+
+prove a proof can fail: break something, run, and INVERT the verdict — red is the
+pass, a body that still passes is vacuous, a body that never returns is VACUOUS-HANG.
+
+with no --patch, selects the tests declaring `falsified_by` and applies each mutation.
+
+--patch <diff>     plant a unified diff in the CLEAN working tree (any change, untracked
+                   files included, is refused by name), applied exactly — every hunk's
+                   context must match byte for byte or nothing is planted. Every selected
+                   row is then falsifiable, and must first be green on the clean tree (run
+                   once there, uninverted) or the plant is refused naming it. The plant holds
+                   the tree alone: refused beside a run or another plant, as they are beside
+                   it. The originals are journaled under .prova/plant/<id>.json first, and
+                   restored on every exit (a dead run's plant is restored by the next prova
+                   started in the tree).
+--runs N           judge the plant over N runs, each its own run id and record (default 1,
+                   at most 32)
+--case <pattern>   a deputed conduct's adopted case the plant must turn red, judged one
+                   by one (a substring of suite#name; repeatable)
+--timeout <dur>    bound each row (default under a plant: a 30-minute wall, past which a row
+                   is a VACUOUS-HANG; a row's own `timeout` comes before it)
+
+a planted run records tree = <clean tree>+plant:<sha256 of the patch>
+(`prova run show <run-id> --format json`). The last line says what the plant left:
+  plant plant-…: red on 3 of 3 runs (run-…, run-…, run-…); tree restored
+and the exit is 0 only when every run was red for every selected row.
+
+example:
+  prova tests falsify --patch /tmp/no-bounds-check.diff --node \"orders › rejects an empty cart\" --runs 3
+
+see `prova learn falsify`.";
 
 /// `prova eval '<code>'` — run a one-shot Lua snippet in the FULL prova environment (built-in
 /// modules, manifest-declared plugins via `require`, a real transient `ctx`) and print the returned

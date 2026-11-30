@@ -159,6 +159,7 @@ pub(super) fn load_topology(
         update_snapshots: false, // snapshots are a test-mode concern, not for inhabited topologies
         snapshot_registry: None,
         falsify: false,
+        planted: false,
         timeout_cap: config.timeout_cap,
         conducts: config.conducts.clone(),
         progress: std::sync::Arc::clone(config.progress()),
@@ -389,7 +390,7 @@ impl HeldTopology {
             let (plan, switch_deselected, switch_dropped, switched_off) =
                 apply_switch_filter(plan, &self.config.switches, selection);
             let (plan, mut deselected, mut dropped) = apply_selection(plan, selection);
-            let (plan, falsify_deselected, falsify_dropped) = apply_falsify_filter(plan, self.config.falsify);
+            let (plan, falsify_deselected, falsify_dropped) = apply_falsify_filter(plan, self.config.falsify_narrows());
             let (plan, spec_deselected, spec_dropped) =
                 apply_specs_filter(plan, self.config.promises_only, self.config.proofs_only);
             deselected += switch_deselected + falsify_deselected + spec_deselected;
@@ -407,6 +408,7 @@ impl HeldTopology {
                 update_snapshots: self.config.update_snapshots,
                 snapshot_registry: self.config.snapshot_registry.clone(),
                 falsify: self.config.falsify,
+                planted: self.config.planted,
                 timeout_cap: self.config.timeout_cap,
                 conducts: self.config.conducts.clone(),
                 progress: std::sync::Arc::clone(self.config.progress()),
@@ -468,6 +470,7 @@ impl HeldTopology {
             update_snapshots: false,
             snapshot_registry: None,
             falsify: false,
+            planted: false,
             timeout_cap: self.config.timeout_cap,
             conducts: self.config.conducts.clone(),
             progress: std::sync::Arc::clone(self.config.progress()),

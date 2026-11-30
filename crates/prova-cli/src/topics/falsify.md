@@ -30,6 +30,9 @@ FAIL  two plus two
     the mutation breaks. Sharpen the assertion, or fix the falsifier.
 ```
 
+**A defect in the code:** `prova tests falsify --patch /tmp/no-check.diff --node "…" --runs 3` plants a
+unified diff in the clean tree, runs every selected row under it, inverts, restores — `prova learn plant`.
+
 ## A mutant that hangs — `VACUOUS-HANG`
 
 The mutation this verb most exists to catch is *delete a terminating condition* — and that is

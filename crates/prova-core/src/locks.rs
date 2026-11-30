@@ -524,6 +524,37 @@ fn open_lock(path: &Path) -> std::io::Result<std::fs::File> {
     std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)
 }
 
+/// Take an EXCLUSIVE `flock(2)` on an already-open `file` without waiting: `Ok(false)` means another
+/// open file holds it. For a caller whose lock IS a file it owns (a plant's journal,
+/// `prova tests falsify --patch`), not a token under `.prova/var/locks/`: the same wrapper, so the
+/// lock a token holds and the lock a journal holds are one kind and read alike.
+pub fn try_lock_exclusive(file: &std::fs::File) -> std::io::Result<bool> {
+    flock(file, false, false)
+}
+
+/// [`try_lock_exclusive`]'s SHARED twin: `Ok(false)` means another open file holds it exclusively.
+pub fn try_lock_shared(file: &std::fs::File) -> std::io::Result<bool> {
+    flock(file, true, false)
+}
+
+/// How many times a contended lock is asked again before it is said held, and how long between.
+const SETTLE_TRIES: u32 = 20;
+const SETTLE_PAUSE: std::time::Duration = std::time::Duration::from_millis(5);
+
+/// A lock taken (`shared` or exclusive), asked again for a bounded 100 ms when contended, so a lock whose
+/// owner has just let go is taken. A `flock` belongs to the open file, so a child some other thread is
+/// spawning holds a copy of it between its fork and its exec, and it looks held for a moment after its owner
+/// released it. `Ok(false)` past the bound means a live owner holds it; the caller never waits longer.
+pub fn try_lock_settled(file: &std::fs::File, shared: bool) -> std::io::Result<bool> {
+    for _ in 0..SETTLE_TRIES {
+        if flock(file, shared, false)? {
+            return Ok(true);
+        }
+        std::thread::sleep(SETTLE_PAUSE);
+    }
+    flock(file, shared, false)
+}
+
 #[cfg(unix)]
 fn flock(file: &std::fs::File, shared: bool, blocking: bool) -> std::io::Result<bool> {
     use std::os::unix::io::AsRawFd;

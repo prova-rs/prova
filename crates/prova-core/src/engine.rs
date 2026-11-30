@@ -283,6 +283,12 @@ pub struct RunConfig {
     /// Run the falsification pass: select only leaves declaring `falsified_by`, apply the mutation
     /// before the body, and invert the verdict — a body that survives is vacuous.
     pub falsify: bool,
+    /// `prova tests falsify --patch`: the falsifier is a planted defect in the working tree, not a
+    /// leaf's `falsified_by`, so EVERY selected leaf is falsifiable and inverts (red under the plant
+    /// is the proof succeeding), no Lua falsifier runs, and falsify's default liveness bound is off:
+    /// a planted conduct (a nextest module) asserts nothing for minutes while it works, and `--timeout`
+    /// is the bound a planted run takes. Meaningful only beside `falsify`.
+    pub planted: bool,
     /// `--resume` (docs/plans/resume.md#phase-1a): the file-qualified paths whose PASS a prior run of
     /// this lane over the identical tree already produced. The caller owns that matching (tree,
     /// binary, selection); the engine only keeps these leaves from executing — unless a leaf that
@@ -412,6 +418,7 @@ impl Default for RunConfig {
             promises_only: false,
             proofs_only: false,
             falsify: false,
+            planted: false,
             reuse: std::collections::BTreeSet::new(),
             input_reuse: None,
             conduct_cache: None,
@@ -510,6 +517,18 @@ impl RunConfig {
     pub fn with_falsify(mut self, falsify: bool) -> Self {
         self.falsify = falsify;
         self
+    }
+
+    /// `--patch`: the falsifier is a planted defect, so every selected leaf falsifies ([`RunConfig::planted`]).
+    pub fn with_planted(mut self, planted: bool) -> Self {
+        self.planted = planted;
+        self
+    }
+
+    /// Whether falsify narrows to the leaves declaring `falsified_by`: under a plant every selected
+    /// leaf is falsifiable, since the patch is the falsifier.
+    pub(crate) fn falsify_narrows(&self) -> bool {
+        self.falsify && !self.planted
     }
 
     /// Carry these file-qualified passes forward instead of executing them (`--resume`).
@@ -1115,7 +1134,7 @@ fn execute_collected(
         let (plan, switch_deselected, switch_dropped, switched_off) =
             apply_switch_filter(plan, &config.switches, &config.selection);
         let (plan, mut deselected, mut dropped) = apply_selection(plan, &config.selection);
-        let (plan, falsify_deselected, falsify_dropped) = apply_falsify_filter(plan, config.falsify);
+        let (plan, falsify_deselected, falsify_dropped) = apply_falsify_filter(plan, config.falsify_narrows());
         let (plan, spec_deselected, spec_dropped) = apply_specs_filter(plan, config.promises_only, config.proofs_only);
         deselected += switch_deselected + falsify_deselected + spec_deselected;
         dropped.extend(switch_dropped);
@@ -1141,6 +1160,7 @@ fn execute_collected(
             update_snapshots: config.update_snapshots,
             snapshot_registry: config.snapshot_registry.clone(),
             falsify: config.falsify,
+            planted: config.planted,
             timeout_cap: config.timeout_cap,
             conducts: config.conducts.clone(),
             progress: std::sync::Arc::clone(config.progress()),

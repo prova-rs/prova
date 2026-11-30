@@ -134,8 +134,19 @@ fn path(home: &Home, key: &[String]) -> PathBuf {
 
 /// A run's identity: its start in epoch millis and the process, which is unique on one machine and
 /// reads as a time to the person who has to find it.
+///
+/// Unique within a process too: one process can run several times (`prova tests falsify --patch
+/// --runs N`), so a run started in the same millisecond as the last takes the next one.
 pub fn new_run_id() -> String {
-    let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let millis =
+        match LAST.fetch_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |last| {
+            Some(now.max(last + 1))
+        }) {
+            Ok(last) | Err(last) => now.max(last + 1),
+        };
     format!("run-{millis}-{}", std::process::id())
 }
 

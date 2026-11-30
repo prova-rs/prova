@@ -75,3 +75,28 @@ fn parse_cli_refuses_bad_values_at_the_door() {
     assert!(matches!(cli.format, Some(Format::Json)));
     assert!(matches!(cli.color, Some(report::ColorMode::Never)));
 }
+
+/// `prova tests falsify --patch`: the plant's flags parse into the driver's ask, belong to falsify
+/// alone, and a planted run is served no conduct from the cache.
+#[test]
+fn the_plants_flags_ask_the_driver_and_a_planted_run_conducts_fresh() {
+    let cli = parse(&["--falsify", "--patch", "p.diff", "--runs", "3", "--case", "parses", "--case=b"]).ok().unwrap();
+    let ask = cli.plant_ask().ok().flatten().unwrap();
+    assert_eq!(
+        (ask.patch, ask.runs, ask.cases),
+        (PathBuf::from("p.diff"), 3, vec!["parses".to_string(), "b".to_string()])
+    );
+    assert_eq!(parse(&["--falsify", "--patch", "p.diff"]).ok().unwrap().plant_ask().ok().flatten().unwrap().runs, 1);
+    assert!(parse(&["--runs", "0"]).is_err(), "--runs takes a positive count");
+    let kept = record::KEPT_RUNS_MAX;
+    assert!(parse(&["--runs", &kept.to_string()]).is_ok());
+    assert!(parse(&["--runs", &(kept + 1).to_string()]).is_err(), "one more would prune the plant's own first run");
+    let rewrites = parse(&["--falsify", "--patch", "p.diff", "-u"]).ok().unwrap();
+    assert!(rewrites.plant_ask().is_err(), "a plant rewrites nothing in the tree it restores");
+    assert!(parse(&["--patch", "p.diff"]).ok().unwrap().plant_ask().is_err(), "--patch is falsify's");
+    assert!(parse(&["--case", "x"]).ok().unwrap().plant_ask().is_err(), "--case judges a plant");
+    let mut cli = parse(&["--falsify"]).ok().unwrap();
+    assert!(!journaling::conduct_fresh(&cli));
+    cli.plant = Some(crate::plant::PlantRun { id: "plant-1-1".into(), tree: "git:a+plant:b".into(), baseline: false });
+    assert!(journaling::conduct_fresh(&cli), "a planted conduct is never served from the cache");
+}

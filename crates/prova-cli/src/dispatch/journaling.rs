@@ -23,16 +23,21 @@ pub(super) struct JournalPlan {
 /// The flake check this run streams through (crate::flakes): keyed on the plan's tree and history,
 /// or — with no tree to key history on (a narrowed run, no VCS) — on nothing, where the deputy's own
 /// flake marks still count.
+///
+/// A planted run (`--patch`) keeps no journal and borrows no history: its tree is the planted one
+/// (`<clean>+plant:<sha>`), so a flake it finds (the deputy's own retry) is filed under that tree and
+/// can never pair with a run of the clean tree (crate::flakes).
 pub(super) fn flake_watch(
     plan: Option<&JournalPlan>,
-    resume: bool,
+    cli: &Cli,
     deputed: &prova_core::DeputedRegistry,
 ) -> crate::flakes::Watch {
+    let planted = cli.plant.as_ref().map(|p| p.tree.clone());
     let (history, run_id, tree, binary) = match plan {
         Some(p) => (p.history.clone(), p.header.run_id.clone(), Some(p.header.tree.clone()), p.header.binary.clone()),
-        None => (Default::default(), journal::new_run_id(), None, record::binary_fingerprint()),
+        None => (Default::default(), journal::new_run_id(), planted, record::binary_fingerprint()),
     };
-    crate::flakes::Watch::new(history, run_id, tree, binary, resume, Some(deputed.clone()))
+    crate::flakes::Watch::new(history, run_id, tree, binary, cli.resume, Some(deputed.clone()))
 }
 
 /// The failures earlier runs recorded over `tree` by `binary`: the previous journal of this lane (a
@@ -128,7 +133,7 @@ pub(super) fn plan_journal(
     if cli.list || cli.switches_list || cli.reminders_list || cli.backfill {
         return Ok(None);
     }
-    if cli_narrowed(cli, config) {
+    if cli_narrowed(cli, config) || cli.plant.is_some() {
         if cli.resume {
             return refuse(
                 "a resume carries a whole LANE forward, and -k/--tags/--node/--covering/\
@@ -136,7 +141,11 @@ pub(super) fn plan_journal(
                  them, or use --last-failed for an inner loop that attests nothing",
             );
         }
-        untreed("a narrowed run (-k, --tags, --node, paths and the like) keeps no journal");
+        // A plant's run records the plant's own tree (`settle`), and keeps no journal: nothing resumes from it.
+        match &cli.plant {
+            Some(p) => eprintln!("prova: a run under plant {}: it records the tree {}", p.id, p.tree),
+            None => untreed("a narrowed run (-k, --tags, --node, paths and the like) keeps no journal"),
+        }
         return Ok(None);
     }
     if cli.resume && cli.update_baseline.is_some() {
@@ -230,9 +239,16 @@ fn plan_conduct_cache(
     };
     *config = std::mem::take(config).with_conduct_cache(Some(prova_core::conduct_cache::ConductCache {
         store: conduct_store(h),
-        fresh: cli.uncached,
+        fresh: conduct_fresh(cli),
         unfileable: unfileable.map(str::to_owned),
     }));
+}
+
+/// Whether every conduct runs in full, served nothing: `--uncached`, and every planted run, whose
+/// conducts must run under the plant (a served account is the clean tree's, so a plant judged by one
+/// would read every module green and every row vacuous).
+pub(super) fn conduct_fresh(cli: &Cli) -> bool {
+    cli.uncached || cli.plant.is_some()
 }
 
 /// A `--reuse` refusal that is the caller's: flags that make a reused pass dishonest, or no package (78).
@@ -256,7 +272,9 @@ fn plan_input_reuse(
     // A pass under these is not the pass a later run asks about: a falsify "pass" is a killed
     // mutant, a `--dep` pass judged another dependency version than the inputs can see, and a
     // banked baseline is a measurement a carried leaf never took.
-    let dishonest = if config.falsify {
+    let dishonest = if cli.plant.is_some() {
+        Some("a plant's runs execute every row they judge")
+    } else if config.falsify {
         Some("a falsify pass is a killed mutant, not the leaf's verdict — falsify executes everything")
     } else if !env.dependency_overrides.is_empty() {
         Some("--dep judges against a dependency version no declared input can see — run without it")
@@ -388,6 +406,12 @@ pub(super) fn settle(
     // belong to no tree: ended without one, it never lends a failure to the next run's flake watch,
     // and a refused attempt can never pair with a later pass to make a flake (L, 2026-11-11).
     let tree = tree.filter(|_| !prova_core::admission_refused());
+    // A planted run's tree is the clean tree's fingerprint plus the patch's digest (crate::plant): never
+    // the clean tree's own, so it is no reuse key for --resume, --reuse or the flake ledger.
+    let tree = match &cli.plant {
+        Some(p) if !prova_core::admission_refused() => Some(p.tree.clone()),
+        _ => tree,
+    };
     if let Some(writer) = reporter.journal.as_mut() {
         writer.end(tree.clone());
     }

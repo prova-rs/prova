@@ -240,6 +240,10 @@ pub struct DeputedRef {
 /// `junit.merge` that replaced a red with a re-run pass), `"junit-retry"` (the deputy retried it
 /// itself — nextest's `<flakyFailure>`), `"stress"` (copies of one `prova stress` run disagreed).
 /// Herald and other readers key on these names; they are a wire format.
+///
+/// A planted tree (`<clean>+plant:<sha256 of the patch>`, `prova tests falsify --patch`) is its own
+/// tree: never equal to the clean tree it was planted on, so a planted red is never a flake of the clean
+/// tree, and nothing keyed on a tree (this ledger, `--resume`, the flake history) crosses between them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlakeEvent {
     pub schema: u32,

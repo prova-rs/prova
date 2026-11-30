@@ -21,7 +21,10 @@ pub(super) fn conclude_run(
     is_console: bool,
     journal_plan: Option<&JournalPlan>,
 ) -> ExitCode {
-    store_last_failed(home, &reporter.failed);
+    // A plant's runs (its vacuous rows, its baseline) are never the clean tree's last failures.
+    if cli.plant.is_none() {
+        store_last_failed(home, &reporter.failed);
+    }
     // The engine's summary knows one run; the flake check knows this tree's history.
     reporter.flakes.settle_deputed();
     reporter.flakes.apply(&mut summary);
@@ -68,8 +71,12 @@ pub(super) fn conclude_run(
 
     // A resumed run is not a full one for the attention account: its reused tests took no
     // measurements and emitted no outcomes, so a condition would read a partial ledger.
-    let full_run =
-        from_manifest && config.selection.is_empty() && !cli.falsify && !cli.promises_only && config.reuse.is_empty();
+    let full_run = from_manifest
+        && config.selection.is_empty()
+        && !cli.falsify
+        && cli.plant.is_none()
+        && !cli.promises_only
+        && config.reuse.is_empty();
     let reminders = store_run_record(
         cli,
         home,

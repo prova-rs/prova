@@ -122,7 +122,7 @@ fn infra_of(err: Option<&mlua::Error>, outcome: Outcome, falsifying: bool) -> Op
 /// falsifier that itself raises is a failure of the mutation, not of the proof, and says so —
 /// otherwise a broken falsifier would masquerade as a body that correctly went red.
 async fn run_falsifier(item: &PlanItem, state: &Rc<RunState>, ctx_ud: &mlua::AnyUserData) -> Option<String> {
-    if !state.falsify {
+    if !state.falsify || state.planted {
         return None;
     }
     match &item.falsifier {
@@ -181,9 +181,33 @@ impl Exceeded {
 /// genuinely stopped.
 const FALSIFY_IDLE_DEFAULT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// A plant's default wall bound, applied when neither `--timeout` nor the leaf's own `timeout` bounds it (house rule
+/// 4: every wait has a bound, and the bound is an event). Falsify's idle bound is off under a plant, since a planted
+/// conduct (a nextest module) asserts nothing for minutes while it builds and runs, so the wall is what turns a planted
+/// hang into VACUOUS-HANG. Generous, because it exists only to end a hang, never to police a slow conduct: past it, a
+/// plant is a hang by name, never an unbounded wait.
+const PLANT_WALL_DEFAULT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
 /// How often liveness is sampled. Small relative to any sane bound, so the reported budget is the
 /// author's number rather than the tick's.
 const LIVENESS_TICK: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The wall and idle bounds a leaf runs under, from the run's cap and the leaf's own (`cap`, `timeout`,
+/// `idle_timeout`) and the run's mode (`falsify`, `planted`). Pure. Under falsify an undeclared idle bound defaults
+/// on; under a plant it doesn't, and an undeclared wall takes [`PLANT_WALL_DEFAULT`], so a planted run is never
+/// unbounded.
+fn bounds(
+    (cap, timeout, idle_timeout): (
+        Option<std::time::Duration>,
+        Option<std::time::Duration>,
+        Option<std::time::Duration>,
+    ),
+    (falsify, planted): (bool, bool),
+) -> (Option<std::time::Duration>, Option<std::time::Duration>) {
+    let wall = cap.or(timeout).or(planted.then_some(PLANT_WALL_DEFAULT));
+    let idle = idle_timeout.or((falsify && !planted).then_some(FALSIFY_IDLE_DEFAULT));
+    (wall, idle)
+}
 
 /// Drive the body under both bounds, returning `Err` with whichever fired first.
 ///
@@ -202,8 +226,7 @@ async fn drive_bounded(
     state: &Rc<RunState>,
     run: &RunHandle,
 ) -> Result<mlua::Result<()>, Exceeded> {
-    let wall = state.timeout_cap.or(item.timeout);
-    let idle = item.idle_timeout.or(if state.falsify { Some(FALSIFY_IDLE_DEFAULT) } else { None });
+    let (wall, idle) = bounds((state.timeout_cap, item.timeout, item.idle_timeout), (state.falsify, state.planted));
 
     if wall.is_none() && idle.is_none() {
         return Ok(call.await);
@@ -339,7 +362,7 @@ pub(super) async fn run_one(
         (outcome, message, r.assertions, r.advice.clone())
     };
 
-    let falsifying = state.falsify && item.falsifier.is_some();
+    let falsifying = state.falsify && (state.planted || item.falsifier.is_some());
     let (outcome, message) =
         if falsifying { invert_for_falsify(outcome, message, falsifier_error) } else { (outcome, message) };
     let cause = infra_of(result.as_ref().err(), outcome, falsifying);
@@ -830,5 +853,31 @@ mod tests {
             "an open promise gates like a failure"
         );
         assert_eq!(unit_outcome(&[node("a", Outcome::Skipped, false)]), Outcome::Skipped);
+    }
+}
+
+#[cfg(test)]
+mod bounds_tests {
+    use super::{bounds, FALSIFY_IDLE_DEFAULT, PLANT_WALL_DEFAULT};
+    use std::time::Duration;
+
+    /// House rule 4: a planted run is never unbounded. With nothing declared it takes the plant's wall, never
+    /// falsify's idle bound (a conduct asserts nothing while it builds).
+    #[test]
+    fn a_planted_leaf_with_no_bound_declared_takes_the_plant_wall() {
+        assert_eq!(bounds((None, None, None), (true, true)), (Some(PLANT_WALL_DEFAULT), None));
+    }
+
+    #[test]
+    fn a_declared_bound_wins_over_the_plant_default() {
+        let five = Some(Duration::from_secs(5));
+        assert_eq!(bounds((None, five, None), (true, true)).0, five, "the leaf's own timeout");
+        assert_eq!(bounds((five, Some(Duration::from_secs(9)), None), (true, true)).0, five, "--timeout overrides");
+    }
+
+    #[test]
+    fn falsify_without_a_plant_keeps_its_idle_default_and_no_wall() {
+        assert_eq!(bounds((None, None, None), (true, false)), (None, Some(FALSIFY_IDLE_DEFAULT)));
+        assert_eq!(bounds((None, None, None), (false, false)), (None, None), "an ordinary run is as before");
     }
 }

@@ -172,6 +172,20 @@ pub fn load(home: &Home) -> Option<prova_core::ledger::Record> {
     prova_core::ledger::read_record(&path(home)).ok()
 }
 
+/// The kept runs whose tree is exactly `tree`, by run id: how `prova tests falsify --patch` finds each
+/// of its planted runs, which are kept by id and never become `last-run.json` ([`store`]).
+pub fn kept_on_tree(home: &Home, tree: &str) -> std::collections::BTreeMap<String, prova_core::ledger::Record> {
+    let Ok(entries) = std::fs::read_dir(var::path(home).join(KEPT_RUNS)) else {
+        return std::collections::BTreeMap::new();
+    };
+    entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| prova_core::ledger::read_record(&e.path()).ok())
+        .filter(|r| r.tree.as_deref() == Some(tree))
+        .map(|r| (r.run_id.clone(), r))
+        .collect()
+}
+
 /// Write the record into `var/` (materializing it), and to `also` when `--record` asked for a copy.
 ///
 /// Best-effort by construction: a run's verdict must never depend on whether its record could be
@@ -183,8 +197,15 @@ pub fn store(home: &Option<Home>, record: &Record, also: Option<&Path>) {
     };
     if let Some(home) = home.as_ref() {
         if let Ok(dir) = var::dir(home) {
-            let _ = std::fs::write(dir.join(LAST_RUN), &text);
-            if record.verdict != "green" {
+            // A planted run is kept by id whatever its verdict (its green is a killed plant, and
+            // `prova tests falsify --patch` names each of its runs for `run show` to read), and never
+            // becomes `last-run.json`: its vacuous rows are the plant's, never the clean tree's, so a
+            // later `--last-failed` or `run show` of the last run reads the clean tree's own.
+            let planted = record.tree.as_deref().is_some_and(crate::plant::is_planted_tree);
+            if !planted {
+                let _ = std::fs::write(dir.join(LAST_RUN), &text);
+            }
+            if record.verdict != "green" || planted {
                 keep(&dir.join(KEPT_RUNS), &record.run_id, &text);
             }
         }
@@ -535,6 +556,23 @@ mod tests {
         assert!(also.is_file(), "--record writes even with no package home");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A planted run (`prova tests falsify --patch`) is kept by id, never as `last-run.json`: its
+    /// vacuous rows are the plant's, so the clean tree's last run (for `--last-failed`) stands.
+    #[test]
+    fn a_planted_run_is_kept_by_id_and_never_becomes_the_last_run() {
+        let dir = tempdir("planted");
+        let home = home_in(&dir);
+        let mut clean = minimal_record();
+        clean.run_id = "run-1000000000010-1".into();
+        store(&Some(home.clone()), &clean, None);
+        let mut planted = minimal_record();
+        planted.run_id = "run-1000000000011-1".into();
+        planted.tree = Some("git:abc123+plant:00ff".into());
+        store(&Some(home.clone()), &planted, None);
+        assert_eq!(load(&home).expect("last").run_id, clean.run_id, "the clean run stays the last run");
+        assert!(kept(&home, &planted.run_id).is_some(), "the planted run is kept by id");
     }
 
     /// A rerun overwrites `last-run.json`; the red it reran stays readable by its run id, a green

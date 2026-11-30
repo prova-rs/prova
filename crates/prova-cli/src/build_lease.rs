@@ -203,6 +203,8 @@ mod tests {
     /// test in its own process, so the directory change is this row's alone.
     #[test]
     fn a_build_dir_cargo_cant_name_is_said_never_silent() {
+        // The directory change is this row's alone under threaded `cargo test` too, as in every other cwd row.
+        let _cwd = crate::CwdGuard::hold();
         let dir = std::env::temp_dir().join(format!("prova-build-lease-said-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
         std::fs::write(dir.join("Cargo.toml"), "this is not a manifest [[[").unwrap_or_else(|e| panic!("{e}"));

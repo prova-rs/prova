@@ -41,6 +41,8 @@ mod manifest;
 mod mcp;
 mod packages;
 mod placement;
+/// `prova tests falsify --patch`: plant a defect, run, invert, restore (and restore a dead run's plant).
+mod plant;
 mod progress;
 mod record;
 mod registry;
@@ -458,6 +460,12 @@ fn main_body() -> ExitCode {
     // every killed or crashed run leaked, and tying the sweep to scratch ALLOCATION would have
     // left `prova eval` — the verb an agent runs most — never cleaning anything.
     prova_core::scratch::boot();
+
+    // A plant (`prova tests falsify --patch`) left by a dead run is restored before anything reads the
+    // tree, by name; a live plant's tree is no tree to judge, so nothing runs beside it.
+    if let Some(code) = plant::boot() {
+        return code;
+    }
 
     // Nothing re-execs (docs/design/manifest.md#runner-is-the-subject-not-the-conductor): the
     // binary you invoke conducts. `[runner]` names the binary UNDER TEST, provisioned just in

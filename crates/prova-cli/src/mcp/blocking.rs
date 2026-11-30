@@ -31,6 +31,8 @@ fn provision_for_run(home: &crate::home::Home) -> Result<(), String> {
 
 pub(super) fn run_blocking(env: &McpEnv, req: RunRequest) -> Result<(serde_json::Value, bool), String> {
     let call = env.resolve_call(req.selection.profile.as_deref(), req.selection.package.as_deref())?;
+    // One tree, one owner (crate::plant): held for the run, refused by name while a plant owns it.
+    let _tree = crate::plant::hold_for_run(&call.home.dir)?;
     provision_for_run(&call.home)?;
 
     let mut selection = to_selection(&req.selection);
@@ -561,6 +563,7 @@ pub(super) fn warm_run_blocking(
 
     // The SUBJECT still provisions (the topology never does): the holder's `prova.bin` names the
     // same path, so a rebuild here is what its next spawn runs.
+    let _tree = crate::plant::hold_for_run(&home.dir)?;
     provision_for_run(&home)?;
 
     let mut selection = to_selection(&req.selection);

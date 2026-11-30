@@ -204,6 +204,14 @@ pub(crate) fn run(argv: Vec<String>) -> ExitCode {
         Ok(a) => a,
         Err(code) => return code,
     };
+    // One tree, one owner (crate::plant): held for the run, refused by name while a plant owns it.
+    let _tree = match crate::plant::hold_for_run(std::path::Path::new(".")) {
+        Ok(held) => held,
+        Err(why) => {
+            eprintln!("prova: {why}");
+            return crate::exit::host();
+        }
+    };
     #[cfg(unix)]
     {
         unix::stress(a)

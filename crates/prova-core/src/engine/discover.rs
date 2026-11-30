@@ -132,7 +132,7 @@ pub struct ListNode {
 /// `--specs`/`--proofs` state filter, and return the surviving leaves as `ListNode`s (path + state).
 pub(super) fn list_plan(col: &Collector, config: &RunConfig) -> mlua::Result<Vec<ListNode>> {
     let (plan, _deselected, _dropped) = apply_selection(build_plan(col, &config.capabilities)?, &config.selection);
-    let (plan, _falsify_deselected, _) = apply_falsify_filter(plan, config.falsify);
+    let (plan, _falsify_deselected, _) = apply_falsify_filter(plan, config.falsify_narrows());
     let (plan, _spec_deselected, _) = apply_specs_filter(plan, config.promises_only, config.proofs_only);
     Ok(plan
         .leaves

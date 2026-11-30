@@ -187,6 +187,8 @@ pub(super) struct RunState {
     /// The falsification pass is active: apply each leaf's declared mutation before its body and
     /// invert the verdict.
     pub(super) falsify: bool,
+    /// The falsifier is a planted defect (`--patch`): every leaf inverts, and no Lua falsifier runs.
+    pub(super) planted: bool,
     /// The run-scoped `--timeout` cap, applied to every unit in place of its own.
     pub(super) timeout_cap: Option<std::time::Duration>,
     /// The run-wide conduct store (docs/plans/shared-deputies.md): one slot per `Scope.Run`
