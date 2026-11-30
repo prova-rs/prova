@@ -131,7 +131,11 @@ fn a_package_fetch_that_fails_is_the_hosts_and_exits_2() {
     let gone = tmp.0.join("no-such-repo");
     package(
         &tmp.0,
-        &format!("[run]\nproofs = [\"tests\"]\n\n[dependencies]\nx = {{ git = \"file://{}\" }}\n", gone.display()),
+        // portable::file_url: a raw Windows path in a TOML string reads as escapes (`\U…`).
+        &format!(
+            "[run]\nproofs = [\"tests\"]\n\n[dependencies]\nx = {{ git = \"{}\" }}\n",
+            prova_core::portable::file_url(&gone)
+        ),
         PASSING,
     );
     let out = prova(&tmp.0, &[]);

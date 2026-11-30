@@ -190,7 +190,7 @@ fn is_managed(entry: &str, layout: &dyn SystemLayout) -> bool {
 /// A `workspace.library` entry for an absolute path, forward-slashed so the JSON reads the same on
 /// every platform (LuaLS normalizes separators itself).
 fn path_entry(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
+    prova_core::portable::emit_path(path)
 }
 
 /// The exact key set prova writes into a file it owns. Used to recognize its own handiwork.

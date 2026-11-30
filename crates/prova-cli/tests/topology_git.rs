@@ -38,7 +38,7 @@ fn remote_topology_plugin(tag: &str, requires: &str) -> (PathBuf, String) {
     git(&["init", "-q"], &remote);
     git(&["add", "."], &remote);
     git(&["commit", "-q", "-m", "topology plugin"], &remote);
-    let url = format!("file://{}", remote.to_string_lossy().replace('\\', "/"));
+    let url = prova_core::portable::file_url(&remote);
     (root, url)
 }
 

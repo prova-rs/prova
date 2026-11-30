@@ -1,0 +1,7 @@
+# Read ONLY by proofs/quality/portable_paths_test.lua (via CLIPPY_CONF_DIR), never by the main
+# clippy gate: these are counted and ratcheted, not denied, so the existing sites are standing debt
+# rather than a wall of red. See crates/prova-core/src/portable.rs for the boundary they bypass.
+disallowed-methods = [
+  { path = "std::path::Path::to_string_lossy", reason = "a native path's string form differs by OS; use prova_core::portable (relative / emit_path / file_url)" },
+  { path = "std::path::Path::to_str", reason = "a native path's string form differs by OS; use prova_core::portable (relative / emit_path / file_url)" },
+]

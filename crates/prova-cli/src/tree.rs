@@ -76,8 +76,8 @@ fn tracked(vcs: &Vcs, var: Option<&Path>) -> Result<(PathBuf, Vec<String>), Stri
 /// that does not exist holds no file to exclude. One rule for the worktree and a revision alike.
 fn the_tree(root: &Path, mut paths: Vec<String>, var: Option<&Path>) -> Vec<String> {
     paths.retain(|p| !prova_writes(p));
-    if let Some(var) = var.and_then(|v| v.canonicalize().ok()) {
-        let base = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    if let Some(var) = var.and_then(|v| prova_core::portable::canonicalize(v).ok()) {
+        let base = prova_core::portable::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         if let Ok(inside) = var.strip_prefix(&base) {
             let prefix = format!("{}/", inside.to_string_lossy());
             if !inside.as_os_str().is_empty() {

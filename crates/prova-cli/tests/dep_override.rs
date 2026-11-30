@@ -46,7 +46,7 @@ fn write_project(project: &Path, remote: &Path) -> String {
     std::fs::create_dir_all(project.join("tests")).unwrap();
     let manifest = format!(
         "[run]\nproofs = [\"tests\"]\n\n[dependencies]\ngreet = {{ git = \"{}\", tag = \"v1\" }}\n",
-        remote.to_string_lossy().replace('\\', "/"),
+        prova_core::portable::emit_path(remote),
     );
     std::fs::write(project.join("prova.toml"), &manifest).unwrap();
     std::fs::write(

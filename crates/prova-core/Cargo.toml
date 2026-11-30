@@ -51,6 +51,10 @@ hex = "0.4"
 hmac = "0.12"
 uuid = { version = "1", features = ["v4"] }
 url = "2"
+# Portable paths (src/portable.rs): ids and keys are `/`-separated on every OS; Path stays at the
+# filesystem boundary. dunce canonicalizes without the Windows `\\?\` prefix.
+relative-path = "1.9"
+dunce = "1.0"
 percent-encoding = "2"
 # Home-directory discovery for the XDG SystemLayout (config/cache/data dirs). Light, no transitive
 # weight; only used to locate `~` — the XDG_* env vars and path joins are done by hand.

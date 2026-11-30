@@ -47,7 +47,7 @@ fn registered_alias_shorthand_is_fetched_and_required() {
         project.join("prova.toml"),
         format!(
             "[run]\nproofs = [\"tests\"]\n\n[sources]\nacme = \"{}\"\n\n[dependencies]\ngreet = \"acme:greetplugin\"\n",
-            remotes.to_string_lossy().replace('\\', "/")
+            prova_core::portable::emit_path(&remotes)
         ),
     )
     .unwrap();
