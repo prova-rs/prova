@@ -561,6 +561,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)] // the fixture creates symlinks with std::os::unix
     fn committed(tag: &str) -> PathBuf {
         let dir = tempdir(tag);
         let git = |args: &[&str]| {
@@ -587,6 +588,7 @@ mod tests {
 
     /// A revision digests as a clean checkout of it does: files, a link followed inside the tree (through
     /// another link too), a dangling link and a link to a directory each as `fs::read` reads them.
+    #[cfg(unix)] // the fixture creates symlinks with std::os::unix
     #[test]
     fn a_revision_digests_as_its_clean_checkout_does() {
         let dir = committed("rev-clean");
@@ -601,6 +603,7 @@ mod tests {
 
     /// What prova writes, and the resolved state directory, are never a revision's tree either, even
     /// committed: one rule for both ([`the_tree`]).
+    #[cfg(unix)] // the fixture creates symlinks with std::os::unix
     #[test]
     fn a_revision_never_counts_what_prova_writes() {
         let dir = committed("rev-var");
@@ -627,6 +630,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)] // the fixture creates symlinks with std::os::unix
     #[test]
     fn a_revision_git_lacks_or_an_option_is_refused_by_name() {
         let dir = committed("rev-refused");
