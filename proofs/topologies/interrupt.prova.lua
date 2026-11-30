@@ -74,6 +74,24 @@ local function holder_exits(name, seconds)
   return wait_until(function() return not holder_alive(name) end, seconds)
 end
 
+--- What the holder `name` left to read, asked only on a miss (D m/56075: a message is an argument, so on a green run
+--- it is built before the assertion is judged, and its own bound could fail a row that passed): its processes first,
+--- since the search can outlast them, then the tail of its log (under `PROVA_VAR_DIR` where a gate sets one, else in the
+--- package). A miss that names neither can't be told from a slow host, a holder that died before its teardown, or a
+--- teardown that hangs (Herald's gate of d67c27b, 2026-11-30 05:29Z).
+local function holder_said(root, name)
+  --- One look, bounded; a look that outlasts its bound says so, and never hides the miss it was asked about.
+  local function look(script, ...)
+    local ok, ran = pcall(shell.run, { "sh", "-c", script, "sh", ... }, { merge_stderr = true, timeout = "20s" })
+    return ok and ran.stdout or ("(not read: " .. tostring(ran) .. ")\n")
+  end
+  local processes = look('ps -axo pid,ppid,etime,stat,command | grep -F -- "$1" | grep -v grep', name)
+  local var = os.getenv("PROVA_VAR_DIR") or (root .. "/.prova/var")
+  local log = look('find "$2" "$3" -path "*/running/$1.log" -exec tail -n 20 {} + 2>/dev/null | sort -u', name, var,
+    root .. "/.prova/var")
+  return "\nwhat the holder left:\n" .. processes .. log
+end
+
 prova.test("Ctrl-C on `prova start` stops the holder instead of orphaning it", {
   requires = { "unix" },
   covers = "docs/design/agent-ergonomics.md#interrupt-leaves-nothing-behind",
@@ -96,9 +114,11 @@ prova.test("Ctrl-C on `prova start` stops the holder instead of orphaning it", {
   t:expect(proc:wait(), "start reports the interrupt rather than a success it did not have")
     :equals(130)
   t:expect(proc:output(), "…and says what it did about it"):contains("interrupted")
-  t:expect(wait_until(function() return fs.exists(root .. "/released.txt") end, 60),
-    "the holder ran its teardown, so what it created was released"):is_true()
-  t:expect(holder_exits(name, 30), "no holder outlived the interrupted start"):is_true()
+  local ran = wait_until(function() return fs.exists(root .. "/released.txt") end, 60)
+  t:expect(ran, "the holder ran its teardown, so what it created was released"
+    .. (ran and "" or ":\n" .. proc:output() .. holder_said(root, name))):is_true()
+  local gone = holder_exits(name, 30)
+  t:expect(gone, "no holder outlived the interrupted start" .. (gone and "" or holder_said(root, name))):is_true()
 
   -- And nothing is left claiming to be up: a stale record is its own kind of leak, because the
   -- next `start` refuses on it.
