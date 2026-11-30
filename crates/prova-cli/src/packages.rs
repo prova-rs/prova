@@ -636,8 +636,27 @@ pub(crate) fn fetch_git(
         .map_err(|_| format!("plugin cache path is not UTF-8: {}", cache_root.display()))?;
 
     let opts = FetchOptions { force: git_opts.force, offline: git_opts.offline, interval: git_opts.interval, pin };
-    let resolved =
-        archetect_git_cache::resolve(url, gitref, &cache_root, &opts).map_err(|e| format!("fetching {url}: {e}"))?;
+    let resolved = match archetect_git_cache::resolve(url, gitref, &cache_root, &opts) {
+        Ok(resolved) => resolved,
+        // Stale if the check errs (ergon:E/stale-if-error-package-cache): past the TTL, a freshness check the network
+        // or a hermetic gate refuses (`transport 'ssh' not allowed`) says nothing against a ref already cached, so it
+        // is used, said once. Uncached stays the error it was, and so does a forced update (`-U`), which asked for the
+        // remote by name.
+        Err(online) if !opts.offline && !opts.force => {
+            let cached = FetchOptions { offline: true, ..opts };
+            match archetect_git_cache::resolve(url, gitref, &cache_root, &cached) {
+                Ok(resolved) => {
+                    eprintln!(
+                        "prova: warning: package {url}{}: its freshness check failed ({online}); using the cached copy",
+                        gitref.map(|g| format!(" @ {g}")).unwrap_or_default()
+                    );
+                    resolved
+                }
+                Err(_) => return Err(format!("fetching {url}: {online}")),
+            }
+        }
+        Err(e) => return Err(format!("fetching {url}: {e}")),
+    };
 
     // Only speak up when the cache actually changed — a silent freshness confirmation stays silent.
     match resolved.freshness {
@@ -689,6 +708,82 @@ mod tests {
             resolve_packages(&plugins, &dir, &layout, &BTreeMap::new(), "0.1.1", &GitFetchOptions::default())
                 .expect("resolve");
         assert_eq!(resolved.named["greet"], file);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A bare repository at `dir/remote.git` holding one commit tagged `v1`, as a package's origin. Its URL is
+    /// `file://`, so the test reaches no network.
+    fn tagged_remote(dir: &Path) -> String {
+        let work = dir.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("init.lua"), "return {}").unwrap();
+        let git = |cwd: &Path, args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(cwd)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&work, &["init", "-q", "-b", "main"]);
+        git(&work, &["add", "."]);
+        git(&work, &["commit", "-q", "-m", "one"]);
+        git(&work, &["tag", "v1"]);
+        git(dir, &["clone", "-q", "--bare", "work", "remote.git"]);
+        format!("file://{}", dir.join("remote.git").display())
+    }
+
+    /// Every mirror's freshness stamp set back to 0, so the next resolve is past its TTL whatever the clock says
+    /// (rule 3: the test lapses the TTL itself, never sleeps on it).
+    fn lapse_ttl(cache: &Path) {
+        for mirror in std::fs::read_dir(cache.join("sources")).unwrap() {
+            let mirror = mirror.unwrap().path();
+            if !mirror.is_dir() {
+                continue; // the cache's own lock files sit beside the mirrors
+            }
+            let config = mirror.join("config");
+            let text = std::fs::read_to_string(&config).unwrap();
+            let lapsed: Vec<String> = text
+                .lines()
+                .map(|l| {
+                    if l.trim_start().starts_with("checkedatms") {
+                        "\tcheckedatms = 0".to_owned()
+                    } else {
+                        l.to_owned()
+                    }
+                })
+                .collect();
+            std::fs::write(&config, lapsed.join("\n") + "\n").unwrap();
+        }
+    }
+
+    /// ergon:E/stale-if-error-package-cache (themis bounce 5d50afb00807): a cached tag whose freshness check is refused
+    /// once its TTL lapsed (a hermetic gate refusing ssh, a remote gone) is used from the cache, never an error. A
+    /// forced update and an uncached ref stay errors.
+    #[test]
+    fn a_cached_tag_whose_freshness_check_is_refused_is_used_from_the_cache() {
+        let dir = std::env::temp_dir().join(format!("prova-stale-if-error-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let url = tagged_remote(&dir);
+        let layout = RootedSystemLayout::new(dir.join("home"));
+        let detail = PackageDetail { git: Some(url.clone()), tag: Some("v1".into()), ..Default::default() };
+        let opts = GitFetchOptions::default();
+        let (first, _lease) = fetch_git(&url, &detail, &layout, &opts).expect("the first fetch clones");
+
+        // The remote goes away, and the TTL lapses: the next resolve must check, and its check fails.
+        std::fs::remove_dir_all(dir.join("remote.git")).unwrap();
+        lapse_ttl(&layout.package_cache_dir());
+        let (again, _lease) = fetch_git(&url, &detail, &layout, &opts).expect("the cached tag is used");
+        assert_eq!(again, first, "the same cached tree");
+
+        // A forced update asked for the remote by name: its failure is said, never covered by the cache.
+        let forced = GitFetchOptions { force: true, ..GitFetchOptions::default() };
+        assert!(fetch_git(&url, &detail, &layout, &forced).is_err(), "-U against a gone remote is an error");
+        // A ref never cached has nothing to fall back on.
+        let other = PackageDetail { git: Some(url.clone()), tag: Some("v2".into()), ..Default::default() };
+        assert!(fetch_git(&url, &other, &layout, &opts).is_err(), "an uncached ref is still an error");
         std::fs::remove_dir_all(&dir).ok();
     }
 
