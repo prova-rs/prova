@@ -92,6 +92,7 @@ fn interval(events: &[String], name: &str) -> (usize, usize) {
 /// directory, as another process's bare run would take it, doesn't hold this run's shared readers
 /// out, so their rendezvous completes. Red when the harness runs without a project (the 20 s
 /// barrier timeout the full suite hit).
+#[cfg(unix)] // the stand-in hold is a flock on a raw fd
 #[test]
 fn a_runs_tokens_are_its_projects_and_a_machine_hold_never_reaches_them() {
     let _serial = serial();
