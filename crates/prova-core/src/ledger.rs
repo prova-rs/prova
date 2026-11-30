@@ -430,6 +430,41 @@ pub struct Record {
     /// runs' build dirs apart by it (L m/34449). Absent in an older record, and when no lease was held.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build_dir: Option<String>,
+    /// What the plant this run was part of proved (`prova tests falsify --patch`), stamped once the plant ended and
+    /// its tree was restored. A planted record (its tree says `+plant:`) without one proves nothing: the plant was
+    /// stopped, its tree is not back, or a prova from before stamps wrote it. Absent on every other run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plant: Option<PlantStamp>,
+}
+
+/// What a whole plant proved, over every one of its runs; the same stamp is on each.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlantStamp {
+    pub id: String,
+    /// `"red"` | `"vacuous"` | `"hang"` | `"no-build"`.
+    pub verdict: String,
+    /// The plant's runs, in order.
+    pub runs: Vec<String>,
+    /// How many of its runs were red for everything selected, of how many.
+    pub red_on: usize,
+    pub of: usize,
+    /// Always true: a plant whose tree is not back stamps nothing.
+    pub restored: bool,
+    pub patch_sha256: String,
+    /// The files the defect was planted in.
+    pub files: Vec<PlantedFile>,
+    /// Each selected row: `"red"` in every run, or `"survived"` | `"hung"` | `"unjudged"`.
+    pub rows: BTreeMap<String, String>,
+    /// Each adopted case, by `suite#name`, the same way.
+    #[serde(default)]
+    pub cases: BTreeMap<String, String>,
+}
+
+/// A file a plant changed, and how: `"modified"` | `"created"` | `"deleted"`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlantedFile {
+    pub path: String,
+    pub change: String,
 }
 
 pub mod claims;
@@ -624,6 +659,7 @@ mod tests {
             deputed_narrowed: false,
             deputed_output_unkept: 0,
             build_dir: None,
+            plant: None,
             verdict: String::new(),
             flakes: Vec::new(),
             measurements: Vec::new(),

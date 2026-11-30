@@ -854,6 +854,7 @@ end)
                 deputed_narrowed: false,
                 deputed_output_unkept: 0,
                 build_dir: None,
+                plant: None,
                 verdict: String::new(),
                 flakes: Vec::new(),
                 deputed: vec![record::DeputedRow {

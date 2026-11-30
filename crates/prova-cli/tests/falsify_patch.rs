@@ -558,3 +558,166 @@ fn a_row_that_skips_under_the_plant_is_named_and_the_plant_is_vacuous() {
     assert!(line.contains("the value moved"), "with the skip's own reason: {line}");
     assert_eq!(std::fs::read_to_string(repo.dir().join("value.txt")).unwrap(), GOOD, "the tree comes back");
 }
+
+impl Repo {
+    /// `prova run show <id> --format json`.
+    fn show(&self, id: &str) -> serde_json::Value {
+        let out = self.prova(&["run", "show", id, "--format", "json"]);
+        assert!(out.status.success(), "{}", said(&out));
+        serde_json::from_slice(&out.stdout).expect("run show says JSON")
+    }
+
+    /// The kept runs whose tree carries `mark`, as `run show` says them.
+    fn shown_on(&self, mark: &str) -> Vec<serde_json::Value> {
+        let runs = self.dir().join(".prova/var/runs");
+        let mut ids: Vec<String> = std::fs::read_dir(runs)
+            .unwrap()
+            .filter_map(|e| e.unwrap().file_name().to_str()?.strip_suffix(".json").map(str::to_string))
+            .collect();
+        ids.sort();
+        ids.iter().map(|id| self.show(id)).filter(|r| r["tree"].as_str().is_some_and(|t| t.contains(mark))).collect()
+    }
+
+    fn patches(&self) -> Vec<PathBuf> {
+        let dir = std::fs::read_dir(self.dir().join(".prova/var/runs/patches"));
+        dir.into_iter().flatten().map(|e| e.unwrap().path()).collect()
+    }
+}
+
+/// What `run` says of the row (or case) named `name`: its stored outcome, and the plant's word on it.
+fn row_of<'a>(run: &'a serde_json::Value, name: &str) -> (&'a str, Option<&'a str>) {
+    let rows = run["rows"].as_array().unwrap();
+    let row = rows.iter().find(|r| r["name"].as_str().unwrap().ends_with(name)).unwrap_or_else(|| panic!("{run}"));
+    (row["outcome"].as_str().unwrap(), row["plant"].as_str())
+}
+
+/// E m/55849: the record says by value which rows went red, so no reader undoes the inversion.
+#[test]
+fn run_show_says_what_the_plant_proved_of_each_row_and_what_was_planted() {
+    let repo = Repo::new("stamp");
+    repo.falsify(&["--runs", "2"]);
+    let runs = repo.shown_on("+plant:");
+    assert_eq!(runs.len(), 2);
+    for run in &runs {
+        assert_eq!(row_of(run, "the value is good"), ("passed", Some("red")), "stored inverted");
+        assert_eq!(row_of(run, "one is one"), ("failed", Some("survived")), "stored inverted");
+        let plant = &run["plant"];
+        assert_eq!((plant["verdict"].as_str(), plant["restored"].as_bool()), (Some("vacuous"), Some(true)));
+        assert_eq!((plant["red_on"].as_u64(), plant["of"].as_u64()), (Some(0), Some(2)));
+        assert_eq!(plant["runs"], serde_json::json!([runs[0]["id"], runs[1]["id"]]));
+        assert_eq!(plant["files"], serde_json::json!([{ "path": "value.txt", "change": "modified" }]));
+        assert_eq!(plant["patch"]["text"].as_str(), Some(PATCH), "the defect itself, read back");
+        let sha = hex::encode(Sha256::digest(PATCH.as_bytes()));
+        assert_eq!(plant["patch"]["sha256"].as_str(), Some(sha.as_str()));
+        assert!(run["tree"].as_str().unwrap().ends_with(&format!("+plant:{sha}")));
+    }
+    let clean = repo.shown_on("+baseline:");
+    assert_eq!((clean.len(), &clean[0]["plant"]), (1, &serde_json::Value::Null), "the clean run is no plant's proof");
+    assert_eq!(row_of(&clean[0], "the value is good"), ("passed", None));
+
+    // A kept patch that is not the one planted is never shown as it.
+    std::fs::write(&repo.patches()[0], "another\n").unwrap();
+    let patch = repo.show(runs[0]["id"].as_str().unwrap())["plant"]["patch"].clone();
+    assert!(patch["text"].is_null() && patch["why"].as_str().unwrap().contains("sha256 differs"), "{patch}");
+}
+
+#[test]
+fn a_row_red_in_one_run_of_two_is_never_red() {
+    let row = "prova.test(\"flaps\", function(t)\n  local n = prova.root .. \"/../ran\"\n  local had = fs.exists(n)\n  \
+               local bad = fs.read(prova.root .. \"/value.txt\") ~= \"good\\n\"\n  if bad then fs.write(n, \"\") end\n  \
+               t:expect(bad and not had):equals(false)\nend)\n";
+    let repo = Repo::with("flaps", &[("tests/value_test.lua", row)]);
+    let out = repo.falsify(&["--runs", "2"]);
+    assert!(last_line(&out).contains("red on 1 of 2 runs"), "{}", said(&out));
+    let runs = repo.shown_on("+plant:");
+    assert_eq!(row_of(&runs[0], "flaps"), ("passed", Some("survived")), "red in this run, and still no proof");
+    assert_eq!((runs[0]["plant"]["red_on"].as_u64(), runs[0]["plant"]["of"].as_u64()), (Some(1), Some(2)));
+}
+
+/// A red on one run of a plant that never ended is no proof: its record is there, and not stamped.
+#[cfg(unix)]
+#[test]
+fn a_plant_stopped_before_its_end_stamps_nothing() {
+    for signal in [libc::SIGKILL, libc::SIGINT] {
+        let row = waiting_row("value ~= \"good\\n\" and fs.exists(base .. \"/ran\")").replace(
+            "  t:expect(value)",
+            "  if value ~= \"good\\n\" then fs.write(base .. \"/ran\", \"\") end\n  t:expect(value)",
+        );
+        let repo = Repo::with("unstamped", &[("tests/wait_test.lua", &row)]);
+        let mut plant = repo.in_flight(repo.falsify_command(&["-k", "waits", "--runs", "2"]));
+        // SAFETY: a signal to the child this test started and has not yet reaped.
+        assert_eq!(unsafe { libc::kill(plant.id() as i32, signal) }, 0);
+        plant.wait().unwrap();
+        std::fs::write(repo.base.join("go"), "").unwrap();
+        repo.prova(&["ps"]);
+        assert_eq!(repo.value(), GOOD, "the tree is back");
+        let runs = repo.shown_on("+plant:");
+        assert_eq!(runs.len(), 1, "its first run ended, and was red");
+        assert_eq!(row_of(&runs[0], "waits"), ("passed", None));
+        assert!(runs[0]["plant"].is_null() && repo.patches().is_empty(), "{}", runs[0]["plant"]);
+    }
+}
+
+#[test]
+fn a_plant_that_does_not_build_stamps_nothing_red() {
+    let Some(repo) = nextest_repo("stamp-no-build") else { return };
+    plant_body(&repo, "let _n: u32 = \"words\";");
+    repo.falsify(&[]);
+    let runs = repo.shown_on("+plant:");
+    assert_eq!(runs[0]["plant"]["verdict"].as_str(), Some("no-build"));
+    let rows = runs[0]["rows"].as_array().unwrap();
+    assert!(!rows.is_empty() && rows.iter().all(|r| r["plant"].as_str() == Some("unjudged")), "{:?}", rows);
+    assert!(
+        rows.iter().any(|r| r["outcome"].as_str() == Some("passed")),
+        "its conduct's row is stored as a red one is"
+    );
+}
+
+#[test]
+fn a_real_conducts_cases_are_stamped_one_by_one() {
+    let Some(repo) = nextest_repo("stamp-cases") else { return };
+    plant_body(&repo, "assert_eq!(1, 2);");
+    repo.falsify(&["--case", "tests::breaks"]);
+    let runs = repo.shown_on("+plant:");
+    assert_eq!(row_of(&runs[0], "tests::breaks"), ("failed", Some("red")), "a case is stored as it came out");
+    assert_eq!(row_of(&runs[0], "tests::holds"), ("passed", Some("survived")));
+}
+
+#[test]
+fn a_patch_too_large_to_keep_is_refused_and_unused_ones_go() {
+    let repo = Repo::new("kept-patches");
+    let mut big = PATCH.to_string();
+    big.push_str(&format!("# {}\n", "x".repeat(1024 * 1024)));
+    std::fs::write(repo.patch(), big).unwrap();
+    let out = repo.falsify(&["-k", "value is good"]);
+    assert_eq!(out.status.code(), Some(78), "{}", said(&out));
+    assert!(said(&out).contains("kept as its evidence") && repo.patches().is_empty(), "{}", said(&out));
+
+    std::fs::write(repo.patch(), PATCH).unwrap();
+    repo.falsify(&["-k", "value is good"]);
+    assert_eq!(repo.patches().len(), 1);
+    for run in repo.shown_on("+plant:") {
+        std::fs::remove_file(repo.dir().join(format!(".prova/var/runs/{}.json", run["id"].as_str().unwrap()))).unwrap();
+    }
+    std::fs::write(repo.patch(), PATCH.replace("+bad", "+worse")).unwrap();
+    repo.falsify(&["-k", "value is good"]);
+    assert_eq!(repo.patches().len(), 1, "a patch no kept run was planted with goes");
+    assert!(std::fs::read_to_string(&repo.patches()[0]).unwrap().contains("+worse"));
+}
+
+/// A plant whose tree is not back stamps nothing: the row edits the planted file, so it is never overwritten.
+#[test]
+fn a_plant_whose_tree_is_not_restored_stamps_nothing() {
+    let row = "prova.test(\"meddles\", function(t)\n  local at = prova.root .. \"/value.txt\"\n  local value = fs.read(at)\n  \
+               if value ~= \"good\\n\" then fs.write(at, \"mine\\n\") end\n  t:expect(value):equals(\"good\\n\")\nend)\n";
+    let repo = Repo::with("unrestored", &[("tests/value_test.lua", row)]);
+    let out = repo.falsify(&[]);
+    assert!(!out.status.success() && said(&out).contains("NOT restored"), "{}", said(&out));
+    // `run show` reads no tree to judge, but it is refused beside a journal nobody restored: read the record itself.
+    let runs = repo.dir().join(".prova/var/runs");
+    let texts: Vec<String> =
+        std::fs::read_dir(runs).unwrap().filter_map(|e| std::fs::read_to_string(e.unwrap().path()).ok()).collect();
+    let planted: Vec<&String> = texts.iter().filter(|t| t.contains("+plant:")).collect();
+    assert_eq!(planted.len(), 1);
+    assert!(!planted[0].contains("\"plant\": {") && repo.patches().is_empty(), "{}", planted[0]);
+}

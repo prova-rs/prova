@@ -175,15 +175,13 @@ pub fn load(home: &Home) -> Option<prova_core::ledger::Record> {
 /// The kept runs whose tree is exactly `tree`, by run id: how `prova tests falsify --patch` finds each
 /// of its planted runs, which are kept by id and never become `last-run.json` ([`store`]).
 pub fn kept_on_tree(home: &Home, tree: &str) -> std::collections::BTreeMap<String, prova_core::ledger::Record> {
-    let Ok(entries) = std::fs::read_dir(var::path(home).join(KEPT_RUNS)) else {
-        return std::collections::BTreeMap::new();
-    };
-    entries
-        .filter_map(|e| e.ok())
-        .filter_map(|e| prova_core::ledger::read_record(&e.path()).ok())
-        .filter(|r| r.tree.as_deref() == Some(tree))
-        .map(|r| (r.run_id.clone(), r))
-        .collect()
+    kept(home).filter(|r| r.tree.as_deref() == Some(tree)).map(|r| (r.run_id.clone(), r)).collect()
+}
+
+/// Every record kept by id.
+pub fn kept(home: &Home) -> impl Iterator<Item = prova_core::ledger::Record> {
+    let entries = std::fs::read_dir(var::path(home).join(KEPT_RUNS)).into_iter().flatten().flatten();
+    entries.filter_map(|e| prova_core::ledger::read_record(&e.path()).ok())
 }
 
 /// Write the record into `var/` (materializing it), and to `also` when `--record` asked for a copy.
@@ -290,7 +288,12 @@ fn read_bounded(path: &Path) -> Result<String, String> {
 /// A record as `run show` prints it: its id, verdict, the tree it ran on (prova's fingerprint, the one
 /// `prova tree --rev` prints) and every row, its own and those deputed to a verifier, each with its
 /// outcome. `commit` is null: a record names the bytes it ran on, never a commit id.
+///
+/// A planted run's own rows are stored inverted and its adopted cases are not, so `outcome` is no red or
+/// green there: `plant` (the run's) says what the whole plant proved and what was planted, and each row's
+/// `plant` whether that row was red in every run. Both are null on a run no plant stamped.
 pub fn shown(record: &Record, read: &Path) -> serde_json::Value {
+    let plant = record.plant.as_ref();
     let mut rows: Vec<serde_json::Value> = record
         .executed
         .iter()
@@ -303,6 +306,7 @@ pub fn shown(record: &Record, read: &Path) -> serde_json::Value {
                 "line": failure.and_then(|f| f.line),
                 "message": failure.map(|f| f.message.as_str()),
                 "verifier": null,
+                "plant": plant.and_then(|p| p.rows.get(name)),
             })
         })
         .collect();
@@ -315,6 +319,7 @@ pub fn shown(record: &Record, read: &Path) -> serde_json::Value {
             "message": d.message,
             "verifier": d.verifier,
             "suite": d.suite,
+            "plant": plant.and_then(|p| p.cases.get(&crate::plant::stamp::case_key(&d.suite, &d.name))),
         })
     }));
     serde_json::json!({
@@ -326,6 +331,7 @@ pub fn shown(record: &Record, read: &Path) -> serde_json::Value {
         "prova": record.version,
         "record": prova_core::emit_path(read),
         "summary": record.summary,
+        "plant": plant.map(|p| crate::plant::stamp::shown(p, read)),
         "rows": rows,
     })
 }
@@ -445,6 +451,7 @@ mod tests {
             deputed_narrowed: false,
             deputed_output_unkept: 0,
             build_dir: None,
+            plant: None,
             verdict: "green".into(),
             flakes: vec![],
         }

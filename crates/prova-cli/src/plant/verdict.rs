@@ -9,7 +9,7 @@
 use crate::record::{Executed, Record};
 
 /// What one planted run proved.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// Every row (and every named case) went red under the plant.
     Red,
@@ -169,11 +169,16 @@ fn plural(n: usize) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::record::DeputedRow;
 
-    fn record(run_id: &str, rows: &[(&str, Executed, Option<&str>)], deputed: &[(&str, &str)]) -> Record {
+    /// A row, what became of it, and its failure's words.
+    pub(crate) type Row<'a> = (&'a str, Executed, Option<&'a str>);
+    /// The suite every case below is adopted under.
+    pub(crate) const SUITE: &str = "prova-core::lib";
+
+    pub(crate) fn record(run_id: &str, rows: &[Row], deputed: &[(&str, &str)]) -> Record {
         let mut r: Record = serde_json::from_value(serde_json::json!({
             "schema": 5, "version": "t", "binary": "b", "run_id": run_id, "selection": [], "duration_ms": 0,
             "summary": { "passed": 0, "failed": 0, "skipped": 0 }, "executed": {}, "skipped": [], "deselected": [],
@@ -190,7 +195,7 @@ mod tests {
             .iter()
             .map(|(name, outcome)| DeputedRow {
                 verifier: "junit".into(),
-                suite: "prova-core::lib".into(),
+                suite: SUITE.into(),
                 name: name.to_string(),
                 outcome: outcome.to_string(),
                 message: None,

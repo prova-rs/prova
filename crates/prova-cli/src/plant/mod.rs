@@ -20,6 +20,8 @@ pub(crate) mod job;
 mod journal;
 mod owner;
 mod patch;
+/// What a plant proved, on its runs' records.
+pub(crate) mod stamp;
 mod verdict;
 
 use std::path::{Path, PathBuf};
@@ -225,6 +227,13 @@ fn refuse(code: ExitCode, why: impl std::fmt::Display) -> ExitCode {
 fn prepare(ask: &Ask, home: &Home, root: PathBuf, roots: &[PathBuf]) -> Result<Ready, ExitCode> {
     let patch = std::fs::read(&ask.patch)
         .map_err(|e| refuse(crate::exit::config(), format!("cannot read {}: {e}", ask.patch.display())))?;
+    if patch.len() > stamp::PATCH_BYTES {
+        let most = stamp::PATCH_BYTES;
+        return Err(refuse(
+            crate::exit::config(),
+            format!("{} is larger than {most} bytes: a plant's patch is kept as its evidence", ask.patch.display()),
+        ));
+    }
     let dirty = crate::tree::dirty_paths(&root).map_err(|why| refuse(crate::exit::host(), why))?;
     if !dirty.is_empty() {
         return Err(refuse(
@@ -282,10 +291,26 @@ fn plant_and_judge(args: Vec<String>, ask: &Ask, home: &Home, roots: &[PathBuf])
     }
     eprintln!("prova: plant {id}: {} file(s) planted; {} run(s) to judge", ready.changes.len(), ask.runs);
     let plant = PlantRun { id: id.clone(), tree: planted_tree(&ready.clean, &ready.patch), baseline: false };
-    let verdicts = run_all(&args, ask, home, &plant, &clean);
+    let judged = run_all(&args, ask, home, &plant, &clean);
     let restored = guard.restore();
     drop(guard);
+    let verdicts = judged.map(|runs| {
+        let verdicts = runs.iter().map(|r| r.verdict.clone()).collect();
+        if restored.is_ok() {
+            stamp_runs(home, &id, &ready, runs, &clean);
+        }
+        verdicts
+    });
     Ok(finish(&id, verdicts, &restored, &journal_path))
+}
+
+/// Stamp the plant's records with what it proved, now that it is over and its tree is back. A stamp that
+/// cannot be written is said: the plant's verdict stands, and its runs prove nothing to a reader.
+fn stamp_runs(home: &Home, id: &str, ready: &Ready, runs: Vec<stamp::Judged>, clean: &Record) {
+    let stamp = stamp::of(id, journal::sha256_hex(&ready.patch), &ready.changes, &runs, clean);
+    if let Err(why) = stamp::write(home, &ready.patch, &stamp, runs) {
+        eprintln!("prova: plant {id}: its runs are not stamped, so they are no evidence to a reader: {why}");
+    }
 }
 
 /// The selection run once on the clean tree, uninverted: what the planted runs are judged beside. Every
@@ -337,8 +362,8 @@ fn run_all(
     home: &Home,
     plant: &PlantRun,
     clean: &Record,
-) -> Result<Vec<verdict::RunVerdict>, String> {
-    let mut verdicts = Vec::new();
+) -> Result<Vec<stamp::Judged>, String> {
+    let mut runs = Vec::new();
     for n in 1..=ask.runs {
         let Some(record) = run_one(args, home, plant) else {
             return Err(format!(
@@ -346,9 +371,10 @@ fn run_all(
                 ask.runs
             ));
         };
-        verdicts.push(verdict::judge(&record, clean, &ask.cases));
+        let verdict = verdict::judge(&record, clean, &ask.cases);
+        runs.push(stamp::Judged { record, verdict });
     }
-    Ok(verdicts)
+    Ok(runs)
 }
 
 /// Print the last line and choose the exit: 0 only when every run was red for every selected row.

@@ -1032,6 +1032,8 @@ fn store_run_record(
             deputed_narrowed: !config.selection.is_empty(),
             deputed_output_unkept,
             build_dir: reporter.build_dir.clone(),
+            // A plant's runs are stamped together, once it is over (crate::plant::stamp).
+            plant: None,
             measurements: record::measurement_rows(measurements),
             reports: record::report_rows(&drain(&accounts.reports)),
             attached: accounts.attached.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),

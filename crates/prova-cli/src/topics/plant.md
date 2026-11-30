@@ -31,13 +31,17 @@ prova tests falsify --patch /tmp/no-bounds-check.diff --node "orders › rejects
   plant lands, `.prova/plant/<id>.json` journals every touched file's original bytes, held under a
   flock for the plant's life, and every file is written whole (a temp file, fsynced, renamed over),
   so a crash leaves it before or after, never between; if prova is killed outright, the next prova
-  started in the tree restores it and says `restored plant <id> left by a dead run` — and while a plant is live, every
-  other prova there refuses with `a plant is running here: <id>`. A file edited after the plant is
+  started in the tree restores it and says `restored plant <id> left by a dead run` — and while a plant is live, whatever
+  reads the tree there refuses with `a plant is running here: <id>`. A file edited after the plant is
   never overwritten: the refusal names the journal, what to compare and the `rm` that ends it, and
   `prova learn`, `--help` and `--version` still answer.
 - **Each of `--runs N` is its own run**, with its own run id and record (at most 32: prova keeps that
   many runs by id). A planted record's tree is `<clean tree>+plant:<sha256 of the patch>` (`prova run show <id> --format json`), never the
   clean tree's, so a planted red is never a flake of the clean tree and nothing resumes across it.
+- **Read `plant`, never `outcome`, on a planted run.** Its own rows are stored inverted and its adopted
+  cases are not. `run show` says per row `plant: red` (in every run), `survived`, `hung` or `unjudged`,
+  and for the run the whole plant's verdict, the files planted and the patch. It is stamped once, after
+  the last run, with the tree back: a planted run without it (`plant: null`) proves nothing.
 - **Deputed rows** (`prova run ut`, `cargo.verify`): the conduct runs the whole module, fresh (the
   conduct cache never serves a plant). `--case <pattern>` (repeatable, a substring of
   `suite#name`) names the adopted cases the plant must turn red, judged one by one: a named case
