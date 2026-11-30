@@ -205,6 +205,10 @@ prova.group("prova mcp: a plant is a named job", { requires = { "git", "unix" } 
       t:expect(err, name .. " is refused: " .. text):is_true()
       t:expect(text, name):contains("a plant is running here: " .. id)
     end
+    -- The built-ins answer, and what is not known is said, never shown as a package that declares nothing.
+    local stubs = tool("introspect", { filter = "fs.read" })
+    t:expect(#stubs.entries):gt(0)
+    t:expect(stubs.note or ""):contains("are not resolved (a plant is running here: " .. id)
     -- A package resolved for its stubs is a tree read, and a second plant is no job at all.
     for _, case in ipairs({ { "introspect", { package = repo.dir } }, { "run", { falsify = true, patch = repo.patch } } }) do
       local _, err, text = tool(case[1], case[2])
@@ -224,6 +228,7 @@ prova.group("prova mcp: a plant is a named job", { requires = { "git", "unix" } 
     local nodes, err, text = tool("tests", {})
     t:expect(err, text):equals(false)
     t:expect(#nodes.nodes, "the same server, once the tree is back"):equals(2)
+    t:expect(tool("introspect", { filter = "fs.read" }).note, "and nothing is left unsaid"):is_nil()
   end)
 
   g:test("a topology held before a plant takes no run and no snippet beside it, and can be put down", function(t)

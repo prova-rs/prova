@@ -847,13 +847,17 @@ impl ProvaMcpServer {
         // (may fetch a git source), so it runs off-thread like the other resolving tools.
         let env = self.env.clone();
         blocking(move || {
+            let mut note = None;
             let package_roots: Vec<PathBuf> = match req.package.as_deref() {
                 // Resolving reads the package's tree; the stubs alone read none.
                 Some(package) => {
                     let _tree = env.hold(Some(package))?;
                     env.resolve_call(None, Some(package))?.dependencies.roots.values().cloned().collect()
                 }
-                None => env.snapshot.get().map_or_else(Vec::new, |s| s.dependencies.roots.values().cloned().collect()),
+                None => env.startup_roots().unwrap_or_else(|why| {
+                    note = Some(format!("built-ins only: the startup package's own entries are not resolved ({why})"));
+                    Vec::new()
+                }),
             };
             let all = prova_core::help::entries_with_packages(package_roots.iter().map(|p| p.as_path()));
             let entries = match req.filter.as_deref().map(str::trim) {
@@ -864,7 +868,11 @@ impl ProvaMcpServer {
                 .iter()
                 .map(|e| json!({ "name": e.name, "signature": e.signature, "summary": e.summary }))
                 .collect();
-            Ok((json!({ "entries": rows }), false))
+            let mut answer = json!({ "entries": rows });
+            if let Some(note) = note {
+                answer["note"] = json!(note);
+            }
+            Ok((answer, false))
         })
         .await
     }

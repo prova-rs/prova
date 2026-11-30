@@ -52,6 +52,16 @@ impl McpEnv {
         Ok(self.snapshot.get_or_init(|| resolved))
     }
 
+    /// The startup package's dependency roots: as resolved, or resolved now if the tree can be held. `Err`
+    /// says why they are not known, so an answer without them never reads as a package that has none.
+    pub(super) fn startup_roots(&self) -> Result<Vec<PathBuf>, String> {
+        let _tree = match self.snapshot.get() {
+            Some(_) => None,
+            None => Some(self.hold(None)?),
+        };
+        Ok(self.snapshot()?.dependencies.roots.values().cloned().collect())
+    }
+
     /// The startup home: the resolved one, or, until it is resolved, whatever is found there now.
     pub(super) fn startup_home(&self) -> Result<Option<Home>, String> {
         match self.snapshot.get() {
