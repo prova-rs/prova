@@ -469,7 +469,7 @@ pub(super) fn status_blocking(
     // Two spellings of one package (the aimed path, a warm hold's home) must read its records
     // once, so dedup on the CANONICAL path rather than on how it was written.
     fn push_consult(home: Home, consult: &mut Vec<Home>) {
-        let canonical = |h: &Home| h.dir.canonicalize().unwrap_or_else(|_| h.dir.clone());
+        let canonical = |h: &Home| prova_core::portable::canonicalize(&h.dir).unwrap_or_else(|_| h.dir.clone());
         let key = canonical(&home);
         if !consult.iter().any(|h| canonical(h) == key) {
             consult.push(home);
@@ -725,7 +725,7 @@ pub(super) fn specs_blocking(env: &McpEnv, req: SpecsRequest) -> Result<(serde_j
             let mut v = json!({
                 "state": state,
                 "address": c.address,
-                "file": c.file.display().to_string(),
+                "file": c.file.to_string(),
                 "line": c.line,
             });
             if let Some(d) = c.recorded() {
@@ -759,7 +759,7 @@ pub(super) fn capture_blocking(env: &McpEnv, req: CaptureRequest) -> Result<(ser
         json!({ "captured": {
             "state": landed.kind.keyword(),
             "address": landed.address,
-            "file": landed.file.display().to_string(),
+            "file": landed.file.to_string(),
             "line": landed.line,
         }}),
         false,

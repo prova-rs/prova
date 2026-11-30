@@ -243,7 +243,11 @@ pub fn walk_files_relative(root: &Path) -> Result<Vec<String>, String> {
             if p.is_dir() {
                 stack.push(p);
             } else if let Ok(rel) = p.strip_prefix(root) {
-                out.push(rel.to_string_lossy().replace('\\', "/"));
+                // Components joined with `/`: portable on Windows, and exact on unix, where a
+                // filename may legally contain `\`.
+                let parts: Vec<String> =
+                    rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+                out.push(parts.join("/"));
             }
         }
     }

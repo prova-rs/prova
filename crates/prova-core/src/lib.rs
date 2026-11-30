@@ -28,6 +28,7 @@ pub mod model;
 mod modules;
 mod opts;
 mod packages;
+pub mod portable;
 pub mod progress;
 pub mod reuse;
 pub mod scratch;

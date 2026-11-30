@@ -19,6 +19,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::portable::RelativePathBuf;
+
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -56,7 +58,8 @@ pub struct Claim {
     pub kind: Kind,
     /// `path#id`, package-relative — the address a proof names in `covers`.
     pub address: String,
-    pub file: PathBuf,
+    /// The doc it lives in, package-relative and `/`-separated on every OS (crate::portable).
+    pub file: RelativePathBuf,
     pub line: usize,
     /// Short digest of the claim's normalized text — what a pinned binding compares against.
     pub digest: String,
@@ -183,7 +186,7 @@ pub enum ClaimError {
     /// Same id twice in one file. Errors, because the address it forms cannot be discharged.
     Duplicate {
         id: String,
-        file: PathBuf,
+        file: RelativePathBuf,
         first: usize,
         again: usize,
     },
@@ -192,7 +195,7 @@ pub enum ClaimError {
     /// prose: an author who wrote `<!-- backlog: … -->` expects it to appear, so a mistake must say
     /// why, not vanish into a thing they hunt for and cannot find.
     Malformed {
-        file: PathBuf,
+        file: RelativePathBuf,
         line: usize,
         reason: String,
     },
@@ -209,10 +212,10 @@ impl std::fmt::Display for ClaimError {
                 f,
                 "duplicate claim id '{id}' in {} (lines {first} and {again}) — an ambiguous \
                  address cannot be discharged by anything; rename one",
-                file.display()
+                file
             ),
             ClaimError::Malformed { file, line, reason } => {
-                write!(f, "malformed anchor at {}:{} — {reason}", file.display(), line)
+                write!(f, "malformed anchor at {}:{} — {reason}", file, line)
             }
             ClaimError::Io { path, source } => {
                 write!(f, "reading {}: {source}", path.display())
@@ -246,16 +249,12 @@ pub fn scan_reporting(root: &Path, docs: &[String]) -> Result<(Vec<Claim>, Vec<O
     let rows = problems
         .into_iter()
         .map(|p| match p {
-            ClaimError::Malformed { ref file, line, ref reason } => Owed {
-                status: Status::Malformed,
-                subject: format!("{}:{line}", file.display()),
-                detail: reason.clone(),
-            },
-            ClaimError::Duplicate { ref file, again, .. } => Owed {
-                status: Status::Malformed,
-                subject: format!("{}:{again}", file.display()),
-                detail: p.to_string(),
-            },
+            ClaimError::Malformed { ref file, line, ref reason } => {
+                Owed { status: Status::Malformed, subject: format!("{file}:{line}"), detail: reason.clone() }
+            }
+            ClaimError::Duplicate { ref file, again, .. } => {
+                Owed { status: Status::Malformed, subject: format!("{file}:{again}"), detail: p.to_string() }
+            }
             ClaimError::Io { .. } => unreachable!("collect returns Io as its error"),
         })
         .collect();
@@ -307,7 +306,8 @@ fn collect_file(
     problems: &mut Vec<ClaimError>,
 ) -> Result<(), ClaimError> {
     let text = std::fs::read_to_string(path).map_err(|source| ClaimError::Io { path: path.to_path_buf(), source })?;
-    let relative = path.strip_prefix(root).unwrap_or(path).to_path_buf();
+    // The address is an identity a proof names in `covers`, so it must read the same on every OS.
+    let relative = crate::portable::relative(root, path).unwrap_or_else(|| crate::portable::from_relative(path));
 
     let all: Vec<&str> = text.lines().collect();
     // One namespace across both states: an id anchored twice is ambiguous whether the second is a
@@ -345,7 +345,7 @@ fn collect_file(
         }
         out.push(Claim {
             kind,
-            address: format!("{}#{id}", relative.display()),
+            address: format!("{relative}#{id}"),
             file: relative.clone(),
             line: line_no,
             digest: digest(&claim_text(&all, index)),
@@ -566,7 +566,7 @@ pub fn reconcile(claims: &[Claim], proofs: &[crate::ProofObligation]) -> Vec<Owe
             owed.push(Owed {
                 status: Status::Unproven,
                 subject: claim.address.clone(),
-                detail: format!("{}:{} — no proof covers it", claim.file.display(), claim.line),
+                detail: format!("{}:{} — no proof covers it", claim.file, claim.line),
             });
         }
     }
@@ -622,7 +622,7 @@ pub fn pin(files: &[PathBuf], claims: &[Claim]) -> Result<usize, ClaimError> {
 /// is only safe when nothing binds the claim, a check that belongs to the caller with the proofs in
 /// hand, not to a keyword flip that cannot see them.
 pub fn promote(claim: &Claim, root: &Path) -> Result<(), ClaimError> {
-    let path = root.join(&claim.file);
+    let path = claim.file.to_path(root);
     let text = std::fs::read_to_string(&path).map_err(|source| ClaimError::Io { path: path.clone(), source })?;
     // Rewrite by line, preserving every other byte — split_inclusive keeps line endings and any
     // missing trailing newline, so a promotion never reflows or reformats the surrounding document.
@@ -670,7 +670,7 @@ mod tests {
         Claim {
             kind,
             address: address.to_string(),
-            file: PathBuf::from(address.split('#').next().unwrap_or(address)),
+            file: RelativePathBuf::from(address.split('#').next().unwrap_or(address)),
             line: 3,
             digest: digest.to_string(),
             props: BTreeMap::new(),

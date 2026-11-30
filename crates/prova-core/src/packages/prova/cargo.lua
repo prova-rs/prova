@@ -62,6 +62,9 @@ end
 -- `a/b/../c` as `a/c`: rustc writes an embedded file as its crate wrote it
 -- (`c/src/../../data/x.txt`), which read raw looks like a file inside `c`.
 local function normalize(path)
+  -- cargo metadata speaks the OS's separator (`C:\\…\\a\\Cargo.toml` on Windows), and every
+  -- comparison below is against prova's `/`-separated paths (prova.root, t.module.dir).
+  path = path:gsub("^\\\\%?\\", ""):gsub("\\", "/")
   local out = {}
   for part in path:gmatch("[^/]+") do
     if part == ".." then

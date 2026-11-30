@@ -62,7 +62,7 @@ pub fn has_manifest(dir: &Path) -> bool {
 /// manifest anywhere up to the filesystem root (an ad-hoc invocation with no package). `Err` means a
 /// single directory holds more than one of the four variants (ambiguous — keep exactly one).
 pub fn find(start: &Path) -> Result<Option<Home>, String> {
-    let start = start.canonicalize().unwrap_or_else(|_| start.to_path_buf());
+    let start = prova_core::portable::canonicalize(start).unwrap_or_else(|_| start.to_path_buf());
     for dir in start.ancestors() {
         match at(dir)? {
             Some(home) => return Ok(Some(home)),
@@ -170,7 +170,7 @@ mod tests {
     fn flat_manifest_home_is_its_own_dir() {
         let t = Tmp::new("flat");
         t.write("prova.toml", "[run]\nproofs=[\".\"]\n");
-        let root = t.0.canonicalize().unwrap();
+        let root = prova_core::portable::canonicalize(&t.0).unwrap();
         let home = find(&t.0).unwrap().unwrap();
         assert_eq!(home.dir, root);
         assert_eq!(home.manifest, root.join("prova.toml"));
@@ -180,7 +180,7 @@ mod tests {
     fn hidden_flat_manifest_home_is_its_own_dir() {
         let t = Tmp::new("hidden-file");
         t.write(".prova.toml", "[run]\nproofs=[\"proofs\"]\n");
-        let root = t.0.canonicalize().unwrap();
+        let root = prova_core::portable::canonicalize(&t.0).unwrap();
         let home = find(&t.0).unwrap().unwrap();
         assert_eq!(home.dir, root);
         assert_eq!(home.manifest, root.join(".prova.toml"));
@@ -192,7 +192,7 @@ mod tests {
     fn nested_visible_home_is_the_parent_root() {
         let t = Tmp::new("visible");
         t.write("prova/prova.toml", "[run]\nproofs=[\"proofs\"]\n");
-        let root = t.0.canonicalize().unwrap();
+        let root = prova_core::portable::canonicalize(&t.0).unwrap();
         let home = find(&t.0).unwrap().unwrap();
         assert_eq!(home.dir, root); // NOT root/prova
         assert_eq!(home.manifest, root.join("prova/prova.toml"));
@@ -202,7 +202,7 @@ mod tests {
     fn nested_hidden_home_is_the_parent_root() {
         let t = Tmp::new("hidden");
         t.write(".prova/prova.toml", "[run]\nproofs=[\"proofs\"]\n");
-        let root = t.0.canonicalize().unwrap();
+        let root = prova_core::portable::canonicalize(&t.0).unwrap();
         let home = find(&t.0).unwrap().unwrap();
         assert_eq!(home.dir, root); // NOT root/.prova
         assert_eq!(home.manifest, root.join(".prova/prova.toml"));
@@ -214,7 +214,7 @@ mod tests {
     fn discovery_from_inside_nested_nook_resolves_the_root() {
         let t = Tmp::new("inside-visible");
         t.write("prova/prova.toml", "[run]\nproofs=[\".\"]\n");
-        let root = t.0.canonicalize().unwrap();
+        let root = prova_core::portable::canonicalize(&t.0).unwrap();
         let from_parent = find(&t.0).unwrap().unwrap();
         let from_inside = find(&root.join("prova")).unwrap().unwrap();
         assert_eq!(from_parent, from_inside);
@@ -225,7 +225,7 @@ mod tests {
     fn discovery_from_inside_hidden_nook_resolves_the_root() {
         let t = Tmp::new("inside-hidden");
         t.write(".prova/prova.toml", "[run]\nproofs=[\".\"]\n");
-        let root = t.0.canonicalize().unwrap();
+        let root = prova_core::portable::canonicalize(&t.0).unwrap();
         let from_inside = find(&root.join(".prova")).unwrap().unwrap();
         assert_eq!(from_inside.dir, root); // the parent, from inside `.prova/`
         assert_eq!(from_inside.manifest, root.join(".prova/prova.toml"));
@@ -237,7 +237,7 @@ mod tests {
         t.write("prova.toml", "[run]\nproofs=[\".\"]\n");
         t.write("sub/deep/keep.txt", "x");
         let home = find(&t.0.join("sub/deep")).unwrap().unwrap();
-        assert_eq!(home.dir, t.0.canonicalize().unwrap());
+        assert_eq!(home.dir, prova_core::portable::canonicalize(&t.0).unwrap());
     }
 
     // A deeper manifest is its own package — the nearest wins, and this is NOT the same-directory
@@ -247,7 +247,7 @@ mod tests {
         let t = Tmp::new("nested-packages");
         t.write("prova.toml", "[run]\nproofs=[\".\"]\n");
         t.write("sub/prova.toml", "[run]\nproofs=[\".\"]\n");
-        let root = t.0.canonicalize().unwrap();
+        let root = prova_core::portable::canonicalize(&t.0).unwrap();
         assert_eq!(find(&t.0).unwrap().unwrap().dir, root);
         assert_eq!(find(&root.join("sub")).unwrap().unwrap().dir, root.join("sub"));
     }
@@ -277,7 +277,7 @@ mod tests {
         let t = Tmp::new("flat-in-nook");
         t.write("prova/.prova.toml", "[run]\nproofs=[\".\"]\n");
         let home = find(&t.0.join("prova")).unwrap().unwrap();
-        let dir = t.0.canonicalize().unwrap().join("prova");
+        let dir = prova_core::portable::canonicalize(&t.0).unwrap().join("prova");
         assert_eq!(home.dir, dir); // flat: roots at the dir itself, not the parent
     }
 
@@ -286,7 +286,7 @@ mod tests {
     fn explicit_nested_manifest_roots_at_the_parent() {
         let t = Tmp::new("explicit");
         t.write(".prova/prova.toml", "[run]\nproofs=[\".\"]\n");
-        let root = t.0.canonicalize().unwrap();
+        let root = prova_core::portable::canonicalize(&t.0).unwrap();
         let home = from_manifest_path(&root.join(".prova/prova.toml"));
         assert_eq!(home.dir, root);
     }
