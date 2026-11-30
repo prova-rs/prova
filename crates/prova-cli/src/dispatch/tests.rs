@@ -97,6 +97,11 @@ fn the_plants_flags_ask_the_driver_and_a_planted_run_conducts_fresh() {
     assert!(parse(&["--case", "x"]).ok().unwrap().plant_ask().is_err(), "--case judges a plant");
     let mut cli = parse(&["--falsify"]).ok().unwrap();
     assert!(!journaling::conduct_fresh(&cli));
-    cli.plant = Some(crate::plant::PlantRun { id: "plant-1-1".into(), tree: "git:a+plant:b".into(), baseline: false });
+    cli.plant = Some(crate::plant::PlantRun {
+        id: "plant-1-1".into(),
+        tree: "git:a+plant:b".into(),
+        baseline: false,
+        accounts: Default::default(),
+    });
     assert!(journaling::conduct_fresh(&cli), "a planted conduct is never served from the cache");
 }

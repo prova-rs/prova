@@ -96,6 +96,10 @@ pub(crate) fn judge(record: &Record, clean: &Record, cases: &[String]) -> RunVer
         let message = record.failures.get(path).map(|f| f.message.as_str()).unwrap_or_default();
         match executed {
             Executed::Passed => {}
+            Executed::Failed if infra(record, path) => {
+                let line = message.lines().next().unwrap_or_default();
+                not_red.push(format!("{path} could not be judged under the plant ({line})"));
+            }
             Executed::Failed if message.contains("VACUOUS-HANG") => hung.push(path.clone()),
             Executed::Failed => not_red.push(format!("{path} survived the plant")),
             other => not_red.push(format!("{path} is {other:?}, not red")),
@@ -120,6 +124,32 @@ pub(crate) fn judge(record: &Record, clean: &Record, cases: &[String]) -> RunVer
         Kind::Vacuous
     };
     RunVerdict { run_id: record.run_id.clone(), kind, not_red, hung, unbuilt }
+}
+
+/// Whether `path` failed for a cause in the environment (`prova.infra`): never its assertion, so never a red.
+pub(super) fn infra(record: &Record, path: &str) -> bool {
+    record.failures.get(path).is_some_and(|f| f.cause.as_deref() == Some(prova_core::ledger::CAUSE_INFRA))
+}
+
+/// The accounts that held cases on the clean tree and, read again in the planted run, held none: their
+/// conduct's build broke, so whatever read them judged nothing, adopting or not.
+pub(super) fn emptied(clean: &Accounts, planted: &Accounts) -> Vec<String> {
+    let gone = clean.iter().filter(|(at, cases)| **cases > 0 && planted.get(*at) == Some(&0));
+    gone.map(|(at, _)| format!("the account {at} held no case")).collect()
+}
+
+/// How many cases each account a run loaded held.
+pub(super) type Accounts = std::collections::BTreeMap<String, usize>;
+
+impl RunVerdict {
+    /// This verdict, of a run whose `accounts` were empty: nothing that read them was judged.
+    pub(super) fn without(mut self, accounts: Vec<String>) -> RunVerdict {
+        if !accounts.is_empty() {
+            self.kind = Kind::NoBuild;
+            self.unbuilt.extend(accounts);
+        }
+        self
+    }
 }
 
 /// The adopted cases `pattern` names whose outcome is none of `want`ed, each said; a pattern matching

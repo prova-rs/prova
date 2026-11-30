@@ -721,3 +721,93 @@ fn a_plant_whose_tree_is_not_restored_stamps_nothing() {
     assert_eq!(planted.len(), 1);
     assert!(!planted[0].contains("\"plant\": {") && repo.patches().is_empty(), "{}", planted[0]);
 }
+
+/// E m/55865: a row that fails through `prova.infra` under the plant failed for the environment, never for its
+/// assertion: it is unjudged, in every run or in one, and the plant is no proof.
+#[test]
+fn a_row_that_fails_for_the_environment_under_the_plant_is_never_red() {
+    let row = |when: &str| {
+        format!(
+            "prova.test(\"needs a daemon\", function(t)\n  local base = prova.root .. \"/..\"\n  \
+             local bad = fs.read(prova.root .. \"/value.txt\") ~= \"good\\n\"\n  local again = fs.exists(base .. \"/ran\")\n  \
+             if bad then fs.write(base .. \"/ran\", \"\") end\n  \
+             if bad and {when} then prova.infra(\"the docker daemon is down\") end\n  t:expect(bad):equals(false)\nend)\n"
+        )
+    };
+    for (tag, when, red_on) in [("infra", "true", 0), ("infra-once", "again", 1)] {
+        let repo = Repo::with(tag, &[("tests/value_test.lua", &row(when))]);
+        let out = repo.falsify(&["--runs", "2"]);
+        let line = last_line(&out);
+        assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+        assert!(line.contains(&format!("red on {red_on} of 2 runs")), "{line}");
+        assert!(line.contains("could not be judged under the plant (infra: the docker daemon is down"), "{line}");
+        let runs = repo.shown_on("+plant:");
+        assert_eq!(row_of(&runs[1], "needs a daemon"), ("failed", Some("unjudged")), "kept as it failed");
+        assert_eq!(row_of(&runs[0], "needs a daemon").1, Some("unjudged"), "in every run's stamp");
+        assert_eq!(runs[0]["plant"]["verdict"].as_str(), Some("vacuous"));
+    }
+}
+
+/// The plant breaks a tool's input, and the row raises infra for the tool: nothing was judged, and no account says so.
+#[cfg(unix)]
+#[test]
+fn a_row_that_raises_infra_for_a_tool_the_plant_broke_is_never_red() {
+    let row = "prova.test(\"its tool reads\", function(t)\n  \
+               local r = shell.run({ \"sh\", \"-n\", prova.root .. \"/value.txt\" }, { merge_stderr = true })\n  \
+               if r.code ~= 0 then prova.infra(\"sh cannot read it: \" .. r.stdout) end\n  t:expect(r.code):equals(0)\nend)\n";
+    let repo = Repo::with("infra-input", &[("tests/value_test.lua", row)]);
+    std::fs::write(repo.patch(), PATCH.replace("+bad", "+if then (")).unwrap();
+    let out = repo.falsify(&[]);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        last_line(&out).contains("could not be judged under the plant (infra: sh cannot read it"),
+        "{}",
+        said(&out)
+    );
+    assert_eq!(row_of(&repo.shown_on("+plant:")[0], "its tool reads"), ("failed", Some("unjudged")));
+}
+
+/// And through cargo, whose accounts are gone too: the plant breaks what cargo reads, so the row raises infra for it.
+#[test]
+fn a_plant_that_breaks_a_tools_input_judged_nothing() {
+    let Some(repo) = nextest_repo("infra-tool") else { return };
+    std::fs::write(
+        repo.patch(),
+        "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1,3 +1,3 @@\n [workspace]\n-members = [\"a\"]\n+members = [\"a\n resolver = \"2\"\n",
+    )
+    .unwrap();
+    let out = repo.falsify(&[]);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(last_line(&out).contains("red on 0 of 1 run"), "{}", said(&out));
+    let runs = repo.shown_on("+plant:");
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0]["rows"].as_array().unwrap().iter().all(|r| r["plant"].as_str() == Some("unjudged")), "{}", runs[0]);
+}
+
+/// E m/55865: a row that only reads a conduct's account and adopts nothing, selected alone, judged nothing where
+/// the build broke; where a case failed, its own assertion is a red.
+#[test]
+fn a_row_that_only_reads_an_account_is_unjudged_where_the_build_broke() {
+    let Some(repo) = nextest_repo("reader") else { return };
+    let reader = "local cargo = require(\"prova.cargo\")\ncargo.configure{ profile = \"prova\" }\n\
+                  local opts = { locks = { prova.writes(\"cargo\") } }\n\
+                  prova.test(\"reads its account\", opts, function(t)\n  local r = junit.load(cargo.account(t))\n  \
+                  t:expect(r.passed):equals(2)\nend)\n\
+                  prova.test(\"reads the file\", opts, function(t)\n  pcall(function() cargo.account(t) end)\n  \
+                  local r = junit.load(prova.root .. \"/../target/prova-cargo/a.xml\")\n  t:expect(r.passed):equals(2)\nend)\n";
+    std::fs::write(repo.dir().join("a/proofs/reads_test.lua"), reader).unwrap();
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-q", "-m", "readers"]);
+    for name in ["reads its account", "reads the file"] {
+        plant_body(&repo, "let _n: u32 = \"words\";");
+        let out = repo.falsify(&["-k", name]);
+        assert!(last_line(&out).contains("the plant does not build"), "{name}: {}", said(&out));
+        assert_eq!(out.status.code(), Some(1));
+        let runs = repo.shown_on("+plant:");
+        assert_eq!(row_of(runs.last().unwrap(), name).1, Some("unjudged"));
+        plant_body(&repo, "assert_eq!(1, 2);");
+        let out = repo.falsify(&["-k", name]);
+        assert!(out.status.success(), "{name}: a case that failed is a red its reader sees: {}", said(&out));
+        assert_eq!(row_of(repo.shown_on("+plant:").last().unwrap(), name).1, Some("red"));
+    }
+}

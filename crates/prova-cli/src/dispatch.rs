@@ -583,6 +583,7 @@ fn build_config(
             .with_proofs_only(cli.proofs_only)
             .with_falsify(cli.falsify)
             .with_planted(cli.plant.as_ref().is_some_and(|p| !p.baseline))
+            .with_accounts_read(cli.plant.as_ref().map(|p| p.accounts.clone()))
             .with_timeout_cap(cli.timeout_cap)
             // A machine report owns stdout, one record per line: a suite's print goes to stderr (E, 2026-11-19).
             .with_print_to_stderr(!matches!(env.env.format, Format::Console))

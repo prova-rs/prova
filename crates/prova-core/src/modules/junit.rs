@@ -16,7 +16,7 @@ use mlua::{Lua, Table};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 
-use crate::model::{DeputedCase, DeputedRegistry};
+use crate::model::{AccountsRead, DeputedCase, DeputedRegistry};
 
 /// One parsed case, pre-Lua. `outcome` keeps JUnit's own vocabulary.
 struct Case {
@@ -429,12 +429,21 @@ function junit.verify(t, opts)
 end
 "##;
 
-pub(crate) fn make(lua: &Lua, deputed: Option<DeputedRegistry>) -> mlua::Result<Table> {
+/// Note that the account at `pattern` held `cases`: the most any load of it found this run.
+fn note_read(accounts: &Option<AccountsRead>, pattern: &str, cwd: Option<&str>, cases: usize) {
+    let Some(accounts) = accounts else { return };
+    let at = std::path::Path::new(cwd.unwrap_or_default()).join(pattern).to_string_lossy().into_owned();
+    let mut held = accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let most = held.entry(at).or_default();
+    *most = cases.max(*most);
+}
+
+pub(crate) fn make(lua: &Lua, deputed: Option<DeputedRegistry>, accounts: Option<AccountsRead>) -> mlua::Result<Table> {
     let junit = lua.create_table()?;
 
     junit.set(
         "load",
-        lua.create_function(|lua, (pattern, opts): (String, Option<Table>)| {
+        lua.create_function(move |lua, (pattern, opts): (String, Option<Table>)| {
             let cwd: Option<String> = match &opts {
                 Some(o) => o.get("cwd")?,
                 None => None,
@@ -447,6 +456,7 @@ pub(crate) fn make(lua: &Lua, deputed: Option<DeputedRegistry>) -> mlua::Result<
                     .map_err(|e| mlua::Error::RuntimeError(format!("junit.load: cannot read {}: {e}", f.display())))?;
                 parse_document(&xml, &f.to_string_lossy(), &mut cases).map_err(mlua::Error::RuntimeError)?;
             }
+            note_read(&accounts, &pattern, cwd.as_deref(), cases.len());
             report_table(lua, &files, &cases)
         })?,
     )?;

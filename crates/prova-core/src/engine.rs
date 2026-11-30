@@ -233,6 +233,8 @@ pub struct RunConfig {
     /// If present, every deputed case a verifier facet ingests (`junit.verify`) is recorded here
     /// (shared across workers), so the caller can file the deputed account into the run record.
     deputed_registry: Option<crate::model::DeputedRegistry>,
+    /// If present, how many cases each account this run loaded held (a plant's runs).
+    pub(crate) accounts_read: Option<crate::model::AccountsRead>,
     /// If present, every measurement a `measure.record`/`measure.ratchet` call takes is recorded
     /// here (shared across workers), so the caller can file them into the run record and the
     /// baseline writer (`--update-baseline`) can read this run's observed values.
@@ -403,6 +405,7 @@ impl Default for RunConfig {
             update_snapshots: false,
             snapshot_registry: None,
             deputed_registry: None,
+            accounts_read: None,
             measurement_registry: None,
             report_registry: None,
             report_custody: None,
@@ -593,6 +596,12 @@ impl RunConfig {
     /// the caller to file into the run record (docs/design/verifiers.md).
     pub fn with_deputed_tracking(mut self, registry: crate::model::DeputedRegistry) -> Self {
         self.deputed_registry = Some(registry);
+        self
+    }
+
+    /// Record how many cases each account the run loads holds, when `registry` is given (a plant's runs).
+    pub fn with_accounts_read(mut self, registry: Option<crate::model::AccountsRead>) -> Self {
+        self.accounts_read = registry;
         self
     }
 

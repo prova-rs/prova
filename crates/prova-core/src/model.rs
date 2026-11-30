@@ -252,6 +252,11 @@ pub struct DeputedCase {
 /// are far apart.
 pub type DeputedRegistry = std::sync::Arc<std::sync::Mutex<Vec<DeputedCase>>>;
 
+/// How many cases each account a run loaded held (`junit.load`, by the path or glob it was asked for): the
+/// same shape as [`DeputedRegistry`]. A plant's driver compares its runs by it, since a conduct whose
+/// build broke leaves no account, and whoever reads that one judges nothing.
+pub type AccountsRead = std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, usize>>>;
+
 /// Which direction of change is an improvement — the ratchet rule and the anti-loosening guard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {

@@ -285,6 +285,9 @@ cargo.accounts = prova.fixture("prova.cargo.accounts", Scope.Run, function()
       -- The whole of it, kept beside the run's accounts: the excerpt below is only nextest's last lines.
       local whole_output = scratch .. "/nextest-output.log"
       fs.write(whole_output, "--- stdout\n" .. (ran.stdout or "") .. "\n--- stderr\n" .. (ran.stderr or ""))
+      -- Every module this conduct was for has no account: read as such, so a run that expected one (a plant's,
+      -- crate::plant) knows its readers judged nothing, whoever they are.
+      for _, s in ipairs(stale) do junit.load(scratch .. "/" .. s.name .. ".xml") end
       local own = own_output(ran.stdout) .. "\n" .. own_output(ran.stderr)
       error(string.format("prova.cargo: nextest exited %s and wrote no junit at %s (is junit enabled "
         .. "for profile %q?); the last of nextest's own output (the whole run's is %s):\n%s",

@@ -204,10 +204,10 @@ pub use engine::{
 pub use lanes::{Lane, LANES};
 pub use layout::{RootedSystemLayout, SystemLayout, XdgSystemLayout};
 pub use model::{
-    flaky_summary_segment, reuse_summary_segment, spec_summary_segment, ConsoleReporter, DeputedCase, DeputedRegistry,
-    Direction, Event, JUnitReporter, JsonReporter, Measurement, MeasurementRegistry, MultiReporter, NullReporter,
-    Outcome, ReminderAccount, ReminderListing, ReminderOutcome, ReminderState, Report, ReportForm, ReportRegistry,
-    Reporter, SpecItem, Summary, TapReporter,
+    flaky_summary_segment, reuse_summary_segment, spec_summary_segment, AccountsRead, ConsoleReporter, DeputedCase,
+    DeputedRegistry, Direction, Event, JUnitReporter, JsonReporter, Measurement, MeasurementRegistry, MultiReporter,
+    NullReporter, Outcome, ReminderAccount, ReminderListing, ReminderOutcome, ReminderState, Report, ReportForm,
+    ReportRegistry, Reporter, SpecItem, Summary, TapReporter,
 };
 pub use progress::{Activity, Kind as ActivityKind, NullProgress, Progress};
 pub use suite::{discover_files, discover_suite, discover_suites, is_test_file, run_suite, run_suites, Suite};

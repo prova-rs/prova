@@ -112,12 +112,6 @@ fn invert_for_falsify(
     }
 }
 
-/// The body's infra cause: its own error when that is prova.infra's, found by type and never read from
-/// a message (D m/11771), and only on a plain failure, since a falsify inversion judges the proof.
-fn infra_of(err: Option<&mlua::Error>, outcome: Outcome, falsifying: bool) -> Option<crate::ledger::Infra> {
-    err.and_then(super::setup::infra_cause).filter(|_| outcome == Outcome::Failed && !falsifying)
-}
-
 /// The falsification pass: break the system FIRST, then run the body against the wreckage. A
 /// falsifier that itself raises is a failure of the mutation, not of the proof, and says so —
 /// otherwise a broken falsifier would masquerade as a body that correctly went red.
@@ -363,9 +357,15 @@ pub(super) async fn run_one(
     };
 
     let falsifying = state.falsify && (state.planted || item.falsifier.is_some());
+    let infra = result.as_ref().err().and_then(super::setup::infra_cause);
+    // A plant that breaks what the row needs to run (a tool that can't read the workspace), or an environment
+    // that went down beside it, turned nothing red: the row failed for a cause that isn't its assertion, so it is
+    // never inverted, and its cause stands (E m/55865).
+    let unjudged = state.planted && infra.is_some() && outcome == Outcome::Failed;
+    let inverts = falsifying && !unjudged;
     let (outcome, message) =
-        if falsifying { invert_for_falsify(outcome, message, falsifier_error) } else { (outcome, message) };
-    let cause = infra_of(result.as_ref().err(), outcome, falsifying);
+        if inverts { invert_for_falsify(outcome, message, falsifier_error) } else { (outcome, message) };
+    let cause = infra.filter(|_| outcome == Outcome::Failed && !inverts);
 
     let errors = teardown_scope(&test_scope).await;
 

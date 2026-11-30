@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use prova_core::ledger::{PlantStamp, PlantedFile};
 
-use super::verdict::{Kind, RunVerdict};
+use super::verdict::{self, Kind, RunVerdict};
 use super::{journal, patch, PLANT_MARK};
 use crate::home::Home;
 use crate::record::{Executed, Record, KEPT_RUNS};
@@ -50,10 +50,10 @@ pub(super) fn of(
     clean: &Record,
 ) -> PlantStamp {
     let any = |kind: Kind| runs.iter().any(|r| r.verdict.kind == kind);
-    let verdict = [(Kind::NoBuild, "no-build"), (Kind::Hang, "hang"), (Kind::Vacuous, "vacuous")]
+    let said = [(Kind::NoBuild, "no-build"), (Kind::Hang, "hang"), (Kind::Vacuous, "vacuous")]
         .into_iter()
         .find(|(kind, _)| any(*kind))
-        .map_or(RED, |(_, said)| said);
+        .map_or(RED, |(_, word)| word);
     let rows = clean.executed.keys().map(|row| (row.clone(), over(runs, |r| own(&r.record, row)))).collect();
     let cases = clean.deputed.iter().map(|case| {
         let key = case_key(&case.suite, &case.name);
@@ -65,7 +65,7 @@ pub(super) fn of(
     let files = changes.iter().map(|c| PlantedFile { path: c.path.display().to_string(), change: change(c).into() });
     PlantStamp {
         id: id.into(),
-        verdict: verdict.into(),
+        verdict: said.into(),
         runs: runs.iter().map(|r| r.record.run_id.clone()).collect(),
         red_on: runs.iter().filter(|r| r.verdict.kind == Kind::Red).count(),
         of: runs.len(),
@@ -90,6 +90,7 @@ fn own(record: &Record, row: &str) -> &'static str {
     let hung = || record.failures.get(row).is_some_and(|f| f.message.contains("VACUOUS-HANG"));
     match record.executed.get(row) {
         Some(Executed::Passed) => RED,
+        Some(Executed::Failed) if verdict::infra(record, row) => UNJUDGED,
         Some(Executed::Failed) if hung() => HUNG,
         Some(Executed::Failed) => SURVIVED,
         _ => UNJUDGED,

@@ -42,6 +42,9 @@ prova tests falsify --patch /tmp/no-bounds-check.diff --node "orders › rejects
   cases are not. `run show` says per row `plant: red` (in every run), `survived`, `hung` or `unjudged`,
   and for the run the whole plant's verdict, the files planted and the patch. It is stamped once, after
   the last run, with the tree back: a planted run without it (`plant: null`) proves nothing.
+- **A row that fails for its environment is unjudged, never red**: `prova.infra` under a plant (a tool
+  that can't read what the plant broke, a daemon that went down) keeps its cause and is not inverted. So is
+  a row that reads an account (`junit.load`) that held cases on the clean tree and none here.
 - **Deputed rows** (`prova run ut`, `cargo.verify`): the conduct runs the whole module, fresh (the
   conduct cache never serves a plant). `--case <pattern>` (repeatable, a substring of
   `suite#name`) names the adopted cases the plant must turn red, judged one by one: a named case

@@ -49,6 +49,14 @@ pub(crate) struct PlantRun {
     pub tree: String,
     /// The run of the clean tree the plant is judged beside: unplanted, its verdicts not inverted.
     pub baseline: bool,
+    /// How many cases each account the run loaded held: each run's own.
+    pub accounts: prova_core::AccountsRead,
+}
+
+/// What one run of a plant left: its record, and the accounts it read.
+struct Ran {
+    record: Record,
+    accounts: verdict::Accounts,
 }
 
 /// The markers a plant's runs carry after the clean fingerprint.
@@ -290,14 +298,19 @@ fn plant_and_judge(args: Vec<String>, ask: &Ask, home: &Home, roots: &[PathBuf])
         return Err(refuse(crate::exit::host(), format!("{why} (tree restored: {restored:?})")));
     }
     eprintln!("prova: plant {id}: {} file(s) planted; {} run(s) to judge", ready.changes.len(), ask.runs);
-    let plant = PlantRun { id: id.clone(), tree: planted_tree(&ready.clean, &ready.patch), baseline: false };
+    let plant = PlantRun {
+        id: id.clone(),
+        tree: planted_tree(&ready.clean, &ready.patch),
+        baseline: false,
+        accounts: Default::default(),
+    };
     let judged = run_all(&args, ask, home, &plant, &clean);
     let restored = guard.restore();
     drop(guard);
     let verdicts = judged.map(|runs| {
         let verdicts = runs.iter().map(|r| r.verdict.clone()).collect();
         if restored.is_ok() {
-            stamp_runs(home, &id, &ready, runs, &clean);
+            stamp_runs(home, &id, &ready, runs, &clean.record);
         }
         verdicts
     });
@@ -316,17 +329,22 @@ fn stamp_runs(home: &Home, id: &str, ready: &Ready, runs: Vec<stamp::Judged>, cl
 /// The selection run once on the clean tree, uninverted: what the planted runs are judged beside. Every
 /// selected row (and every named case) must be green there, or the plant is refused naming those that
 /// are not: a row red before the plant is no proof that the plant turned it red.
-fn baseline(args: &[String], ask: &Ask, home: &Home, id: &str, ready: &Ready) -> Result<Record, ExitCode> {
+fn baseline(args: &[String], ask: &Ask, home: &Home, id: &str, ready: &Ready) -> Result<Ran, ExitCode> {
     eprintln!("prova: plant {id}: running the selection on the clean tree first");
     let args: Vec<String> = args.iter().filter(|a| *a != "--falsify").cloned().collect();
-    let plant = PlantRun { id: id.into(), tree: baseline_tree(&ready.clean, &ready.patch), baseline: true };
-    let Some(record) = run_one(&args, home, &plant) else {
+    let plant = PlantRun {
+        id: id.into(),
+        tree: baseline_tree(&ready.clean, &ready.patch),
+        baseline: true,
+        accounts: Default::default(),
+    };
+    let Some(ran) = run_one(&args, home, &plant) else {
         let code = no_verdict_code();
         return Err(refuse(code, "the run of the clean tree left no record (see above), so nothing was planted"));
     };
-    let not_green = verdict::not_green(&record, &ask.cases);
+    let not_green = verdict::not_green(&ran.record, &ask.cases);
     if not_green.is_empty() {
-        return Ok(record);
+        return Ok(ran);
     }
     Err(refuse(
         crate::exit::config(),
@@ -339,11 +357,14 @@ fn baseline(args: &[String], ask: &Ask, home: &Home, id: &str, ready: &Ready) ->
 
 /// One run of `args` under `plant`, and the record it left: a plant's run is kept by id and never
 /// becomes last-run.json, so it is found among the kept runs on its own tree, the one this run added.
-fn run_one(args: &[String], home: &Home, plant: &PlantRun) -> Option<Record> {
+fn run_one(args: &[String], home: &Home, plant: &PlantRun) -> Option<Ran> {
     let before = crate::record::kept_on_tree(home, &plant.tree);
+    let plant = PlantRun { accounts: Default::default(), ..plant.clone() };
     let _ = crate::dispatch::run_planted(args.to_vec(), plant.clone());
     let after = crate::record::kept_on_tree(home, &plant.tree);
-    after.into_iter().find(|(id, _)| !before.contains_key(id)).map(|(_, r)| r)
+    let record = after.into_iter().find(|(id, _)| !before.contains_key(id)).map(|(_, r)| r)?;
+    let accounts = plant.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    Some(Ran { record, accounts })
 }
 
 /// The exit of a plant whose run judged nothing: "not now" when horai refused a build admission.
@@ -361,18 +382,19 @@ fn run_all(
     ask: &Ask,
     home: &Home,
     plant: &PlantRun,
-    clean: &Record,
+    clean: &Ran,
 ) -> Result<Vec<stamp::Judged>, String> {
     let mut runs = Vec::new();
     for n in 1..=ask.runs {
-        let Some(record) = run_one(args, home, plant) else {
+        let Some(ran) = run_one(args, home, plant) else {
             return Err(format!(
                 "run {n} of {} left no planted record (it stopped before judging; see above)",
                 ask.runs
             ));
         };
-        let verdict = verdict::judge(&record, clean, &ask.cases);
-        runs.push(stamp::Judged { record, verdict });
+        let emptied = verdict::emptied(&clean.accounts, &ran.accounts);
+        let verdict = verdict::judge(&ran.record, &clean.record, &ask.cases).without(emptied);
+        runs.push(stamp::Judged { record: ran.record, verdict });
     }
     Ok(runs)
 }

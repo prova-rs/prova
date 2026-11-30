@@ -173,7 +173,7 @@ pub(super) fn journal_keep(lua: &Lua, filter: &Option<Value>, entry: &Table) -> 
 pub(crate) fn install(
     lua: &Lua,
     progress: &Arc<dyn Progress>,
-    deputed: Option<crate::model::DeputedRegistry>,
+    (deputed, accounts): (Option<crate::model::DeputedRegistry>, Option<crate::model::AccountsRead>),
     measurements: Option<crate::model::MeasurementRegistry>,
     reports: Option<crate::model::ReportRegistry>,
     report_custody: Option<std::path::PathBuf>,
@@ -202,7 +202,7 @@ pub(crate) fn install(
     // The utility belt (api-freeze §1): separate from formats, same grammar, all reserved names.
     // The verdict-ingestion seam (docs/design/verifiers.md): junit.load parses the lingua franca
     // of test results; junit.verify (recipe, below) conducts a deputy and adopts its verdict.
-    lua.globals().set("junit", junit::make(lua, deputed.clone())?)?;
+    lua.globals().set("junit", junit::make(lua, deputed.clone(), accounts)?)?;
     // The findings seam (docs/design/verifiers.md): sarif.load parses SARIF — the de facto linter/
     // static-analysis interchange — and sarif.verify (recipe, below) adopts a linter's findings.
     // Shares the deputed account with junit, hence the clone above.

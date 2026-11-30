@@ -896,7 +896,7 @@ pub(super) fn build_lua(root_name: String, config: &RunConfig) -> mlua::Result<(
     crate::modules::install(
         &lua,
         config.progress(),
-        config.deputed_registry.clone(),
+        (config.deputed_registry.clone(), config.accounts_read.clone()),
         config.measurement_registry.clone(),
         config.report_registry.clone(),
         config.report_custody.clone(),
