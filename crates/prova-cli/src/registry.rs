@@ -449,16 +449,21 @@ fn print_info(e: &Entry) {
     }
 }
 
-/// Write the pinned `[plugins]` line into the manifest: replace the key if it is already
-/// declared in the section, insert under an existing `[plugins]` header, or append the section.
-/// Line-based on purpose — the edit touches exactly one line and preserves everything else
+/// Write the pinned line into the manifest's `[dependencies]`: replace the key if it is already
+/// declared in the section, insert under an existing header, or append the section. A manifest
+/// that still carries only the deprecated `[plugins]` table gets the pin there instead: the loader
+/// prefers `[dependencies]`, so creating it would silently hide every entry already in `[plugins]`
+/// (the deprecation warning tells the user to rename the table). Line-based on purpose — the edit touches exactly one line and preserves everything else
 /// byte-for-byte (comments, ordering, formatting).
 fn write_pin(manifest: &Path, name: &str, repo: &str, refv: &str) -> Result<(), String> {
     let text = std::fs::read_to_string(manifest).map_err(|e| format!("cannot read {}: {e}", manifest.display()))?;
     let pin = format!("{name} = {{ git = \"{repo}\", tag = \"{refv}\" }}");
     let mut lines: Vec<String> = text.lines().map(String::from).collect();
 
-    if let Some(header) = lines.iter().position(|l| l.trim() == "[plugins]") {
+    let header_of = |table: &str| lines.iter().position(|l| l.trim() == table);
+    let existing = header_of("[dependencies]").or_else(|| header_of("[plugins]"));
+
+    if let Some(header) = existing {
         let mut i = header + 1;
         while i < lines.len() && !lines[i].trim_start().starts_with('[') {
             let key = lines[i].split('=').next().unwrap_or("").trim();
@@ -474,7 +479,7 @@ fn write_pin(manifest: &Path, name: &str, repo: &str, refv: &str) -> Result<(), 
         if !lines.last().is_none_or(|l| l.trim().is_empty()) {
             lines.push(String::new());
         }
-        lines.push("[plugins]".to_string());
+        lines.push("[dependencies]".to_string());
         lines.push(pin);
     }
     let out = lines.join("\n") + "\n";
@@ -834,7 +839,8 @@ mod tests {
     }
 
     /// The three shapes of the line-based pin edit: replace the declared key in place, insert
-    /// under an existing header, append a fresh section — everything else byte-for-byte.
+    /// under an existing header, append a fresh section — everything else byte-for-byte. The
+    /// section is `[dependencies]`, the table the help text and docs name.
     #[test]
     fn write_pin_replaces_inserts_or_appends_touching_nothing_else() {
         let dir = tempdir("pin");
@@ -843,15 +849,32 @@ mod tests {
         std::fs::write(&manifest, "[run]\njobs = 2\n").unwrap();
         write_pin(&manifest, "kit", "https://x/y", "v1").unwrap();
         let text = std::fs::read_to_string(&manifest).unwrap();
-        assert_eq!(text, "[run]\njobs = 2\n\n[plugins]\nkit = { git = \"https://x/y\", tag = \"v1\" }\n");
+        assert_eq!(text, "[run]\njobs = 2\n\n[dependencies]\nkit = { git = \"https://x/y\", tag = \"v1\" }\n");
 
         write_pin(&manifest, "other", "https://x/z", "v2").unwrap();
         write_pin(&manifest, "kit", "https://x/y", "v9").unwrap();
         let text = std::fs::read_to_string(&manifest).unwrap();
         assert!(text.contains("kit = { git = \"https://x/y\", tag = \"v9\" }"), "replaced in place: {text}");
         assert!(text.contains("other = { git = \"https://x/z\", tag = \"v2\" }"), "sibling untouched: {text}");
-        assert_eq!(text.matches("[plugins]").count(), 1);
+        assert_eq!(text.matches("[dependencies]").count(), 1);
+        assert!(!text.contains("[plugins]"), "never writes the deprecated table: {text}");
         assert!(text.starts_with("[run]\njobs = 2\n"), "unrelated sections byte-for-byte: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A manifest still on the deprecated `[plugins]` table gets the pin there, beside its other
+    /// dependencies. A new `[dependencies]` table would take precedence and silently hide them.
+    #[test]
+    fn write_pin_joins_a_legacy_plugins_table_rather_than_shadowing_it() {
+        let dir = tempdir("pin-legacy");
+        let manifest = dir.join("prova.toml");
+
+        std::fs::write(&manifest, "[plugins]\nold = { git = \"https://x/o\", tag = \"v1\" }\n").unwrap();
+        write_pin(&manifest, "kit", "https://x/y", "v1").unwrap();
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        assert!(!text.contains("[dependencies]"), "no second table: {text}");
+        assert!(text.contains("kit = { git = \"https://x/y\", tag = \"v1\" }"), "{text}");
+        assert!(text.contains("old = { git = \"https://x/o\", tag = \"v1\" }"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
