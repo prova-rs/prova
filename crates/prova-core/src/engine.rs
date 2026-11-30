@@ -42,8 +42,8 @@ use futures::stream::StreamExt;
 use mlua::{Function, Lua, Table, UserData, UserDataFields, UserDataMethods, Value};
 
 use crate::model::{
-    Event, NodeIx, Outcome, Params, ReminderAccount, ReminderListing,
-    ReminderOutcome, ReminderState, Reporter, ResourceReq, Summary, UnitOpts,
+    Event, NodeIx, Outcome, Params, ReminderAccount, ReminderListing, ReminderOutcome, ReminderState, Reporter,
+    ResourceReq, Summary, UnitOpts,
 };
 
 /// Throughput knob (never semantic). Defaults to sequential until the resource scheduler exists.
@@ -111,10 +111,7 @@ impl Selection {
     fn covering_matches(target: &str, covers: &[String]) -> bool {
         covers.iter().any(|c| {
             let (addr, _pin) = crate::ledger::split_pin(c);
-            addr == target
-                || addr
-                    .split_once('#')
-                    .is_some_and(|(doc, id)| id == target || doc == target)
+            addr == target || addr.split_once('#').is_some_and(|(doc, id)| id == target || doc == target)
         })
     }
 
@@ -130,16 +127,11 @@ impl Selection {
         }
         let lower: Vec<String> = paths.iter().map(|p| p.to_lowercase()).collect();
         // Includes: with no include criteria at all, everything is a candidate.
-        let has_includes = !self.keywords.is_empty()
-            || !self.nodes.is_empty()
-            || !self.tags.is_empty()
-            || !self.covering.is_empty();
+        let has_includes =
+            !self.keywords.is_empty() || !self.nodes.is_empty() || !self.tags.is_empty() || !self.covering.is_empty();
         let mut included = !has_includes;
         if !included && !self.keywords.is_empty() {
-            included = self
-                .keywords
-                .iter()
-                .any(|k| lower.iter().any(|p| p.contains(&k.to_lowercase())));
+            included = self.keywords.iter().any(|k| lower.iter().any(|p| p.contains(&k.to_lowercase())));
         }
         if !included && !self.nodes.is_empty() {
             included = self.nodes.iter().any(|n| paths.contains(&n.as_str()));
@@ -155,11 +147,7 @@ impl Selection {
         if !included {
             return false;
         }
-        if self
-            .keyword_excludes
-            .iter()
-            .any(|k| lower.iter().any(|p| p.contains(&k.to_lowercase())))
-        {
+        if self.keyword_excludes.iter().any(|k| lower.iter().any(|p| p.contains(&k.to_lowercase()))) {
             return false;
         }
         if self.tag_excludes.iter().any(|t| tags.contains(t)) {
@@ -398,8 +386,7 @@ pub(crate) enum ConductSlot {
 /// The run-wide conduct store, keyed by fixture NAME (the run-level contract — Lua states have
 /// their own ids). Shared across workers exactly as the snapshot/deputed/measurement registries
 /// are: one `Arc` minted per `RunConfig`, cloned into every suite's `RunState`.
-pub(crate) type ConductRegistry =
-    std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, ConductSlot>>>;
+pub(crate) type ConductRegistry = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, ConductSlot>>>;
 
 impl Default for RunConfig {
     fn default() -> Self {
@@ -452,10 +439,7 @@ impl Default for RunConfig {
 
 impl RunConfig {
     pub fn new(concurrency: usize) -> Self {
-        RunConfig {
-            concurrency,
-            ..Default::default()
-        }
+        RunConfig { concurrency, ..Default::default() }
     }
 
     /// The run's capability vocabulary — read after a run to drain what the `"*" = "warn"` policy
@@ -637,11 +621,7 @@ impl RunConfig {
 
     /// Register a manifest-declared plugin: `require(name)` resolves to `path` (a local file or a
     /// git checkout already fetched into the cache).
-    pub fn with_named_package(
-        mut self,
-        name: impl Into<String>,
-        path: impl Into<std::path::PathBuf>,
-    ) -> Self {
+    pub fn with_named_package(mut self, name: impl Into<String>, path: impl Into<std::path::PathBuf>) -> Self {
         self.named_packages.insert(name.into(), path.into());
         self
     }
@@ -683,10 +663,7 @@ impl RunConfig {
     /// — is rehydrated and seeded into the scope caches instead of running the factory. The holder
     /// keeps ownership: no teardown is registered for the injected value.
     pub fn with_attached_topology(mut self, name: impl Into<String>, value: serde_json::Value) -> Self {
-        self.attached.push(AttachedTopology {
-            name: name.into(),
-            value,
-        });
+        self.attached.push(AttachedTopology { name: name.into(), value });
         self
     }
 
@@ -727,11 +704,7 @@ impl RunConfig {
         self
     }
 
-    pub fn with_package_namespace(
-        mut self,
-        canonical: impl Into<String>,
-        dir: impl Into<std::path::PathBuf>,
-    ) -> Self {
+    pub fn with_package_namespace(mut self, canonical: impl Into<String>, dir: impl Into<std::path::PathBuf>) -> Self {
         self.package_namespaces.insert(canonical.into(), dir.into());
         self
     }
@@ -756,22 +729,17 @@ use context::*;
 
 pub(crate) use prova_expect::*;
 
-
 mod setup;
 use setup::*;
-
 
 mod plan;
 pub use plan::*;
 
-
 mod capabilities;
 pub use capabilities::*;
 
-
 mod run;
 use run::*;
-
 
 // ---------------------------------------------------------------------------------------------
 // Public entry points
@@ -787,11 +755,7 @@ fn file_chunk_name(path: &Path) -> String {
 fn read_and_collect(path: &Path, config: &RunConfig) -> mlua::Result<(Lua, SharedCollector)> {
     let code = std::fs::read_to_string(path)
         .map_err(|e| mlua::Error::RuntimeError(format!("cannot read {}: {e}", path.display())))?;
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("tests")
-        .to_string();
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("tests").to_string();
     let (lua, col) = build_lua(stem, config)?;
     col.borrow_mut().set_file_path(0, path); // singleton file → index 0, for snapshot colocation
     col.borrow_mut().singleton_suite = true; // one ungrouped file: its own suite, its own state
@@ -830,11 +794,7 @@ pub fn run_path(path: &Path, reporter: &mut dyn Reporter) -> mlua::Result<Summar
     run_path_with(path, reporter, &RunConfig::default())
 }
 
-pub fn run_path_with(
-    path: &Path,
-    reporter: &mut dyn Reporter,
-    config: &RunConfig,
-) -> mlua::Result<Summary> {
+pub fn run_path_with(path: &Path, reporter: &mut dyn Reporter, config: &RunConfig) -> mlua::Result<Summary> {
     reporter.event(&Event::RunStarted);
     let summary = run_file_into(path, reporter, config)?;
     reporter.event(&Event::RunFinished { summary: &summary });
@@ -845,11 +805,7 @@ pub fn run_path_with(
 /// so a suite coordinator can own the run-level events across many files. Creates its own Lua state
 /// and Tokio runtime, so it is self-contained on whatever thread (worker) calls it — the basis for
 /// per-worker-Lua-state parallelism across files.
-pub(crate) fn run_file_into(
-    path: &Path,
-    reporter: &mut dyn Reporter,
-    config: &RunConfig,
-) -> mlua::Result<Summary> {
+pub(crate) fn run_file_into(path: &Path, reporter: &mut dyn Reporter, config: &RunConfig) -> mlua::Result<Summary> {
     let (lua, col) = read_and_collect(path, config)?;
     execute_collected(&lua, &col, reporter, config)
 }
@@ -874,9 +830,8 @@ pub(crate) fn run_suite_files(
 
     // Setup file (fixtures only) runs at the suite level (file index 0).
     if let Some(setup) = setup {
-        let code = std::fs::read_to_string(setup).map_err(|e| {
-            mlua::Error::RuntimeError(format!("cannot read {}: {e}", setup.display()))
-        })?;
+        let code = std::fs::read_to_string(setup)
+            .map_err(|e| mlua::Error::RuntimeError(format!("cannot read {}: {e}", setup.display())))?;
         lua.load(&code).set_name(file_chunk_name(setup)).exec()?;
     }
 
@@ -892,11 +847,7 @@ pub(crate) fn run_suite_files(
 fn load_member_files(lua: &Lua, col: &SharedCollector, files: &[PathBuf]) -> mlua::Result<()> {
     for (i, file) in files.iter().enumerate() {
         let idx = i + 1;
-        let stem = file
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("file")
-            .to_string();
+        let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("file").to_string();
         {
             let mut c = col.borrow_mut();
             c.current_file = idx;
@@ -904,9 +855,8 @@ fn load_member_files(lua: &Lua, col: &SharedCollector, files: &[PathBuf]) -> mlu
             let fg = c.add(0, group_node(stem));
             c.parent_stack.push(fg);
         }
-        let code = std::fs::read_to_string(file).map_err(|e| {
-            mlua::Error::RuntimeError(format!("cannot read {}: {e}", file.display()))
-        })?;
+        let code = std::fs::read_to_string(file)
+            .map_err(|e| mlua::Error::RuntimeError(format!("cannot read {}: {e}", file.display())))?;
         lua.load(&code).set_name(file_chunk_name(file)).exec()?;
         {
             let mut c = col.borrow_mut();
@@ -923,10 +873,7 @@ fn load_member_files(lua: &Lua, col: &SharedCollector, files: &[PathBuf]) -> mlu
 /// Load one suite the way `--list` does — setup first, then every member file; bodies never
 /// execute. The shared front half of every query verb that reads a collection without running it
 /// (`evaluate_reminders`, `collect_reminders`, `collect_switch_census`).
-fn load_suite_collection(
-    suite: &crate::suite::Suite,
-    config: &RunConfig,
-) -> mlua::Result<(Lua, SharedCollector)> {
+fn load_suite_collection(suite: &crate::suite::Suite, config: &RunConfig) -> mlua::Result<(Lua, SharedCollector)> {
     if suite.setup.is_none() && suite.files.len() == 1 {
         return read_and_collect(&suite.files[0], config);
     }
@@ -944,9 +891,8 @@ fn load_collection(
 ) -> mlua::Result<(Lua, SharedCollector)> {
     let (lua, col) = build_lua(name.to_string(), config)?;
     if let Some(setup) = setup {
-        let code = std::fs::read_to_string(setup).map_err(|e| {
-            mlua::Error::RuntimeError(format!("cannot read {}: {e}", setup.display()))
-        })?;
+        let code = std::fs::read_to_string(setup)
+            .map_err(|e| mlua::Error::RuntimeError(format!("cannot read {}: {e}", setup.display())))?;
         lua.load(&code).set_name(file_chunk_name(setup)).exec()?;
     }
     load_member_files(&lua, &col, files)?;
@@ -1019,18 +965,11 @@ pub fn collect_reminders(suites: &[crate::suite::Suite], config: &RunConfig) -> 
             // The one selector grammar narrows this lane like every lane
             // (docs/design/reminders.md#reminders-selectors-narrow): `-k` is a substring over the
             // name and declaring file, `--node` the exact address, `--tags` the reminder's tags.
-            let selected =
-                config.selection.selects_reminder(&def.name, file.as_deref(), &def.tags);
+            let selected = config.selection.selects_reminder(&def.name, file.as_deref(), &def.tags);
             if !selected {
                 continue;
             }
-            out.push(ReminderListing {
-                name: def.name,
-                message: def.message,
-                tags: def.tags,
-                file,
-                line: def.line,
-            });
+            out.push(ReminderListing { name: def.name, message: def.message, tags: def.tags, file, line: def.line });
         }
     }
     out
@@ -1149,15 +1088,11 @@ async fn evaluate_reminder(
         Err(e) => {
             let text = e.to_string();
             let first = text.lines().next().unwrap_or("error").to_string();
-            ReminderState::Unevaluated {
-                reason: format!("condition raised: {first}"),
-            }
+            ReminderState::Unevaluated { reason: format!("condition raised: {first}") }
         }
         Ok(Value::String(s)) => {
             let why = s.to_string_lossy().to_string();
-            ReminderState::Due {
-                why: (!why.is_empty()).then_some(why),
-            }
+            ReminderState::Due { why: (!why.is_empty()).then_some(why) }
         }
         Ok(v) if truthy(&v) => ReminderState::Due { why: None },
         Ok(_) => ReminderState::Watching,
@@ -1181,8 +1116,7 @@ fn execute_collected(
             apply_switch_filter(plan, &config.switches, &config.selection);
         let (plan, mut deselected, mut dropped) = apply_selection(plan, &config.selection);
         let (plan, falsify_deselected, falsify_dropped) = apply_falsify_filter(plan, config.falsify);
-        let (plan, spec_deselected, spec_dropped) =
-            apply_specs_filter(plan, config.promises_only, config.proofs_only);
+        let (plan, spec_deselected, spec_dropped) = apply_specs_filter(plan, config.promises_only, config.proofs_only);
         deselected += switch_deselected + falsify_deselected + spec_deselected;
         dropped.extend(switch_dropped);
         dropped.extend(falsify_dropped);
@@ -1197,10 +1131,8 @@ fn execute_collected(
         offered.extend(offered_by_inputs.keys().cloned());
         let (plan, _reused_leaves, reused) = apply_reuse_filter(plan, &offered, &col.file_paths);
         let reused = qualify_all(reused, &col.file_paths);
-        let reused_inputs: BTreeMap<String, String> = reused
-            .iter()
-            .filter_map(|p| offered_by_inputs.get(p).map(|from| (p.clone(), from.clone())))
-            .collect();
+        let reused_inputs: BTreeMap<String, String> =
+            reused.iter().filter_map(|p| offered_by_inputs.get(p).map(|from| (p.clone(), from.clone()))).collect();
         let state = Rc::new(RunState {
             defs: col.fixtures.clone(),
             suite: Rc::new(RefCell::new(ScopeState::default())),
@@ -1241,9 +1173,7 @@ fn execute_collected(
             }
             if let Some(reg) = &config.attached_registry {
                 // Recover a poisoned lock: the registry is a plain Vec of names, valid at every step.
-                reg.lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(att.name.clone());
+                reg.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(att.name.clone());
             }
         }
     }
@@ -1267,12 +1197,7 @@ fn execute_collected(
         // down per-test). A failure in any of them is reported as its own leaf — a suite whose
         // teardown raised has leaked something, and must not be reported green.
         let mut late = teardown_file_scopes(&state).await;
-        late.extend(teardown_results(
-            "suite",
-            teardown_scope(&state.suite).await,
-            None,
-            None,
-        ));
+        late.extend(teardown_results("suite", teardown_scope(&state.suite).await, None, None));
         emit_finished(reporter, &mut summary, &late);
         summary.duration = started.elapsed();
     });
@@ -1282,14 +1207,11 @@ fn execute_collected(
 mod eval;
 pub use eval::*;
 
-
 mod topology;
 pub use topology::*;
 
-
 mod interning;
 pub use interning::*;
-
 
 mod discover;
 pub use discover::*;
@@ -1361,17 +1283,11 @@ mod tests {
         std::fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
 
         // Directory defaults to layout: sorted relative paths.
-        assert_eq!(
-            serialize_path(&root, None).unwrap(),
-            "Cargo.toml\nsrc/main.rs"
-        );
+        assert_eq!(serialize_path(&root, None).unwrap(), "Cargo.toml\nsrc/main.rs");
         // Content: `=== path ===` sections.
         let content = serialize_path(&root, Some("content")).unwrap();
         assert!(content.contains("=== Cargo.toml ===\nx"), "{content}");
-        assert!(
-            content.contains("=== src/main.rs ===\nfn main() {}"),
-            "{content}"
-        );
+        assert!(content.contains("=== src/main.rs ===\nfn main() {}"), "{content}");
         // A single file serializes to its content (any level).
         assert_eq!(serialize_path(&root.join("Cargo.toml"), None).unwrap(), "x");
         // layout on a file, or an unknown level, is an error.
@@ -1394,16 +1310,11 @@ mod tests {
         std::fs::write(root.join("snapshots/t__alpha.snap.new"), "x").unwrap();
         std::fs::write(root.join("snapshots/notes.txt"), "x").unwrap();
 
-        let reg: SnapshotRegistry =
-            std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashSet::new()));
+        let reg: SnapshotRegistry = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashSet::new()));
         reg.lock().unwrap().insert(referenced.clone()); // only alpha was referenced
 
         let orphans = unreferenced_snapshots(&reg);
-        assert_eq!(
-            orphans,
-            vec![orphan],
-            "only the untouched .snap in a touched dir"
-        );
+        assert_eq!(orphans, vec![orphan], "only the untouched .snap in a touched dir");
 
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -1433,14 +1344,8 @@ mod tests {
         assert_eq!(
             eps,
             vec![
-                Endpoint {
-                    name: "app".into(),
-                    url: "http://u2".into()
-                },
-                Endpoint {
-                    name: "db".into(),
-                    url: "postgres://u1".into()
-                },
+                Endpoint { name: "app".into(), url: "http://u2".into() },
+                Endpoint { name: "db".into(), url: "postgres://u1".into() },
             ]
         );
     }
@@ -1451,13 +1356,7 @@ mod tests {
         let single = lua.create_table().unwrap();
         single.set("url", "amqp://only").unwrap();
         let eps = extract_endpoints(&Value::Table(single), "solo");
-        assert_eq!(
-            eps,
-            vec![Endpoint {
-                name: "solo".into(),
-                url: "amqp://only".into()
-            }]
-        );
+        assert_eq!(eps, vec![Endpoint { name: "solo".into(), url: "amqp://only".into() }]);
     }
 
     /// The whole selection algebra in one place: lanes gate first and the CLI narrows WITHIN

@@ -300,9 +300,8 @@ impl UserData for Process {
                 // IS the program and `child.kill()` alone suffices.)
                 #[cfg(windows)]
                 if let Some(pid) = this.pid {
-                    let _ = std::process::Command::new("taskkill")
-                        .args(["/F", "/T", "/PID", &pid.to_string()])
-                        .output();
+                    let _ =
+                        std::process::Command::new("taskkill").args(["/F", "/T", "/PID", &pid.to_string()]).output();
                 }
                 // On unix the spawn is its own process GROUP: stop the whole tree, exactly as
                 // every bounded conduct's kill does — a booted app's workers must not outlive
@@ -317,9 +316,10 @@ impl UserData for Process {
         methods.add_async_method_mut("wait", |_, mut this, ()| async move {
             match this.child.take() {
                 Some(mut child) => {
-                    let status = child.wait().await.map_err(|e| {
-                        mlua::Error::RuntimeError(format!("process wait failed: {e}"))
-                    })?;
+                    let status = child
+                        .wait()
+                        .await
+                        .map_err(|e| mlua::Error::RuntimeError(format!("process wait failed: {e}")))?;
                     this.lease.take(); // exited on its own — nothing left to sweep
                     Ok(status.code())
                 }
@@ -395,25 +395,13 @@ const ARGV_TEACHING: &[crate::opts::Teaching] = &[(
 /// without `check = true` is a result the proof happily reads).
 fn reject_shell_opts(opts: &Option<Table>, accepted: &[&str], site: &str) -> mlua::Result<()> {
     let Some(t) = opts else { return Ok(()) };
-    crate::opts::Closed {
-        accepted,
-        hidden: &[],
-        teachings: ARGV_TEACHING,
-        example: None,
-    }
-    .check(t, site)
+    crate::opts::Closed { accepted, hidden: &[], teachings: ARGV_TEACHING, example: None }.check(t, site)
 }
 
 /// One duration option, refused rather than dropped when it cannot be read.
-fn opt_duration(
-    opts: &Option<Table>,
-    key: &str,
-    site: &str,
-) -> mlua::Result<Option<std::time::Duration>> {
+fn opt_duration(opts: &Option<Table>, key: &str, site: &str) -> mlua::Result<Option<std::time::Duration>> {
     match opt_string(opts, key)? {
-        Some(s) => crate::model::require_duration(site, key, &s)
-            .map(Some)
-            .map_err(mlua::Error::RuntimeError),
+        Some(s) => crate::model::require_duration(site, key, &s).map(Some).map_err(mlua::Error::RuntimeError),
         None => Ok(None),
     }
 }
@@ -427,12 +415,7 @@ fn parse_run_opts(opts: &Option<Table>) -> mlua::Result<RunOpts> {
         idle_timeout: opt_duration(opts, "idle_timeout", "shell.run")?,
         // `first_byte = "0s"` disables it explicitly — a zero is a choice, not a parse failure.
         first_byte: opt_duration(opts, "first_byte", "shell.run")?.filter(|d| !d.is_zero()),
-        check: opts
-            .as_ref()
-            .map(|o| o.get::<Option<bool>>("check"))
-            .transpose()?
-            .flatten()
-            .unwrap_or(false),
+        check: opts.as_ref().map(|o| o.get::<Option<bool>>("check")).transpose()?.flatten().unwrap_or(false),
         // Fold stderr into stdout in the result — the portable replacement for `2>&1`.
         merge_stderr: opts
             .as_ref()
@@ -505,9 +488,7 @@ fn child_cpu_ticks(pid: u32) -> Option<u64> {
 #[cfg(windows)]
 fn child_cpu_ticks(pid: u32) -> Option<u64> {
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
-    use windows_sys::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
+    use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     // SAFETY: a query-only handle, closed on every path; GetProcessTimes fills four FILETIMEs.
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
@@ -523,8 +504,7 @@ fn child_cpu_ticks(pid: u32) -> Option<u64> {
         if ok == 0 {
             return None;
         }
-        let ticks =
-            |ft: FILETIME| ((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64;
+        let ticks = |ft: FILETIME| ((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64;
         Some(ticks(kernel).saturating_add(ticks(user)))
     }
 }
@@ -562,10 +542,16 @@ pub(super) fn isolate_group(command: &mut tokio::process::Command) {
 /// had been captured when the idle clock ran out, so the error can show where it stalled).
 pub(super) enum Supervised {
     Finished(std::process::Output),
-    Idle { stdout: Vec<u8>, stderr: Vec<u8> },
+    Idle {
+        stdout: Vec<u8>,
+        stderr: Vec<u8>,
+    },
     /// The wall clock fired — the unconditional outer bound, killed as a GROUP like every
     /// controlled kill (docs/design/verifiers.md#conduct-process-group-reaping).
-    Wall { stdout: Vec<u8>, stderr: Vec<u8> },
+    Wall {
+        stdout: Vec<u8>,
+        stderr: Vec<u8>,
+    },
     /// The first-byte clock fired: the tool said NOTHING on either stream, so it never started.
     /// Carries no tails — there are none, and that absence is the whole finding.
     Mute,
@@ -605,14 +591,8 @@ pub(super) async fn run_supervised(
             si.shutdown().await?; // close so the child sees EOF
         }
     }
-    let mut out = child
-        .stdout
-        .take()
-        .ok_or_else(|| std::io::Error::other("child stdout was not captured"))?;
-    let mut err = child
-        .stderr
-        .take()
-        .ok_or_else(|| std::io::Error::other("child stderr was not captured"))?;
+    let mut out = child.stdout.take().ok_or_else(|| std::io::Error::other("child stdout was not captured"))?;
+    let mut err = child.stderr.take().ok_or_else(|| std::io::Error::other("child stderr was not captured"))?;
     let pid = child.id();
     let mut last_cpu = pid.and_then(child_cpu_ticks);
     let deadline = wall.map(|w| tokio::time::Instant::now() + w);
@@ -676,17 +656,10 @@ pub(super) async fn run_supervised(
     // child that closed its pipes but still computes is alive; one that lingers doing nothing
     // is dead.
     loop {
-        let wait_slice = deadline
-            .map(|d| d.saturating_duration_since(tokio::time::Instant::now()).min(tick))
-            .unwrap_or(tick);
+        let wait_slice =
+            deadline.map(|d| d.saturating_duration_since(tokio::time::Instant::now()).min(tick)).unwrap_or(tick);
         match tokio::time::timeout(wait_slice, child.wait()).await {
-            Ok(status) => {
-                return Ok(Supervised::Finished(std::process::Output {
-                    status: status?,
-                    stdout,
-                    stderr,
-                }))
-            }
+            Ok(status) => return Ok(Supervised::Finished(std::process::Output { status: status?, stdout, stderr })),
             Err(_) => {
                 let wall_fired = deadline.is_some_and(|d| tokio::time::Instant::now() >= d);
                 if wall_fired {
@@ -706,11 +679,7 @@ pub(super) async fn run_supervised(
 
 /// One `shell.run` conduct: build the command, bracket the blocking region with progress, drive
 /// it under the stdin/timeout policy, and fold the streams per `merge_stderr`.
-async fn run_command(
-    cmd: &CommandSpec,
-    o: &RunOpts,
-    progress: &Arc<dyn Progress>,
-) -> mlua::Result<ShellResult> {
+async fn run_command(cmd: &CommandSpec, o: &RunOpts, progress: &Arc<dyn Progress>) -> mlua::Result<ShellResult> {
     let mut command = cmd.build();
     if let Some(dir) = &o.cwd {
         command.current_dir(dir);
@@ -740,7 +709,7 @@ async fn run_command(
         let supervised =
             run_supervised(command, o.stdin.clone(), o.idle_timeout, o.timeout, o.first_byte, o.sample.clone())
                 .await
-            .map_err(|e| spawn_failed(cmd, &e))?;
+                .map_err(|e| spawn_failed(cmd, &e))?;
         match supervised {
             Supervised::Finished(output) => output,
             Supervised::Idle { stdout, stderr } => {
@@ -793,16 +762,13 @@ async fn run_command(
                 child.wait_with_output().await
             } else {
                 command.stdin(std::process::Stdio::null());
-                command
-                    .stdout(std::process::Stdio::piped())
-                    .stderr(std::process::Stdio::piped());
+                command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
                 let child = command.spawn()?;
                 let _lease = crate::lease::Lease::register(child.id());
                 child.wait_with_output().await
             }
         };
-        run.await
-            .map_err(|e| spawn_failed(cmd, &e))?
+        run.await.map_err(|e| spawn_failed(cmd, &e))?
     };
 
     let mut stdout = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -833,34 +799,31 @@ pub(crate) fn make_shell(lua: &Lua, progress: &Arc<dyn Progress>) -> mlua::Resul
     let shell = lua.create_table()?;
     // The process transport's interpose posture: the journaling PATH shim (proofs/spec/process).
     shell.set("proxy", super::shellproxy::proxy_fn(lua)?)?;
-    shell.set(
-        "run",
-        {
-            let progress = Arc::clone(progress);
-            lua.create_async_function(move |lua, (cmd, opts): (mlua::Value, Option<Table>)| {
-                let progress = Arc::clone(&progress);
-                async move {
-                    super::runtime_only("shell.run")?;
-                    // A string runs through a shell (`"cargo build --release"` verbatim); an argv
-                    // table runs the program directly — no shell, no quoting.
-                    let cmd = CommandSpec::parse(cmd)?;
-                    let o = parse_run_opts(&opts)?;
-                    let result = run_command(&cmd, &o, &progress).await?;
-                    if o.check && result.code != 0 {
-                        // Builds put failure detail on either stream (msbuild/pnpm favor stdout),
-                        // so the error carries the tail of both — better than a hand-rolled assert.
-                        return Err(mlua::Error::RuntimeError(format!(
-                            "shell.run: command exited {} (check=true): {cmd}\n--- stderr ---\n{}\n--- stdout ---\n{}",
-                            result.code,
-                            tail(&result.stderr, 4096),
-                            tail(&result.stdout, 4096)
-                        )));
-                    }
-                    lua.create_userdata(result)
+    shell.set("run", {
+        let progress = Arc::clone(progress);
+        lua.create_async_function(move |lua, (cmd, opts): (mlua::Value, Option<Table>)| {
+            let progress = Arc::clone(&progress);
+            async move {
+                super::runtime_only("shell.run")?;
+                // A string runs through a shell (`"cargo build --release"` verbatim); an argv
+                // table runs the program directly — no shell, no quoting.
+                let cmd = CommandSpec::parse(cmd)?;
+                let o = parse_run_opts(&opts)?;
+                let result = run_command(&cmd, &o, &progress).await?;
+                if o.check && result.code != 0 {
+                    // Builds put failure detail on either stream (msbuild/pnpm favor stdout),
+                    // so the error carries the tail of both — better than a hand-rolled assert.
+                    return Err(mlua::Error::RuntimeError(format!(
+                        "shell.run: command exited {} (check=true): {cmd}\n--- stderr ---\n{}\n--- stdout ---\n{}",
+                        result.code,
+                        tail(&result.stderr, 4096),
+                        tail(&result.stdout, 4096)
+                    )));
                 }
-            })?
-        },
-    )?;
+                lua.create_userdata(result)
+            }
+        })?
+    })?;
 
     // shell.spawn(cmd, { cwd, env }) → a Process handle for a long-running command (a booted app,
     // a mock server). stdout/stderr are discarded in v1. Called inside prova's runtime, so the
@@ -888,9 +851,8 @@ pub(crate) fn make_shell(lua: &Lua, progress: &Arc<dyn Progress>) -> mlua::Resul
                 .stderr(std::process::Stdio::piped())
                 .kill_on_drop(true);
             isolate_group(&mut command);
-            let mut child = command
-                .spawn()
-                .map_err(|e| mlua::Error::RuntimeError(format!("shell.spawn failed: {e}")))?;
+            let mut child =
+                command.spawn().map_err(|e| mlua::Error::RuntimeError(format!("shell.spawn failed: {e}")))?;
             let pid = child.id();
             let lease = Some(crate::lease::Lease::register(pid));
             let output = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -900,12 +862,7 @@ pub(crate) fn make_shell(lua: &Lua, progress: &Arc<dyn Progress>) -> mlua::Resul
             if let Some(err) = child.stderr.take() {
                 spawn_output_reader(err, output.clone());
             }
-            lua.create_userdata(Process {
-                child: Some(child),
-                pid,
-                output,
-                lease,
-            })
+            lua.create_userdata(Process { child: Some(child), pid, output, lease })
         })?,
     )?;
 
@@ -947,9 +904,10 @@ impl CommandSpec {
         match v {
             mlua::Value::String(s) => Ok(Self::Shell(s.to_str()?.to_string())),
             mlua::Value::Table(t) => {
-                let argv: Vec<String> = t.sequence_values::<String>().collect::<mlua::Result<_>>().map_err(
-                    |e| mlua::Error::RuntimeError(format!("argv entries must all be strings: {e}")),
-                )?;
+                let argv: Vec<String> = t
+                    .sequence_values::<String>()
+                    .collect::<mlua::Result<_>>()
+                    .map_err(|e| mlua::Error::RuntimeError(format!("argv entries must all be strings: {e}")))?;
                 if argv.is_empty() {
                     return Err(mlua::Error::RuntimeError(
                         r#"argv table is empty — expected { "program", "arg", … }"#.into(),
@@ -1080,9 +1038,7 @@ static SESSION: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// Name the session this process's wrapped builds share (the run's id).
 pub fn set_session(id: &str) {
-    *SESSION
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(id.to_owned());
+    *SESSION.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(id.to_owned());
 }
 
 /// The session: one inherited from the environment wins (a gate, or an outer run, is one session
@@ -1090,20 +1046,13 @@ pub fn set_session(id: &str) {
 /// version-controlled tree) one minted for this process, so every build is in a session and a
 /// refusal can always be asked about.
 fn session() -> Option<String> {
-    if let Some(inherited) = std::env::var(HORAI_SESSION_ENV)
-        .ok()
-        .filter(|v| !v.is_empty())
-    {
+    if let Some(inherited) = std::env::var(HORAI_SESSION_ENV).ok().filter(|v| !v.is_empty()) {
         return Some(inherited);
     }
-    let mut own = SESSION
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut own = SESSION.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     Some(
         own.get_or_insert_with(|| {
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos());
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
             format!("prova-{}-{nanos}", std::process::id())
         })
         .clone(),
@@ -1132,9 +1081,7 @@ fn horai_for(argv: &[String]) -> Option<(std::path::PathBuf, bool)> {
     if cargo_at(argv).is_none() || std::env::var(HORAI_ENV).is_ok_and(|v| v == "0") {
         return None;
     }
-    let horai = std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|dir| dir.join("horai"))
-        .find(|p| p.is_file())?;
+    let horai = std::env::split_paths(&std::env::var_os("PATH")?).map(|dir| dir.join("horai")).find(|p| p.is_file())?;
     let can = horai_can(&horai);
     wraps(argv, can).then_some((horai, can.sessions))
 }
@@ -1143,11 +1090,8 @@ fn horai_for(argv: &[String]) -> Option<(std::path::PathBuf, bool)> {
 /// path per process: `horai run` with no command answers with its own usage, which names `run`, and
 /// names HORAI_SESSION once it counts kept builds by session.
 fn horai_can(horai: &std::path::Path) -> Horai {
-    static KNOWN: std::sync::Mutex<Vec<(std::path::PathBuf, Horai)>> =
-        std::sync::Mutex::new(Vec::new());
-    let mut known = KNOWN
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    static KNOWN: std::sync::Mutex<Vec<(std::path::PathBuf, Horai)>> = std::sync::Mutex::new(Vec::new());
+    let mut known = KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((_, can)) = known.iter().find(|(p, _)| p == horai) {
         return *can;
     }
@@ -1157,10 +1101,7 @@ fn horai_can(horai: &std::path::Path) -> Horai {
         .output()
         .map(|o| String::from_utf8_lossy(&o.stderr).into_owned())
         .unwrap_or_default();
-    let can = Horai {
-        run: usage.contains("run: usage"),
-        sessions: usage.contains(HORAI_SESSION_ENV),
-    };
+    let can = Horai { run: usage.contains("run: usage"), sessions: usage.contains(HORAI_SESSION_ENV) };
     known.push((horai.to_path_buf(), can));
     can
 }
@@ -1168,37 +1109,21 @@ fn horai_can(horai: &std::path::Path) -> Horai {
 /// Where cargo's subcommand sits in `argv` (`cargo x` at 1, `cargo +toolchain x` at 2), or `None`
 /// when `argv` is not cargo.
 fn cargo_at(argv: &[String]) -> Option<usize> {
-    let cargo = argv.first().is_some_and(|p| {
-        std::path::Path::new(p)
-            .file_name()
-            .is_some_and(|n| n == "cargo")
-    });
-    cargo.then(|| {
-        if argv.get(1).is_some_and(|a| a.starts_with('+')) {
-            2
-        } else {
-            1
-        }
-    })
+    let cargo = argv.first().is_some_and(|p| std::path::Path::new(p).file_name().is_some_and(|n| n == "cargo"));
+    cargo.then(|| if argv.get(1).is_some_and(|a| a.starts_with('+')) { 2 } else { 1 })
 }
 
 /// `cargo nextest run …` or `cargo +toolchain nextest r …`, by argv.
 fn is_nextest_run(argv: &[String]) -> bool {
     cargo_at(argv).is_some_and(|at| {
-        argv.get(at).is_some_and(|a| a == "nextest")
-            && argv.get(at + 1).is_some_and(|a| a == "run" || a == "r")
+        argv.get(at).is_some_and(|a| a == "nextest") && argv.get(at + 1).is_some_and(|a| a == "run" || a == "r")
     })
 }
 
 /// A cargo command that builds into the target: build, check, clippy, test (and short forms).
 fn is_cargo_build(argv: &[String]) -> bool {
     cargo_at(argv).is_some_and(|at| {
-        argv.get(at).is_some_and(|a| {
-            matches!(
-                a.as_str(),
-                "build" | "b" | "check" | "c" | "clippy" | "test" | "t"
-            )
-        })
+        argv.get(at).is_some_and(|a| matches!(a.as_str(), "build" | "b" | "check" | "c" | "clippy" | "test" | "t"))
     })
 }
 
@@ -1216,28 +1141,16 @@ mod horai_session_tests {
     /// prune after each one.
     #[test]
     fn every_cargo_build_is_wrapped_only_when_horai_counts_sessions() {
-        let old = Horai {
-            run: true,
-            sessions: false,
-        };
-        let new = Horai {
-            run: true,
-            sessions: true,
-        };
-        let none = Horai {
-            run: false,
-            sessions: false,
-        };
+        let old = Horai { run: true, sessions: false };
+        let new = Horai { run: true, sessions: true };
+        let none = Horai { run: false, sessions: false };
         let nextest = v(&["cargo", "nextest", "run", "--workspace"]);
         let clippy = v(&["cargo", "+nightly", "clippy", "--workspace"]);
         let build = v(&["cargo", "build", "--workspace"]);
         let fmt = v(&["cargo", "fmt", "--all", "--check"]);
         let other = v(&["git", "status"]);
         assert!(wraps(&nextest, old) && wraps(&nextest, new), "nextest, as before");
-        assert!(
-            !wraps(&clippy, old) && !wraps(&build, old),
-            "an older horai wraps nothing new"
-        );
+        assert!(!wraps(&clippy, old) && !wraps(&build, old), "an older horai wraps nothing new");
         assert!(wraps(&clippy, new) && wraps(&build, new), "with sessions, every build");
         assert!(!wraps(&fmt, new), "fmt builds nothing");
         assert!(!wraps(&other, new), "not cargo");
@@ -1261,11 +1174,7 @@ mod horai_session_tests {
 /// installed, or not on this PATH. Other kinds (a permission bit, a bad interpreter line) are left
 /// to speak for themselves rather than be told they are a PATH problem.
 fn spawn_failed(cmd: &CommandSpec, e: &std::io::Error) -> mlua::Error {
-    let hint = if e.kind() == std::io::ErrorKind::NotFound {
-        " — is it installed and on PATH?"
-    } else {
-        ""
-    };
+    let hint = if e.kind() == std::io::ErrorKind::NotFound { " — is it installed and on PATH?" } else { "" };
     mlua::Error::RuntimeError(format!("shell.run failed to spawn `{cmd}`: {e}{hint}"))
 }
 
@@ -1363,9 +1272,7 @@ mod horai_tests {
 
     #[test]
     fn only_a_cargo_nextest_run_is_wrapped_in_horai() {
-        assert!(is_nextest_run(&argv(
-            "cargo nextest run --workspace --profile prova"
-        )));
+        assert!(is_nextest_run(&argv("cargo nextest run --workspace --profile prova")));
         assert!(is_nextest_run(&argv("/usr/bin/cargo +nightly nextest r")));
         assert!(!is_nextest_run(&argv("cargo nextest list")));
         assert!(!is_nextest_run(&argv("cargo build")));

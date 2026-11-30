@@ -21,20 +21,14 @@ fn empty_selection_runs_everything() {
 
 #[test]
 fn keyword_selects_by_path_substring() {
-    let s = run_with(Selection {
-        keywords: vec!["alpha".into()],
-        ..Default::default()
-    });
+    let s = run_with(Selection { keywords: vec!["alpha".into()], ..Default::default() });
     assert_eq!(s.passed, 1);
     assert_eq!(s.deselected, 5); // five other leaves (the flow counts once)
 }
 
 #[test]
 fn dependencies_are_pulled_in() {
-    let s = run_with(Selection {
-        keywords: vec!["charlie".into()],
-        ..Default::default()
-    });
+    let s = run_with(Selection { keywords: vec!["charlie".into()], ..Default::default() });
     // charlie selected → bravo pulled in as its gate.
     assert_eq!(s.passed, 2);
     assert_eq!(s.deselected, 4);
@@ -42,40 +36,28 @@ fn dependencies_are_pulled_in() {
 
 #[test]
 fn tags_match_inherited_group_tags() {
-    let s = run_with(Selection {
-        tags: vec!["slow".into()],
-        ..Default::default()
-    });
+    let s = run_with(Selection { tags: vec!["slow".into()], ..Default::default() });
     assert_eq!(s.passed, 1); // delta via the group's tag
     assert_eq!(s.deselected, 5);
 }
 
 #[test]
 fn tag_excludes_narrow() {
-    let s = run_with(Selection {
-        tag_excludes: vec!["slow".into()],
-        ..Default::default()
-    });
+    let s = run_with(Selection { tag_excludes: vec!["slow".into()], ..Default::default() });
     assert_eq!(s.passed, 6); // everything but delta (flow = 2 passes)
     assert_eq!(s.deselected, 1);
 }
 
 #[test]
 fn keyword_exclude_narrows() {
-    let s = run_with(Selection {
-        keyword_excludes: vec!["flow".into()],
-        ..Default::default()
-    });
+    let s = run_with(Selection { keyword_excludes: vec!["flow".into()], ..Default::default() });
     assert_eq!(s.passed, 5);
     assert_eq!(s.deselected, 1); // the flow leaf
 }
 
 #[test]
 fn flows_are_atomic_under_selection() {
-    let s = run_with(Selection {
-        keywords: vec!["second step".into()],
-        ..Default::default()
-    });
+    let s = run_with(Selection { keywords: vec!["second step".into()], ..Default::default() });
     // Matching one step selects the whole flow: both steps run.
     assert_eq!(s.passed, 2);
     assert_eq!(s.deselected, 5);
@@ -83,10 +65,7 @@ fn flows_are_atomic_under_selection() {
 
 #[test]
 fn exact_node_selection() {
-    let s = run_with(Selection {
-        nodes: vec!["echo fast".into()],
-        ..Default::default()
-    });
+    let s = run_with(Selection { nodes: vec!["echo fast".into()], ..Default::default() });
     assert_eq!(s.passed, 1);
     assert_eq!(s.deselected, 5);
 }

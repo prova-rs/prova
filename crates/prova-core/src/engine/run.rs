@@ -42,15 +42,10 @@ pub(super) struct NodeResult {
 ///   the test) or remove it — so an implementation cannot land still flagged `spec`.
 /// - All skipped → untouched: an unmet `requires` wins over spec (nothing was observed).
 pub(super) fn apply_spec_inversion(results: &mut [NodeResult], reason: &str, strict: bool) {
-    let failed = results
-        .iter()
-        .any(|r| !r.teardown && r.outcome == Outcome::Failed);
+    let failed = results.iter().any(|r| !r.teardown && r.outcome == Outcome::Failed);
     if failed {
         if !strict {
-            for r in results
-                .iter_mut()
-                .filter(|r| !r.teardown && r.outcome == Outcome::Failed)
-            {
+            for r in results.iter_mut().filter(|r| !r.teardown && r.outcome == Outcome::Failed) {
                 r.outcome = Outcome::Promised;
                 r.promises = Some(reason.to_string());
             }
@@ -61,14 +56,9 @@ pub(super) fn apply_spec_inversion(results: &mut [NodeResult], reason: &str, str
     // proves context. Graduation is a tense change — promises → proves — and the message carries
     // the exact replacement so keeping a promise and recording it land in one edit.
     let fix = format!("proves = {reason:?}");
-    for r in results
-        .iter_mut()
-        .filter(|r| !r.teardown && r.outcome == Outcome::Passed)
-    {
+    for r in results.iter_mut().filter(|r| !r.teardown && r.outcome == Outcome::Passed) {
         r.outcome = Outcome::Failed;
-        r.message = Some(format!(
-            "promise kept — change `promises` to {fix} (keep the context) or remove the flag"
-        ));
+        r.message = Some(format!("promise kept — change `promises` to {fix} (keep the context) or remove the flag"));
     }
 }
 
@@ -131,11 +121,7 @@ fn infra_of(err: Option<&mlua::Error>, outcome: Outcome, falsifying: bool) -> Op
 /// The falsification pass: break the system FIRST, then run the body against the wreckage. A
 /// falsifier that itself raises is a failure of the mutation, not of the proof, and says so —
 /// otherwise a broken falsifier would masquerade as a body that correctly went red.
-async fn run_falsifier(
-    item: &PlanItem,
-    state: &Rc<RunState>,
-    ctx_ud: &mlua::AnyUserData,
-) -> Option<String> {
+async fn run_falsifier(item: &PlanItem, state: &Rc<RunState>, ctx_ud: &mlua::AnyUserData) -> Option<String> {
     if !state.falsify {
         return None;
     }
@@ -217,11 +203,7 @@ async fn drive_bounded(
     run: &RunHandle,
 ) -> Result<mlua::Result<()>, Exceeded> {
     let wall = state.timeout_cap.or(item.timeout);
-    let idle = item.idle_timeout.or(if state.falsify {
-        Some(FALSIFY_IDLE_DEFAULT)
-    } else {
-        None
-    });
+    let idle = item.idle_timeout.or(if state.falsify { Some(FALSIFY_IDLE_DEFAULT) } else { None });
 
     if wall.is_none() && idle.is_none() {
         return Ok(call.await);
@@ -350,10 +332,7 @@ pub(super) async fn run_one(
         let (outcome, message) = if r.skip.is_some() {
             (Outcome::Skipped, r.skip.clone())
         } else if let Err(err) = &result {
-            (
-                Outcome::Failed,
-                Some(r.failure.clone().unwrap_or_else(|| err.to_string())),
-            )
+            (Outcome::Failed, Some(r.failure.clone().unwrap_or_else(|| err.to_string())))
         } else {
             (Outcome::Passed, None)
         };
@@ -361,11 +340,8 @@ pub(super) async fn run_one(
     };
 
     let falsifying = state.falsify && item.falsifier.is_some();
-    let (outcome, message) = if falsifying {
-        invert_for_falsify(outcome, message, falsifier_error)
-    } else {
-        (outcome, message)
-    };
+    let (outcome, message) =
+        if falsifying { invert_for_falsify(outcome, message, falsifier_error) } else { (outcome, message) };
     let cause = infra_of(result.as_ref().err(), outcome, falsifying);
 
     let errors = teardown_scope(&test_scope).await;
@@ -414,10 +390,7 @@ pub(super) async fn run_flow(lua: &Lua, steps: &[PlanItem], state: &Rc<RunState>
             continue;
         }
         let step_results = run_one(lua, step, state, Some(flow_scope.clone())).await;
-        if step_results
-            .iter()
-            .any(|r| !r.teardown && r.outcome == Outcome::Failed)
-        {
+        if step_results.iter().any(|r| !r.teardown && r.outcome == Outcome::Failed) {
             let failed = step_name(&step.path);
             cascade = Some(format!("skipped: earlier step {failed:?} failed"));
         }
@@ -425,11 +398,7 @@ pub(super) async fn run_flow(lua: &Lua, steps: &[PlanItem], state: &Rc<RunState>
     }
 
     let errors = teardown_scope(&flow_scope).await;
-    let label = steps
-        .first()
-        .map(|s| flow_label(&s.path))
-        .unwrap_or("flow")
-        .to_string();
+    let label = steps.first().map(|s| flow_label(&s.path)).unwrap_or("flow").to_string();
     let file = steps.first().and_then(|s| state.file_path_str(s.file));
     results.extend(teardown_results(&label, errors, file.as_deref(), None));
     results
@@ -631,9 +600,7 @@ impl ResourceTable {
 /// below is what says so on screen; this only decides whether to keep waiting and bill the round.
 fn stalled_on_lock(leaves: &[Leaf], started: &[bool], outcome: &[Option<Outcome>]) -> bool {
     (0..leaves.len()).any(|i| {
-        !started[i]
-            && outcome[i].is_none()
-            && leaves[i].deps.iter().all(|&d| outcome[d] == Some(Outcome::Passed))
+        !started[i] && outcome[i].is_none() && leaves[i].deps.iter().all(|&d| outcome[d] == Some(Outcome::Passed))
     })
 }
 
@@ -647,12 +614,7 @@ fn stalled_on_lock(leaves: &[Leaf], started: &[bool], outcome: &[Option<Outcome>
 /// drops the exclusion the author asked for. Saying so up front neither hangs nor lies.
 fn ancestor_upgrade_refusal(leaves: &[Leaf], config: &RunConfig) -> Option<String> {
     leaves.iter().flat_map(|leaf| leaf.reqs.iter()).find_map(|r| {
-        crate::locks::ancestor_upgrade_refusal(
-            &r.token,
-            r.shared,
-            r.machine,
-            config.project_dir.as_deref(),
-        )
+        crate::locks::ancestor_upgrade_refusal(&r.token, r.shared, r.machine, config.project_dir.as_deref())
     })
 }
 
@@ -681,8 +643,7 @@ fn announce_queued(
         leaf.reqs
             .iter()
             .find_map(|r| {
-                let path =
-                    crate::locks::lock_path(&r.token, r.machine, config.project_dir.as_deref())?;
+                let path = crate::locks::lock_path(&r.token, r.machine, config.project_dir.as_deref())?;
                 Some(crate::locks::holder::describe_holders(&path))
             })
             .unwrap_or_else(|| "held by another prova instance".to_string())
@@ -692,11 +653,7 @@ fn announce_queued(
     *slot = Some(crate::progress::start(
         config.progress(),
         crate::progress::Kind::Waiting,
-        format!(
-            "lock(s) {} ({holder}) — {} is queued",
-            tokens.join(", "),
-            unit_name(leaf)
-        ),
+        format!("lock(s) {} ({holder}) — {} is queued", tokens.join(", "), unit_name(leaf)),
     ));
 }
 
@@ -744,22 +701,16 @@ pub(super) async fn run_plan(
                 if started[i] || outcome[i].is_some() {
                     continue;
                 }
-                let reason = if let Some(reason) = &leaves[i].precondition_skip {
-                    Some(reason.clone())
-                } else if !leaves[i].deps.iter().all(|&d| outcome[d].is_some()) {
-                    None // deps not all resolved yet — decide later
-                } else {
-                    leaves[i]
-                        .deps
-                        .iter()
-                        .find(|&&d| outcome[d] != Some(Outcome::Passed))
-                        .map(|&blocker| {
-                            format!(
-                                "skipped: dependency {:?} did not pass",
-                                unit_name(&leaves[blocker])
-                            )
+                let reason =
+                    if let Some(reason) = &leaves[i].precondition_skip {
+                        Some(reason.clone())
+                    } else if !leaves[i].deps.iter().all(|&d| outcome[d].is_some()) {
+                        None // deps not all resolved yet — decide later
+                    } else {
+                        leaves[i].deps.iter().find(|&&d| outcome[d] != Some(Outcome::Passed)).map(|&blocker| {
+                            format!("skipped: dependency {:?} did not pass", unit_name(&leaves[blocker]))
                         })
-                };
+                    };
                 if let Some(reason) = reason {
                     let results = skip_leaf(&leaves[i].unit, &reason, state);
                     for path in leaves[i].unit.leaf_paths() {
@@ -782,11 +733,7 @@ pub(super) async fn run_plan(
             if started[i] || outcome[i].is_some() {
                 continue;
             }
-            if !leaves[i]
-                .deps
-                .iter()
-                .all(|&d| outcome[d] == Some(Outcome::Passed))
-            {
+            if !leaves[i].deps.iter().all(|&d| outcome[d] == Some(Outcome::Passed)) {
                 continue;
             }
             if !resources.try_acquire(&leaves[i].reqs, config.project_dir.as_deref()) {

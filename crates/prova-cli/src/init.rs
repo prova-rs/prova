@@ -73,10 +73,7 @@ fn package_state() -> Option<PackageState> {
             None
         }
     };
-    Some(PackageState {
-        package_root,
-        packages_dir,
-    })
+    Some(PackageState { package_root, packages_dir })
 }
 
 /// Everything `prova init`'s flag loop can set.
@@ -246,12 +243,7 @@ fn resolve_entry(
     // Refuse to clobber — unless the entry declares it AUGMENTS an initialized package
     // (`in_package = "allow"`), in which case the archetype decides what to write.
     if entry.in_package == crate::catalog::InPackage::Deny {
-        for existing in [
-            "prova.toml",
-            ".prova.toml",
-            "prova/prova.toml",
-            ".prova/prova.toml",
-        ] {
+        for existing in ["prova.toml", ".prova.toml", "prova/prova.toml", ".prova/prova.toml"] {
             if Path::new(".").join(existing).is_file() {
                 eprintln!("prova init: already initialized ({existing} exists)");
                 return Err(crate::exit::config());
@@ -289,10 +281,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
 
     let destination = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let answers = prova_archetect::string_answers(merged);
-    println!(
-        "prova: rendering {key:?} from {} ({})",
-        entry.source, entry.origin
-    );
+    println!("prova: rendering {key:?} from {} ({})", entry.source, entry.origin);
     if !entry.description.is_empty() {
         println!("prova: {}", entry.description);
     }
@@ -301,12 +290,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
         &destination,
         answers,
         switches,
-        prova_archetect::RenderMode {
-            defaults: use_defaults,
-            headless,
-            offline,
-            update: *update,
-        },
+        prova_archetect::RenderMode { defaults: use_defaults, headless, offline, update: *update },
     ) {
         eprintln!("prova init: render failed: {err}");
         return crate::exit::host();
@@ -317,17 +301,13 @@ pub fn run(args: Vec<String>) -> ExitCode {
     if luals {
         match crate::home::find(root) {
             Ok(Some(home)) => {
-                if let Err(err) =
-                    crate::ide::wire(&home, crate::manifest::Manage::Always, &sys_layout)
-                {
+                if let Err(err) = crate::ide::wire(&home, crate::manifest::Manage::Always, &sys_layout) {
                     eprintln!("prova init: IDE annotations: {err}");
                     return crate::exit::host();
                 }
             }
             Ok(None) => {
-                println!(
-                    "prova: no prova.toml was rendered — skipping IDE wiring (run `prova ide setup` later)"
-                );
+                println!("prova: no prova.toml was rendered — skipping IDE wiring (run `prova ide setup` later)");
             }
             Err(err) => {
                 eprintln!("prova init: {err}");
@@ -361,25 +341,14 @@ fn select_key(catalog: &crate::catalog::Catalog) -> Result<String, ExitCode> {
     let choices: Vec<Choice> = catalog
         .entries
         .iter()
-        .map(|(key, entry)| Choice {
-            key: key.clone(),
-            description: entry.description.clone(),
-        })
+        .map(|(key, entry)| Choice { key: key.clone(), description: entry.description.clone() })
         .collect();
     // Start the cursor on `default` when it's present, so Enter takes the common path.
-    let start = choices
-        .iter()
-        .position(|c| c.key == DEFAULT_KEY)
-        .unwrap_or(0);
+    let start = choices.iter().position(|c| c.key == DEFAULT_KEY).unwrap_or(0);
 
-    match inquire::Select::new("Select a prova init archetype:", choices)
-        .with_starting_cursor(start)
-        .prompt()
-    {
+    match inquire::Select::new("Select a prova init archetype:", choices).with_starting_cursor(start).prompt() {
         Ok(choice) => Ok(choice.key),
-        Err(
-            inquire::InquireError::OperationCanceled | inquire::InquireError::OperationInterrupted,
-        ) => {
+        Err(inquire::InquireError::OperationCanceled | inquire::InquireError::OperationInterrupted) => {
             eprintln!("prova init: cancelled");
             Err(ExitCode::from(130))
         }
@@ -413,18 +382,26 @@ mod tests {
     #[test]
     fn parse_args_reads_the_full_grammar() {
         let cli = parse(&[
-            "starter", "--no-ide", "--headless", "--defaults", "--offline", "-a", "org=acme",
-            "--answer", "team=core", "-s", "ci", "--switch", "docker",
+            "starter",
+            "--no-ide",
+            "--headless",
+            "--defaults",
+            "--offline",
+            "-a",
+            "org=acme",
+            "--answer",
+            "team=core",
+            "-s",
+            "ci",
+            "--switch",
+            "docker",
         ])
         .ok()
         .unwrap();
         assert_eq!(cli.key.as_deref(), Some("starter"));
         assert!(!cli.luals);
         assert!(cli.headless && cli.defaults && cli.offline && !cli.list);
-        assert_eq!(
-            cli.answers,
-            vec![("org".into(), "acme".into()), ("team".into(), "core".into())]
-        );
+        assert_eq!(cli.answers, vec![("org".into(), "acme".into()), ("team".into(), "core".into())]);
         assert_eq!(cli.switches, vec!["ci".to_string(), "docker".to_string()]);
     }
 
@@ -442,10 +419,7 @@ mod tests {
     /// deduplicated union with `prova:in-package` marking a package-rooted render.
     #[test]
     fn merged_inputs_layer_state_entry_then_cli() {
-        let state = Some(PackageState {
-            package_root: "../..".into(),
-            packages_dir: Some("proofs/packages".into()),
-        });
+        let state = Some(PackageState { package_root: "../..".into(), packages_dir: Some("proofs/packages".into()) });
         let entry = crate::catalog::Resolved {
             source: "unused".into(),
             origin: "test".into(),
@@ -469,10 +443,7 @@ mod tests {
         let (answers, switches) = merged_inputs(&state, &entry, &cli);
         assert_eq!(answers["org"], "cli-org", "CLI answer beats the entry's");
         assert_eq!(answers["prova_package_root"], "../..");
-        assert_eq!(
-            answers["prova_plugin_root"], "proofs/packages",
-            "the deprecated alias is still served"
-        );
+        assert_eq!(answers["prova_plugin_root"], "proofs/packages", "the deprecated alias is still served");
         assert_eq!(
             switches,
             vec!["prova:in-package".to_string(), "ci".to_string(), "docker".to_string()],

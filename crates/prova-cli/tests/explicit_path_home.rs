@@ -46,10 +46,7 @@ fn plugin_package(root: &Path) {
         &root.join("plugin/prova.toml"),
         "[package]\nname = \"greeter\"\nentry = \"impl.lua\"\n\n[requires]\nprova = \">=0.1\"\n",
     );
-    write(
-        &root.join("plugin/impl.lua"),
-        "return { hello = function(n) return \"hello \" .. n end }\n",
-    );
+    write(&root.join("plugin/impl.lua"), "return { hello = function(n) return \"hello \" .. n end }\n");
     write(
         &root.join("project/prova.toml"),
         "[run]\nproofs = [\"tests\"]\n\n[dependencies]\ngreet = { path = \"../plugin\" }\n",
@@ -72,14 +69,8 @@ fn explicit_file_resolves_manifest_plugins() {
     let output = prova(&t.0.join("project"), &t.0, &["tests/greet_test.lua"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "prova failed.\nstdout:\n{stdout}\nstderr:\n{stderr}"
-    );
-    assert!(
-        stdout.contains("explicit file resolves the manifest plugin"),
-        "stdout:\n{stdout}"
-    );
+    assert!(output.status.success(), "prova failed.\nstdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(stdout.contains("explicit file resolves the manifest plugin"), "stdout:\n{stdout}");
 }
 
 // The home anchors at the NAMED PATH, not the cwd: running from a neutral directory (no manifest
@@ -94,14 +85,8 @@ fn explicit_file_anchors_home_at_the_file_not_the_cwd() {
     let output = prova(&neutral, &t.0, &[file.to_str().unwrap()]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "prova failed.\nstdout:\n{stdout}\nstderr:\n{stderr}"
-    );
-    assert!(
-        stdout.contains("explicit file resolves the manifest plugin"),
-        "stdout:\n{stdout}"
-    );
+    assert!(output.status.success(), "prova failed.\nstdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(stdout.contains("explicit file resolves the manifest plugin"), "stdout:\n{stdout}");
 }
 
 // Selection narrows the files, never their environment: a named file whose directory carries a
@@ -126,10 +111,7 @@ fn explicit_file_keeps_sibling_suite_membership() {
     let output = prova(&t.0.join("project"), &t.0, &["proofs/read_test.lua"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "prova failed.\nstdout:\n{stdout}\nstderr:\n{stderr}"
-    );
+    assert!(output.status.success(), "prova failed.\nstdout:\n{stdout}\nstderr:\n{stderr}");
     assert!(stdout.contains("sees the suite fixture"), "stdout:\n{stdout}");
 }
 
@@ -146,10 +128,7 @@ fn explicit_file_outside_any_package_still_runs_bare() {
     let output = prova(&t.0.join("loose"), &t.0, &["adhoc_test.lua"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "prova failed.\nstdout:\n{stdout}\nstderr:\n{stderr}"
-    );
+    assert!(output.status.success(), "prova failed.\nstdout:\n{stdout}\nstderr:\n{stderr}");
     assert!(stdout.contains("runs with builtins only"), "stdout:\n{stdout}");
 }
 
@@ -159,20 +138,10 @@ fn explicit_file_outside_any_package_still_runs_bare() {
 fn explicit_files_spanning_two_packages_are_refused() {
     let t = Tmp::new("span");
     for pkg in ["one", "two"] {
-        write(
-            &t.0.join(pkg).join("prova.toml"),
-            "[run]\nproofs = [\"proofs\"]\n",
-        );
-        write(
-            &t.0.join(pkg).join("proofs/x_test.lua"),
-            "prova.test(\"x\", function(t) t:expect(1):equals(1) end)\n",
-        );
+        write(&t.0.join(pkg).join("prova.toml"), "[run]\nproofs = [\"proofs\"]\n");
+        write(&t.0.join(pkg).join("proofs/x_test.lua"), "prova.test(\"x\", function(t) t:expect(1):equals(1) end)\n");
     }
-    let output = prova(
-        &t.0,
-        &t.0,
-        &["one/proofs/x_test.lua", "two/proofs/x_test.lua"],
-    );
+    let output = prova(&t.0, &t.0, &["one/proofs/x_test.lua", "two/proofs/x_test.lua"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "expected refusal.\nstderr:\n{stderr}");
     assert!(
@@ -190,14 +159,8 @@ fn explicit_file_runs_in_a_package_that_declares_no_proofs() {
         &t.0.join("plugin/prova.toml"),
         "[package]\nname = \"greeter\"\nentry = \"impl.lua\"\n\n[requires]\nprova = \">=0.1\"\n",
     );
-    write(
-        &t.0.join("plugin/impl.lua"),
-        "return { hello = function(n) return \"hello \" .. n end }\n",
-    );
-    write(
-        &t.0.join("project/prova.toml"),
-        "[dependencies]\ngreet = { path = \"../plugin\" }\n",
-    );
+    write(&t.0.join("plugin/impl.lua"), "return { hello = function(n) return \"hello \" .. n end }\n");
+    write(&t.0.join("project/prova.toml"), "[dependencies]\ngreet = { path = \"../plugin\" }\n");
     write(
         &t.0.join("project/scratch/greet_test.lua"),
         "local greet = require(\"greet\")\n\
@@ -208,12 +171,6 @@ fn explicit_file_runs_in_a_package_that_declares_no_proofs() {
     let output = prova(&t.0.join("project"), &t.0, &["scratch/greet_test.lua"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "prova failed.\nstdout:\n{stdout}\nstderr:\n{stderr}"
-    );
-    assert!(
-        stdout.contains("proofs key not required for explicit runs"),
-        "stdout:\n{stdout}"
-    );
+    assert!(output.status.success(), "prova failed.\nstdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(stdout.contains("proofs key not required for explicit runs"), "stdout:\n{stdout}");
 }

@@ -8,10 +8,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
-use mlua::{
-    Function, Lua, LuaSerdeExt, Table, UserData, UserDataFields, UserDataMethods,
-    Value,
-};
+use mlua::{Function, Lua, LuaSerdeExt, Table, UserData, UserDataFields, UserDataMethods, Value};
 
 use crate::model::parse_duration;
 
@@ -163,15 +160,8 @@ struct CassetteResponse {
 /// by default — a cassette carrying a live bearer token is a security incident, not a bug. This
 /// is a floor, not a guarantee: a bespoke auth header needs `redact = { … }`, and a cassette is
 /// real traffic that deserves a read before it is committed.
-const REDACTED_HEADERS: &[&str] = &[
-    "authorization",
-    "proxy-authorization",
-    "cookie",
-    "set-cookie",
-    "x-api-key",
-    "api-key",
-    "x-auth-token",
-];
+const REDACTED_HEADERS: &[&str] =
+    &["authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key", "api-key", "x-auth-token"];
 
 const REDACTION: &str = "REDACTED";
 
@@ -190,22 +180,10 @@ const HOP_BY_HOP: &[&str] = &[
     "trailer",
 ];
 
-fn redact_into(
-    headers: &[(String, String)],
-    extra: &[String],
-    out: &mut BTreeMap<String, String>,
-) {
+fn redact_into(headers: &[(String, String)], extra: &[String], out: &mut BTreeMap<String, String>) {
     for (k, v) in headers {
-        let redacted = REDACTED_HEADERS.contains(&k.as_str())
-            || extra.iter().any(|e| e.eq_ignore_ascii_case(k));
-        out.insert(
-            k.clone(),
-            if redacted {
-                REDACTION.to_string()
-            } else {
-                v.clone()
-            },
-        );
+        let redacted = REDACTED_HEADERS.contains(&k.as_str()) || extra.iter().any(|e| e.eq_ignore_ascii_case(k));
+        out.insert(k.clone(), if redacted { REDACTION.to_string() } else { v.clone() });
     }
 }
 
@@ -224,17 +202,12 @@ struct Replay {
 
 impl Replay {
     fn load(path: &str) -> mlua::Result<Self> {
-        let text = std::fs::read_to_string(path).map_err(|e| {
-            mlua::Error::RuntimeError(format!("http.mock: reading cassette {path:?}: {e}"))
-        })?;
-        let c: Cassette = serde_json::from_str(&text).map_err(|e| {
-            mlua::Error::RuntimeError(format!("http.mock: parsing cassette {path:?}: {e}"))
-        })?;
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| mlua::Error::RuntimeError(format!("http.mock: reading cassette {path:?}: {e}")))?;
+        let c: Cassette = serde_json::from_str(&text)
+            .map_err(|e| mlua::Error::RuntimeError(format!("http.mock: parsing cassette {path:?}: {e}")))?;
         let n = c.entries.len();
-        Ok(Replay {
-            entries: c.entries,
-            consumed: vec![false; n],
-        })
+        Ok(Replay { entries: c.entries, consumed: vec![false; n] })
     }
 
     /// First *unconsumed* entry for this key. Consuming means repeated identical calls replay in
@@ -334,12 +307,8 @@ fn start(lua: &Lua, opts: Option<&Table>) -> mlua::Result<MockServer> {
     if let Some(o) = opts {
         crate::opts::reject_unknown(o, MOCK_OPTS, "http.mock")?;
         match o.get::<Option<Value>>("network")? {
-            Some(Value::Boolean(true)) => {
-                network_host = Some("host.docker.internal".to_string())
-            }
-            Some(Value::String(name)) => {
-                network_host = Some(name.to_string_lossy().to_string())
-            }
+            Some(Value::Boolean(true)) => network_host = Some("host.docker.internal".to_string()),
+            Some(Value::String(name)) => network_host = Some(name.to_string_lossy().to_string()),
             Some(Value::Boolean(false)) | None | Some(Value::Nil) => {}
             Some(other) => {
                 return Err(mlua::Error::RuntimeError(format!(
@@ -350,9 +319,7 @@ fn start(lua: &Lua, opts: Option<&Table>) -> mlua::Result<MockServer> {
         }
         init.passthrough = o.get::<Option<String>>("passthrough")?;
         init.record = o.get::<Option<String>>("record")?;
-        init.allow_handler_errors = o
-            .get::<Option<bool>>("allow_handler_errors")?
-            .unwrap_or(false);
+        init.allow_handler_errors = o.get::<Option<bool>>("allow_handler_errors")?.unwrap_or(false);
         let replay_path = o.get::<Option<String>>("replay")?;
         if let Some(t) = o.get::<Option<Table>>("redact")? {
             // Stored VERBATIM: `redact_into` compares header names case-insensitively already,
@@ -385,20 +352,14 @@ fn start(lua: &Lua, opts: Option<&Table>) -> mlua::Result<MockServer> {
 
     // Loopback unless a cross-substrate vantage was asked for. Binding all interfaces is the
     // security-relevant bit, so it is gated on the same explicit `network` request.
-    let bind_ip = if network_host.is_some() {
-        "0.0.0.0"
-    } else {
-        "127.0.0.1"
-    };
+    let bind_ip = if network_host.is_some() { "0.0.0.0" } else { "127.0.0.1" };
     let std_listener = std::net::TcpListener::bind((bind_ip, 0))
         .map_err(|e| mlua::Error::RuntimeError(format!("http.mock: bind: {e}")))?;
     std_listener
         .set_nonblocking(true)
         .map_err(|e| mlua::Error::RuntimeError(format!("http.mock: set_nonblocking: {e}")))?;
-    let port = std_listener
-        .local_addr()
-        .map_err(|e| mlua::Error::RuntimeError(format!("http.mock: local_addr: {e}")))?
-        .port();
+    let port =
+        std_listener.local_addr().map_err(|e| mlua::Error::RuntimeError(format!("http.mock: local_addr: {e}")))?.port();
     let listener = tokio::net::TcpListener::from_std(std_listener)
         .map_err(|e| mlua::Error::RuntimeError(format!("http.mock: from_std: {e}")))?;
 
@@ -493,11 +454,8 @@ async fn handle(
             ))
         }
     };
-    let params: Vec<(String, String)> =
-        hit.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
-    let reply = hit
-        .as_ref()
-        .map(|(i, _)| state.borrow().stubs[*i].reply.clone());
+    let params: Vec<(String, String)> = hit.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
+    let reply = hit.as_ref().map(|(i, _)| state.borrow().stubs[*i].reply.clone());
 
     // A stub always wins over the dial. That is what makes *partial* mocking work: stub the one
     // endpoint you need to control, let everything else reach the real service.
@@ -524,10 +482,7 @@ async fn handle(
 
 /// No stub matched: consult the dial. Replay answers from a recording; passthrough forwards to
 /// the real dependency; otherwise it is a 404, exactly as in Phase A.
-async fn unmatched(
-    state: &Shared,
-    rd: &RequestData,
-) -> (ReplySpec, &'static str, Option<String>) {
+async fn unmatched(state: &Shared, rd: &RequestData) -> (ReplySpec, &'static str, Option<String>) {
     let (has_replay, passthrough) = {
         let s = state.borrow();
         (s.replay.is_some(), s.passthrough.clone())
@@ -538,19 +493,12 @@ async fn unmatched(
         let key = replay_key(&rd.method, &rd.path, &query);
         let hit = {
             let mut s = state.borrow_mut();
-            s.replay
-                .as_mut()
-                .and_then(|r| r.take(&key))
-                .map(|resp| ReplySpec {
-                    status: resp.status,
-                    body: resp.body.clone().into_bytes(),
-                    headers: resp
-                        .headers
-                        .iter()
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect(),
-                    delay: None,
-                })
+            s.replay.as_mut().and_then(|r| r.take(&key)).map(|resp| ReplySpec {
+                status: resp.status,
+                body: resp.body.clone().into_bytes(),
+                headers: resp.headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                delay: None,
+            })
         };
         return match hit {
             Some(spec) => (spec, "replay", None),
@@ -577,19 +525,13 @@ async fn unmatched(
             }
             // 502 is the honest status: *we* are a gateway and the upstream did not answer.
             // Reporting the mock's own failure as a 500 would blame the SUT for our plumbing.
-            Err(e) => (
-                ReplySpec::plain(502, &format!("prova http.mock: upstream {base}: {e}")),
-                "passthrough",
-                Some(e),
-            ),
+            Err(e) => {
+                (ReplySpec::plain(502, &format!("prova http.mock: upstream {base}: {e}")), "passthrough", Some(e))
+            }
         };
     }
 
-    (
-        ReplySpec::plain(404, "prova http.mock: no matching stub"),
-        "unmatched",
-        None,
-    )
+    (ReplySpec::plain(404, "prova http.mock: no matching stub"), "unmatched", None)
 }
 
 /// Forward one request to the real dependency, verbatim but for the hop-by-hop headers.
@@ -610,8 +552,8 @@ async fn forward(base: &str, rd: &RequestData) -> Result<ReplySpec, String> {
         url.push('?');
         url.push_str(&q.join("&"));
     }
-    let method = reqwest::Method::from_bytes(rd.method.as_bytes())
-        .map_err(|e| format!("bad method {:?}: {e}", rd.method))?;
+    let method =
+        reqwest::Method::from_bytes(rd.method.as_bytes()).map_err(|e| format!("bad method {:?}: {e}", rd.method))?;
     let mut req = reqwest::Client::new().request(method, &url);
     for (k, v) in &rd.headers {
         if HOP_BY_HOP.contains(&k.as_str()) {
@@ -628,20 +570,10 @@ async fn forward(base: &str, rd: &RequestData) -> Result<ReplySpec, String> {
         .headers()
         .iter()
         .filter(|(k, _)| !HOP_BY_HOP.contains(&k.as_str()))
-        .map(|(k, v)| {
-            (
-                k.as_str().to_ascii_lowercase(),
-                v.to_str().unwrap_or_default().to_string(),
-            )
-        })
+        .map(|(k, v)| (k.as_str().to_ascii_lowercase(), v.to_str().unwrap_or_default().to_string()))
         .collect();
     let body = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
-    Ok(ReplySpec {
-        status,
-        body,
-        headers,
-        delay: None,
-    })
+    Ok(ReplySpec { status, body, headers, delay: None })
 }
 
 /// Append a forwarded exchange to the pending cassette. Only *forwarded* traffic is recorded: a
@@ -683,32 +615,18 @@ async fn run_handler(
 ) -> (ReplySpec, Option<String>) {
     let req_tbl = match req_to_lua(lua, rd, params) {
         Ok(t) => t,
-        Err(e) => {
-            return (
-                ReplySpec::plain(500, "mock: handler input"),
-                Some(e.to_string()),
-            )
-        }
+        Err(e) => return (ReplySpec::plain(500, "mock: handler input"), Some(e.to_string())),
     };
     match f.call_async::<Value>(req_tbl).await {
         Ok(Value::Table(t)) => match parse_reply(lua, &t) {
             Ok(s) => (s, None),
-            Err(e) => (
-                ReplySpec::plain(500, &format!("mock: handler reply: {e}")),
-                Some(e.to_string()),
-            ),
+            Err(e) => (ReplySpec::plain(500, &format!("mock: handler reply: {e}")), Some(e.to_string())),
         },
         Ok(other) => {
-            let msg = format!(
-                "mock: handler must return a response table, returned a {}",
-                other.type_name()
-            );
+            let msg = format!("mock: handler must return a response table, returned a {}", other.type_name());
             (ReplySpec::plain(500, &msg), Some(msg))
         }
-        Err(e) => (
-            ReplySpec::plain(500, &format!("mock: handler raised: {e}")),
-            Some(e.to_string()),
-        ),
+        Err(e) => (ReplySpec::plain(500, &format!("mock: handler raised: {e}")), Some(e.to_string())),
     }
 }
 
@@ -732,38 +650,25 @@ fn respond(
     }
     // Record *every* request, matched or not. An unmatched call is usually the most interesting
     // thing a mock can tell you — it is the SUT doing something you did not predict.
-    state.borrow_mut().journal.push(Recorded {
-        req,
-        params,
-        status: spec.status,
-        matched,
-        source,
-        error,
-    });
+    state.borrow_mut().journal.push(Recorded { req, params, status: spec.status, matched, source, error });
 
     let mut builder = Response::builder().status(spec.status);
     for (k, v) in &spec.headers {
         builder = builder.header(k.as_str(), v.as_str());
     }
-    builder
-        .body(Full::new(Bytes::from(spec.body)))
-        .unwrap_or_else(|e| {
-            // Response::new is infallible by construction — no builder, no second error path.
-            let mut resp =
-                Response::new(Full::new(Bytes::from(format!("mock: bad response: {e}"))));
-            *resp.status_mut() = hyper::StatusCode::INTERNAL_SERVER_ERROR;
-            resp
-        })
+    builder.body(Full::new(Bytes::from(spec.body))).unwrap_or_else(|e| {
+        // Response::new is infallible by construction — no builder, no second error path.
+        let mut resp = Response::new(Full::new(Bytes::from(format!("mock: bad response: {e}"))));
+        *resp.status_mut() = hyper::StatusCode::INTERNAL_SERVER_ERROR;
+        resp
+    })
 }
 
 async fn read_request(req: Request<Incoming>) -> RequestData {
     let method = req.method().as_str().to_string();
     let uri = req.uri().clone();
     let path = uri.path().to_string();
-    let query = uri
-        .query()
-        .map(|q| form_urlencoded::parse(q.as_bytes()).into_owned().collect())
-        .unwrap_or_default();
+    let query = uri.query().map(|q| form_urlencoded::parse(q.as_bytes()).into_owned().collect()).unwrap_or_default();
     let headers = req
         .headers()
         .iter()
@@ -771,25 +676,11 @@ async fn read_request(req: Request<Incoming>) -> RequestData {
             // Lowercase: HTTP header names are case-insensitive, so a journal that preserved the
             // sender's casing would make `r.headers["X-Idempotency-Key"]` work or not depending
             // on which client wrote the request. One spelling, always.
-            (
-                k.as_str().to_ascii_lowercase(),
-                v.to_str().unwrap_or_default().to_string(),
-            )
+            (k.as_str().to_ascii_lowercase(), v.to_str().unwrap_or_default().to_string())
         })
         .collect();
-    let body = req
-        .into_body()
-        .collect()
-        .await
-        .map(|c| c.to_bytes().to_vec())
-        .unwrap_or_default();
-    RequestData {
-        method,
-        path,
-        query,
-        headers,
-        body,
-    }
+    let body = req.into_body().collect().await.map(|c| c.to_bytes().to_vec()).unwrap_or_default();
+    RequestData { method, path, query, headers, body }
 }
 
 /// First match wins — insertion order. A later, more specific stub does not override an earlier
@@ -808,9 +699,7 @@ fn find_match(lua: &Lua, state: &Shared, rd: &RequestData) -> mlua::Result<Optio
             .iter()
             .enumerate()
             .filter(|(_, stub)| {
-                stub.method
-                    .as_ref()
-                    .is_none_or(|m| rd.method.eq_ignore_ascii_case(m))
+                stub.method.as_ref().is_none_or(|m| rd.method.eq_ignore_ascii_case(m))
                     && stub.path.as_ref().is_none_or(|p| &rd.path == p)
             })
             .map(|(i, stub)| (i, stub.path_matches.clone(), stub.route.clone()))
@@ -884,9 +773,7 @@ fn recorded_to_lua(lua: &Lua, r: &Recorded, seq: usize) -> mlua::Result<Table> {
 fn parse_reply(lua: &Lua, t: &Table) -> mlua::Result<ReplySpec> {
     let status = t.get::<Option<u16>>("status")?.unwrap_or(200);
     if !(100..=599).contains(&status) {
-        return Err(mlua::Error::RuntimeError(format!(
-            "mock reply: status must be 100..599, got {status}"
-        )));
+        return Err(mlua::Error::RuntimeError(format!("mock reply: status must be 100..599, got {status}")));
     }
 
     let mut headers: Vec<(String, String)> = Vec::new();
@@ -908,9 +795,8 @@ fn parse_reply(lua: &Lua, t: &Table) -> mlua::Result<ReplySpec> {
     let body = match (json, body_str) {
         (Some(j), _) => {
             let jv: serde_json::Value = lua.from_value(j)?;
-            let bytes = serde_json::to_vec(&jv).map_err(|e| {
-                mlua::Error::RuntimeError(format!("mock reply: encoding `json`: {e}"))
-            })?;
+            let bytes = serde_json::to_vec(&jv)
+                .map_err(|e| mlua::Error::RuntimeError(format!("mock reply: encoding `json`: {e}")))?;
             if !headers.iter().any(|(k, _)| k == "content-type") {
                 headers.push(("content-type".into(), "application/json".into()));
             }
@@ -921,18 +807,14 @@ fn parse_reply(lua: &Lua, t: &Table) -> mlua::Result<ReplySpec> {
     };
 
     let delay = match t.get::<Option<String>>("delay")? {
-        Some(s) => Some(parse_duration(&s).ok_or_else(|| {
-            mlua::Error::RuntimeError(format!("mock reply: bad `delay` duration {s:?}"))
-        })?),
+        Some(s) => Some(
+            parse_duration(&s)
+                .ok_or_else(|| mlua::Error::RuntimeError(format!("mock reply: bad `delay` duration {s:?}")))?,
+        ),
         None => None,
     };
 
-    Ok(ReplySpec {
-        status,
-        body,
-        headers,
-        delay,
-    })
+    Ok(ReplySpec { status, body, headers, delay })
 }
 
 impl UserData for MockServer {
@@ -957,15 +839,10 @@ impl UserData for MockServer {
         // m:on{ method?, path?, path_matches? } → a stub handle to :reply on.
         methods.add_method("on", |lua, this, spec: Table| {
             let stub = Stub {
-                method: spec
-                    .get::<Option<String>>("method")?
-                    .map(|m| m.to_ascii_uppercase()),
+                method: spec.get::<Option<String>>("method")?.map(|m| m.to_ascii_uppercase()),
                 path: spec.get::<Option<String>>("path")?,
                 path_matches: spec.get::<Option<String>>("path_matches")?,
-                route: spec
-                    .get::<Option<String>>("route")?
-                    .as_deref()
-                    .map(compile_route),
+                route: spec.get::<Option<String>>("route")?.as_deref().map(compile_route),
                 reply: Reply::Unset,
             };
             let idx = {
@@ -973,10 +850,7 @@ impl UserData for MockServer {
                 s.stubs.push(stub);
                 s.stubs.len() - 1
             };
-            lua.create_userdata(StubHandle {
-                state: this.state.clone(),
-                idx,
-            })
+            lua.create_userdata(StubHandle { state: this.state.clone(), idx })
         });
 
         // m:received(filter?) → the journal, as plain Lua tables. Deliberately *data*, not a
@@ -1028,9 +902,8 @@ impl UserData for MockServer {
         // native here; `corrupt`/`throttle` are byte-level conditions — interpose a
         // `socket.proxy` in front for those, and the error says so instead of half-faking it.
         methods.add_method("latency", |_, this, d: String| {
-            let dur = parse_duration(&d).ok_or_else(|| {
-                mlua::Error::RuntimeError(format!("latency: bad duration {d:?}"))
-            })?;
+            let dur =
+                parse_duration(&d).ok_or_else(|| mlua::Error::RuntimeError(format!("latency: bad duration {d:?}")))?;
             this.state.borrow_mut().latency = Some(dur);
             Ok(())
         });
@@ -1039,13 +912,9 @@ impl UserData for MockServer {
             Ok(())
         });
         methods.add_method("after", |lua, this, d: String| {
-            let delay = parse_duration(&d).ok_or_else(|| {
-                mlua::Error::RuntimeError(format!("after: bad duration {d:?}"))
-            })?;
-            lua.create_userdata(HttpFuse {
-                delay,
-                state: this.state.clone(),
-            })
+            let delay =
+                parse_duration(&d).ok_or_else(|| mlua::Error::RuntimeError(format!("after: bad duration {d:?}")))?;
+            lua.create_userdata(HttpFuse { delay, state: this.state.clone() })
         });
         methods.add_method("corrupt", |_, _this, ()| {
             Err::<(), _>(mlua::Error::RuntimeError(
@@ -1082,9 +951,8 @@ impl UserData for HttpFuse {
             Ok(())
         });
         methods.add_method("latency", |_, this, d: String| {
-            let dur = parse_duration(&d).ok_or_else(|| {
-                mlua::Error::RuntimeError(format!("latency: bad duration {d:?}"))
-            })?;
+            let dur =
+                parse_duration(&d).ok_or_else(|| mlua::Error::RuntimeError(format!("latency: bad duration {d:?}")))?;
             let delay = this.delay;
             let state = this.state.clone();
             tokio::task::spawn_local(async move {
@@ -1109,9 +977,7 @@ pub(crate) fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
         crate::opts::reject_unknown(&opts, PROXY_OPTS, "http.proxy")?;
         let upstream = opts.get::<Option<String>>("upstream")?;
         let cassette = opts.get::<Option<String>>("cassette")?;
-        let mode = opts
-            .get::<Option<String>>("mode")?
-            .unwrap_or_else(|| "passthrough".to_string());
+        let mode = opts.get::<Option<String>>("mode")?.unwrap_or_else(|| "passthrough".to_string());
         let redact = opts.get::<Option<Value>>("redact")?;
 
         let translated = lua.create_table()?;
@@ -1195,18 +1061,14 @@ fn write_cassette(state: &Shared) -> mlua::Result<()> {
     let Some(path) = s.record.clone() else {
         return Ok(());
     };
-    let cassette = Cassette {
-        version: 1,
-        entries: std::mem::take(&mut s.recorded),
-    };
+    let cassette = Cassette { version: 1, entries: std::mem::take(&mut s.recorded) };
     let text = serde_json::to_string_pretty(&cassette)
         .map_err(|e| mlua::Error::RuntimeError(format!("http.mock: encoding cassette: {e}")))?;
     // The literal-string floor on top of by-header-name redaction: a secret named in `redact`
     // never survives into the file even if it rode in a query param or body, not a header.
     let text = super::cassette::scrub(text, &s.redact);
-    std::fs::write(&path, text).map_err(|e| {
-        mlua::Error::RuntimeError(format!("http.mock: writing cassette {path:?}: {e}"))
-    })
+    std::fs::write(&path, text)
+        .map_err(|e| mlua::Error::RuntimeError(format!("http.mock: writing cassette {path:?}: {e}")))
 }
 
 impl UserData for StubHandle {

@@ -63,11 +63,8 @@ fn an_unknown_name_and_a_tag_on_a_path_source_are_refused_with_the_fix() {
 #[test]
 fn env_overrides_match_by_env_spelling_and_the_cli_wins_over_them() {
     let env = from_env(
-        [
-            ("PROVA_DEP_PROJECT_STANDARDS".to_string(), "v1.4.0".to_string()),
-            ("UNRELATED".to_string(), "x".to_string()),
-        ]
-        .into_iter(),
+        [("PROVA_DEP_PROJECT_STANDARDS".to_string(), "v1.4.0".to_string()), ("UNRELATED".to_string(), "x".to_string())]
+            .into_iter(),
     )
     .unwrap();
     assert_eq!(env.len(), 1);

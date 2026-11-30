@@ -62,9 +62,7 @@ impl Mode {
             "auto" => Ok(Mode::Auto),
             "always" => Ok(Mode::Always),
             "never" | "none" | "off" => Ok(Mode::Never),
-            other => Err(format!(
-                "unknown progress mode {other:?} — expected auto, always, or never"
-            )),
+            other => Err(format!("unknown progress mode {other:?} — expected auto, always, or never")),
         }
     }
 }
@@ -89,10 +87,7 @@ pub struct StderrProgress {
 
 impl StderrProgress {
     pub fn new() -> Arc<StderrProgress> {
-        Arc::new(StderrProgress {
-            live: Mutex::new(BTreeMap::new()),
-            next_id: AtomicU64::new(0),
-        })
+        Arc::new(StderrProgress { live: Mutex::new(BTreeMap::new()), next_id: AtomicU64::new(0) })
     }
 
     /// Start the sweep thread that announces long-running activities *while* they are running.
@@ -124,26 +119,14 @@ impl StderrProgress {
     /// deliberately passes values rather than a handle (keeping it object-safe and letting a null
     /// implementation cost nothing).
     fn find(live: &mut BTreeMap<u64, Live>, kind: Kind, subject: &str) -> Option<u64> {
-        live.iter()
-            .find(|(_, e)| e.kind == kind && e.subject == subject)
-            .map(|(id, _)| *id)
+        live.iter().find(|(_, e)| e.kind == kind && e.subject == subject).map(|(id, _)| *id)
     }
 }
 
 /// Emit the retroactive start line for an activity that has proven slow enough to matter.
 fn announce(entry: &mut Live) {
-    let detail = entry
-        .detail
-        .as_deref()
-        .map(|d| format!(" ({d})"))
-        .unwrap_or_default();
-    let _ = writeln!(
-        std::io::stderr(),
-        "prova: {} {}{}…",
-        entry.kind.verb(),
-        entry.subject,
-        detail
-    );
+    let detail = entry.detail.as_deref().map(|d| format!(" ({d})")).unwrap_or_default();
+    let _ = writeln!(std::io::stderr(), "prova: {} {}{}…", entry.kind.verb(), entry.subject, detail);
     entry.announced = true;
 }
 
@@ -154,13 +137,7 @@ impl Progress for StderrProgress {
         if let Ok(mut live) = self.live.lock() {
             live.insert(
                 id,
-                Live {
-                    kind,
-                    subject: subject.to_string(),
-                    started: Instant::now(),
-                    announced: false,
-                    detail: None,
-                },
+                Live { kind, subject: subject.to_string(), started: Instant::now(), announced: false, detail: None },
             );
         }
     }
@@ -261,10 +238,7 @@ mod tests {
         let p = StderrProgress::new();
         p.begin(Kind::Command, "echo hi");
         p.finish(Kind::Command, "echo hi", Duration::from_millis(5), None);
-        assert!(
-            p.live.lock().unwrap().is_empty(),
-            "the activity must be reaped, announced or not"
-        );
+        assert!(p.live.lock().unwrap().is_empty(), "the activity must be reaped, announced or not");
     }
 
     // An announced activity must always resolve — an open "pulling…" that never completes is the

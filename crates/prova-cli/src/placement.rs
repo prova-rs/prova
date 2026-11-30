@@ -44,10 +44,7 @@ pub fn configured(manifest_broker: Option<&str>) -> Option<(String, Source)> {
             return Some((v.to_string(), Source::Env));
         }
     }
-    manifest_broker
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(|v| (v.to_string(), Source::Manifest))
+    manifest_broker.map(str::trim).filter(|v| !v.is_empty()).map(|v| (v.to_string(), Source::Manifest))
 }
 
 /// What `hello` learned about the broker — enough to announce it and to know which optional
@@ -72,8 +69,7 @@ pub fn hello(addr: &str) -> Result<BrokerInfo, String> {
              remote reach is the broker's business)"
         ));
     };
-    let stream = UnixStream::connect(path)
-        .map_err(|e| format!("cannot reach the placement broker at {addr}: {e}"))?;
+    let stream = UnixStream::connect(path).map_err(|e| format!("cannot reach the placement broker at {addr}: {e}"))?;
 
     let request = serde_json::json!({
         "id": 0,
@@ -81,58 +77,37 @@ pub fn hello(addr: &str) -> Result<BrokerInfo, String> {
         "protocol": PROTOCOL,
         "client": format!("prova/{}", env!("CARGO_PKG_VERSION")),
     });
-    let mut writer = stream
-        .try_clone()
-        .map_err(|e| format!("placement broker connection at {addr}: {e}"))?;
-    writeln!(writer, "{request}")
-        .map_err(|e| format!("cannot speak to the placement broker at {addr}: {e}"))?;
+    let mut writer = stream.try_clone().map_err(|e| format!("placement broker connection at {addr}: {e}"))?;
+    writeln!(writer, "{request}").map_err(|e| format!("cannot speak to the placement broker at {addr}: {e}"))?;
 
     let mut line = String::new();
     BufReader::new(stream)
         .read_line(&mut line)
         .map_err(|e| format!("no hello from the placement broker at {addr}: {e}"))?;
     if line.trim().is_empty() {
-        return Err(format!(
-            "the placement broker at {addr} closed the connection without answering hello"
-        ));
+        return Err(format!("the placement broker at {addr} closed the connection without answering hello"));
     }
-    let frame: serde_json::Value = serde_json::from_str(&line)
-        .map_err(|e| format!("malformed hello from the placement broker at {addr}: {e}"))?;
+    let frame: serde_json::Value =
+        serde_json::from_str(&line).map_err(|e| format!("malformed hello from the placement broker at {addr}: {e}"))?;
 
     if !frame.get("ok").and_then(serde_json::Value::as_bool).unwrap_or(false) {
-        let message = frame
-            .get("message")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("hello refused");
+        let message = frame.get("message").and_then(serde_json::Value::as_str).unwrap_or("hello refused");
         return Err(format!("the placement broker at {addr} refused hello: {message}"));
     }
-    let protocol = frame
-        .get("protocol")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("")
-        .to_string();
+    let protocol = frame.get("protocol").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
     if !protocol.starts_with("1.") {
         return Err(format!(
             "the placement broker at {addr} speaks protocol {protocol:?}, this prova speaks {PROTOCOL}"
         ));
     }
     Ok(BrokerInfo {
-        broker: frame
-            .get("broker")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("(unidentified broker)")
-            .to_string(),
+        broker: frame.get("broker").and_then(serde_json::Value::as_str).unwrap_or("(unidentified broker)").to_string(),
         protocol,
         nodes: frame.get("nodes").and_then(serde_json::Value::as_u64).unwrap_or(0),
         features: frame
             .get("features")
             .and_then(serde_json::Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(serde_json::Value::as_str)
-                    .map(str::to_string)
-                    .collect()
-            })
+            .map(|a| a.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect())
             .unwrap_or_default(),
     })
 }
@@ -185,10 +160,8 @@ mod tests {
 
     #[test]
     fn hello_negotiates_the_opening_turn() {
-        let (addr, broker) = stub_broker(
-            "ok",
-            Some(r#"{"ok":true,"protocol":"1.0","broker":"stub","nodes":3,"features":["exec"]}"#),
-        );
+        let (addr, broker) =
+            stub_broker("ok", Some(r#"{"ok":true,"protocol":"1.0","broker":"stub","nodes":3,"features":["exec"]}"#));
         let info = hello(&addr).unwrap();
         assert_eq!((info.broker.as_str(), info.protocol.as_str(), info.nodes), ("stub", "1.0", 3));
         assert_eq!(info.features, vec!["exec".to_string()]);

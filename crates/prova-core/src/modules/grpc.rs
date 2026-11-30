@@ -10,7 +10,6 @@ use tonic::codegen::http::uri::PathAndQuery;
 pub(super) use tonic::transport::Channel;
 use tonic::{Request, Status};
 
-
 fn err(msg: impl Into<String>) -> mlua::Error {
     mlua::Error::RuntimeError(msg.into())
 }
@@ -38,11 +37,7 @@ pub(crate) fn make(lua: &Lua) -> mlua::Result<Table> {
             let (tls, tls_requested) = tls_opts(&opts, "grpc.client")?;
             let channel = connect_channel_tls(&addr, &tls, tls_requested).await?;
             let pool = build_pool(&channel).await?;
-            lua.create_userdata(Client {
-                channel,
-                pool,
-                timeout,
-            })
+            lua.create_userdata(Client { channel, pool, timeout })
         })?,
     )?;
     // grpc.wait_for(addr, { timeout = "30s", every = "500ms" }) — poll until the server answers a
@@ -65,9 +60,7 @@ pub(crate) fn make(lua: &Lua) -> mlua::Result<Table> {
                     }
                 }
                 if Instant::now() >= deadline {
-                    return Err(err(format!(
-                        "grpc.wait_for timed out after {timeout:?} waiting for {addr}"
-                    )));
+                    return Err(err(format!("grpc.wait_for timed out after {timeout:?} waiting for {addr}")));
                 }
                 tokio::time::sleep(every).await;
             }
@@ -94,42 +87,32 @@ struct Client {
 
 impl UserData for Client {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_async_method(
-            "call",
-            |lua, this, (method, req): (String, Option<Value>)| async move {
-                let input = build_request(&lua, &this.pool, &method, req)?;
-                match invoke(&this.channel, &this.pool, &method, input, this.timeout).await {
-                    Ok(msg) => response_to_lua(&lua, &msg),
-                    Err(status) => Err(err(format!(
-                        "grpc call {method} failed: {} ({})",
-                        status.message(),
-                        status.code()
-                    ))),
+        methods.add_async_method("call", |lua, this, (method, req): (String, Option<Value>)| async move {
+            let input = build_request(&lua, &this.pool, &method, req)?;
+            match invoke(&this.channel, &this.pool, &method, input, this.timeout).await {
+                Ok(msg) => response_to_lua(&lua, &msg),
+                Err(status) => Err(err(format!("grpc call {method} failed: {} ({})", status.message(), status.code()))),
+            }
+        });
+        methods.add_async_method("call_status", |lua, this, (method, req): (String, Option<Value>)| async move {
+            let input = build_request(&lua, &this.pool, &method, req)?;
+            let out = lua.create_table()?;
+            match invoke(&this.channel, &this.pool, &method, input, this.timeout).await {
+                Ok(msg) => {
+                    out.set("ok", true)?;
+                    out.set("code", "Ok")?;
+                    out.set("message", "")?;
+                    out.set("response", response_to_lua(&lua, &msg)?)?;
                 }
-            },
-        );
-        methods.add_async_method(
-            "call_status",
-            |lua, this, (method, req): (String, Option<Value>)| async move {
-                let input = build_request(&lua, &this.pool, &method, req)?;
-                let out = lua.create_table()?;
-                match invoke(&this.channel, &this.pool, &method, input, this.timeout).await {
-                    Ok(msg) => {
-                        out.set("ok", true)?;
-                        out.set("code", "Ok")?;
-                        out.set("message", "")?;
-                        out.set("response", response_to_lua(&lua, &msg)?)?;
-                    }
-                    Err(status) => {
-                        out.set("ok", false)?;
-                        out.set("code", format!("{:?}", status.code()))?;
-                        out.set("message", status.message().to_string())?;
-                        out.set("response", Value::Nil)?;
-                    }
+                Err(status) => {
+                    out.set("ok", false)?;
+                    out.set("code", format!("{:?}", status.code()))?;
+                    out.set("message", status.message().to_string())?;
+                    out.set("response", Value::Nil)?;
                 }
-                Ok(out)
-            },
-        );
+            }
+            Ok(out)
+        });
     }
 }
 
@@ -164,8 +147,7 @@ pub(super) async fn connect_channel_tls(
     } else {
         format!("http://{addr}")
     };
-    let endpoint = Channel::from_shared(uri)
-        .map_err(|e| err(format!("grpc: invalid address {addr:?}: {e}")))?;
+    let endpoint = Channel::from_shared(uri).map_err(|e| err(format!("grpc: invalid address {addr:?}: {e}")))?;
     let endpoint = if wants_tls {
         #[cfg(feature = "tls")]
         {
@@ -176,10 +158,7 @@ pub(super) async fn connect_channel_tls(
     } else {
         endpoint
     };
-    endpoint
-        .connect()
-        .await
-        .map_err(|e| err(format!("grpc: could not connect to {addr}: {e}")))
+    endpoint.connect().await.map_err(|e| err(format!("grpc: could not connect to {addr}: {e}")))
 }
 
 /// Serialize a pool back to the encoded `FileDescriptorSet` bytes reflection serves — how a
@@ -187,9 +166,7 @@ pub(super) async fn connect_channel_tls(
 /// self-describing cassette (proofs/spec/cassettes/grpc). The bytes round-trip through the same
 /// tonic-reflection builder the mock's protox bytes do, so the prost-types versions agree.
 pub(super) fn pool_to_fds_bytes(pool: &DescriptorPool) -> Vec<u8> {
-    let set = prost_types::FileDescriptorSet {
-        file: pool.file_descriptor_protos().cloned().collect(),
-    };
+    let set = prost_types::FileDescriptorSet { file: pool.file_descriptor_protos().cloned().collect() };
     set.encode_to_vec()
 }
 
@@ -199,18 +176,12 @@ pub(super) fn pool_from_fds_bytes(bytes: &[u8]) -> mlua::Result<DescriptorPool> 
     let set = prost_types::FileDescriptorSet::decode(bytes)
         .map_err(|e| err(format!("grpc: decoding cassette schema: {e}")))?;
     let mut pool = DescriptorPool::new();
-    pool.add_file_descriptor_protos(set.file)
-        .map_err(|e| err(format!("grpc: building pool from cassette: {e}")))?;
+    pool.add_file_descriptor_protos(set.file).map_err(|e| err(format!("grpc: building pool from cassette: {e}")))?;
     Ok(pool)
 }
 
 /// Turn a Lua request table into a wire-ready `DynamicMessage` for `method`'s input type.
-fn build_request(
-    lua: &Lua,
-    pool: &DescriptorPool,
-    method: &str,
-    req: Option<Value>,
-) -> mlua::Result<DynamicMessage> {
+fn build_request(lua: &Lua, pool: &DescriptorPool, method: &str, req: Option<Value>) -> mlua::Result<DynamicMessage> {
     let desc = method_descriptor(pool, method)?;
     let json: serde_json::Value = match req {
         Some(v) => lua.from_value(v)?,
@@ -226,42 +197,28 @@ fn build_request(
 /// as Lua numbers rather than strings (tests assert `res.id`, not `res.id == "3"`; Lua numbers
 /// are exact through 2^53, far beyond any test-scale id).
 fn response_to_lua(lua: &Lua, msg: &DynamicMessage) -> mlua::Result<Value> {
-    let opts = SerializeOptions::new()
-        .skip_default_fields(false)
-        .use_proto_field_name(true)
-        .stringify_64_bit_integers(false);
+    let opts =
+        SerializeOptions::new().skip_default_fields(false).use_proto_field_name(true).stringify_64_bit_integers(false);
     let value = msg
         .serialize_with_options(serde_json::value::Serializer, &opts)
         .map_err(|e| err(format!("grpc: decoding response: {e}")))?;
     lua.to_value(&value)
 }
 
-fn method_descriptor(
-    pool: &DescriptorPool,
-    method: &str,
-) -> mlua::Result<prost_reflect::MethodDescriptor> {
+fn method_descriptor(pool: &DescriptorPool, method: &str) -> mlua::Result<prost_reflect::MethodDescriptor> {
     // Accept "pkg.Service/Method" or "/pkg.Service/Method".
     let trimmed = method.trim_start_matches('/');
-    let (service, method_name) = trimmed.rsplit_once('/').ok_or_else(|| {
-        err(format!(
-            "grpc: method must be \"package.Service/Method\", got {method:?}"
-        ))
-    })?;
+    let (service, method_name) = trimmed
+        .rsplit_once('/')
+        .ok_or_else(|| err(format!("grpc: method must be \"package.Service/Method\", got {method:?}")))?;
     let svc = pool.get_service_by_name(service).ok_or_else(|| {
         err(format!(
             "grpc: service {service:?} not found via reflection (known: {})",
-            pool.services()
-                .map(|s| s.full_name().to_string())
-                .collect::<Vec<_>>()
-                .join(", ")
+            pool.services().map(|s| s.full_name().to_string()).collect::<Vec<_>>().join(", ")
         ))
     })?;
     let method = svc.methods().find(|m| m.name() == method_name);
-    method.ok_or_else(|| {
-        err(format!(
-            "grpc: method {method_name:?} not found on {service}"
-        ))
-    })
+    method.ok_or_else(|| err(format!("grpc: method {method_name:?} not found on {service}")))
 }
 
 pub(super) async fn invoke(
@@ -276,9 +233,7 @@ pub(super) async fn invoke(
         .parse()
         .map_err(|e| Status::internal(format!("grpc: bad method path: {e}")))?;
     let mut grpc = tonic::client::Grpc::new(channel.clone());
-    grpc.ready()
-        .await
-        .map_err(|e| Status::unavailable(format!("grpc: service not ready: {e}")))?;
+    grpc.ready().await.map_err(|e| Status::unavailable(format!("grpc: service not ready: {e}")))?;
     let codec = DynCodec {
         decode_into: desc.output(), // a client decodes the reply
     };
@@ -313,9 +268,7 @@ impl Codec for DynCodec {
         DynEncoder
     }
     fn decoder(&mut self) -> DynDecoder {
-        DynDecoder {
-            decode_into: self.decode_into.clone(),
-        }
+        DynDecoder { decode_into: self.decode_into.clone() }
     }
 }
 
@@ -324,8 +277,7 @@ impl Encoder for DynEncoder {
     type Item = DynamicMessage;
     type Error = Status;
     fn encode(&mut self, item: DynamicMessage, dst: &mut EncodeBuf<'_>) -> Result<(), Status> {
-        item.encode(dst)
-            .map_err(|e| Status::internal(format!("grpc: encoding message: {e}")))
+        item.encode(dst).map_err(|e| Status::internal(format!("grpc: encoding message: {e}")))
     }
 }
 
@@ -337,8 +289,7 @@ impl Decoder for DynDecoder {
     type Error = Status;
     fn decode(&mut self, src: &mut DecodeBuf<'_>) -> Result<Option<DynamicMessage>, Status> {
         let mut msg = DynamicMessage::new(self.decode_into.clone());
-        msg.merge(src)
-            .map_err(|e| Status::internal(format!("grpc: decoding message: {e}")))?;
+        msg.merge(src).map_err(|e| Status::internal(format!("grpc: decoding message: {e}")))?;
         Ok(Some(msg))
     }
 }
@@ -361,9 +312,7 @@ enum Rv {
 pub(super) async fn build_pool(channel: &Channel) -> mlua::Result<DescriptorPool> {
     let (services, rv) = list_services_negotiated(channel).await?;
     let mut files: HashMap<String, FileDescriptorProto> = HashMap::new();
-    let decode_into = |raw: Vec<Vec<u8>>,
-                           files: &mut HashMap<String, FileDescriptorProto>|
-     -> mlua::Result<()> {
+    let decode_into = |raw: Vec<Vec<u8>>, files: &mut HashMap<String, FileDescriptorProto>| -> mlua::Result<()> {
         for bytes in raw {
             let fdp = FileDescriptorProto::decode(bytes.as_slice())
                 .map_err(|e| err(format!("grpc: decoding file descriptor: {e}")))?;
@@ -377,35 +326,24 @@ pub(super) async fn build_pool(channel: &Channel) -> mlua::Result<DescriptorPool
         if service.starts_with("grpc.reflection.") {
             continue;
         }
-        let raw = files_for_symbol(channel, rv, service).await.map_err(|e| {
-            err(format!(
-                "grpc: reflecting {service}: {} ({})",
-                e.message(),
-                e.code()
-            ))
-        })?;
+        let raw = files_for_symbol(channel, rv, service)
+            .await
+            .map_err(|e| err(format!("grpc: reflecting {service}: {} ({})", e.message(), e.code())))?;
         decode_into(raw, &mut files)?;
     }
 
     // Chase missing imports until the set is closed (bounded — a real
     // schema's import graph is shallow; 32 rounds is generous).
     for _ in 0..32 {
-        let missing: Vec<String> = files
-            .values()
-            .flat_map(|f| f.dependency.iter().cloned())
-            .filter(|dep| !files.contains_key(dep))
-            .collect();
+        let missing: Vec<String> =
+            files.values().flat_map(|f| f.dependency.iter().cloned()).filter(|dep| !files.contains_key(dep)).collect();
         if missing.is_empty() {
             break;
         }
         for dep in missing {
-            let raw = files_for_filename(channel, rv, &dep).await.map_err(|e| {
-                err(format!(
-                    "grpc: fetching imported file {dep}: {} ({})",
-                    e.message(),
-                    e.code()
-                ))
-            })?;
+            let raw = files_for_filename(channel, rv, &dep)
+                .await
+                .map_err(|e| err(format!("grpc: fetching imported file {dep}: {} ({})", e.message(), e.code())))?;
             decode_into(raw, &mut files)?;
         }
     }
@@ -420,11 +358,8 @@ pub(super) async fn build_pool(channel: &Channel) -> mlua::Result<DescriptorPool
     let mut remaining: Vec<FileDescriptorProto> = files.into_values().collect();
     while !remaining.is_empty() {
         let before = remaining.len();
-        let (ready, blocked): (Vec<_>, Vec<_>) = remaining.into_iter().partition(|f| {
-            f.dependency
-                .iter()
-                .all(|d| placed.contains(d) || !held.contains(d))
-        });
+        let (ready, blocked): (Vec<_>, Vec<_>) =
+            remaining.into_iter().partition(|f| f.dependency.iter().all(|d| placed.contains(d) || !held.contains(d)));
         for f in &ready {
             placed.insert(f.name().to_string());
         }
@@ -436,8 +371,7 @@ pub(super) async fn build_pool(channel: &Channel) -> mlua::Result<DescriptorPool
     }
 
     let mut pool = DescriptorPool::new();
-    pool.add_file_descriptor_protos(ordered)
-        .map_err(|e| err(format!("grpc: building descriptor pool: {e}")))?;
+    pool.add_file_descriptor_protos(ordered).map_err(|e| err(format!("grpc: building descriptor pool: {e}")))?;
     Ok(pool)
 }
 
@@ -447,11 +381,7 @@ async fn list_services_negotiated(channel: &Channel) -> mlua::Result<(Vec<String
         Ok(s) => Ok((s, Rv::V1)),
         Err(status) if status.code() == tonic::Code::Unimplemented => {
             let s = list_services_v1alpha(channel).await.map_err(|e| {
-                err(format!(
-                    "grpc: server reflection (v1alpha) failed: {} ({})",
-                    e.message(),
-                    e.code()
-                ))
+                err(format!("grpc: server reflection (v1alpha) failed: {} ({})", e.message(), e.code()))
             })?;
             Ok((s, Rv::V1alpha))
         }
@@ -469,22 +399,14 @@ async fn list_services(channel: &Channel) -> mlua::Result<Vec<String>> {
     list_services_negotiated(channel).await.map(|(s, _)| s)
 }
 
-async fn files_for_symbol(
-    channel: &Channel,
-    rv: Rv,
-    symbol: &str,
-) -> Result<Vec<Vec<u8>>, Status> {
+async fn files_for_symbol(channel: &Channel, rv: Rv, symbol: &str) -> Result<Vec<Vec<u8>>, Status> {
     match rv {
         Rv::V1 => files_for_symbol_v1(channel, symbol).await,
         Rv::V1alpha => files_for_symbol_v1alpha(channel, symbol).await,
     }
 }
 
-async fn files_for_filename(
-    channel: &Channel,
-    rv: Rv,
-    filename: &str,
-) -> Result<Vec<Vec<u8>>, Status> {
+async fn files_for_filename(channel: &Channel, rv: Rv, filename: &str) -> Result<Vec<Vec<u8>>, Status> {
     match rv {
         Rv::V1 => files_for_filename_v1(channel, filename).await,
         Rv::V1alpha => files_for_filename_v1alpha(channel, filename).await,
@@ -498,8 +420,7 @@ macro_rules! reflection_ops {
     ($modpath:ident, $list_fn:ident, $files_fn:ident, $byname_fn:ident, $drain_fn:ident) => {
         async fn $list_fn(channel: &Channel) -> Result<Vec<String>, Status> {
             use tonic_reflection::pb::$modpath::{
-                server_reflection_client::ServerReflectionClient,
-                server_reflection_request::MessageRequest,
+                server_reflection_client::ServerReflectionClient, server_reflection_request::MessageRequest,
                 server_reflection_response::MessageResponse, ServerReflectionRequest,
             };
             let mut client = ServerReflectionClient::new(channel.clone());
@@ -516,10 +437,7 @@ macro_rules! reflection_ops {
                         out.extend(list.service.into_iter().map(|s| s.name));
                     }
                     Some(MessageResponse::ErrorResponse(e)) => {
-                        return Err(Status::new(
-                            tonic::Code::from(e.error_code),
-                            e.error_message,
-                        ));
+                        return Err(Status::new(tonic::Code::from(e.error_code), e.error_message));
                     }
                     _ => {}
                 }
@@ -544,14 +462,11 @@ macro_rules! reflection_ops {
             message_request: tonic_reflection::pb::$modpath::server_reflection_request::MessageRequest,
         ) -> Result<Vec<Vec<u8>>, Status> {
             use tonic_reflection::pb::$modpath::{
-                server_reflection_client::ServerReflectionClient,
-                server_reflection_response::MessageResponse, ServerReflectionRequest,
+                server_reflection_client::ServerReflectionClient, server_reflection_response::MessageResponse,
+                ServerReflectionRequest,
             };
             let mut client = ServerReflectionClient::new(channel.clone());
-            let req = ServerReflectionRequest {
-                host: String::new(),
-                message_request: Some(message_request),
-            };
+            let req = ServerReflectionRequest { host: String::new(), message_request: Some(message_request) };
             let stream = futures::stream::iter(std::iter::once(req));
             let mut inner = client.server_reflection_info(stream).await?.into_inner();
             let mut out = Vec::new();
@@ -561,10 +476,7 @@ macro_rules! reflection_ops {
                         out.extend(fdr.file_descriptor_proto);
                     }
                     Some(MessageResponse::ErrorResponse(e)) => {
-                        return Err(Status::new(
-                            tonic::Code::from(e.error_code),
-                            e.error_message,
-                        ));
+                        return Err(Status::new(tonic::Code::from(e.error_code), e.error_message));
                     }
                     _ => {}
                 }
@@ -575,7 +487,13 @@ macro_rules! reflection_ops {
 }
 
 reflection_ops!(v1, list_services_v1, files_for_symbol_v1, files_for_filename_v1, drain_fds_v1);
-reflection_ops!(v1alpha, list_services_v1alpha, files_for_symbol_v1alpha, files_for_filename_v1alpha, drain_fds_v1alpha);
+reflection_ops!(
+    v1alpha,
+    list_services_v1alpha,
+    files_for_symbol_v1alpha,
+    files_for_filename_v1alpha,
+    drain_fds_v1alpha
+);
 
 /// The TLS policy plus whether `tls = true` was written, which a bare `host:port` needs in order
 /// to ask for verified TLS (there is no scheme to carry it).
@@ -588,9 +506,9 @@ fn tls_opts(opts: &Option<Table>, who: &str) -> mlua::Result<(super::tls::Tls, b
     };
     let tls = super::tls::Tls::from_opts(t, who)?;
     match t.get::<Option<bool>>("tls")? {
-        Some(false) if !tls.is_default() => Err(err(format!(
-            "{who}: `tls = false` contradicts the TLS options beside it — drop one"
-        ))),
+        Some(false) if !tls.is_default() => {
+            Err(err(format!("{who}: `tls = false` contradicts the TLS options beside it — drop one")))
+        }
         Some(requested) => Ok((tls, requested)),
         None => Ok((tls, false)),
     }

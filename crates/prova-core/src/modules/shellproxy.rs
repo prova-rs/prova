@@ -120,18 +120,15 @@ fn write_shim(state: &ShimState) -> mlua::Result<()> {
              exit $(cat \"$rec/code\")\n",
             cmd = sh_quote(up)
         )),
-        (Some(up), false) => script.push_str(&format!(
-            "printf 'target' > \"$rec/source\"\nexec {} \"$@\" < \"$rec/stdin\"\n",
-            sh_quote(up)
-        )),
+        (Some(up), false) => script
+            .push_str(&format!("printf 'target' > \"$rec/source\"\nexec {} \"$@\" < \"$rec/stdin\"\n", sh_quote(up))),
         (None, _) => script.push_str(
             "printf 'unmatched' > \"$rec/source\"\n\
              echo \"prova shell.proxy: no stub, recording, or upstream matched this call\" >&2\n\
              exit 127\n",
         ),
     }
-    std::fs::write(&state.shim, script)
-        .map_err(|e| err(format!("shell.proxy: writing shim: {e}")))?;
+    std::fs::write(&state.shim, script).map_err(|e| err(format!("shell.proxy: writing shim: {e}")))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -175,47 +172,31 @@ impl UserData for ShimUd {
             let argv: Vec<String> = spec
                 .get::<Option<Vec<String>>>("argv")?
                 .filter(|v| !v.is_empty())
-                .ok_or_else(|| {
-                    err("shell.proxy :on{ argv = { … } }: argv (the invocation prefix) is required")
-                })?;
+                .ok_or_else(|| err("shell.proxy :on{ argv = { … } }: argv (the invocation prefix) is required"))?;
             let idx = {
                 let mut s = this.state.borrow_mut();
-                s.stubs.push(Stub {
-                    argv,
-                    stdout: Vec::new(),
-                    code: 0,
-                });
+                s.stubs.push(Stub { argv, stdout: Vec::new(), code: 0 });
                 s.stubs.len() - 1
             };
             write_shim(&this.state.borrow())?;
-            lua.create_userdata(ShimStub {
-                state: this.state.clone(),
-                idx,
-            })
+            lua.create_userdata(ShimStub { state: this.state.clone(), idx })
         });
 
         // The §6 journal, read back from the spool the shim processes wrote.
         methods.add_method("received", |lua, this, filter: Option<Value>| {
             let spool = this.state.borrow().spool.clone();
-            let count: usize = std::fs::read_to_string(spool.join(".seq"))
-                .ok()
-                .and_then(|s| s.trim().parse().ok())
-                .unwrap_or(0);
+            let count: usize =
+                std::fs::read_to_string(spool.join(".seq")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
             let mut entries: Vec<Table> = Vec::new();
             for i in 1..=count {
                 let rec = spool.join(i.to_string());
                 let argv_raw = std::fs::read(rec.join("argv")).unwrap_or_default();
                 let stdin_raw = std::fs::read(rec.join("stdin")).unwrap_or_default();
-                let source =
-                    std::fs::read_to_string(rec.join("source")).unwrap_or_else(|_| "unmatched".into());
+                let source = std::fs::read_to_string(rec.join("source")).unwrap_or_else(|_| "unmatched".into());
                 let t = lua.create_table()?;
                 t.set("seq", i)?;
                 let argv_t = lua.create_table()?;
-                for (j, part) in argv_raw
-                    .split(|b| *b == 0)
-                    .filter(|p| !p.is_empty())
-                    .enumerate()
-                {
+                for (j, part) in argv_raw.split(|b| *b == 0).filter(|p| !p.is_empty()).enumerate() {
                     argv_t.set(j + 1, lua.create_string(part)?)?;
                 }
                 t.set("argv", argv_t)?;
@@ -262,30 +243,20 @@ fn turn_key(argv_raw: &[u8], stdin_raw: &[u8]) -> String {
         .map(|p| String::from_utf8_lossy(p))
         .collect::<Vec<_>>()
         .join("\u{0}");
-    format!(
-        "{joined}\u{1}{}",
-        super::cassette::encode_bytes(stdin_raw)
-    )
+    format!("{joined}\u{1}{}", super::cassette::encode_bytes(stdin_raw))
 }
 
 fn flush_cassette(state: &Rc<RefCell<ShimState>>) -> mlua::Result<()> {
     let (cassette, recording, spool, redact) = {
         let s = state.borrow();
-        (
-            s.cassette.clone(),
-            s.recording,
-            s.spool.clone(),
-            s.redact.clone(),
-        )
+        (s.cassette.clone(), s.recording, s.spool.clone(), s.redact.clone())
     };
     let (Some(path), true) = (cassette, recording) else {
         return Ok(());
     };
     let recorder = super::cassette::Recorder::new(path, "shell").with_redactions(redact);
-    let count: usize = std::fs::read_to_string(spool.join(".seq"))
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(0);
+    let count: usize =
+        std::fs::read_to_string(spool.join(".seq")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
     for i in 1..=count {
         let rec = spool.join(i.to_string());
         // Only forwarded (source=target) invocations are recorded — a stub answering itself back
@@ -297,19 +268,10 @@ fn flush_cassette(state: &Rc<RefCell<ShimState>>) -> mlua::Result<()> {
         let argv_raw = std::fs::read(rec.join("argv")).unwrap_or_default();
         let stdin_raw = std::fs::read(rec.join("stdin")).unwrap_or_default();
         let stdout = std::fs::read(rec.join("stdout")).unwrap_or_default();
-        let code: i64 = std::fs::read_to_string(rec.join("code"))
-            .ok()
-            .and_then(|s| s.trim().parse().ok())
-            .unwrap_or(0);
-        recorder.record(
-            turn_key(&argv_raw, &stdin_raw),
-            super::cassette::encode_bytes(&stdout),
-            Some(code),
-        );
+        let code: i64 = std::fs::read_to_string(rec.join("code")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+        recorder.record(turn_key(&argv_raw, &stdin_raw), super::cassette::encode_bytes(&stdout), Some(code));
     }
-    recorder
-        .flush()
-        .map_err(|e| err(format!("shell.proxy: writing cassette: {e}")))
+    recorder.flush().map_err(|e| err(format!("shell.proxy: writing cassette: {e}")))
 }
 
 /// Every option `shell.proxy` honors — closed by construction
@@ -328,18 +290,11 @@ pub(crate) fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
         let upstream = opts.get::<Option<String>>("upstream")?;
         let cassette = opts.get::<Option<String>>("cassette")?;
         let redact = opts.get::<Option<Vec<String>>>("redact")?.unwrap_or_default();
-        let mode_str = opts
-            .get::<Option<String>>("mode")?
-            .unwrap_or_else(|| "passthrough".to_string());
+        let mode_str = opts.get::<Option<String>>("mode")?.unwrap_or_else(|| "passthrough".to_string());
 
-        let dir = std::env::temp_dir().join(format!(
-            "prova-shell-proxy-{}-{}",
-            std::process::id(),
-            name
-        ));
+        let dir = std::env::temp_dir().join(format!("prova-shell-proxy-{}-{}", std::process::id(), name));
         let spool = dir.join("journal");
-        std::fs::create_dir_all(&spool)
-            .map_err(|e| err(format!("shell.proxy: mkdir {}: {e}", spool.display())))?;
+        std::fs::create_dir_all(&spool).map_err(|e| err(format!("shell.proxy: mkdir {}: {e}", spool.display())))?;
 
         // Resolve the mode. `auto` collapses to record/replay by the cassette's presence.
         let mode = match mode_str.as_str() {
@@ -347,9 +302,7 @@ pub(crate) fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
             "record" => "record",
             "replay" => "replay",
             "auto" => {
-                let cas = cassette.as_ref().ok_or_else(|| {
-                    err("shell.proxy: mode \"auto\" needs a `cassette`")
-                })?;
+                let cas = cassette.as_ref().ok_or_else(|| err("shell.proxy: mode \"auto\" needs a `cassette`"))?;
                 if std::path::Path::new(cas).exists() {
                     "replay"
                 } else {
@@ -357,9 +310,7 @@ pub(crate) fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
                 }
             }
             other => {
-                return Err(err(format!(
-                    "shell.proxy: mode must be passthrough|record|replay|auto, got {other:?}"
-                )))
+                return Err(err(format!("shell.proxy: mode must be passthrough|record|replay|auto, got {other:?}")))
             }
         };
         if mode != "passthrough" && cassette.is_none() {
@@ -371,11 +322,9 @@ pub(crate) fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
 
         // Replay mode: load the cassette into `case` arms now; the shim consults no upstream.
         let replay = if mode == "replay" {
-            let path = cassette
-                .as_ref()
-                .ok_or_else(|| err("shell.proxy: mode \"replay\" needs a `cassette`"))?;
-            let player = super::cassette::Player::load_of(path, &["shell"])
-                .map_err(|e| err(format!("shell.proxy: {e}")))?;
+            let path = cassette.as_ref().ok_or_else(|| err("shell.proxy: mode \"replay\" needs a `cassette`"))?;
+            let player =
+                super::cassette::Player::load_of(path, &["shell"]).map_err(|e| err(format!("shell.proxy: {e}")))?;
             player_turns(player)
         } else {
             Vec::new()
@@ -400,10 +349,7 @@ pub(crate) fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
         env.set("PATH", format!("{}:{current}", dir.display()))?;
         let env_key = lua.create_registry_value(env)?;
 
-        let ud = lua.create_userdata(ShimUd {
-            state,
-            env: env_key,
-        })?;
+        let ud = lua.create_userdata(ShimUd { state, env: env_key })?;
         super::manage("shell.proxy", &ctx, &ud)?;
         Ok(ud)
     })
@@ -418,11 +364,7 @@ fn player_turns(mut player: super::cassette::Player) -> Vec<ReplayTurn> {
     // public answer() over the keys it holds.
     for key in player.keys() {
         if let Some(turn) = player.answer(&key) {
-            let argv_joined = key
-                .split('\u{1}')
-                .next()
-                .unwrap_or("")
-                .replace('\u{0}', " ");
+            let argv_joined = key.split('\u{1}').next().unwrap_or("").replace('\u{0}', " ");
             out.push(ReplayTurn {
                 argv_joined,
                 stdout: super::cassette::decode_bytes(&turn.response),
@@ -462,18 +404,10 @@ mod tests {
             shim: dir.join("git"),
             spool: dir.join("spool"),
             upstream: None,
-            stubs: vec![Stub {
-                argv: vec!["status".into()],
-                stdout: b"clean".to_vec(),
-                code: 3,
-            }],
+            stubs: vec![Stub { argv: vec!["status".into()], stdout: b"clean".to_vec(), code: 3 }],
             cassette: None,
             recording: false,
-            replay: vec![ReplayTurn {
-                argv_joined: "log --oneline".into(),
-                stdout: b"abc123".to_vec(),
-                code: 0,
-            }],
+            replay: vec![ReplayTurn { argv_joined: "log --oneline".into(), stdout: b"abc123".to_vec(), code: 0 }],
             redact: Vec::new(),
         };
         write_shim(&state).unwrap();
@@ -577,11 +511,7 @@ mod tests {
         let dir = make_tempdir().unwrap();
         let path = dir.join("cas.json").to_string_lossy().into_owned();
         let rec = super::super::cassette::Recorder::new(path.clone(), "shell");
-        rec.record(
-            "status\u{0}--short\u{1}some stdin".to_string(),
-            "on branch main".to_string(),
-            Some(3),
-        );
+        rec.record("status\u{0}--short\u{1}some stdin".to_string(), "on branch main".to_string(), Some(3));
         rec.flush().unwrap();
 
         let player = super::super::cassette::Player::load(&path).unwrap();

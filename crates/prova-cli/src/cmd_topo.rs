@@ -65,11 +65,10 @@ pub(crate) fn up_subcommand(args: Vec<String>) -> ExitCode {
         --fixed  pin each resource to its canonical container port on the host (a\n\
         \x20        predictable, external-tool-friendly address) instead of a random one.\n\
         \x20        Only one fixed instance of a port can run at a time.";
-    let (positionals, profile, manifest_path, fixed) =
-        match topology_flags("up", USAGE, 2, args) {
-            Ok(parsed) => parsed,
-            Err(code) => return code,
-        };
+    let (positionals, profile, manifest_path, fixed) = match topology_flags("up", USAGE, 2, args) {
+        Ok(parsed) => parsed,
+        Err(code) => return code,
+    };
 
     // Dispatch on the positionals. A git URL routes to the remote forms; otherwise it's a local name.
     //   prova up                    → list local topologies
@@ -82,7 +81,9 @@ pub(crate) fn up_subcommand(args: Vec<String>) -> ExitCode {
         [a] => (Some(a.clone()), None),
         [a, b] if packages::is_git_source(b) => (Some(a.clone()), Some(b.clone())),
         [a, b] => {
-            eprintln!("prova up: expected `<topology> <url>`, but {b:?} is not a git source (and {a:?} was already given)");
+            eprintln!(
+                "prova up: expected `<topology> <url>`, but {b:?} is not a git source (and {a:?} was already given)"
+            );
             return crate::exit::config();
         }
         _ => unreachable!("capped at 2 positionals"),
@@ -107,12 +108,7 @@ pub(crate) fn up_subcommand(args: Vec<String>) -> ExitCode {
     if let Err(code) = check_topology_requires(&prep, &name) {
         return code;
     }
-    let TopologyRun {
-        home,
-        files,
-        config,
-        ..
-    } = prep;
+    let TopologyRun { home, files, config, .. } = prep;
 
     if let Err(code) = claim_the_name("up", &home, &name) {
         return code;
@@ -139,10 +135,7 @@ pub(crate) fn up_subcommand(args: Vec<String>) -> ExitCode {
             status: runstate::Status::Ready,
             endpoints: endpoints
                 .iter()
-                .map(|e| runstate::Endpoint {
-                    name: e.name.clone(),
-                    url: e.url.clone(),
-                })
+                .map(|e| runstate::Endpoint { name: e.name.clone(), url: e.url.clone() })
                 .collect(),
             value: snapshot.clone(),
         };
@@ -253,10 +246,9 @@ fn guard_double_provision(verb: &str, home: &Home, name: &str) -> Result<(), Exi
     if runstate::is_alive(rec.pid) {
         let held = runstate::now_secs().saturating_sub(rec.started_at);
         match rec.status {
-            runstate::Status::Ready => eprintln!(
-                "prova {verb}: topology {name:?} is already up (pid {}, up {held}s)",
-                rec.pid
-            ),
+            runstate::Status::Ready => {
+                eprintln!("prova {verb}: topology {name:?} is already up (pid {}, up {held}s)", rec.pid)
+            }
             runstate::Status::Starting => eprintln!(
                 "prova {verb}: topology {name:?} is already starting (pid {}, {held}s in) — wait for \
                  it, watch {}, or `prova down {name}` to stop it",
@@ -295,9 +287,7 @@ pub(crate) fn up_list(profile: Option<String>, manifest_path: Option<String>) ->
         }
     };
     if names.is_empty() {
-        eprintln!(
-            "prova up: no topologies defined — declare one with prova.topology(name, fn) in a suite"
-        );
+        eprintln!("prova up: no topologies defined — declare one with prova.topology(name, fn) in a suite");
         return crate::exit::config();
     }
     println!("topologies ({}):", names.len());
@@ -321,12 +311,8 @@ pub(crate) fn up_from_git(name: Option<&str>, url: &str, fixed: bool) -> ExitCod
         }
     };
     eprintln!("prova: fetching {url}…");
-    let src = match packages::fetch_topology_source(
-        url,
-        &layout,
-        PROVA_VERSION,
-        &packages::GitFetchOptions::default(),
-    ) {
+    let src = match packages::fetch_topology_source(url, &layout, PROVA_VERSION, &packages::GitFetchOptions::default())
+    {
         Ok(s) => s,
         Err(err) => {
             eprintln!("prova up: {err}");
@@ -337,9 +323,7 @@ pub(crate) fn up_from_git(name: Option<&str>, url: &str, fixed: bool) -> ExitCod
     // No topology → list what the repo advertises.
     let Some(name) = name else {
         if src.advertised.is_empty() {
-            eprintln!(
-                "prova up: {url} advertises no topologies (no [[package.topologies]] in its prova.toml)"
-            );
+            eprintln!("prova up: {url} advertises no topologies (no [[package.topologies]] in its prova.toml)");
             return crate::exit::config();
         }
         println!("topologies advertised by {url} ({}):", src.advertised.len());
@@ -353,10 +337,7 @@ pub(crate) fn up_from_git(name: Option<&str>, url: &str, fixed: bool) -> ExitCod
     // Named → find the advertised topology, gate on its requires, stand it up.
     let Some(adv) = src.advertised.iter().find(|a| a.name == name) else {
         let names: Vec<&str> = src.advertised.iter().map(|a| a.name.as_str()).collect();
-        eprintln!(
-            "prova up: {url} advertises no topology {name:?} (has: {})",
-            names.join(", ")
-        );
+        eprintln!("prova up: {url} advertises no topology {name:?} (has: {})", names.join(", "));
         return crate::exit::config();
     };
 
@@ -378,11 +359,7 @@ pub(crate) fn up_from_git(name: Option<&str>, url: &str, fixed: bool) -> ExitCod
     }
 
     let config = engine_config(1, &src.dependencies, None, prova_core::progress::null())
-        .with_ports(if fixed {
-            PortMode::Fixed
-        } else {
-            PortMode::Auto
-        })
+        .with_ports(if fixed { PortMode::Fixed } else { PortMode::Auto })
         .with_topology_registration(name, &src.require_name, &adv.factory, None);
 
     eprintln!("prova: standing up topology {name:?} from {url}…");
@@ -438,10 +415,8 @@ pub(crate) fn toml_value_to_lua(v: &toml::Value) -> String {
             format!("{{ {} }}", parts.join(", "))
         }
         toml::Value::Table(t) => {
-            let parts: Vec<String> = t
-                .iter()
-                .map(|(k, val)| format!("[{}] = {}", lua_quote(k), toml_value_to_lua(val)))
-                .collect();
+            let parts: Vec<String> =
+                t.iter().map(|(k, val)| format!("[{}] = {}", lua_quote(k), toml_value_to_lua(val))).collect();
             format!("{{ {} }}", parts.join(", "))
         }
     }
@@ -508,19 +483,14 @@ pub(crate) fn build_topology_run(
                 "prova {verb}: no topology {n:?} — register it in [topologies], e.g.\n  \
                  [topologies]\n  {n} = {{ package = \"<package>\", topology = \"<advertised>\" }}"
             ),
-            None => eprintln!(
-                "prova {verb}: no topologies registered — add a [topologies] entry to prova.toml"
-            ),
+            None => eprintln!("prova {verb}: no topologies registered — add a [topologies] entry to prova.toml"),
         }
         return Err(crate::exit::config());
     }
     if let Some(n) = name {
         if !run.topologies.contains_key(n) {
             let known: Vec<&str> = run.topologies.keys().map(String::as_str).collect();
-            eprintln!(
-                "prova {verb}: no topology {n:?} in [topologies] (registered: {})",
-                known.join(", ")
-            );
+            eprintln!("prova {verb}: no topology {n:?} in [topologies] (registered: {})", known.join(", "));
             return Err(crate::exit::config());
         }
     }
@@ -529,11 +499,7 @@ pub(crate) fn build_topology_run(
     // `--fixed` pins ports for external reachability; the default is random (like tests), so several
     // topologies can be inhabited at once without colliding.
     let mut config = engine_config(1, &run.dependencies, Some(&home), progress::sink(progress::Mode::Auto))
-        .with_ports(if fixed {
-        PortMode::Fixed
-    } else {
-        PortMode::Auto
-    });
+        .with_ports(if fixed { PortMode::Fixed } else { PortMode::Auto });
     // Manifest topologies (`[topologies]`) desugar to `prova.topology` registrations the engine execs
     // after the files — so `prova up <name>` and the listing form see them as first-class. The factory
     // is either given directly or resolved from the plugin's advertised set (`[[plugin.topologies]]`),
@@ -554,13 +520,7 @@ pub(crate) fn build_topology_run(
         }
     }
 
-    Ok(TopologyRun {
-        home,
-        files,
-        config,
-        topology_requires,
-        capabilities: run.capabilities,
-    })
+    Ok(TopologyRun { home, files, config, topology_requires, capabilities: run.capabilities })
 }
 
 /// Reject standing up `name` when its `requires` are not met here — before anything is provisioned.
@@ -753,12 +713,7 @@ struct LogRelay {
 
 impl LogRelay {
     fn new(path: PathBuf, name: &str) -> LogRelay {
-        LogRelay {
-            path,
-            pos: 0,
-            ready_marker: format!("\n  {name} — up:").into_bytes(),
-            stopped: false,
-        }
+        LogRelay { path, pos: 0, ready_marker: format!("\n  {name} — up:").into_bytes(), stopped: false }
     }
 
     /// Every complete line written since the last read, consuming them. A trailing partial line is
@@ -935,17 +890,13 @@ pub(crate) fn start_subcommand(args: Vec<String>) -> ExitCode {
     // resolution, a git package fetch), and dead air before it is the same silence this verb is
     // being taught not to produce. Naming the log makes the stream that follows attributable, and
     // leaves the reader something to `tail -f` after we exit.
-    eprintln!(
-        "prova: starting topology {name:?} detached — following {}",
-        log.display()
-    );
+    eprintln!("prova: starting topology {name:?} detached — following {}", log.display());
     // How long the holder may take to register is the TOPOLOGY's fact, not prova's: a kind cluster
     // with eight rollouts is honestly minutes, and a fixed window made the inhabited half of the
     // inhabited/fixture pair unavailable to it
     // (docs/design/agent-ergonomics.md#start-timeout-is-unconfigurable). Flag, then declaration,
     // then the default.
-    let budget =
-        cli_timeout.unwrap_or_else(|| declared_startup(&home, &name, manifest_path.as_deref()));
+    let budget = cli_timeout.unwrap_or_else(|| declared_startup(&home, &name, manifest_path.as_deref()));
     await_registration(&mut child, &home, &name, budget)
 }
 
@@ -968,12 +919,7 @@ fn forget_if_gone(child: &mut std::process::Child, home: &home::Home, name: &str
 ///
 /// Split out so `start_subcommand` stays within the function-length ratchet, and because the wait
 /// is a coherent thing on its own: it owns the budget, the four verdicts, and the graceful stop.
-fn await_registration(
-    child: &mut std::process::Child,
-    home: &home::Home,
-    name: &str,
-    budget: Duration,
-) -> ExitCode {
+fn await_registration(child: &mut std::process::Child, home: &home::Home, name: &str, budget: Duration) -> ExitCode {
     let deadline = Instant::now() + budget;
     let mut relay = LogRelay::new(runstate::log_path(home, name), name);
     loop {
@@ -986,23 +932,14 @@ fn await_registration(
         // came-up signal it used to be. Waiting on presence alone would make `start` return the
         // instant the holder registered its intent: exit 0, an empty endpoint block, and a
         // detached process still creating a cluster nobody was told about.
-        if let Some(rec) = runstate::read(home, name)
-            .record()
-            .filter(|r| r.status == runstate::Status::Ready)
-        {
+        if let Some(rec) = runstate::read(home, name).record().filter(|r| r.status == runstate::Status::Ready) {
             let eps: Vec<prova_core::Endpoint> = rec
                 .endpoints
                 .iter()
-                .map(|e| prova_core::Endpoint {
-                    name: e.name.clone(),
-                    url: e.url.clone(),
-                })
+                .map(|e| prova_core::Endpoint { name: e.name.clone(), url: e.url.clone() })
                 .collect();
             print_endpoints(name, &eps);
-            println!(
-                "\n  started (pid {}) — `prova down {name}` to stop, `prova ps` to list",
-                rec.pid
-            );
+            println!("\n  started (pid {}) — `prova down {name}` to stop, `prova ps` to list", rec.pid);
             return ExitCode::SUCCESS;
         }
 
@@ -1020,9 +957,7 @@ fn await_registration(
         match child.try_wait() {
             Ok(Some(status)) => {
                 relay.pump_remaining();
-                eprintln!(
-                    "prova start: topology {name:?} failed to come up (child exited: {status})"
-                );
+                eprintln!("prova start: topology {name:?} failed to come up (child exited: {status})");
                 // The relay has normally already shown the holder's last words in order. The tail
                 // is the fallback for when it could not read the log at all — a failure whose
                 // diagnosis is on disk and not on screen is the one thing worse than the failure.
@@ -1102,10 +1037,7 @@ pub(crate) fn down_subcommand(args: Vec<String>) -> ExitCode {
         std::thread::sleep(Duration::from_millis(200));
     }
     if runstate::is_alive(rec.pid) {
-        eprintln!(
-            "prova down: {name:?} (pid {}) did not exit within 120s",
-            rec.pid
-        );
+        eprintln!("prova down: {name:?} (pid {}) did not exit within 120s", rec.pid);
         runstate::remove(&home, &name);
         return crate::exit::host();
     }
@@ -1174,10 +1106,7 @@ pub(crate) fn ps_subcommand(args: Vec<String>) -> ExitCode {
             (true, runstate::Status::Starting) => "starting for",
             _ => "up",
         };
-        println!(
-            "{}  [{}]  pid {}  {} {}s",
-            rec.name, status, rec.pid, verb, elapsed
-        );
+        println!("{}  [{}]  pid {}  {} {}s", rec.name, status, rec.pid, verb, elapsed);
         for e in &rec.endpoints {
             println!("    {}  {}", e.name, e.url);
         }
@@ -1192,10 +1121,8 @@ pub(crate) fn parse_topology_args(
     verb: &str,
     args: Vec<String>,
 ) -> Result<(String, Option<String>, Option<String>, bool), ExitCode> {
-    let usage =
-        format!("usage: prova {verb} <topology> [--fixed] [--profile NAME] [--manifest PATH]");
-    let (mut positionals, profile, manifest_path, fixed) =
-        topology_flags(verb, &usage, 1, args)?;
+    let usage = format!("usage: prova {verb} <topology> [--fixed] [--profile NAME] [--manifest PATH]");
+    let (mut positionals, profile, manifest_path, fixed) = topology_flags(verb, &usage, 1, args)?;
     match positionals.pop() {
         Some(n) => Ok((n, manifest_path, profile, fixed)),
         None => {
@@ -1319,8 +1246,7 @@ mod tests {
     #[test]
     fn topology_flags_parses_and_caps() {
         let (pos, profile, manifest, fixed) =
-            topology_flags("up", "usage", 2, args(&["alpha", "-p", "ci", "--fixed", "beta"]))
-                .unwrap();
+            topology_flags("up", "usage", 2, args(&["alpha", "-p", "ci", "--fixed", "beta"])).unwrap();
         assert_eq!(pos, vec!["alpha".to_string(), "beta".to_string()]);
         assert_eq!(profile.as_deref(), Some("ci"));
         assert_eq!(manifest, None);

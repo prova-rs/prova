@@ -71,11 +71,7 @@ pub(super) fn parse(opts: &Table) -> mlua::Result<Vec<FileEntry>> {
                 spec.type_name()
             )));
         };
-        crate::opts::reject_unknown(
-            &spec,
-            crate::stub_opts::DOCKER_FILE,
-            &format!("docker.run `files[{path:?}]`"),
-        )?;
+        crate::opts::reject_unknown(&spec, crate::stub_opts::DOCKER_FILE, &format!("docker.run `files[{path:?}]`"))?;
 
         let text = spec.get::<Option<String>>("text")?;
         let file = spec.get::<Option<String>>("file")?;
@@ -146,9 +142,7 @@ pub(super) fn tar_bytes(entries: &[FileEntry]) -> mlua::Result<Vec<u8>> {
                 header.set_size(text.len() as u64);
                 header.set_mode(entry.mode.unwrap_or(0o644));
                 header.set_cksum();
-                builder
-                    .append_data(&mut header, rel, text.as_bytes())
-                    .map_err(|e| tar_err(&entry.path, e))?;
+                builder.append_data(&mut header, rel, text.as_bytes()).map_err(|e| tar_err(&entry.path, e))?;
             }
             FileSource::File(src) => {
                 let bytes = std::fs::read(src).map_err(|e| tar_err(&entry.path, e))?;
@@ -158,28 +152,20 @@ pub(super) fn tar_bytes(entries: &[FileEntry]) -> mlua::Result<Vec<u8>> {
                 // without the author having to say so.
                 header.set_mode(entry.mode.unwrap_or_else(|| source_mode(src)));
                 header.set_cksum();
-                builder
-                    .append_data(&mut header, rel, bytes.as_slice())
-                    .map_err(|e| tar_err(&entry.path, e))?;
+                builder.append_data(&mut header, rel, bytes.as_slice()).map_err(|e| tar_err(&entry.path, e))?;
             }
             FileSource::Dir(src) => {
-                builder
-                    .append_dir_all(rel, src)
-                    .map_err(|e| tar_err(&entry.path, e))?;
+                builder.append_dir_all(rel, src).map_err(|e| tar_err(&entry.path, e))?;
             }
         }
     }
-    builder.into_inner().map_err(|e| {
-        mlua::Error::RuntimeError(format!("docker.run `files`: building the archive: {e}"))
-    })
+    builder
+        .into_inner()
+        .map_err(|e| mlua::Error::RuntimeError(format!("docker.run `files`: building the archive: {e}")))
 }
 
 /// Emit a directory entry for each missing ancestor of `rel`, once each.
-fn ensure_parents(
-    builder: &mut tar::Builder<Vec<u8>>,
-    rel: &str,
-    made: &mut BTreeSet<String>,
-) -> mlua::Result<()> {
+fn ensure_parents(builder: &mut tar::Builder<Vec<u8>>, rel: &str, made: &mut BTreeSet<String>) -> mlua::Result<()> {
     let parts: Vec<&str> = rel.split('/').collect();
     let mut prefix = String::new();
     for part in &parts[..parts.len().saturating_sub(1)] {
@@ -196,9 +182,7 @@ fn ensure_parents(
         header.set_size(0);
         header.set_mode(0o755);
         header.set_cksum();
-        builder
-            .append_data(&mut header, &prefix, std::io::empty())
-            .map_err(|e| tar_err(&prefix, e))?;
+        builder.append_data(&mut header, &prefix, std::io::empty()).map_err(|e| tar_err(&prefix, e))?;
     }
     Ok(())
 }
@@ -249,18 +233,10 @@ mod tests {
     /// nothing — which is the failure this whole feature exists to avoid.
     #[test]
     fn parents_are_emitted_so_a_deep_path_needs_no_help_from_the_image() {
-        let tar = tar_bytes(&[entry(
-            "/opt/deep/nested/realm.json",
-            FileSource::Text("{}".into()),
-            None,
-        )])
-        .unwrap();
+        let tar = tar_bytes(&[entry("/opt/deep/nested/realm.json", FileSource::Text("{}".into()), None)]).unwrap();
         let got = unpack(&tar);
-        let dirs: Vec<&String> = got
-            .iter()
-            .filter(|(_, _, k, _)| *k == tar::EntryType::Directory)
-            .map(|(p, _, _, _)| p)
-            .collect();
+        let dirs: Vec<&String> =
+            got.iter().filter(|(_, _, k, _)| *k == tar::EntryType::Directory).map(|(p, _, _, _)| p).collect();
         assert_eq!(dirs, vec!["opt/", "opt/deep/", "opt/deep/nested/"], "every ancestor: {got:?}");
         assert!(got.iter().any(|(p, _, _, b)| p == "opt/deep/nested/realm.json" && b == "{}"));
     }
@@ -292,9 +268,7 @@ mod tests {
         ])
         .unwrap();
         let got = unpack(&tar);
-        let mode = |name: &str| {
-            got.iter().find(|(p, _, _, _)| p == name).map(|(_, m, _, _)| *m).unwrap()
-        };
+        let mode = |name: &str| got.iter().find(|(p, _, _, _)| p == name).map(|(_, m, _, _)| *m).unwrap();
         assert_eq!(mode("a/plain.txt"), 0o644, "a plain file is not executable");
         assert_eq!(mode("a/hook.sh"), 0o755, "an explicit mode is honored");
     }

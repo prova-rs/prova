@@ -10,8 +10,8 @@ pub(crate) fn make(lua: &Lua) -> mlua::Result<Table> {
     yaml.set(
         format_names::DECODE,
         lua.create_function(|lua, text: String| {
-            let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text)
-                .map_err(|e| mlua::Error::RuntimeError(format!("yaml.decode: {e}")))?;
+            let value: serde_yaml_ng::Value =
+                serde_yaml_ng::from_str(&text).map_err(|e| mlua::Error::RuntimeError(format!("yaml.decode: {e}")))?;
             lua.to_value(&value)
         })?,
     )?;
@@ -23,12 +23,8 @@ pub(crate) fn make(lua: &Lua) -> mlua::Result<Table> {
         lua.create_function(|lua, text: String| {
             let out = lua.create_table()?;
             for (i, doc) in serde_yaml_ng::Deserializer::from_str(&text).enumerate() {
-                let value = serde_yaml_ng::Value::deserialize(doc).map_err(|e| {
-                    mlua::Error::RuntimeError(format!(
-                        "yaml.decode_all: document {}: {e}",
-                        i + 1
-                    ))
-                })?;
+                let value = serde_yaml_ng::Value::deserialize(doc)
+                    .map_err(|e| mlua::Error::RuntimeError(format!("yaml.decode_all: document {}: {e}", i + 1)))?;
                 out.push(lua.to_value(&value)?)?;
             }
             Ok(out)
@@ -41,8 +37,7 @@ pub(crate) fn make(lua: &Lua) -> mlua::Result<Table> {
         format_names::ENCODE,
         lua.create_function(|lua, v: mlua::Value| {
             let jv = super::formats::lua_value_to_json(lua, &v)?;
-            serde_yaml_ng::to_string(&jv)
-                .map_err(|e| mlua::Error::RuntimeError(format!("yaml.encode: {e}")))
+            serde_yaml_ng::to_string(&jv).map_err(|e| mlua::Error::RuntimeError(format!("yaml.encode: {e}")))
         })?,
     )?;
 
@@ -57,9 +52,10 @@ pub(crate) fn make(lua: &Lua) -> mlua::Result<Table> {
                 if !out.is_empty() {
                     out.push_str("---\n");
                 }
-                out.push_str(&serde_yaml_ng::to_string(&jv).map_err(|e| {
-                    mlua::Error::RuntimeError(format!("yaml.encode_all: {e}"))
-                })?);
+                out.push_str(
+                    &serde_yaml_ng::to_string(&jv)
+                        .map_err(|e| mlua::Error::RuntimeError(format!("yaml.encode_all: {e}")))?,
+                );
             }
             Ok(out)
         })?,

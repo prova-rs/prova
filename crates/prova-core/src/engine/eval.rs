@@ -34,14 +34,9 @@ use super::*;
 /// A companion that fails to load is an **error**, never a warning: every capability it meant to
 /// register would silently go missing, so every gated test would skip and the run would be green —
 /// the vacuous green, one level further out than the suite.
-pub fn load_project_config(
-    path: &std::path::Path,
-    config: &RunConfig,
-) -> Result<Capabilities, String> {
-    let src = std::fs::read_to_string(path)
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let (lua, _col) =
-        build_lua("config".to_string(), config).map_err(|e| format!("{}: {e}", path.display()))?;
+pub fn load_project_config(path: &std::path::Path, config: &RunConfig) -> Result<Capabilities, String> {
+    let src = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let (lua, _col) = build_lua("config".to_string(), config).map_err(|e| format!("{}: {e}", path.display()))?;
 
     // The companion's registrations accumulate HERE — a per-load value, returned to the caller, not
     // a process global. Two projects loaded in one process (the warm MCP) each get their own.
@@ -56,19 +51,18 @@ pub fn load_project_config(
         .create_async_function(move |_, (name, f): (String, mlua::Function)| {
             let caps_w = caps_w.clone();
             async move {
-            if is_builtin_capability(&name) {
-                return Err(mlua::Error::RuntimeError(format!(
-                    "runtime.capability({name:?}): {name:?} is a built-in capability and cannot be \
+                if is_builtin_capability(&name) {
+                    return Err(mlua::Error::RuntimeError(format!(
+                        "runtime.capability({name:?}): {name:?} is a built-in capability and cannot be \
                      redefined — `requires = {{ {name:?} }}` must mean the same thing in every project"
-                )));
-            }
-            // The predicate runs NOW, at load; only its answer survives (see `Capabilities`).
-            // Recorded through the same function the manifest path uses, so a predicate migrated
-            // from here to a package keeps its body AND its meaning.
-            let verdict: Value = f.call_async(()).await?;
-            record_verdict(&mut caps_w.borrow_mut(), &name, verdict)
-                .map_err(mlua::Error::RuntimeError)?;
-            Ok(())
+                    )));
+                }
+                // The predicate runs NOW, at load; only its answer survives (see `Capabilities`).
+                // Recorded through the same function the manifest path uses, so a predicate migrated
+                // from here to a package keeps its body AND its meaning.
+                let verdict: Value = f.call_async(()).await?;
+                record_verdict(&mut caps_w.borrow_mut(), &name, verdict).map_err(mlua::Error::RuntimeError)?;
+                Ok(())
             }
         })
         .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -78,15 +72,9 @@ pub fn load_project_config(
     // environment tests run *in* is a different job from writing tests, and keeping it a separate
     // global is what makes "you can't call this in a test" a self-evident error rather than a
     // baffling nil on `prova`.
-    let runtime = lua
-        .create_table()
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    runtime
-        .set("capability", registrar)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    lua.globals()
-        .set("runtime", runtime)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let runtime = lua.create_table().map_err(|e| format!("{}: {e}", path.display()))?;
+    runtime.set("capability", registrar).map_err(|e| format!("{}: {e}", path.display()))?;
+    lua.globals().set("runtime", runtime).map_err(|e| format!("{}: {e}", path.display()))?;
 
     // Inside a runtime, and as a coroutine (`exec_async`), because a capability predicate is exactly
     // where you probe a real dependency — `runtime.capability`'s own docs offer "a GPU, a licence
@@ -180,8 +168,8 @@ pub fn resolve_capabilities(
 
     // Pass two: the Lua predicates. One state for all of them — they are a project's vocabulary, so
     // they share a state the way the companion's registrations did.
-    let (lua, _col) = build_lua("capabilities".to_string(), config)
-        .map_err(|e| format!("resolving [capabilities]: {e}"))?;
+    let (lua, _col) =
+        build_lua("capabilities".to_string(), config).map_err(|e| format!("resolving [capabilities]: {e}"))?;
     // Inside a runtime, and as a coroutine, because a predicate is exactly where you probe a real
     // dependency (`http`, `grpc`, `docker`) — and an async-backed probe can only yield from one. A
     // sync call leaves the predicate no way to await, which surfaces as the baffling "attempt to
@@ -189,29 +177,19 @@ pub fn resolve_capabilities(
     let rt = new_runtime().map_err(|e| format!("resolving [capabilities]: {e}"))?;
     block_on_local(&rt, async {
         for reg in &lua_needed {
-            let CapabilityFactory::Package {
-                package,
-                factory,
-                options,
-            } = &reg.factory
-            else {
+            let CapabilityFactory::Package { package, factory, options } = &reg.factory else {
                 continue;
             };
             let call = match options {
                 None => format!("return (require(\"{package}\")).{factory}()"),
                 Some(opts) => format!("return (require(\"{package}\")).{factory}({opts})"),
             };
-            let verdict: Value = lua
-                .load(&call)
-                .set_name(format!("@[capabilities].{}", reg.name))
-                .eval_async()
-                .await
-                .map_err(|e| {
-                    format!(
-                        "capability {:?} (require(\"{package}\").{factory}): {e}",
-                        reg.name
-                    )
-                })?;
+            let verdict: Value =
+                lua.load(&call)
+                    .set_name(format!("@[capabilities].{}", reg.name))
+                    .eval_async()
+                    .await
+                    .map_err(|e| format!("capability {:?} (require(\"{package}\").{factory}): {e}", reg.name))?;
             record_verdict(&mut caps, &reg.name, verdict)?;
         }
         Ok::<(), String>(())
@@ -293,11 +271,7 @@ pub(super) fn eval_with_state(
 ) -> mlua::Result<serde_json::Value> {
     // Prefer the expression wrapping; fall back to raw statements. The newline before `)` keeps a
     // trailing `-- comment` in the snippet from swallowing the wrapper's close paren.
-    let chunk = match lua
-        .load(format!("return ({code}\n)"))
-        .set_name("eval")
-        .into_function()
-    {
+    let chunk = match lua.load(format!("return ({code}\n)")).set_name("eval").into_function() {
         Ok(f) => f,
         Err(_) => lua.load(code).set_name("eval").into_function()?,
     };
@@ -342,17 +316,11 @@ pub(super) fn eval_value_to_json(lua: &Lua, v: &Value, depth: usize) -> serde_js
         Value::Nil => J::Null,
         Value::Boolean(b) => J::Bool(*b),
         Value::Integer(i) => J::Number((*i).into()),
-        Value::Number(n) => serde_json::Number::from_f64(*n)
-            .map(J::Number)
-            .unwrap_or_else(|| J::String(n.to_string())), // NaN/±inf have no JSON number form
+        Value::Number(n) => serde_json::Number::from_f64(*n).map(J::Number).unwrap_or_else(|| J::String(n.to_string())), // NaN/±inf have no JSON number form
         Value::String(s) => J::String(s.to_string_lossy().to_string()),
         Value::Table(t) => {
             let len = t.raw_len();
-            let pairs: Vec<(Value, Value)> = t
-                .clone()
-                .pairs::<Value, Value>()
-                .filter_map(|p| p.ok())
-                .collect();
+            let pairs: Vec<(Value, Value)> = t.clone().pairs::<Value, Value>().filter_map(|p| p.ok()).collect();
             // A pure sequence (keys are exactly 1..#t) is a JSON array; anything else an object.
             if len > 0 && pairs.len() == len {
                 J::Array(

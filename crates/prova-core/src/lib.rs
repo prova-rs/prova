@@ -17,23 +17,23 @@ pub(crate) mod stub_opts {
     #![allow(dead_code)]
     include!(concat!(env!("OUT_DIR"), "/stub_opts.rs"));
 }
+/// Where machine-scoped transient state lives, and who reaps it.
+pub mod isolation;
+pub mod lanes;
 pub mod layout;
+pub mod lease;
+pub mod ledger;
+pub mod locks;
 pub mod model;
 mod modules;
 mod opts;
 mod packages;
 pub mod progress;
 pub mod reuse;
-pub mod suggest;
-mod suite;
-pub mod lanes;
-pub mod locks;
-pub mod lease;
-pub mod ledger;
-/// Where machine-scoped transient state lives, and who reaps it.
-pub mod isolation;
 pub mod scratch;
 pub mod state;
+pub mod suggest;
+mod suite;
 
 /// The reserved-name registry (api-freeze §2): every bundled namespace name, including kernel
 /// transports that are designed but not yet shipped — reserving ahead of the implementation is
@@ -116,9 +116,34 @@ fn usable_exe_path(
 }
 
 pub const RESERVED_NAMESPACES: &[&str] = &[
-    "prova", "Scope", "shell", "fs", "net", "http", "docker", "sqlite", "grpc", "graphql",
-    "json", "yaml", "toml", "csv", "base64", "hash", "uuid", "url", "socket", "stdio",
-    "terminal", "websocket", "path", "str", "junit", "sarif", "measure", "date",
+    "prova",
+    "Scope",
+    "shell",
+    "fs",
+    "net",
+    "http",
+    "docker",
+    "sqlite",
+    "grpc",
+    "graphql",
+    "json",
+    "yaml",
+    "toml",
+    "csv",
+    "base64",
+    "hash",
+    "uuid",
+    "url",
+    "socket",
+    "stdio",
+    "terminal",
+    "websocket",
+    "path",
+    "str",
+    "junit",
+    "sarif",
+    "measure",
+    "date",
 ];
 
 /// A bundled namespace that may be INJECTED as an unqualified global via `[globals] inject` — every
@@ -136,9 +161,30 @@ pub fn is_injectable_module(name: &str) -> bool {
 /// ambient only when a package asks via `[globals] inject`. The init archetype writes the list out
 /// explicitly, so a real project SEES its globals rather than inheriting an invisible default.
 pub const DEFAULT_INJECT: &[&str] = &[
-    "shell", "fs", "net", "http", "docker", "sqlite", "grpc", "graphql", "json", "yaml", "toml",
-    "csv", "base64", "hash", "uuid", "url", "socket", "stdio", "terminal", "websocket", "junit",
-    "sarif", "measure", "date",
+    "shell",
+    "fs",
+    "net",
+    "http",
+    "docker",
+    "sqlite",
+    "grpc",
+    "graphql",
+    "json",
+    "yaml",
+    "toml",
+    "csv",
+    "base64",
+    "hash",
+    "uuid",
+    "url",
+    "socket",
+    "stdio",
+    "terminal",
+    "websocket",
+    "junit",
+    "sarif",
+    "measure",
+    "date",
 ];
 
 pub fn default_inject() -> Vec<String> {
@@ -146,23 +192,24 @@ pub fn default_inject() -> Vec<String> {
 }
 
 pub use engine::{
-    builtin_capability_names, collect_reminders, collect_switch_census, discover_path, discover_path_with, docker_runs_linux_containers, eval_snippet,
-    evaluate_reminders, hold_topology,
-    inspect_package, is_builtin_capability, list_topologies, load_project_config, obligations_for_suite,
-    qualify_leaf_path, resolve_capabilities, run_path, ProofObligation,
-    run_path_with, unreferenced_snapshots, up, AttachedRegistry, AttachedTopology,
-    Capabilities, CapabilityExplanation, CapabilityFactory, CapabilityRegistration, CommandProbe,
-    DeclKind, Endpoint, HeldTopology, InternedHandle, Module, Stream, TopologyPool,
-    ListNode, PackageReport, PackageShape, PortMode, RunConfig, Selection, SnapshotRegistry,
-    TopologyRegistration, UndeclaredPolicy, VersionQuery, BuildModules};
+    builtin_capability_names, collect_reminders, collect_switch_census, discover_path, discover_path_with,
+    docker_runs_linux_containers, eval_snippet, evaluate_reminders, hold_topology, inspect_package,
+    is_builtin_capability, list_topologies, load_project_config, obligations_for_suite, qualify_leaf_path,
+    resolve_capabilities, run_path, run_path_with, unreferenced_snapshots, up, AttachedRegistry, AttachedTopology,
+    BuildModules, Capabilities, CapabilityExplanation, CapabilityFactory, CapabilityRegistration, CommandProbe,
+    DeclKind, Endpoint, HeldTopology, InternedHandle, ListNode, Module, PackageReport, PackageShape, PortMode,
+    ProofObligation, RunConfig, Selection, SnapshotRegistry, Stream, TopologyPool, TopologyRegistration,
+    UndeclaredPolicy, VersionQuery,
+};
 pub use lanes::{Lane, LANES};
 pub use layout::{RootedSystemLayout, SystemLayout, XdgSystemLayout};
-pub use progress::{Activity, Kind as ActivityKind, NullProgress, Progress};
 pub use model::{
-    flaky_summary_segment, reuse_summary_segment, spec_summary_segment, ConsoleReporter, DeputedCase, DeputedRegistry, Direction, Event,
-    JUnitReporter, JsonReporter, Measurement, MeasurementRegistry, Report, ReportForm, ReportRegistry, MultiReporter, NullReporter,
-    Outcome, ReminderAccount, ReminderListing, ReminderOutcome, ReminderState, Reporter, SpecItem, Summary, TapReporter,
+    flaky_summary_segment, reuse_summary_segment, spec_summary_segment, ConsoleReporter, DeputedCase, DeputedRegistry,
+    Direction, Event, JUnitReporter, JsonReporter, Measurement, MeasurementRegistry, MultiReporter, NullReporter,
+    Outcome, ReminderAccount, ReminderListing, ReminderOutcome, ReminderState, Report, ReportForm, ReportRegistry,
+    Reporter, SpecItem, Summary, TapReporter,
 };
+pub use progress::{Activity, Kind as ActivityKind, NullProgress, Progress};
 pub use suite::{discover_files, discover_suite, discover_suites, is_test_file, run_suite, run_suites, Suite};
 
 /// The one separator convention for every path prova emits — `/`-normalized on Windows,
@@ -218,8 +265,7 @@ mod exe_path_tests {
     #[test]
     fn the_marker_is_a_suffix_not_a_substring() {
         let raw = PathBuf::from("/w/archive (deleted)/prova");
-        let got = usable_exe_path(&raw, |_| panic!("must not stat: this path has no trailing marker"))
-            .unwrap();
+        let got = usable_exe_path(&raw, |_| panic!("must not stat: this path has no trailing marker")).unwrap();
         assert_eq!(got, raw);
     }
 

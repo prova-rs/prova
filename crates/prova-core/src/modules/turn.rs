@@ -55,22 +55,15 @@ impl Framing {
                 let delim = t.get::<Option<mlua::String>>("delimiter")?;
                 match (lp, delim) {
                     (Some(n), None) if (1..=8).contains(&n) => Ok(Framing::LengthPrefixed(n)),
-                    (Some(n), None) => Err(err(format!(
-                        "{site}: length_prefixed must be 1..=8 bytes, got {n}"
-                    ))),
-                    (None, Some(d)) if !d.as_bytes().is_empty() => {
-                        Ok(Framing::Delimiter(d.as_bytes().to_vec()))
-                    }
+                    (Some(n), None) => Err(err(format!("{site}: length_prefixed must be 1..=8 bytes, got {n}"))),
+                    (None, Some(d)) if !d.as_bytes().is_empty() => Ok(Framing::Delimiter(d.as_bytes().to_vec())),
                     (None, Some(_)) => Err(err(format!("{site}: delimiter must be non-empty"))),
                     _ => Err(err(format!(
                         "{site}: framing table is {{ length_prefixed = n }} OR {{ delimiter = \"…\" }}"
                     ))),
                 }
             }
-            Some(other) => Err(err(format!(
-                "{site}: framing must be a string or table, got a {}",
-                other.type_name()
-            ))),
+            Some(other) => Err(err(format!("{site}: framing must be a string or table, got a {}", other.type_name()))),
         }
     }
 
@@ -138,9 +131,7 @@ impl Framing {
                 Some(payload)
             }
             Framing::ContentLength => {
-                let head_end = buf
-                    .windows(HEADER_END.len())
-                    .position(|w| w == HEADER_END)?;
+                let head_end = buf.windows(HEADER_END.len()).position(|w| w == HEADER_END)?;
                 let len = content_length_of(&buf[..head_end])?;
                 let total = head_end + HEADER_END.len() + len;
                 if buf.len() < total {
@@ -183,9 +174,7 @@ pub(super) async fn read_frame<S: AsyncRead + Unpin>(
     framing: &Framing,
 ) -> std::io::Result<Option<Vec<u8>>> {
     if framing.is_raw() {
-        return Err(std::io::Error::other(
-            "read_frame called without framing (internal)",
-        ));
+        return Err(std::io::Error::other("read_frame called without framing (internal)"));
     }
     loop {
         if let Some(payload) = framing.take_frame(buf) {
@@ -266,14 +255,9 @@ impl Codec {
             Some(Value::String(s)) => match s.to_string_lossy().as_ref() {
                 "bytes" => Ok(Codec::Bytes),
                 "json" => Ok(Codec::Json),
-                other => Err(err(format!(
-                    "{site}: unknown codec {other:?} (codecs are \"bytes\" and \"json\")"
-                ))),
+                other => Err(err(format!("{site}: unknown codec {other:?} (codecs are \"bytes\" and \"json\")"))),
             },
-            Some(other) => Err(err(format!(
-                "{site}: codec must be a string, got a {}",
-                other.type_name()
-            ))),
+            Some(other) => Err(err(format!("{site}: codec must be a string, got a {}", other.type_name()))),
         }
     }
 
@@ -376,9 +360,7 @@ impl Selector {
         match self {
             Selector::Any => Ok(true),
             Selector::Shape(shape) => match turn {
-                Value::Table(t) => {
-                    Ok(crate::engine::subset_mismatch(shape, t, &mut Vec::new()).is_none())
-                }
+                Value::Table(t) => Ok(crate::engine::subset_mismatch(shape, t, &mut Vec::new()).is_none()),
                 // A json stream can legally carry a scalar turn; it just cannot match a shape.
                 _ => Ok(false),
             },

@@ -3,9 +3,7 @@ use std::path::PathBuf;
 use prova_core::{discover_suites, run_suites, NullReporter, RunConfig};
 
 fn testdata(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata")
-        .join(name)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join(name)
 }
 
 /// The bundled + isolated package-composition contract: a package declares private dependencies in
@@ -28,9 +26,7 @@ fn private_deps_resolve_per_plugin_and_stay_private() {
     let root = testdata("plugin_private_deps");
     let suites = discover_suites(&root.join("proofs")).expect("discover");
     let mut reporter = NullReporter;
-    let config = RunConfig::new(1)
-        .with_project(&root)
-        .with_package_root(root.join(".prova/plugins"));
+    let config = RunConfig::new(1).with_project(&root).with_package_root(root.join(".prova/plugins"));
     let summary = run_suites(&suites, &mut reporter, &config).expect("run");
     assert_eq!(summary.failed, 0, "failed");
     assert_eq!(summary.passed, 3, "passed");

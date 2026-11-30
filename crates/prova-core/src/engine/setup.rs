@@ -16,11 +16,8 @@ use super::*;
 /// which is why only Windows saw it. Reading through Rust makes `os.getenv` agree everywhere, and
 /// agree with what `shell.run` children inherit.
 fn install_os_env(lua: &Lua) -> mlua::Result<()> {
-        let os: mlua::Table = lua.globals().get("os")?;
-        os.set(
-            "getenv",
-            lua.create_function(|_, name: String| Ok(std::env::var(name).ok()))?,
-        )?;
+    let os: mlua::Table = lua.globals().get("os")?;
+    os.set("getenv", lua.create_function(|_, name: String| Ok(std::env::var(name).ok()))?)?;
     Ok(())
 }
 
@@ -43,13 +40,11 @@ fn install_registration(lua: &Lua, prova: &Table, col: &SharedCollector) -> mlua
         let col = col.clone();
         prova.set(
             "test_each",
-            lua.create_function(
-                move |lua, (name, cases, factory): (String, Table, Function)| {
-                    reject_bare_in_builder(&col, "test_each")?;
-                    let parent = col.borrow().current_parent();
-                    register_test_each(lua, &col, parent, name, cases, factory)
-                },
-            )?,
+            lua.create_function(move |lua, (name, cases, factory): (String, Table, Function)| {
+                reject_bare_in_builder(&col, "test_each")?;
+                let parent = col.borrow().current_parent();
+                register_test_each(lua, &col, parent, name, cases, factory)
+            })?,
         )?;
     }
     {
@@ -99,11 +94,7 @@ fn install_fixtures(lua: &Lua, prova: &Table, col: &SharedCollector) -> mlua::Re
                 let (scope, factory) = match (a, b) {
                     (Value::Function(f), Value::Nil) => (ScopeKind::Test, f),
                     (scope_val, Value::Function(f)) => (parse_scope(scope_val)?, f),
-                    _ => {
-                        return Err(mlua::Error::RuntimeError(
-                            "fixture(name, scope, factory, opts?)".into(),
-                        ))
-                    }
+                    _ => return Err(mlua::Error::RuntimeError("fixture(name, scope, factory, opts?)".into())),
                 };
                 let identity = parse_identity(&name, scope, &opts)?;
                 let id = {
@@ -130,13 +121,7 @@ fn install_fixtures(lua: &Lua, prova: &Table, col: &SharedCollector) -> mlua::Re
                         );
                     }
                     let id = c.fixtures.len();
-                    c.fixtures.push(FixtureDef {
-                        name,
-                        scope,
-                        factory,
-                        is_topology: false,
-                        identity,
-                    });
+                    c.fixtures.push(FixtureDef { name, scope, factory, is_topology: false, identity });
                     id
                 };
                 lua.create_userdata(FixtureHandle { id })
@@ -156,18 +141,12 @@ fn install_fixtures(lua: &Lua, prova: &Table, col: &SharedCollector) -> mlua::Re
                 let (scope, factory) = match (a, b) {
                     (Value::Function(f), Value::Nil) => (ScopeKind::File, f),
                     (scope_val, Value::Function(f)) => (parse_scope(scope_val)?, f),
-                    _ => {
-                        return Err(mlua::Error::RuntimeError(
-                            "topology(name, [scope,] factory)".into(),
-                        ))
-                    }
+                    _ => return Err(mlua::Error::RuntimeError("topology(name, [scope,] factory)".into())),
                 };
                 let id = {
                     let mut c = col.borrow_mut();
                     if c.topologies.contains_key(&name) {
-                        return Err(mlua::Error::RuntimeError(format!(
-                            "topology {name:?} is already defined"
-                        )));
+                        return Err(mlua::Error::RuntimeError(format!("topology {name:?} is already defined")));
                     }
                     let id = c.fixtures.len();
                     c.fixtures.push(FixtureDef {
@@ -199,70 +178,56 @@ fn install_remind(lua: &Lua, prova: &Table, col: &SharedCollector) -> mlua::Resu
         let col = col.clone();
         prova.set(
             "remind",
-            lua.create_function(
-                move |lua, (name, opts, message): (String, Table, Option<String>)| {
-                    reject_bare_in_builder(&col, "remind")?;
-                    if name.trim().is_empty() {
-                        return Err(mlua::Error::RuntimeError(
-                            "remind needs a name — it is how the reminder reports".into(),
-                        ));
-                    }
-                    let message = message.filter(|m| !m.trim().is_empty()).ok_or_else(|| {
-                        mlua::Error::RuntimeError(
-                            "remind(name, opts, message): the message is the instruction — say \
+            lua.create_function(move |lua, (name, opts, message): (String, Table, Option<String>)| {
+                reject_bare_in_builder(&col, "remind")?;
+                if name.trim().is_empty() {
+                    return Err(mlua::Error::RuntimeError(
+                        "remind needs a name — it is how the reminder reports".into(),
+                    ));
+                }
+                let message = message.filter(|m| !m.trim().is_empty()).ok_or_else(|| {
+                    mlua::Error::RuntimeError(
+                        "remind(name, opts, message): the message is the instruction — say \
                              what to DO when this fires (a reminder is discharged by an act, so \
                              it carries a to-do, not an assertion)"
-                                .into(),
-                        )
-                    })?;
-                    let when: Function =
-                        opts.get::<Option<Function>>("when")?.ok_or_else(|| {
-                            mlua::Error::RuntimeError(
-                                "remind needs `when = function(account) ... end` — the condition \
+                            .into(),
+                    )
+                })?;
+                let when: Function = opts.get::<Option<Function>>("when")?.ok_or_else(|| {
+                    mlua::Error::RuntimeError(
+                        "remind needs `when = function(account) ... end` — the condition \
                                  that makes it due (return falsy for quiet, or true/a why-string \
                                  when attention is owed)"
-                                    .into(),
-                            )
-                        })?;
-                    let own_requires: Vec<String> = opts
-                        .get::<Option<Vec<String>>>("requires")?
-                        .unwrap_or_default();
-                    let tags: Vec<String> =
-                        opts.get::<Option<Vec<String>>>("tags")?.unwrap_or_default();
-                    let line = caller_line(lua, &col);
-                    let mut c = col.borrow_mut();
-                    let file = c.current_file;
-                    // Gating follows scope (docs/design/reminders.md#reminder-gating-follows-scope):
-                    // a reminder inherits the ambient chain's `requires` — `suite.config`'s root
-                    // fold, an enclosing describe's — exactly as a test declared here would, so
-                    // on a machine missing the capability it reports `requires "…" (unavailable)`
-                    // instead of whatever the condition happened to raise. Scope first, own after:
-                    // the first unmet expression names the reason, and the scope's is the broader fact.
-                    let mut requires: Vec<String> = Vec::new();
-                    for &ix in &c.parent_stack {
-                        for r in &c.nodes[ix].opts.requires {
-                            if !requires.contains(r) {
-                                requires.push(r.clone());
-                            }
+                            .into(),
+                    )
+                })?;
+                let own_requires: Vec<String> = opts.get::<Option<Vec<String>>>("requires")?.unwrap_or_default();
+                let tags: Vec<String> = opts.get::<Option<Vec<String>>>("tags")?.unwrap_or_default();
+                let line = caller_line(lua, &col);
+                let mut c = col.borrow_mut();
+                let file = c.current_file;
+                // Gating follows scope (docs/design/reminders.md#reminder-gating-follows-scope):
+                // a reminder inherits the ambient chain's `requires` — `suite.config`'s root
+                // fold, an enclosing describe's — exactly as a test declared here would, so
+                // on a machine missing the capability it reports `requires "…" (unavailable)`
+                // instead of whatever the condition happened to raise. Scope first, own after:
+                // the first unmet expression names the reason, and the scope's is the broader fact.
+                let mut requires: Vec<String> = Vec::new();
+                for &ix in &c.parent_stack {
+                    for r in &c.nodes[ix].opts.requires {
+                        if !requires.contains(r) {
+                            requires.push(r.clone());
                         }
                     }
-                    for r in own_requires {
-                        if !requires.contains(&r) {
-                            requires.push(r);
-                        }
+                }
+                for r in own_requires {
+                    if !requires.contains(&r) {
+                        requires.push(r);
                     }
-                    c.reminders.push(ReminderDef {
-                        name,
-                        when,
-                        message,
-                        requires,
-                        tags,
-                        file,
-                        line,
-                    });
-                    Ok(())
-                },
-            )?,
+                }
+                c.reminders.push(ReminderDef { name, when, message, requires, tags, file, line });
+                Ok(())
+            })?,
         )?;
     }
     Ok(())
@@ -316,18 +281,19 @@ fn install_utilities(lua: &Lua, prova: &Table) -> mlua::Result<()> {
                 .map(|o| o.get::<Option<String>>("timeout"))
                 .transpose()?
                 .flatten()
-                .map(|s| crate::model::require_duration("prova.barrier", "timeout", &s).map_err(mlua::Error::RuntimeError))
+                .map(|s| {
+                    crate::model::require_duration("prova.barrier", "timeout", &s).map_err(mlua::Error::RuntimeError)
+                })
                 .transpose()?
                 .unwrap_or(crate::barrier::DEFAULT_TIMEOUT);
             let root = std::env::current_dir().ok();
-            let (path, position) = crate::barrier::join(&token, parties, root.as_deref())
-                .map_err(mlua::Error::RuntimeError)?;
+            let (path, position) =
+                crate::barrier::join(&token, parties, root.as_deref()).map_err(mlua::Error::RuntimeError)?;
 
             let started = std::time::Instant::now();
             loop {
                 if position >= parties
-                    || crate::barrier::released(&path, &token, parties)
-                        .map_err(mlua::Error::RuntimeError)?
+                    || crate::barrier::released(&path, &token, parties).map_err(mlua::Error::RuntimeError)?
                 {
                     // The last one out leaves nothing behind, so the next barrier on this token
                     // counts from zero instead of inheriting a satisfied one.
@@ -361,10 +327,12 @@ fn install_utilities(lua: &Lua, prova: &Table) -> mlua::Result<()> {
             let mut message: Option<String> = None;
             if let Some(opts) = &opts {
                 if let Some(s) = opts.get::<Option<String>>("timeout")? {
-                    timeout = crate::model::require_duration("prova.retry", "timeout", &s).map_err(mlua::Error::RuntimeError)?;
+                    timeout = crate::model::require_duration("prova.retry", "timeout", &s)
+                        .map_err(mlua::Error::RuntimeError)?;
                 }
                 if let Some(s) = opts.get::<Option<String>>("every")? {
-                    every = crate::model::require_duration("prova.retry", "every", &s).map_err(mlua::Error::RuntimeError)?;
+                    every = crate::model::require_duration("prova.retry", "every", &s)
+                        .map_err(mlua::Error::RuntimeError)?;
                 }
                 message = opts.get::<Option<String>>("message")?;
             }
@@ -384,9 +352,7 @@ fn install_utilities(lua: &Lua, prova: &Table) -> mlua::Result<()> {
                     Err(e) => last_err = Some(e.to_string()),
                 }
                 if Instant::now() >= deadline {
-                    let base = message.unwrap_or_else(|| {
-                        format!("prova.retry: condition not met within {timeout:?}")
-                    });
+                    let base = message.unwrap_or_else(|| format!("prova.retry: condition not met within {timeout:?}"));
                     return Err(mlua::Error::RuntimeError(match last_err {
                         Some(e) => format!("{base} (last error: {e})"),
                         // Nothing raised, so the closure simply never returned anything truthy. Say
@@ -442,14 +408,8 @@ fn install_resources(lua: &Lua, prova: &Table) -> mlua::Result<()> {
     // `writes`, `shared` == `reads`. Their stubs are `---@deprecated`, which keeps an existing suite
     // resolving in the IDE while hiding them from `prova.help` — so nothing points a new author at
     // them, and no one's tests break the day they upgrade.
-    prova.set(
-        "resource",
-        lua.create_function(|lua, v: Value| resource_ref(lua, v, false, None))?,
-    )?;
-    prova.set(
-        "shared",
-        lua.create_function(|lua, v: Value| resource_ref(lua, v, true, None))?,
-    )?;
+    prova.set("resource", lua.create_function(|lua, v: Value| resource_ref(lua, v, false, None))?)?;
+    prova.set("shared", lua.create_function(|lua, v: Value| resource_ref(lua, v, true, None))?)?;
     Ok(())
 }
 
@@ -560,8 +520,7 @@ fn install_run_facts(lua: &Lua, prova: &Table, config: &RunConfig) -> mlua::Resu
     prova.set(
         "help",
         lua.create_function(move |lua, filter: Option<String>| {
-            let all =
-                crate::help::entries_with_packages(help_roots.iter().map(|p| p.as_path()));
+            let all = crate::help::entries_with_packages(help_roots.iter().map(|p| p.as_path()));
             let entries = match filter.as_deref().map(str::trim) {
                 Some(n) if !n.is_empty() => crate::help::filter(&all, n),
                 _ => all,
@@ -676,19 +635,19 @@ fn install_modules(lua: &Lua, prova: &Table, config: &RunConfig) -> mlua::Result
 }
 
 fn install_runtime_stub(lua: &Lua) -> mlua::Result<()> {
-        let stub = lua.create_table()?;
-        let mt = lua.create_table()?;
-        mt.set(
-            "__index",
-            lua.create_function(|_, (_t, key): (Table, String)| {
-                Err::<mlua::Value, _>(mlua::Error::RuntimeError(format!(
-                    "runtime.{key} is only available in prova.lua (the project companion), not in a \
+    let stub = lua.create_table()?;
+    let mt = lua.create_table()?;
+    mt.set(
+        "__index",
+        lua.create_function(|_, (_t, key): (Table, String)| {
+            Err::<mlua::Value, _>(mlua::Error::RuntimeError(format!(
+                "runtime.{key} is only available in prova.lua (the project companion), not in a \
                      test — the runtime config DSL loads with the manifest, before any test runs"
-                )))
-            })?,
-        )?;
-        stub.set_metatable(Some(mt))?;
-        lua.globals().set("runtime", stub)?;
+            )))
+        })?,
+    )?;
+    stub.set_metatable(Some(mt))?;
+    lua.globals().set("runtime", stub)?;
     Ok(())
 }
 
@@ -698,51 +657,47 @@ fn install_runtime_stub(lua: &Lua) -> mlua::Result<()> {
 /// `spec` is deliberately NOT accepted here: spec flags are test-level only — a suite-wide
 /// flag recreates the graduation ceremony the revised design removed (api-freeze §5).
 fn install_suite_config(lua: &Lua, col: &SharedCollector) -> mlua::Result<()> {
-        let col = col.clone();
-        let suite = lua.create_table()?;
-        suite.set(
-            "config",
-            lua.create_function(move |_, opts: Table| {
-                let mut c = col.borrow_mut();
-                if let Some(name) = opts.get::<Option<String>>("name")? {
-                    c.nodes[0].name = name;
-                }
-                if let Some(reqs) = opts.get::<Option<Vec<String>>>("requires")? {
-                    c.nodes[0].opts.requires.extend(reqs);
-                }
-                // `switch` gates the whole suite as an opt-in class: it folds into the root node,
-                // so every test inherits it and the suite is off unless the class is thrown
-                // (docs/design/manifest.md#switches-not-env-capabilities).
-                if let Some(s) = opts.get::<Option<String>>("switch")? {
-                    if s.trim().is_empty() {
-                        return Err(mlua::Error::RuntimeError(
-                            "switch takes the opt-in class's name — `switch = \"ut\"`".into(),
-                        ));
-                    }
-                    c.nodes[0].opts.switch = Some(s);
-                }
-                if !matches!(opts.get::<Value>("promises")?, Value::Nil) {
+    let col = col.clone();
+    let suite = lua.create_table()?;
+    suite.set(
+        "config",
+        lua.create_function(move |_, opts: Table| {
+            let mut c = col.borrow_mut();
+            if let Some(name) = opts.get::<Option<String>>("name")? {
+                c.nodes[0].name = name;
+            }
+            if let Some(reqs) = opts.get::<Option<Vec<String>>>("requires")? {
+                c.nodes[0].opts.requires.extend(reqs);
+            }
+            // `switch` gates the whole suite as an opt-in class: it folds into the root node,
+            // so every test inherits it and the suite is off unless the class is thrown
+            // (docs/design/manifest.md#switches-not-env-capabilities).
+            if let Some(s) = opts.get::<Option<String>>("switch")? {
+                if s.trim().is_empty() {
                     return Err(mlua::Error::RuntimeError(
-                        "promises is test-level only — flag each open test, not the suite".into(),
+                        "switch takes the opt-in class's name — `switch = \"ut\"`".into(),
                     ));
                 }
-                if !matches!(opts.get::<Value>("proves")?, Value::Nil) {
-                    return Err(mlua::Error::RuntimeError(
-                        "proves is test-level only — annotate each test, not the suite".into(),
-                    ));
-                }
-                // The widest silent drop of all: a key ignored here mis-configures every file in
-                // the suite. `promises`/`proves` are refused above with their own teaching, so by
-                // here the only remaining keys are the accepted three or a mistake.
-                super::collect::reject_unknown_opts(
-                    &opts,
-                    crate::stub_opts::SUITE_CONFIG,
-                    "suite.config",
-                )?;
-                Ok(())
-            })?,
-        )?;
-        lua.globals().set("suite", suite)?;
+                c.nodes[0].opts.switch = Some(s);
+            }
+            if !matches!(opts.get::<Value>("promises")?, Value::Nil) {
+                return Err(mlua::Error::RuntimeError(
+                    "promises is test-level only — flag each open test, not the suite".into(),
+                ));
+            }
+            if !matches!(opts.get::<Value>("proves")?, Value::Nil) {
+                return Err(mlua::Error::RuntimeError(
+                    "proves is test-level only — annotate each test, not the suite".into(),
+                ));
+            }
+            // The widest silent drop of all: a key ignored here mis-configures every file in
+            // the suite. `promises`/`proves` are refused above with their own teaching, so by
+            // here the only remaining keys are the accepted three or a mistake.
+            super::collect::reject_unknown_opts(&opts, crate::stub_opts::SUITE_CONFIG, "suite.config")?;
+            Ok(())
+        })?,
+    )?;
+    lua.globals().set("suite", suite)?;
     Ok(())
 }
 
@@ -811,70 +766,68 @@ fn parse_identity(
 /// assignment at all; `__index` serves only the injected set, so a non-injected name reads as `nil`
 /// (yet stays reachable as `prova.<name>` / `require("<name>")`) and is free for the user to assign.
 fn install_injection(lua: &Lua, config: &RunConfig) -> mlua::Result<()> {
-        let prova_tbl: Table = lua.globals().raw_get("prova")?;
-        let all = lua.create_table()?; // name -> module, for require (bundled)
-        let injected = lua.create_table()?; // name -> module, what ambient reads see
-        // Names that raise on assignment: the injected set. `prova`/`Scope` are always injected.
-        let mut injected_names: Vec<String> = vec!["prova".into(), "Scope".into()];
+    let prova_tbl: Table = lua.globals().raw_get("prova")?;
+    let all = lua.create_table()?; // name -> module, for require (bundled)
+    let injected = lua.create_table()?; // name -> module, what ambient reads see
+                                        // Names that raise on assignment: the injected set. `prova`/`Scope` are always injected.
+    let mut injected_names: Vec<String> = vec!["prova".into(), "Scope".into()];
 
-        for name in crate::RESERVED_NAMESPACES {
-            let v: Value = lua.globals().raw_get(*name)?;
-            if v.is_nil() {
-                continue; // reserved but unshipped — nothing to serve
-            }
-            all.set(*name, v.clone())?;
-            // First-party canonical surface: every bundled module under `prova.*` (not prova/Scope
-            // themselves — those are the root, not fields of it).
+    for name in crate::RESERVED_NAMESPACES {
+        let v: Value = lua.globals().raw_get(*name)?;
+        if v.is_nil() {
+            continue; // reserved but unshipped — nothing to serve
+        }
+        all.set(*name, v.clone())?;
+        // First-party canonical surface: every bundled module under `prova.*` (not prova/Scope
+        // themselves — those are the root, not fields of it).
+        if *name != "prova" && *name != "Scope" {
+            prova_tbl.set(*name, v.clone())?;
+        }
+        let inject_it = *name == "prova" || *name == "Scope" || config.globals_inject.iter().any(|e| e == name);
+        if inject_it {
+            injected.set(*name, v.clone())?;
             if *name != "prova" && *name != "Scope" {
-                prova_tbl.set(*name, v.clone())?;
+                injected_names.push((*name).to_string());
             }
-            let inject_it = *name == "prova"
-                || *name == "Scope"
-                || config.globals_inject.iter().any(|e| e == name);
-            if inject_it {
-                injected.set(*name, v.clone())?;
-                if *name != "prova" && *name != "Scope" {
-                    injected_names.push((*name).to_string());
-                }
-            }
-            lua.globals().raw_set(*name, Value::Nil)?;
         }
-        lua.set_named_registry_value("prova.namespaces", all)?;
+        lua.globals().raw_set(*name, Value::Nil)?;
+    }
+    lua.set_named_registry_value("prova.namespaces", all)?;
 
-        // Injected PLUGINS: a name in the inject list that is not a bundled module is a declared
-        // plugin. Eagerly `require` it (the searcher is already installed above) and bind it as a bare
-        // unqualified global. Plugins do NOT join `prova.*` — a third party does not share prova's
-        // namespace.
-        let require: mlua::Function = lua.globals().get("require")?;
-        for name in &config.globals_inject {
-            if crate::is_injectable_module(name) {
-                continue; // a bundled module, handled above
-            }
-            let m: Value = require.call(name.clone())?;
-            injected.set(name.as_str(), m)?;
-            injected_names.push(name.clone());
+    // Injected PLUGINS: a name in the inject list that is not a bundled module is a declared
+    // plugin. Eagerly `require` it (the searcher is already installed above) and bind it as a bare
+    // unqualified global. Plugins do NOT join `prova.*` — a third party does not share prova's
+    // namespace.
+    let require: mlua::Function = lua.globals().get("require")?;
+    for name in &config.globals_inject {
+        if crate::is_injectable_module(name) {
+            continue; // a bundled module, handled above
         }
+        let m: Value = require.call(name.clone())?;
+        injected.set(name.as_str(), m)?;
+        injected_names.push(name.clone());
+    }
 
-        let mt = lua.create_table()?;
-        mt.set("__index", injected)?;
-        mt.set(
-            "__newindex",
-            lua.create_function(move |_, (t, k, v): (Table, Value, Value)| {
-                if let Value::String(s) = &k {
-                    let name = s.to_string_lossy();
-                    let name: &str = &name;
-                    if injected_names.iter().any(|n| n.as_str() == name) {
-                        return Err(mlua::Error::RuntimeError(format!(
-                            "cannot assign to '{name}' — it is an injected prova namespace; use a \
+    let mt = lua.create_table()?;
+    mt.set("__index", injected)?;
+    mt.set(
+        "__newindex",
+        lua.create_function(move |_, (t, k, v): (Table, Value, Value)| {
+            if let Value::String(s) = &k {
+                let name = s.to_string_lossy();
+                let name: &str = &name;
+                if injected_names.iter().any(|n| n.as_str() == name) {
+                    return Err(mlua::Error::RuntimeError(format!(
+                        "cannot assign to '{name}' — it is an injected prova namespace; use a \
                              local, or drop it from [globals] inject"
-                        )));
-                    }
+                    )));
                 }
-                t.raw_set(k, v)?;
-                Ok(())
-            })?,
-        )?;
-        lua.globals().set_metatable(Some(mt))?;
+            }
+            t.raw_set(k, v)?;
+            Ok(())
+        })?,
+    )?;
+    lua.globals().set_metatable(Some(mt))?;
     Ok(())
 }
 
@@ -962,12 +915,7 @@ pub(super) fn build_lua(root_name: String, config: &RunConfig) -> mlua::Result<(
     // to "where do plugins come from?" was split between this file and the manifest. The CLI now
     // passes the manifest's `[run] package_root` (already absolutised against the project root), so
     // the manifest is the single, readable source of truth and the engine has no layout opinion.
-    crate::packages::install(
-        &lua,
-        &config.package_roots,
-        &config.named_packages,
-        &config.package_namespaces,
-    )?;
+    crate::packages::install(&lua, &config.package_roots, &config.named_packages, &config.package_namespaces)?;
     install_injection(&lua, config)?;
 
     Ok((lua, col))
@@ -986,20 +934,14 @@ impl UserData for GroupBuilder {
             lua.create_userdata(UnitHandle { ix })
         });
 
-        methods.add_method(
-            "test_each",
-            |lua, this, (name, cases, factory): (String, Table, Function)| {
-                register_test_each(lua, &this.col, this.ix, name, cases, factory)
-            },
-        );
+        methods.add_method("test_each", |lua, this, (name, cases, factory): (String, Table, Function)| {
+            register_test_each(lua, &this.col, this.ix, name, cases, factory)
+        });
 
-        methods.add_method(
-            "group",
-            |lua, this, (name, a, b): (String, Value, Value)| {
-                let ix = register_group(lua, &this.col, this.ix, name, a, b)?;
-                lua.create_userdata(UnitHandle { ix })
-            },
-        );
+        methods.add_method("group", |lua, this, (name, a, b): (String, Value, Value)| {
+            let ix = register_group(lua, &this.col, this.ix, name, a, b)?;
+            lua.create_userdata(UnitHandle { ix })
+        });
 
         methods.add_method("flow", |lua, this, (name, a, b): (String, Value, Value)| {
             let ix = register_flow(lua, &this.col, this.ix, name, a, b)?;
@@ -1008,20 +950,10 @@ impl UserData for GroupBuilder {
 
         // Label-only subgrouping: structurally a nested group whose builder body nests explicitly
         // via `g:test`/etc. (inside a group you use the builder, so no ambient stack is needed here).
-        methods.add_method(
-            "describe",
-            |lua, this, (label, body): (String, Function)| {
-                register_group(
-                    lua,
-                    &this.col,
-                    this.ix,
-                    label,
-                    Value::Function(body),
-                    Value::Nil,
-                )?;
-                Ok(())
-            },
-        );
+        methods.add_method("describe", |lua, this, (label, body): (String, Function)| {
+            register_group(lua, &this.col, this.ix, label, Value::Function(body), Value::Nil)?;
+            Ok(())
+        });
     }
 }
 
@@ -1037,10 +969,7 @@ impl UserData for GroupBuilder {
 pub(super) fn caller_line(lua: &Lua, col: &SharedCollector) -> Option<u32> {
     let expect: Option<String> = {
         let c = col.borrow();
-        c.file_paths
-            .get(c.current_file)
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(|p| p.to_string_lossy().into_owned())
+        c.file_paths.get(c.current_file).filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_string_lossy().into_owned())
     };
     for level in 0..=16 {
         let frame = lua.inspect_stack(level, |d| {
@@ -1108,15 +1037,7 @@ pub(super) fn register_test_each(
     for i in 1..=cases.raw_len() {
         let case: Value = cases.get(i)?;
         let name = render_case_name(&name_template, &case)?;
-        let ix = register_test(
-            col,
-            parent,
-            name,
-            Value::Function(factory.clone()),
-            Value::Nil,
-            Some(case),
-            line,
-        )?;
+        let ix = register_test(col, parent, name, Value::Function(factory.clone()), Value::Nil, Some(case), line)?;
         handles.push(lua.create_userdata(UnitHandle { ix })?)?;
     }
     Ok(handles)
@@ -1199,10 +1120,7 @@ pub(super) fn register_group(
             line,
         },
     );
-    let gb = lua.create_userdata(GroupBuilder {
-        col: col.clone(),
-        ix: gix,
-    })?;
+    let gb = lua.create_userdata(GroupBuilder { col: col.clone(), ix: gix })?;
     col.borrow_mut().builder_depth += 1;
     let ran = body.call::<()>(gb);
     col.borrow_mut().builder_depth -= 1;
@@ -1224,12 +1142,7 @@ pub(super) fn register_group(
 /// the body nest under the label (dynamic scoping). Structurally a group — labeling only, no new
 /// fixture scope. The stack is popped even if the body errors, so one bad `describe` can't corrupt
 /// the ambient parent for the rest of the file.
-pub(super) fn register_describe(
-    lua: &Lua,
-    col: &SharedCollector,
-    label: String,
-    body: Function,
-) -> mlua::Result<()> {
+pub(super) fn register_describe(lua: &Lua, col: &SharedCollector, label: String, body: Function) -> mlua::Result<()> {
     let line = caller_line(lua, col);
     let ix = {
         let mut c = col.borrow_mut();
@@ -1287,10 +1200,7 @@ pub(super) fn register_flow(
             line,
         },
     );
-    let fb = lua.create_userdata(FlowBuilder {
-        col: col.clone(),
-        ix: fix,
-    })?;
+    let fb = lua.create_userdata(FlowBuilder { col: col.clone(), ix: fix })?;
     col.borrow_mut().builder_depth += 1;
     let ran = body.call::<()>(fb);
     col.borrow_mut().builder_depth -= 1;

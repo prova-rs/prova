@@ -34,9 +34,8 @@ use std::sync::{Arc, Mutex};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    AnnotateAble, CallToolResult, Content, Implementation, ListResourcesResult,
-    PaginatedRequestParams, RawResource, ReadResourceRequestParams, ReadResourceResult, Resource,
-    ResourceContents, ServerCapabilities, ServerInfo,
+    AnnotateAble, CallToolResult, Content, Implementation, ListResourcesResult, PaginatedRequestParams, RawResource,
+    ReadResourceRequestParams, ReadResourceResult, Resource, ResourceContents, ServerCapabilities, ServerInfo,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::transport::stdio;
@@ -49,17 +48,16 @@ use crate::home::Home;
 use crate::manifest::{SuiteDecl, TopologyDecl};
 use crate::packages;
 use prova_core::{
-    discover_files, discover_path_with, eval_snippet, hold_topology, run_suites, Endpoint, Event,
-    Outcome, PortMode, Reporter, Selection, XdgSystemLayout,
+    discover_files, discover_path_with, eval_snippet, hold_topology, run_suites, Endpoint, Event, Outcome, PortMode,
+    Reporter, Selection, XdgSystemLayout,
 };
 
 /// The `*_blocking` tool bodies, split out to keep this file under the size gate (see the module).
 mod blocking;
 use blocking::{
-    attest_blocking, capabilities_blocking, down_blocking, eval_blocking, evidence_blocking,
-    capture_blocking, list_blocking, owed_blocking, packages_blocking, reminders_blocking, run_blocking,
-    status_blocking, switches_blocking,
-    specs_blocking, up_blocking, warm_eval_blocking, warm_run_blocking,
+    attest_blocking, capabilities_blocking, capture_blocking, down_blocking, eval_blocking, evidence_blocking,
+    list_blocking, owed_blocking, packages_blocking, reminders_blocking, run_blocking, specs_blocking, status_blocking,
+    switches_blocking, up_blocking, warm_eval_blocking, warm_run_blocking,
 };
 
 /// Resolve the server's environment once at startup: filesystem layout, the prova home, the
@@ -91,33 +89,22 @@ fn resolve_mcp_env(
         }
     };
 
-    let (mut packages_resolved, sources, proofs, declared, jobs, capabilities, topologies, switches) =
-        match &home {
-            Some(home) => {
-                let r = crate::resolve_from_manifest(
-                    home, profile, None, None, None, &layout, false, false, true, &[])?;
-                (
-                    r.dependencies,
-                    r.sources,
-                    r.proofs,
-                    r.suites,
-                    r.jobs,
-                    r.capabilities,
-                    r.topologies,
-                    r.switches,
-                )
-            }
-            None => (
-                packages::ResolvedPackages::default(),
-                BTreeMap::new(),
-                Vec::new(),
-                BTreeMap::new(),
-                1,
-                prova_core::Capabilities::default(),
-                BTreeMap::new(),
-                Vec::new(),
-            ),
-        };
+    let (mut packages_resolved, sources, proofs, declared, jobs, capabilities, topologies, switches) = match &home {
+        Some(home) => {
+            let r = crate::resolve_from_manifest(home, profile, None, None, None, &layout, false, false, true, &[])?;
+            (r.dependencies, r.sources, r.proofs, r.suites, r.jobs, r.capabilities, r.topologies, r.switches)
+        }
+        None => (
+            packages::ResolvedPackages::default(),
+            BTreeMap::new(),
+            Vec::new(),
+            BTreeMap::new(),
+            1,
+            prova_core::Capabilities::default(),
+            BTreeMap::new(),
+            Vec::new(),
+        ),
+    };
     crate::layer_cli_packages(&cli_packages, &layout, &sources, &mut packages_resolved)?;
 
     Ok(Arc::new(McpEnv {
@@ -152,7 +139,9 @@ pub fn run(args: Vec<String>) -> ExitCode {
             continue;
         }
         if let Some(v) = crate::value_flag(&arg, &mut it, &["--package", "-P", "--plugin"]) {
-            if arg.starts_with("--plugin") { eprintln!("prova: `--plugin` is deprecated — use `--package` (retires at 1.0)"); }
+            if arg.starts_with("--plugin") {
+                eprintln!("prova: `--plugin` is deprecated — use `--package` (retires at 1.0)");
+            }
             cli_packages.push(v);
             continue;
         }
@@ -195,10 +184,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
     // dispatched request reaches the shared `run_lock` (a FIFO mutex) before the reader dispatches
     // the next, which preserves arrival order end to end. Blocking engine work still runs off-
     // thread via `spawn_blocking`.
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
+    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(err) => {
             eprintln!("prova mcp: cannot start async runtime: {err}");
@@ -224,11 +210,8 @@ pub fn run(args: Vec<String>) -> ExitCode {
     // exits and runs the held scope's teardowns on its own thread) and wait for it to finish.
     // Recover a poisoned registry: teardown must still run — a holder that panicked is exactly
     // when its held topology most needs reaping.
-    let leftovers: Vec<(String, WarmHandle)> = warm
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .drain()
-        .collect();
+    let leftovers: Vec<(String, WarmHandle)> =
+        warm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).drain().collect();
     for (name, handle) in leftovers {
         eprintln!("prova mcp: tearing down held topology {name:?} on shutdown");
         drop(handle.tx);
@@ -307,29 +290,19 @@ impl McpEnv {
             return Ok(Some(crate::home::from_manifest_path(path)));
         }
         if !path.is_dir() {
-            return Err(format!(
-                "package {p:?} is not a directory or a manifest file"
-            ));
+            return Err(format!("package {p:?} is not a directory or a manifest file"));
         }
         crate::home::find(path).map_err(|e| e.to_string())
     }
 
-    fn resolve_call(
-        &self,
-        profile: Option<&str>,
-        package: Option<&str>,
-    ) -> Result<CallEnv, String> {
+    fn resolve_call(&self, profile: Option<&str>, package: Option<&str>) -> Result<CallEnv, String> {
         let located = self.locate(package)?;
         let home = located.as_ref().ok_or_else(|| match package {
             Some(p) => format!("no prova.toml found in {p:?} or any parent"),
             None => "no prova.toml found in this directory or any parent".to_string(),
         })?;
         // The startup snapshot is only valid for the startup home with no profile override.
-        match if package.is_some() {
-            Some(profile.unwrap_or_default())
-        } else {
-            profile
-        } {
+        match if package.is_some() { Some(profile.unwrap_or_default()) } else { profile } {
             None => Ok(CallEnv {
                 home: home.clone(),
                 base_dir: home.dir.clone(),
@@ -342,29 +315,28 @@ impl McpEnv {
                 switches: self.switches.clone(),
             }),
             Some(p) => {
-                let p = if p.is_empty() {
-                    None
-                } else {
-                    Some(p.to_string())
-                };
+                let p = if p.is_empty() { None } else { Some(p.to_string()) };
                 // `resolve_from_manifest` reports detail on stderr (the diagnostic channel).
-                let mut run = crate::resolve_from_manifest(home, p.clone(), None, None, None, &self.layout, false, false, true, &[])
-                    .map_err(|_| {
-                        format!(
-                            "could not resolve manifest at {} (profile {p:?}) — details on the server's stderr",
-                            home.manifest.display()
-                        )
-                    })?;
-                crate::layer_cli_packages(
-                    &self.cli_packages,
+                let mut run = crate::resolve_from_manifest(
+                    home,
+                    p.clone(),
+                    None,
+                    None,
+                    None,
                     &self.layout,
-                    &run.sources,
-                    &mut run.dependencies,
+                    false,
+                    false,
+                    true,
+                    &[],
                 )
                 .map_err(|_| {
-                    "could not resolve --plugin entries (details on the server's stderr)"
-                        .to_string()
+                    format!(
+                        "could not resolve manifest at {} (profile {p:?}) — details on the server's stderr",
+                        home.manifest.display()
+                    )
                 })?;
+                crate::layer_cli_packages(&self.cli_packages, &self.layout, &run.sources, &mut run.dependencies)
+                    .map_err(|_| "could not resolve --plugin entries (details on the server's stderr)".to_string())?;
                 Ok(CallEnv {
                     home: home.clone(),
                     base_dir: home.dir.clone(),
@@ -651,7 +623,9 @@ enum WarmCmd {
     },
     /// Tear the held topology down and exit the holder thread. The reply confirms teardown
     /// *completed* before the `down` tool returns.
-    Down { reply: std::sync::mpsc::Sender<()> },
+    Down {
+        reply: std::sync::mpsc::Sender<()>,
+    },
 }
 
 /// A warm run's owned results, shaped to cross the holder→handler channel.
@@ -765,15 +739,10 @@ pub struct ProvaMcpServer {
 #[tool_handler]
 impl ServerHandler for ProvaMcpServer {
     fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(
-            ServerCapabilities::builder()
-                .enable_tools()
-                .enable_resources()
-                .build(),
-        )
-        .with_server_info(Implementation::new("prova", prova_core::VERSION))
-        // The embedded agent skill — one document, every transport (see `prova skill`).
-        .with_instructions(crate::SKILL)
+        ServerInfo::new(ServerCapabilities::builder().enable_tools().enable_resources().build())
+            .with_server_info(Implementation::new("prova", prova_core::VERSION))
+            // The embedded agent skill — one document, every transport (see `prova skill`).
+            .with_instructions(crate::SKILL)
     }
 
     // The topic catalog, additionally exposed as protocol-native resources for clients that
@@ -787,10 +756,8 @@ impl ServerHandler for ProvaMcpServer {
         let mut resources: Vec<Resource> = crate::learn::Topic::ALL
             .iter()
             .map(|topic| {
-                let mut raw = RawResource::new(
-                    format!("prova://learn/{}", topic.key()),
-                    format!("learn: {}", topic.key()),
-                );
+                let mut raw =
+                    RawResource::new(format!("prova://learn/{}", topic.key()), format!("learn: {}", topic.key()));
                 raw.description = Some(topic.hook().to_string());
                 raw.mime_type = Some("text/markdown".into());
                 raw.no_annotation()
@@ -798,24 +765,16 @@ impl ServerHandler for ProvaMcpServer {
             .collect();
         // The startup package's own context docs ride the same rail (`prova learn ctx:<stem>`).
         for doc in self.learn_env().context_docs() {
-            let mut raw = RawResource::new(
-                format!("prova://learn/{}", doc.key),
-                format!("learn: {}", doc.key),
-            );
+            let mut raw = RawResource::new(format!("prova://learn/{}", doc.key), format!("learn: {}", doc.key));
             raw.description = Some(doc.hook());
             raw.mime_type = Some("text/markdown".into());
             resources.push(raw.no_annotation());
         }
         let mut skill = RawResource::new("prova://skill", "the prova agent skill");
-        skill.description =
-            Some("How to drive Prova — the entry point; topics go deeper".into());
+        skill.description = Some("How to drive Prova — the entry point; topics go deeper".into());
         skill.mime_type = Some("text/markdown".into());
         resources.push(skill.no_annotation());
-        Ok(ListResourcesResult {
-            meta: None,
-            next_cursor: None,
-            resources,
-        })
+        Ok(ListResourcesResult { meta: None, next_cursor: None, resources })
     }
 
     async fn read_resource(
@@ -827,33 +786,22 @@ impl ServerHandler for ProvaMcpServer {
         let text = if uri == "prova://skill" {
             crate::SKILL.to_string()
         } else if let Some(name) = uri.strip_prefix("prova://learn/") {
-            crate::learn::answer(
-                Some(name),
-                &self.learn_env(),
-                crate::learn::Transport::Mcp,
-            )
-            .map_err(|e| McpError::invalid_params(e, None))?
+            crate::learn::answer(Some(name), &self.learn_env(), crate::learn::Transport::Mcp)
+                .map_err(|e| McpError::invalid_params(e, None))?
         } else {
             return Err(McpError::invalid_params(
                 format!("unknown resource {uri:?} — list resources for the catalog"),
                 None,
             ));
         };
-        Ok(ReadResourceResult::new(vec![
-            ResourceContents::text(text, uri).with_mime_type("text/markdown"),
-        ]))
+        Ok(ReadResourceResult::new(vec![ResourceContents::text(text, uri).with_mime_type("text/markdown")]))
     }
 }
 
 #[tool_router(vis = "pub(crate)")]
 impl ProvaMcpServer {
     fn new(env: Arc<McpEnv>, warm: WarmRegistry) -> Self {
-        Self {
-            env,
-            warm,
-            run_lock: Arc::new(tokio::sync::Mutex::new(())),
-            tool_router: Self::tool_router(),
-        }
+        Self { env, warm, run_lock: Arc::new(tokio::sync::Mutex::new(())), tool_router: Self::tool_router() }
     }
 
     /// The learn environment for the server's startup package (the default the other tools share).
@@ -899,17 +847,10 @@ impl ProvaMcpServer {
         let env = self.env.clone();
         blocking(move || {
             let package_roots: Vec<PathBuf> = match req.package.as_deref() {
-                Some(package) => env
-                    .resolve_call(None, Some(package))?
-                    .dependencies
-                    .roots
-                    .values()
-                    .cloned()
-                    .collect(),
+                Some(package) => env.resolve_call(None, Some(package))?.dependencies.roots.values().cloned().collect(),
                 None => env.dependencies.roots.values().cloned().collect(),
             };
-            let all =
-                prova_core::help::entries_with_packages(package_roots.iter().map(|p| p.as_path()));
+            let all = prova_core::help::entries_with_packages(package_roots.iter().map(|p| p.as_path()));
             let entries = match req.filter.as_deref().map(str::trim) {
                 Some(n) if !n.is_empty() => prova_core::help::filter(&all, n),
                 _ => all,
@@ -931,11 +872,7 @@ impl ProvaMcpServer {
         let env = match req.package.as_deref() {
             Some(package) => {
                 let start = Path::new(package);
-                let dir = if start.is_file() {
-                    start.parent().unwrap_or(start)
-                } else {
-                    start
-                };
+                let dir = if start.is_file() { start.parent().unwrap_or(start) } else { start };
                 crate::learn::RenderEnv::at(dir)
             }
             None => self.learn_env(),
@@ -1085,10 +1022,7 @@ impl ProvaMcpServer {
 
 /// Endpoints as the `resources` JSON array every warm result shape shares.
 fn endpoints_json(endpoints: &[Endpoint]) -> Vec<serde_json::Value> {
-    endpoints
-        .iter()
-        .map(|e| json!({ "name": e.name, "url": e.url }))
-        .collect()
+    endpoints.iter().map(|e| json!({ "name": e.name, "url": e.url })).collect()
 }
 
 /// Run a blocking engine call off the async executor (the engine builds its own runtimes
@@ -1108,9 +1042,7 @@ where
             }
         }
         Ok(Err(message)) => CallToolResult::error(vec![Content::text(message)]),
-        Err(join) => CallToolResult::error(vec![Content::text(format!(
-            "prova mcp: tool task failed: {join}"
-        ))]),
+        Err(join) => CallToolResult::error(vec![Content::text(format!("prova mcp: tool task failed: {join}"))]),
     }
 }
 
@@ -1145,15 +1077,7 @@ struct FailureCollector {
 
 impl Reporter for FailureCollector {
     fn event(&mut self, event: &Event) {
-        if let Event::NodeFinished {
-            path,
-            outcome: Outcome::Failed,
-            message,
-            file,
-            line,
-            ..
-        } = event
-        {
+        if let Event::NodeFinished { path, outcome: Outcome::Failed, message, file, line, .. } = event {
             self.failures.push(Failure {
                 path: path.to_string(),
                 message: message.unwrap_or("").to_string(),
@@ -1249,8 +1173,7 @@ mod tests {
         // modifier. A new or renamed field lands in neither set and fails the exact match.
         const MCP_SELECTION_FIELDS: &[&str] =
             &["keywords", "keyword_excludes", "tags", "tag_excludes", "nodes", "covering"];
-        const MCP_MODIFIERS: &[&str] =
-            &["last_failed", "promises", "falsify", "profile", "package", "switches"];
+        const MCP_MODIFIERS: &[&str] = &["last_failed", "promises", "falsify", "profile", "package", "switches"];
         for field in MCP_SELECTION_FIELDS {
             assert!(
                 AXES.contains(field) && !MCP_ABSENT.contains(field),
@@ -1266,11 +1189,8 @@ mod tests {
                 .map(|m| m.keys().cloned().collect())
                 .unwrap_or_default()
         };
-        let classified: std::collections::BTreeSet<String> = MCP_SELECTION_FIELDS
-            .iter()
-            .chain(MCP_MODIFIERS)
-            .map(|s| s.to_string())
-            .collect();
+        let classified: std::collections::BTreeSet<String> =
+            MCP_SELECTION_FIELDS.iter().chain(MCP_MODIFIERS).map(|s| s.to_string()).collect();
         assert_eq!(
             wire_fields(schemars::schema_for!(SelectionArgs)),
             classified,
@@ -1281,11 +1201,8 @@ mod tests {
         // The reminders lane's request speaks the same five axis names — the shared grammar's
         // tool-level mirror (docs/design/reminders.md#reminders-selectors-narrow); `state` and
         // `package` are its lane modifiers.
-        let reminders_expected: std::collections::BTreeSet<String> = MCP_SELECTION_FIELDS
-            .iter()
-            .chain(&["state", "package"])
-            .map(|s| s.to_string())
-            .collect();
+        let reminders_expected: std::collections::BTreeSet<String> =
+            MCP_SELECTION_FIELDS.iter().chain(&["state", "package"]).map(|s| s.to_string()).collect();
         assert_eq!(
             wire_fields(schemars::schema_for!(RemindersRequest)),
             reminders_expected,

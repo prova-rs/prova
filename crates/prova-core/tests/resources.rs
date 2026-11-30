@@ -83,10 +83,7 @@ impl Drop for Unset {
 /// the resource.
 fn interval(events: &[String], name: &str) -> (usize, usize) {
     let find = |event: String| {
-        events
-            .iter()
-            .position(|e| *e == event)
-            .unwrap_or_else(|| panic!("{event:?} missing from event log {events:?}"))
+        events.iter().position(|e| *e == event).unwrap_or_else(|| panic!("{event:?} missing from event log {events:?}"))
     };
     (find(format!("enter {name}")), find(format!("exit {name}")))
 }
@@ -110,12 +107,7 @@ fn a_runs_tokens_are_its_projects_and_a_machine_hold_never_reaches_them() {
     let path = prova_core::locks::lock_path("db", false, None).expect("db's machine-wide lock file");
     assert!(path.starts_with(&machine.0), "the stand-in machine directory: {}", path.display());
     std::fs::create_dir_all(path.parent().expect("its directory")).expect("the lock directory");
-    let held = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)
-        .expect("the lock file");
+    let held = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).expect("the lock file");
     // SAFETY: flock on an open descriptor we own; the hold ends when `held` drops.
     assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0, "held");
     let (summary, events) = run("resource_retired_words.lua", 8);
@@ -162,13 +154,10 @@ fn assert_overlap(events: &[String], a: &str, b: &str, overlapping: bool) {
     let (enter_b, exit_b) = interval(events, b);
     let overlaps = enter_a < exit_b && enter_b < exit_a;
     assert_eq!(
-        overlaps, overlapping,
+        overlaps,
+        overlapping,
         "expected {a}/{b} to {}, got {events:?}",
-        if overlapping {
-            "overlap (reader ∥ reader)"
-        } else {
-            "serialize (writer ⊥ writer)"
-        }
+        if overlapping { "overlap (reader ∥ reader)" } else { "serialize (writer ⊥ writer)" }
     );
 }
 

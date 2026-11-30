@@ -20,21 +20,12 @@ fn docker_module_runs_a_container_or_skips_gracefully() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/docker.lua");
     let summary = common::run_proof(&path);
 
-    assert_eq!(
-        summary.failed, 0,
-        "never fails, whether or not docker is present"
-    );
+    assert_eq!(summary.failed, 0, "never fails, whether or not docker is present");
     if docker_available() {
-        assert_eq!(
-            summary.passed, 4,
-            "all container tests pass when docker is present"
-        );
+        assert_eq!(summary.passed, 4, "all container tests pass when docker is present");
         assert_eq!(summary.skipped, 0);
     } else {
-        assert_eq!(
-            summary.skipped, 4,
-            "all tests skip (requires docker) when it is absent"
-        );
+        assert_eq!(summary.skipped, 4, "all tests skip (requires docker) when it is absent");
         assert_eq!(summary.passed, 0);
     }
 }

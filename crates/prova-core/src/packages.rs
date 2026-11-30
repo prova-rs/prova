@@ -71,10 +71,7 @@ use mlua::{Lua, Value, Variadic};
 /// `prova.*` namespace. This is where first-party recipes migrate as they move off `include_str!`
 /// eager-injection and onto the loadable path (see docs/design/plugin-system.md § Dogfooding).
 const BUNDLED: &[(&str, &str)] = &[
-    (
-        "prova.workspace",
-        include_str!("packages/prova/workspace.lua"),
-    ),
+    ("prova.workspace", include_str!("packages/prova/workspace.lua")),
     // The transport-agnostic programmable double (mock / proxy / spy, with an ordered event log).
     // The reusable heart of http.mock/grpc.mock for an in-process, Lua-driven boundary.
     ("prova.double", include_str!("packages/prova/double.lua")),
@@ -106,9 +103,7 @@ pub(crate) fn install(
     let roots = roots.to_vec();
     let named = named.clone();
     let namespaces = namespaces.clone();
-    let searcher = lua.create_function(move |lua, name: String| {
-        resolve(lua, &name, &roots, &named, &namespaces)
-    })?;
+    let searcher = lua.create_function(move |lua, name: String| resolve(lua, &name, &roots, &named, &namespaces))?;
     // Append after the built-in searchers (preload + path-based), so a plugin never shadows them.
     searchers.set(searchers.raw_len() + 1, searcher)?;
     Ok(())
@@ -129,9 +124,7 @@ fn resolve(
     if let Ok(reg) = lua.named_registry_value::<mlua::Table>("prova.namespaces") {
         let v: Value = reg.get(name)?;
         if !v.is_nil() {
-            return Ok(Value::Function(
-                lua.create_function(move |_, ()| Ok(v.clone()))?,
-            ));
+            return Ok(Value::Function(lua.create_function(move |_, ()| Ok(v.clone()))?));
         }
     }
 
@@ -154,10 +147,7 @@ fn resolve(
     if let Some((prefix, rest)) = name.split_once('.') {
         if let Some(dir) = namespaces.get(prefix) {
             let rel = rest.replace('.', "/");
-            for candidate in [
-                dir.join(format!("{rel}.lua")),
-                dir.join(&rel).join("init.lua"),
-            ] {
+            for candidate in [dir.join(format!("{rel}.lua")), dir.join(&rel).join("init.lua")] {
                 if candidate.is_file() {
                     return Ok(Value::Function(disk_loader(lua, &candidate)?));
                 }
@@ -169,10 +159,7 @@ fn resolve(
     // 4. The declared disk roots, in order. `acme.rabbitmq` → `acme/rabbitmq`.
     let rel = name.replace('.', "/");
     for root in disk_roots(roots) {
-        for candidate in [
-            root.join(format!("{rel}.lua")),
-            root.join(&rel).join("init.lua"),
-        ] {
+        for candidate in [root.join(format!("{rel}.lua")), root.join(&rel).join("init.lua")] {
             if candidate.is_file() {
                 return Ok(Value::Function(disk_loader(lua, &candidate)?));
             }
@@ -200,9 +187,7 @@ fn resolve(
 /// Loader for a bundled module: evaluate the embedded chunk and return its value.
 fn bundled_loader(lua: &Lua, name: &str, src: &'static str) -> mlua::Result<mlua::Function> {
     let chunk_name = format!("@prova/plugin/{name}");
-    lua.create_function(move |lua, _args: Variadic<Value>| {
-        lua.load(src).set_name(&chunk_name).eval::<Value>()
-    })
+    lua.create_function(move |lua, _args: Variadic<Value>| lua.load(src).set_name(&chunk_name).eval::<Value>())
 }
 
 /// Loader for a disk module: read the file at require-time and evaluate it.
@@ -218,9 +203,8 @@ fn disk_loader(lua: &Lua, path: &Path) -> mlua::Result<mlua::Function> {
 /// library able to use a dependency the consumer cannot see: the name resolves for the library and
 /// nowhere else.
 fn load_module(lua: &Lua, path: &Path) -> mlua::Result<Value> {
-    let src = std::fs::read_to_string(path).map_err(|e| {
-        mlua::Error::RuntimeError(format!("cannot read plugin {}: {e}", path.display()))
-    })?;
+    let src = std::fs::read_to_string(path)
+        .map_err(|e| mlua::Error::RuntimeError(format!("cannot read plugin {}: {e}", path.display())))?;
     let chunk_name = format!("@{}", path.display());
     let chunk = lua.load(&src).set_name(&chunk_name);
     // Every plugin runs in its own environment now — falling through to the real globals, so it sees
@@ -329,11 +313,7 @@ fn private_deps(entry: &Path) -> BTreeMap<String, PathBuf> {
     };
     // `[dependencies]` is the canonical table; `[plugins]` is the deprecated spelling (one release,
     // retires at 1.0), kept readable here for the same reason the CLI reader carries a serde alias.
-    let Some(deps) = table
-        .get("dependencies")
-        .or_else(|| table.get("plugins"))
-        .and_then(toml::Value::as_table)
-    else {
+    let Some(deps) = table.get("dependencies").or_else(|| table.get("plugins")).and_then(toml::Value::as_table) else {
         return out;
     };
     for (name, source) in deps {
@@ -346,11 +326,7 @@ fn private_deps(entry: &Path) -> BTreeMap<String, PathBuf> {
         let Some(rel) = rel else { continue };
         let root = dir.join(rel);
         // A dependency may be a file, or a directory holding `<name>.lua` / `init.lua`.
-        let candidates = [
-            root.clone(),
-            root.join(format!("{name}.lua")),
-            root.join("init.lua"),
-        ];
+        let candidates = [root.clone(), root.join(format!("{name}.lua")), root.join("init.lua")];
         if let Some(found) = candidates.iter().find(|p| p.is_file()) {
             out.insert(name.clone(), found.clone());
         }

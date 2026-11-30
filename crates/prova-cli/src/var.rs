@@ -88,10 +88,7 @@ pub fn check_env() -> Result<(), String> {
 /// so `--format json`/`tap` consumers are unaffected.
 pub fn announce() {
     if let Ok(Some(root)) = override_root() {
-        eprintln!(
-            "prova: state directory overridden by {VAR_DIR_ENV} → {}",
-            root.display()
-        );
+        eprintln!("prova: state directory overridden by {VAR_DIR_ENV} → {}", root.display());
     }
 }
 
@@ -105,11 +102,7 @@ fn path_key(path: &Path) -> String {
         hash ^= u64::from(*b);
         hash = hash.wrapping_mul(0x100_0000_01b3);
     }
-    let name = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("package");
+    let name = path.file_name().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or("package");
     format!("{name}-{hash:016x}")
 }
 
@@ -184,10 +177,7 @@ mod tests {
     use super::*;
 
     fn home_at(dir: &str) -> Home {
-        Home {
-            dir: PathBuf::from(dir),
-            manifest: PathBuf::from(dir).join("prova.toml"),
-        }
+        Home { dir: PathBuf::from(dir), manifest: PathBuf::from(dir).join("prova.toml") }
     }
 
     // The default location: inside the package's own `.prova/`, one level down in `var/` so the
@@ -201,19 +191,13 @@ mod tests {
     // Keying is what makes one shared root usable by many packages: different homes, different dirs.
     #[test]
     fn distinct_homes_key_to_distinct_dirs() {
-        assert_ne!(
-            path_key(Path::new("/a/orders")),
-            path_key(Path::new("/b/orders")),
-        );
+        assert_ne!(path_key(Path::new("/a/orders")), path_key(Path::new("/b/orders")),);
     }
 
     // ...and stable for one home, or `--last-failed` could never find what the last run wrote.
     #[test]
     fn keying_is_stable_for_one_home() {
-        assert_eq!(
-            path_key(Path::new("/a/orders")),
-            path_key(Path::new("/a/orders")),
-        );
+        assert_eq!(path_key(Path::new("/a/orders")), path_key(Path::new("/a/orders")),);
     }
 
     // The key stays legible: a human debugging a shared state root can tell whose dir is whose.

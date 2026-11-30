@@ -114,28 +114,15 @@ impl TopologyPool {
         };
         // A closed channel would also end the loop, but the handle in the run's config keeps a
         // sender alive — so say it explicitly rather than depending on who still holds a clone.
-        let _ = self
-            .shared
-            .orders
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .send(Order::Shutdown);
+        let _ = self.shared.orders.lock().unwrap_or_else(std::sync::PoisonError::into_inner).send(Order::Shutdown);
         let _ = thread.join();
     }
 
     /// The names this run actually stood up, so the caller narrates a teardown that is really
     /// about to happen — and says nothing when demand never reached the pool.
     pub fn provisioned(&self) -> Vec<String> {
-        let slots = self
-            .shared
-            .slots
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        slots
-            .iter()
-            .filter(|(_, s)| matches!(s, Slot::Ready(_)))
-            .map(|(n, _)| n.clone())
-            .collect()
+        let slots = self.shared.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        slots.iter().filter(|(_, s)| matches!(s, Slot::Ready(_))).map(|(n, _)| n.clone()).collect()
     }
 }
 
@@ -161,11 +148,7 @@ fn hold(shared: &Arc<Shared>, config: &RunConfig, orders: Receiver<Order>) {
         };
         // Settle the slot whatever happens — including an unwind inside the factory. A slot left
         // `Provisioning` would spin every waiting worker for the rest of the run.
-        let mut settle = SettleOnDrop {
-            shared: Arc::clone(shared),
-            name: name.clone(),
-            done: false,
-        };
+        let mut settle = SettleOnDrop { shared: Arc::clone(shared), name: name.clone(), done: false };
         let activity = crate::progress::start(
             config.progress(),
             crate::progress::Kind::Build,
@@ -199,11 +182,7 @@ struct SettleOnDrop {
 
 impl SettleOnDrop {
     fn settle(&mut self, slot: Slot) {
-        self.shared
-            .slots
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(self.name.clone(), slot);
+        self.shared.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(self.name.clone(), slot);
         self.done = true;
     }
 }
@@ -212,8 +191,7 @@ impl Drop for SettleOnDrop {
     fn drop(&mut self) {
         if !self.done {
             self.settle(Slot::Poisoned(
-                "the run-wide provisioning was abandoned before settling (cancelled or panicked)"
-                    .into(),
+                "the run-wide provisioning was abandoned before settling (cancelled or panicked)".into(),
             ));
         }
     }
@@ -241,11 +219,7 @@ impl InternedTopologies {
         let mut waiting: Option<crate::progress::Activity> = None;
         loop {
             {
-                let mut slots = self
-                    .0
-                    .slots
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut slots = self.0.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 match slots.get(name) {
                     None => {
                         slots.insert(name.to_string(), Slot::Provisioning);
@@ -328,17 +302,14 @@ mod tests {
     #[test]
     fn a_ready_slot_is_rehydrated_not_reprovisioned() {
         let (h, _rx) = shared(&["kind"]);
-        h.0.slots.lock().unwrap().insert(
-            "kind".to_string(),
-            Slot::Ready(serde_json::json!({ "api": { "url": "https://127.0.0.1:6443" } })),
-        );
+        h.0.slots
+            .lock()
+            .unwrap()
+            .insert("kind".to_string(), Slot::Ready(serde_json::json!({ "api": { "url": "https://127.0.0.1:6443" } })));
         let lua = Lua::new();
-        let progress: Arc<dyn crate::progress::Progress> =
-            Arc::new(crate::progress::NullProgress);
+        let progress: Arc<dyn crate::progress::Progress> = Arc::new(crate::progress::NullProgress);
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
-        let v = rt
-            .block_on(h.resolve(&lua, "kind", &progress))
-            .expect("a ready slot resolves");
+        let v = rt.block_on(h.resolve(&lua, "kind", &progress)).expect("a ready slot resolves");
         let Value::Table(t) = v else { panic!("expected a table") };
         let api: Table = t.get("api").unwrap();
         assert_eq!(api.get::<String>("url").unwrap(), "https://127.0.0.1:6443");
@@ -350,17 +321,11 @@ mod tests {
     #[test]
     fn a_poisoned_slot_replays_the_error() {
         let (h, _rx) = shared(&["kind"]);
-        h.0.slots
-            .lock()
-            .unwrap()
-            .insert("kind".to_string(), Slot::Poisoned("no cluster".into()));
+        h.0.slots.lock().unwrap().insert("kind".to_string(), Slot::Poisoned("no cluster".into()));
         let lua = Lua::new();
-        let progress: Arc<dyn crate::progress::Progress> =
-            Arc::new(crate::progress::NullProgress);
+        let progress: Arc<dyn crate::progress::Progress> = Arc::new(crate::progress::NullProgress);
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
-        let err = rt
-            .block_on(h.resolve(&lua, "kind", &progress))
-            .expect_err("a poisoned slot replays");
+        let err = rt.block_on(h.resolve(&lua, "kind", &progress)).expect_err("a poisoned slot replays");
         let text = err.to_string();
         assert!(text.contains("memoized"), "{text}");
         assert!(text.contains("no cluster"), "{text}");
@@ -378,12 +343,9 @@ mod tests {
             orders: Mutex::new(tx),
         }));
         let lua = Lua::new();
-        let progress: Arc<dyn crate::progress::Progress> =
-            Arc::new(crate::progress::NullProgress);
+        let progress: Arc<dyn crate::progress::Progress> = Arc::new(crate::progress::NullProgress);
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
-        let err = rt
-            .block_on(h.resolve(&lua, "kind", &progress))
-            .expect_err("a dead holder cannot provision");
+        let err = rt.block_on(h.resolve(&lua, "kind", &progress)).expect_err("a dead holder cannot provision");
         assert!(err.to_string().contains("holder thread is gone"), "{err}");
     }
 }

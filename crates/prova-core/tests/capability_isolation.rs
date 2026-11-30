@@ -22,30 +22,16 @@ fn companions_do_not_leak_across_resolves() {
     let dir = std::env::temp_dir().join(format!("prova-caps-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
 
-    let a = companion(
-        &dir,
-        "a.lua",
-        r#"runtime.capability("iso_a", function() return true end)"#,
-    );
-    let b = companion(
-        &dir,
-        "b.lua",
-        r#"runtime.capability("iso_b", function() return true end)"#,
-    );
+    let a = companion(&dir, "a.lua", r#"runtime.capability("iso_a", function() return true end)"#);
+    let b = companion(&dir, "b.lua", r#"runtime.capability("iso_b", function() return true end)"#);
 
     // Each resolve returns its OWN capability set. Same process, back to back.
     let caps_a = load_project_config(&a, &cfg).expect("load A");
     let caps_b = load_project_config(&b, &cfg).expect("load B");
 
     // A saw its own, B saw its own — the sanity legs.
-    assert!(
-        caps_a.available("iso_a"),
-        "A's own capability present in A's set"
-    );
-    assert!(
-        caps_b.available("iso_b"),
-        "B's own capability present in B's set"
-    );
+    assert!(caps_a.available("iso_a"), "A's own capability present in A's set");
+    assert!(caps_b.available("iso_b"), "B's own capability present in B's set");
 
     // THE PROOF: B's set must not contain A's capability. B is a different project; it cannot inherit
     // A's vocabulary. With the process-global registry it did — this is the isolation the fix buys.
@@ -136,8 +122,7 @@ fn a_capability_predicate_can_make_an_async_call() {
 #[test]
 fn declared_capabilities_do_not_leak_across_resolves() {
     use prova_core::{
-        resolve_capabilities, CapabilityFactory, CapabilityRegistration, CommandProbe,
-        UndeclaredPolicy, VersionQuery,
+        resolve_capabilities, CapabilityFactory, CapabilityRegistration, CommandProbe, UndeclaredPolicy, VersionQuery,
     };
 
     // A command probe, so this exercises the LAZY kind — the one with a cache to leak through.
@@ -154,18 +139,10 @@ fn declared_capabilities_do_not_leak_across_resolves() {
     };
 
     let cfg = RunConfig::new(1);
-    let caps_a = resolve_capabilities(
-        &[decl("iso_decl_a", present)],
-        UndeclaredPolicy::Error,
-        &cfg,
-    )
-    .expect("resolve A");
-    let caps_b = resolve_capabilities(
-        &[decl("iso_decl_b", present)],
-        UndeclaredPolicy::Error,
-        &cfg,
-    )
-    .expect("resolve B");
+    let caps_a =
+        resolve_capabilities(&[decl("iso_decl_a", present)], UndeclaredPolicy::Error, &cfg).expect("resolve A");
+    let caps_b =
+        resolve_capabilities(&[decl("iso_decl_b", present)], UndeclaredPolicy::Error, &cfg).expect("resolve B");
 
     // Sanity legs: each set answers for its own declaration, and answers MET (so the proof below is
     // not two absent tools agreeing).
@@ -173,10 +150,7 @@ fn declared_capabilities_do_not_leak_across_resolves() {
     assert!(caps_b.available("iso_decl_b"), "B answers for its own");
 
     // THE PROOF, part 1: the declaration did not travel.
-    assert!(
-        caps_b.declaration("iso_decl_a").is_none(),
-        "project B sees a capability only project A declared"
-    );
+    assert!(caps_b.declaration("iso_decl_a").is_none(), "project B sees a capability only project A declared");
     // …and under a CLOSED vocabulary an undeclared name is a config error, which is the sharpest
     // form of the same statement: B does not merely answer "unavailable", it refuses the name.
     assert!(
@@ -194,12 +168,6 @@ fn declared_capabilities_do_not_leak_across_resolves() {
     // The other half of the memo contract: CLONES of one set DO share it. That is what lets a run's
     // worker threads (each holding a cloned `RunConfig`) probe the host once instead of N times.
     let clone_a = caps_a.clone();
-    assert!(
-        clone_a.available("iso_decl_a"),
-        "a clone answers from the shared memo"
-    );
-    assert!(
-        clone_a.declaration("iso_decl_a").is_some(),
-        "a clone carries the declarations"
-    );
+    assert!(clone_a.available("iso_decl_a"), "a clone answers from the shared memo");
+    assert!(clone_a.declaration("iso_decl_a").is_some(), "a clone carries the declarations");
 }

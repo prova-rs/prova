@@ -79,11 +79,8 @@ type ClientOpts = (String, Vec<(String, String)>, Option<std::time::Duration>);
 pub(super) fn client_opts(opts: &Table, who: &str, url_key: &str) -> mlua::Result<ClientOpts> {
     // The accepted set is the stub class itself (build.rs), so the editor and this gate are one
     // list; a TLS key missing from either class is caught by `tls_keys_reach_every_client`.
-    let accepted = if url_key == "base_url" {
-        crate::stub_opts::HTTP_CLIENT_OPTS
-    } else {
-        crate::stub_opts::GRAPHQL_CLIENT_OPTS
-    };
+    let accepted =
+        if url_key == "base_url" { crate::stub_opts::HTTP_CLIENT_OPTS } else { crate::stub_opts::GRAPHQL_CLIENT_OPTS };
     crate::opts::reject_unknown(opts, accepted, who)?;
     let url = opts
         .get::<Option<String>>(url_key)?
@@ -96,10 +93,7 @@ pub(super) fn client_opts(opts: &Table, who: &str, url_key: &str) -> mlua::Resul
         }
     }
     let timeout = match opts.get::<Option<String>>("timeout")? {
-        Some(s) => Some(
-            crate::model::require_duration(who, "timeout", &s)
-                .map_err(mlua::Error::RuntimeError)?,
-        ),
+        Some(s) => Some(crate::model::require_duration(who, "timeout", &s).map_err(mlua::Error::RuntimeError)?),
         None => None,
     };
     Ok((url, headers, timeout))
@@ -116,10 +110,7 @@ pub(super) fn client_opts(opts: &Table, who: &str, url_key: &str) -> mlua::Resul
 /// The array metatable is a pure marker: `#`, `pairs`, `ipairs` and indexing are unchanged, and
 /// equality compares structure rather than metatables, so a marked list still `equals` a plain
 /// literal. It is only consulted when the value crosses BACK out through an encoder.
-pub(super) fn list_table<T: mlua::IntoLua>(
-    lua: &Lua,
-    items: impl IntoIterator<Item = T>,
-) -> mlua::Result<Table> {
+pub(super) fn list_table<T: mlua::IntoLua>(lua: &Lua, items: impl IntoIterator<Item = T>) -> mlua::Result<Table> {
     use mlua::LuaSerdeExt;
     let t = lua.create_sequence_from(items)?;
     t.set_metatable(Some(lua.array_metatable()))?;
@@ -165,9 +156,7 @@ pub(super) fn journal_keep(lua: &Lua, filter: &Option<Value>, entry: &Table) -> 
     let _ = lua;
     match filter {
         None | Some(Value::Nil) => Ok(true),
-        Some(Value::Table(shape)) => {
-            Ok(crate::engine::subset_mismatch(shape, entry, &mut Vec::new()).is_none())
-        }
+        Some(Value::Table(shape)) => Ok(crate::engine::subset_mismatch(shape, entry, &mut Vec::new()).is_none()),
         Some(Value::Function(f)) => {
             let r: Value = f.call(entry.clone())?;
             Ok(!matches!(r, Value::Nil | Value::Boolean(false)))
@@ -213,8 +202,7 @@ pub(crate) fn install(
     // The utility belt (api-freeze §1): separate from formats, same grammar, all reserved names.
     // The verdict-ingestion seam (docs/design/verifiers.md): junit.load parses the lingua franca
     // of test results; junit.verify (recipe, below) conducts a deputy and adopts its verdict.
-    lua.globals()
-        .set("junit", junit::make(lua, deputed.clone())?)?;
+    lua.globals().set("junit", junit::make(lua, deputed.clone())?)?;
     // The findings seam (docs/design/verifiers.md): sarif.load parses SARIF — the de facto linter/
     // static-analysis interchange — and sarif.verify (recipe, below) adopts a linter's findings.
     // Shares the deputed account with junit, hence the clone above.
@@ -222,14 +210,12 @@ pub(crate) fn install(
     // The measurements seam (docs/design/verifiers.md): measure.record files a named scalar into
     // the run's measurement account; measure.ratchet (recipe, below) compares it to the committed
     // baseline (.prova/baselines/) and asserts no regression — the quality ratchet.
-    lua.globals()
-        .set("measure", measure::make(lua, measurements)?)?;
+    lua.globals().set("measure", measure::make(lua, measurements)?)?;
     // The custody seam (docs/design/verifiers.md#reports-are-custody-not-visualization):
     // report.publish files the ARTIFACT a conduct produced — the third thing a deputed conduct
     // hands back, beside cases and measurements, and the one that used to be dropped. Prova
     // preserves and addresses it; the deputy is what rendered it.
-    lua.globals()
-        .set("report", report::make(lua, reports, report_custody)?)?;
+    lua.globals().set("report", report::make(lua, reports, report_custody)?)?;
     // The `date` convenience over os.time/os.date — ergonomic time qualifiers for reminder `when`
     // conditions (date.past/days_since/…). A utility, not a scheduling mechanism.
     lua.globals().set("date", date::make(lua)?)?;
@@ -242,8 +228,7 @@ pub(crate) fn install(
     #[cfg(feature = "http")]
     lua.globals().set("http", http::make(lua)?)?;
     #[cfg(feature = "sqlite")]
-    lua.globals()
-        .set("sqlite", sql::make(lua, sql::Engine::Sqlite)?)?;
+    lua.globals().set("sqlite", sql::make(lua, sql::Engine::Sqlite)?)?;
     #[cfg(feature = "grpc")]
     lua.globals().set("grpc", grpc::make(lua)?)?;
     #[cfg(feature = "graphql")]
@@ -270,9 +255,7 @@ pub(crate) fn install(
     // resource (first-party recipe or third-party plugin) is authored through. Always available;
     // the globals it composes (`docker`, `prova.retry`) resolve when a generated `container` is
     // *called*. Loaded before the recipes so they can be expressed in terms of it.
-    lua.load(shell::CONTAINERIZED_LUA)
-        .set_name("@prova/containerized")
-        .exec()?;
+    lua.load(shell::CONTAINERIZED_LUA).set_name("@prova/containerized").exec()?;
     junit::install_recipe(lua)?;
     sarif::install_recipe(lua)?;
     measure::install_recipe(lua)?;
@@ -343,16 +326,12 @@ pub use shell::{admission_refused, HORAI_NOT_NOW};
 fn make_fs(lua: &Lua) -> mlua::Result<Table> {
     let fs = lua.create_table()?;
 
-    fs.set(
-        "exists",
-        lua.create_function(|_, path: String| Ok(Path::new(&path).exists()))?,
-    )?;
+    fs.set("exists", lua.create_function(|_, path: String| Ok(Path::new(&path).exists()))?)?;
 
     fs.set(
         "read",
         lua.create_function(|_, path: String| {
-            std::fs::read_to_string(&path)
-                .map_err(|e| mlua::Error::RuntimeError(format!("fs.read {path:?}: {e}")))
+            std::fs::read_to_string(&path).map_err(|e| mlua::Error::RuntimeError(format!("fs.read {path:?}: {e}")))
         })?,
     )?;
 
@@ -363,8 +342,7 @@ fn make_fs(lua: &Lua) -> mlua::Result<Table> {
                 std::fs::create_dir_all(parent)
                     .map_err(|e| mlua::Error::RuntimeError(format!("fs.write {path:?}: {e}")))?;
             }
-            std::fs::write(&path, contents)
-                .map_err(|e| mlua::Error::RuntimeError(format!("fs.write {path:?}: {e}")))
+            std::fs::write(&path, contents).map_err(|e| mlua::Error::RuntimeError(format!("fs.write {path:?}: {e}")))
         })?,
     )?;
 
@@ -372,18 +350,12 @@ fn make_fs(lua: &Lua) -> mlua::Result<Table> {
         "remove_all",
         lua.create_function(|_, path: String| {
             let p = Path::new(&path);
-            let result = if p.is_dir() {
-                std::fs::remove_dir_all(p)
-            } else {
-                std::fs::remove_file(p)
-            };
+            let result = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
             match result {
                 Ok(()) => Ok(()),
                 // Removing something already gone is a no-op, not an error.
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(e) => Err(mlua::Error::RuntimeError(format!(
-                    "fs.remove_all {path:?}: {e}"
-                ))),
+                Err(e) => Err(mlua::Error::RuntimeError(format!("fs.remove_all {path:?}: {e}"))),
             }
         })?,
     )?;
@@ -404,8 +376,7 @@ fn make_fs(lua: &Lua) -> mlua::Result<Table> {
     fs.set(
         "mkdir",
         lua.create_function(|_, path: String| {
-            std::fs::create_dir_all(&path)
-                .map_err(|e| mlua::Error::RuntimeError(format!("fs.mkdir {path:?}: {e}")))
+            std::fs::create_dir_all(&path).map_err(|e| mlua::Error::RuntimeError(format!("fs.mkdir {path:?}: {e}")))
         })?,
     )?;
 
@@ -442,12 +413,9 @@ fn make_fs(lua: &Lua) -> mlua::Result<Table> {
         lua.create_function(|lua, (root, pattern): (String, String)| {
             let joined = Path::new(&root).join(&pattern);
             let pattern = joined.to_string_lossy();
-            let paths = glob::glob(&pattern)
-                .map_err(|e| mlua::Error::RuntimeError(format!("fs.glob {pattern:?}: {e}")))?;
-            let mut out: Vec<String> = paths
-                .filter_map(|r| r.ok())
-                .map(|p| emit_path(&p))
-                .collect();
+            let paths =
+                glob::glob(&pattern).map_err(|e| mlua::Error::RuntimeError(format!("fs.glob {pattern:?}: {e}")))?;
+            let mut out: Vec<String> = paths.filter_map(|r| r.ok()).map(|p| emit_path(&p)).collect();
             out.sort();
             list_table(lua, out)
         })?,
@@ -488,9 +456,7 @@ fn make_str(lua: &Lua) -> mlua::Result<Table> {
         "split",
         lua.create_function(|lua, (v, sep): (String, String)| {
             if sep.is_empty() {
-                return Err(mlua::Error::RuntimeError(
-                    "str.split: separator must be non-empty".into(),
-                ));
+                return Err(mlua::Error::RuntimeError("str.split: separator must be non-empty".into()));
             }
             lua.create_sequence_from(v.split(&sep as &str).map(str::to_string))
         })?,
@@ -499,12 +465,7 @@ fn make_str(lua: &Lua) -> mlua::Result<Table> {
     // str.lines(s) — the portable line reader: splits on `\n`, absorbing a preceding `\r`, and a
     // trailing newline yields no phantom empty line. The same result whether the text came from a
     // unix or a Windows program — which is the whole reason to reach for it over a hand split.
-    s.set(
-        "lines",
-        lua.create_function(|lua, v: String| {
-            lua.create_sequence_from(v.lines().map(str::to_string))
-        })?,
-    )?;
+    s.set("lines", lua.create_function(|lua, v: String| lua.create_sequence_from(v.lines().map(str::to_string)))?)?;
 
     // Casing converters — archetect's filter table, name for name.
     string_fn!("camel_case", archetect_inflections::to_camel_case);
@@ -831,7 +792,9 @@ fn walk_relative(patterns: &[String], root: &Path) -> (Vec<(String, Vec<u8>)>, V
         })
         .collect();
     let reachable = move |rel: &str| {
-        bases.iter().any(|b| b.is_empty() || b == rel || b.starts_with(&format!("{rel}/")) || rel.starts_with(&format!("{b}/")))
+        bases
+            .iter()
+            .any(|b| b.is_empty() || b == rel || b.starts_with(&format!("{rel}/")) || rel.starts_with(&format!("{b}/")))
     };
     let root_owned = root.to_path_buf();
     let walk = ignore::WalkBuilder::new(root)
@@ -952,7 +915,11 @@ fn make_path(lua: &Lua) -> mlua::Result<Table> {
             }
             let joined = stack.join("/");
             Ok(if root.is_empty() {
-                if joined.is_empty() { ".".to_string() } else { joined }
+                if joined.is_empty() {
+                    ".".to_string()
+                } else {
+                    joined
+                }
             } else if joined.is_empty() {
                 root
             } else {
@@ -962,10 +929,7 @@ fn make_path(lua: &Lua) -> mlua::Result<Table> {
     )?;
 
     // path.is_absolute(p) — unix ("/…"), drive ("C:/…" or "C:\…"), and UNC ("//server/…") roots.
-    path.set(
-        "is_absolute",
-        lua.create_function(|_, p: String| Ok(path_is_absolute(&p)))?,
-    )?;
+    path.set("is_absolute", lua.create_function(|_, p: String| Ok(path_is_absolute(&p)))?)?;
 
     Ok(path)
 }
@@ -987,10 +951,8 @@ fn make_net(lua: &Lua) -> mlua::Result<Table> {
         lua.create_function(|_, ()| {
             let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
                 .map_err(|e| mlua::Error::RuntimeError(format!("net.free_port: {e}")))?;
-            let port = listener
-                .local_addr()
-                .map_err(|e| mlua::Error::RuntimeError(format!("net.free_port: {e}")))?
-                .port();
+            let port =
+                listener.local_addr().map_err(|e| mlua::Error::RuntimeError(format!("net.free_port: {e}")))?.port();
             Ok(port)
         })?,
     )?;
@@ -1151,10 +1113,7 @@ mod identity_tests {
     }
 
     fn digest(dir: &std::path::Path, patterns: &[&str]) -> String {
-        digest_paths(
-            &patterns.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
-            Some(dir),
-        )
+        digest_paths(&patterns.iter().map(|s| s.to_string()).collect::<Vec<_>>(), Some(dir))
     }
 
     /// Conduct identity decides whether two conducts are the SAME QUESTION and may share one
@@ -1183,11 +1142,7 @@ mod identity_tests {
             "the length prefix keeps the boundary between files"
         );
         // Same property one level up, where a conduct's command and its input digest meet.
-        assert_ne!(
-            digest_of_parts(&["ab", "c"]),
-            digest_of_parts(&["a", "bc"]),
-            "and again for the outer identity"
-        );
+        assert_ne!(digest_of_parts(&["ab", "c"]), digest_of_parts(&["a", "bc"]), "and again for the outer identity");
     }
 
     /// A file's PATH is part of the question, not just its bytes — moving content changes what is
@@ -1298,7 +1253,11 @@ mod identity_tests {
             assert_eq!(rel_digest(&clean, &[pattern]), rel_digest(&built, &[pattern]), "{pattern}");
         }
         std::fs::write(built.join("pkg/Sources/a.swift"), "b").unwrap();
-        assert_ne!(rel_digest(&clean, &["pkg/Sources/**"]), rel_digest(&built, &["pkg/Sources/**"]), "a source edit still counts");
+        assert_ne!(
+            rel_digest(&clean, &["pkg/Sources/**"]),
+            rel_digest(&built, &["pkg/Sources/**"]),
+            "a source edit still counts"
+        );
     }
 
     /// A nested `.gitignore` rules its own directory; a path NAMED exactly counts even when ignored

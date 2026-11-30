@@ -65,16 +65,8 @@ const MISSING: &str = "definitelymissing";
 #[test]
 fn a_registration_requirement_gates_up() {
     let dir = tmp("reg");
-    write(
-        &dir,
-        ".prova/plugins/site/init.lua",
-        "return { web = function(ctx) return {} end }\n",
-    );
-    write(
-        &dir,
-        "proofs/p_test.lua",
-        "prova.test(\"p\", function(t) t:expect(1):equals(1) end)\n",
-    );
+    write(&dir, ".prova/plugins/site/init.lua", "return { web = function(ctx) return {} end }\n");
+    write(&dir, "proofs/p_test.lua", "prova.test(\"p\", function(t) t:expect(1):equals(1) end)\n");
     write(
         &dir,
         ".prova.toml",
@@ -101,16 +93,8 @@ fn an_advertised_requirement_gates_up() {
              [[package.topologies]]\nname = \"single\"\nfactory = \"single\"\nrequires = [\"{MISSING}\"]\n"
         ),
     );
-    write(
-        &dir,
-        "pg/init.lua",
-        "return { single = function(ctx) return {} end }\n",
-    );
-    write(
-        &dir,
-        "proofs/p_test.lua",
-        "prova.test(\"p\", function(t) t:expect(1):equals(1) end)\n",
-    );
+    write(&dir, "pg/init.lua", "return { single = function(ctx) return {} end }\n");
+    write(&dir, "proofs/p_test.lua", "prova.test(\"p\", function(t) t:expect(1):equals(1) end)\n");
     write(
         &dir,
         ".prova.toml",

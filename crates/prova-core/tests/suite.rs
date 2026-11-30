@@ -3,9 +3,7 @@ use std::path::PathBuf;
 use prova_core::{discover_files, run_suite, NullReporter, RunConfig};
 
 fn testdata(sub: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata")
-        .join(sub)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join(sub)
 }
 
 /// Discovery finds both `*_test.lua` files in a directory, and the suite runner aggregates every
@@ -55,22 +53,14 @@ fn cpu_bound_files_parallelize_across_workers() {
 
     // Two workers: both files are in flight together, so both halves see their partner.
     let parallel = run(2);
-    assert_eq!(
-        (parallel.passed, parallel.failed),
-        (2, 0),
-        "two workers must overlap the files: {parallel:?}"
-    );
+    assert_eq!((parallel.passed, parallel.failed), (2, 0), "two workers must overlap the files: {parallel:?}");
 
     // One worker: the first file waits for a partner that cannot start until it returns, so it
     // times out. The second then finds the first's marker already on disk and passes. Exactly one
     // failure is the negative control — it shows what passed above was the overlap and not merely
     // the presence of two files on disk.
     let serial = run(1);
-    assert_eq!(
-        (serial.passed, serial.failed),
-        (1, 1),
-        "one worker cannot overlap them: {serial:?}"
-    );
+    assert_eq!((serial.passed, serial.failed), (1, 1), "one worker cannot overlap them: {serial:?}");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

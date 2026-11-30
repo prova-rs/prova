@@ -140,17 +140,10 @@ fn explain_capability(name: &str) -> ExitCode {
         let value = value.replace('\n', &format!("\n  {:<W$}", ""));
         println!("  {label:<W$}{value}");
     }
-    println!(
-        "  {:<W$}{}",
-        "status",
-        if e.available { "MET" } else { "UNMET" }
-    );
+    println!("  {:<W$}{}", "status", if e.available { "MET" } else { "UNMET" });
     match e.version {
         Some(v) => println!("  {:<W$}{v}", "version"),
-        None => println!(
-            "  {:<W$}(none — a constraint cannot be confirmed)",
-            "version"
-        ),
+        None => println!("  {:<W$}(none — a constraint cannot be confirmed)", "version"),
     }
     ExitCode::SUCCESS
 }
@@ -184,10 +177,7 @@ pub(crate) fn capabilities_subcommand(args: Vec<String>) -> ExitCode {
     if let Some(name) = positional.first() {
         // The name, not the expression: `capabilities "dotnet >= 9"` explains `dotnet` and reports
         // the version it found, which is what the caller is trying to see.
-        let bare = name
-            .split(|c: char| c.is_whitespace() || "<>=^~".contains(c))
-            .next()
-            .unwrap_or(name);
+        let bare = name.split(|c: char| c.is_whitespace() || "<>=^~".contains(c)).next().unwrap_or(name);
         return explain_capability(bare);
     }
     // The report answers "what in my world that VARIES is available to me?" — a fact that cannot
@@ -249,17 +239,10 @@ pub(crate) fn capabilities_subcommand(args: Vec<String>) -> ExitCode {
         .filter(|n| !VARIABLE_HOST.contains(n) && !matches!(**n, "network" | "internet"))
         .copied()
         .collect();
-    let missing: Vec<&str> = natives
-        .iter()
-        .filter(|n| matches!(caps.expr_status(n), Ok(Some(_))))
-        .copied()
-        .collect();
+    let missing: Vec<&str> = natives.iter().filter(|n| matches!(caps.expr_status(n), Ok(Some(_)))).copied().collect();
     println!();
     if missing.is_empty() {
-        println!(
-            "  compiled in (always available in this build): {} — batteries, not checks",
-            natives.join(", ")
-        );
+        println!("  compiled in (always available in this build): {} — batteries, not checks", natives.join(", "));
     } else {
         println!("  missing from THIS BUILD (feature-gated):");
         for name in &missing {
@@ -267,9 +250,7 @@ pub(crate) fn capabilities_subcommand(args: Vec<String>) -> ExitCode {
         }
     }
     println!();
-    println!(
-        "  {met}/{total} met · per-test `requires` gate at run time (`prova learn capabilities`)"
-    );
+    println!("  {met}/{total} met · per-test `requires` gate at run time (`prova learn capabilities`)");
     ExitCode::SUCCESS
 }
 
@@ -357,11 +338,7 @@ mod tests {
         // `capabilities` takes an OPTIONAL name (the explain form), so one positional is valid and
         // two is the shell-quoting mistake — a constraint must arrive as one argument
         // (`capabilities "dotnet >= 9"`).
-        assert_eq!(
-            code(capabilities_subcommand(argv(&["docker", "unix"]))),
-            usage,
-            "at most one capability name"
-        );
+        assert_eq!(code(capabilities_subcommand(argv(&["docker", "unix"]))), usage, "at most one capability name");
         assert_eq!(
             code(capabilities_subcommand(argv(&["docker"]))),
             code(ExitCode::SUCCESS),
@@ -379,10 +356,7 @@ mod tests {
     #[test]
     fn introspect_serves_the_core_surface_and_tolerates_no_match() {
         assert_eq!(code(introspect_subcommand(argv(&[]))), code(ExitCode::SUCCESS));
-        assert_eq!(
-            code(introspect_subcommand(argv(&["zz-no-such-api-zz"]))),
-            code(ExitCode::SUCCESS)
-        );
+        assert_eq!(code(introspect_subcommand(argv(&["zz-no-such-api-zz"]))), code(ExitCode::SUCCESS));
         assert!(
             !prova_core::help::core_entries().is_empty(),
             "the embedded LuaCATS stubs parse into a non-empty API surface"

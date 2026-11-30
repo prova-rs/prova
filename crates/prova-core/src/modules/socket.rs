@@ -59,13 +59,9 @@ pub(super) fn parse_addr(s: &str) -> mlua::Result<Addr> {
         #[cfg(unix)]
         return Ok(Addr::Unix(std::path::PathBuf::from(path)));
         #[cfg(not(unix))]
-        return Err(err(format!(
-            "socket: unix:// addresses need a unix platform (got {s})"
-        )));
+        return Err(err(format!("socket: unix:// addresses need a unix platform (got {s})")));
     }
-    Err(err(format!(
-        "socket: address must be tcp://host:port or unix:///path, got {s:?}"
-    )))
+    Err(err(format!("socket: address must be tcp://host:port or unix:///path, got {s:?}")))
 }
 
 // ── streams (tcp | unix behind one type) ───────────────────────────────────────────────────────
@@ -77,11 +73,7 @@ pub(super) enum Stream {
 }
 
 impl AsyncRead for Stream {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<std::io::Result<()>> {
+    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
         match self.get_mut() {
             Stream::Tcp(s) => Pin::new(s).poll_read(cx, buf),
             #[cfg(unix)]
@@ -91,11 +83,7 @@ impl AsyncRead for Stream {
 }
 
 impl AsyncWrite for Stream {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        data: &[u8],
-    ) -> Poll<std::io::Result<usize>> {
+    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, data: &[u8]) -> Poll<std::io::Result<usize>> {
         match self.get_mut() {
             Stream::Tcp(s) => Pin::new(s).poll_write(cx, data),
             #[cfg(unix)]
@@ -121,15 +109,11 @@ impl AsyncWrite for Stream {
 async fn dial(addr: &str) -> mlua::Result<Stream> {
     match parse_addr(addr)? {
         Addr::Tcp(hp) => Ok(Stream::Tcp(
-            tokio::net::TcpStream::connect(&hp)
-                .await
-                .map_err(|e| err(format!("socket.connect {addr}: {e}")))?,
+            tokio::net::TcpStream::connect(&hp).await.map_err(|e| err(format!("socket.connect {addr}: {e}")))?,
         )),
         #[cfg(unix)]
         Addr::Unix(p) => Ok(Stream::Unix(
-            tokio::net::UnixStream::connect(&p)
-                .await
-                .map_err(|e| err(format!("socket.connect {addr}: {e}")))?,
+            tokio::net::UnixStream::connect(&p).await.map_err(|e| err(format!("socket.connect {addr}: {e}")))?,
         )),
     }
 }
@@ -152,26 +136,18 @@ impl Acceptor {
     pub(super) fn bind(addr: &Addr) -> mlua::Result<(Self, String)> {
         match addr {
             Addr::Tcp(hp) => {
-                let std_l = std::net::TcpListener::bind(hp)
-                    .map_err(|e| err(format!("socket: bind tcp://{hp}: {e}")))?;
-                std_l
-                    .set_nonblocking(true)
-                    .map_err(|e| err(format!("socket: set_nonblocking: {e}")))?;
-                let local = std_l
-                    .local_addr()
-                    .map_err(|e| err(format!("socket: local_addr: {e}")))?;
-                let l = tokio::net::TcpListener::from_std(std_l)
-                    .map_err(|e| err(format!("socket: from_std: {e}")))?;
+                let std_l =
+                    std::net::TcpListener::bind(hp).map_err(|e| err(format!("socket: bind tcp://{hp}: {e}")))?;
+                std_l.set_nonblocking(true).map_err(|e| err(format!("socket: set_nonblocking: {e}")))?;
+                let local = std_l.local_addr().map_err(|e| err(format!("socket: local_addr: {e}")))?;
+                let l = tokio::net::TcpListener::from_std(std_l).map_err(|e| err(format!("socket: from_std: {e}")))?;
                 Ok((Acceptor::Tcp(l), format!("tcp://{local}")))
             }
             #[cfg(unix)]
             Addr::Unix(p) => {
                 let l = tokio::net::UnixListener::bind(p)
                     .map_err(|e| err(format!("socket: bind unix://{}: {e}", p.display())))?;
-                Ok((
-                    Acceptor::Unix(l, p.clone()),
-                    format!("unix://{}", p.display()),
-                ))
+                Ok((Acceptor::Unix(l, p.clone()), format!("unix://{}", p.display())))
             }
         }
     }
@@ -208,12 +184,7 @@ struct Conn {
 
 impl Conn {
     fn new(stream: Stream, framing: Framing, codec: Codec) -> Conn {
-        Conn {
-            stream: Rc::new(RefCell::new(Some(stream))),
-            buf: Rc::new(RefCell::new(Vec::new())),
-            framing,
-            codec,
-        }
+        Conn { stream: Rc::new(RefCell::new(Some(stream))), buf: Rc::new(RefCell::new(Vec::new())), framing, codec }
     }
 }
 
@@ -230,12 +201,7 @@ struct RecvArgs {
 /// wrong turn still arrives and the proof still asserts on it.
 const RECV_OPTS: &[&str] = crate::stub_opts::RECV_OPTS;
 
-fn recv_args(
-    framing: &Framing,
-    codec: Codec,
-    a: Option<Value>,
-    b: Option<Table>,
-) -> mlua::Result<RecvArgs> {
+fn recv_args(framing: &Framing, codec: Codec, a: Option<Value>, b: Option<Table>) -> mlua::Result<RecvArgs> {
     // raw: recv(n, opts?) — framed: recv(opts?)
     let (want, opts) = match (framing.is_raw(), a) {
         (true, Some(Value::Integer(n))) if n > 0 => (n as usize, b),
@@ -265,10 +231,8 @@ fn recv_args(
             // A raw stream has no turns to select BETWEEN — `where` there would read as a filter
             // and behave as nothing at all.
             if framing.is_raw() && !sel.is_any() {
-                return Err(err(
-                    "recv: `where` selects among TURNS, and this connection is unframed — set \
-                     framing so the stream has turns to choose from",
-                ));
+                return Err(err("recv: `where` selects among TURNS, and this connection is unframed — set \
+                     framing so the stream has turns to choose from"));
             }
             (dur, sel)
         }
@@ -289,51 +253,46 @@ impl UserData for Conn {
             r.map_err(|e| err(format!("send: {e}")))
         });
 
-        methods.add_async_method(
-            "recv",
-            |lua, this, (a, b): (Option<Value>, Option<Table>)| async move {
-                let args = recv_args(&this.framing, this.codec, a, b)?;
-                let dur = args.timeout;
-                let Some(mut s) = this.stream.borrow_mut().take() else {
-                    return Err(err("recv: connection is closed or busy"));
-                };
-                let mut buf = std::mem::take(&mut *this.buf.borrow_mut());
-                let (codec, sel) = (this.codec, &args.selector);
-                let mut skipped = 0usize;
-                let res = tokio::time::timeout(dur, async {
-                    if this.framing.is_raw() {
-                        return super::turn::read_exact_buffered(&mut s, &mut buf, args.want)
-                            .await
-                            .map(Some)
-                            .map_err(|e| err(format!("recv: {e}")));
-                    }
-                    super::turn::read_until(&mut s, &mut buf, &this.framing, |payload| {
-                        if sel.is_any() {
-                            return Ok(true);
-                        }
-                        let hit = sel.accepts(&codec.decode(&lua, payload)?)?;
-                        if !hit {
-                            skipped += 1;
-                        }
-                        Ok(hit)
-                    })
-                    .await
-                })
-                .await;
-                *this.buf.borrow_mut() = buf;
-                *this.stream.borrow_mut() = Some(s);
-                match res {
-                    // Naming the skipped count separates "nothing arrived" from "turns arrived and
-                    // none was the one asked for" — the same failure with opposite causes.
-                    Err(_) => Err(err(format!("recv: timed out after {dur:?}{}", super::turn::waited(skipped)))),
-                    Ok(Err(e)) => Err(e),
-                    Ok(Ok(None)) => {
-                        Err(err(format!("recv: connection closed{}", super::turn::waited(skipped))))
-                    }
-                    Ok(Ok(Some(payload))) => this.codec.decode(&lua, &payload),
+        methods.add_async_method("recv", |lua, this, (a, b): (Option<Value>, Option<Table>)| async move {
+            let args = recv_args(&this.framing, this.codec, a, b)?;
+            let dur = args.timeout;
+            let Some(mut s) = this.stream.borrow_mut().take() else {
+                return Err(err("recv: connection is closed or busy"));
+            };
+            let mut buf = std::mem::take(&mut *this.buf.borrow_mut());
+            let (codec, sel) = (this.codec, &args.selector);
+            let mut skipped = 0usize;
+            let res = tokio::time::timeout(dur, async {
+                if this.framing.is_raw() {
+                    return super::turn::read_exact_buffered(&mut s, &mut buf, args.want)
+                        .await
+                        .map(Some)
+                        .map_err(|e| err(format!("recv: {e}")));
                 }
-            },
-        );
+                super::turn::read_until(&mut s, &mut buf, &this.framing, |payload| {
+                    if sel.is_any() {
+                        return Ok(true);
+                    }
+                    let hit = sel.accepts(&codec.decode(&lua, payload)?)?;
+                    if !hit {
+                        skipped += 1;
+                    }
+                    Ok(hit)
+                })
+                .await
+            })
+            .await;
+            *this.buf.borrow_mut() = buf;
+            *this.stream.borrow_mut() = Some(s);
+            match res {
+                // Naming the skipped count separates "nothing arrived" from "turns arrived and
+                // none was the one asked for" — the same failure with opposite causes.
+                Err(_) => Err(err(format!("recv: timed out after {dur:?}{}", super::turn::waited(skipped)))),
+                Ok(Err(e)) => Err(e),
+                Ok(Ok(None)) => Err(err(format!("recv: connection closed{}", super::turn::waited(skipped)))),
+                Ok(Ok(Some(payload))) => this.codec.decode(&lua, &payload),
+            }
+        });
 
         methods.add_method("close", |_, this, ()| {
             this.stream.borrow_mut().take();
@@ -359,9 +318,8 @@ fn connect_fn(lua: &Lua) -> mlua::Result<Function> {
                 addr.to_string_lossy()
             )));
         }
-        let opts = opts.ok_or_else(|| {
-            err("socket.connect(ctx, { addr = \"tcp://…\" }): the options table is required")
-        })?;
+        let opts =
+            opts.ok_or_else(|| err("socket.connect(ctx, { addr = \"tcp://…\" }): the options table is required"))?;
         crate::opts::reject_unknown(&opts, CONNECT_OPTS, "socket.connect")?;
         let addr = opts
             .get::<Option<String>>("addr")?
@@ -417,19 +375,13 @@ impl UserData for ListenerUd {
 
 fn listen_fn(lua: &Lua) -> mlua::Result<Function> {
     lua.create_function(|lua, (ctx, opts): (Value, Table)| {
-        let addr_s = opts
-            .get::<Option<String>>("addr")?
-            .unwrap_or_else(|| "tcp://127.0.0.1:0".to_string());
+        let addr_s = opts.get::<Option<String>>("addr")?.unwrap_or_else(|| "tcp://127.0.0.1:0".to_string());
         crate::opts::reject_unknown(&opts, LISTEN_OPTS, "socket.listen")?;
         let framing = Framing::parse("socket.listen", opts.get::<Option<Value>>("framing")?)?;
         let codec = Codec::parse("socket.listen", opts.get::<Option<Value>>("codec")?)?;
         let (acceptor, addr) = Acceptor::bind(&parse_addr(&addr_s)?)?;
-        let ud = lua.create_userdata(ListenerUd {
-            addr,
-            acceptor: Rc::new(RefCell::new(Some(acceptor))),
-            framing,
-            codec,
-        })?;
+        let ud =
+            lua.create_userdata(ListenerUd { addr, acceptor: Rc::new(RefCell::new(Some(acceptor))), framing, codec })?;
         super::manage("socket.listen", &ctx, &ud)?;
         Ok(ud)
     })
@@ -585,33 +537,23 @@ const PROXY_OPTS: &[&str] = crate::stub_opts::SOCKET_PROXY_OPTS;
 
 fn mock_fn(lua: &Lua) -> mlua::Result<Function> {
     lua.create_function(|lua, (ctx, opts): (Value, Option<Table>)| {
-        let opts = opts.ok_or_else(|| {
-            err("socket.mock(ctx, { framing = … }): framing is required — matching needs turns")
-        })?;
+        let opts =
+            opts.ok_or_else(|| err("socket.mock(ctx, { framing = … }): framing is required — matching needs turns"))?;
         crate::opts::reject_unknown(&opts, MOCK_OPTS, "socket.mock")?;
         let framing = Framing::parse("socket.mock", opts.get::<Option<Value>>("framing")?)?;
         let codec = Codec::parse("socket.mock", opts.get::<Option<Value>>("codec")?)?;
         if framing.is_raw() {
-            return Err(err(
-                "socket.mock: framing is required — a mock matches TURNS, and raw bytes have no \
-                 turn boundary (use socket.listen/accept to script raw exchanges)",
-            ));
+            return Err(err("socket.mock: framing is required — a mock matches TURNS, and raw bytes have no \
+                 turn boundary (use socket.listen/accept to script raw exchanges)"));
         }
-        let addr_s = opts
-            .get::<Option<String>>("addr")?
-            .unwrap_or_else(|| "tcp://127.0.0.1:0".to_string());
+        let addr_s = opts.get::<Option<String>>("addr")?.unwrap_or_else(|| "tcp://127.0.0.1:0".to_string());
         let (acceptor, addr) = Acceptor::bind(&parse_addr(&addr_s)?)?;
         let state: Rc<RefCell<MockState>> = Rc::default();
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
 
         serve_mock(lua, acceptor, state.clone(), framing, codec, rx);
 
-        let ud = lua.create_userdata(MockUd {
-            addr,
-            state,
-            codec,
-            shutdown: RefCell::new(Some(tx)),
-        })?;
+        let ud = lua.create_userdata(MockUd { addr, state, codec, shutdown: RefCell::new(Some(tx)) })?;
         super::manage("socket.mock", &ctx, &ud)?;
         Ok(ud)
     })
@@ -753,10 +695,7 @@ async fn turn_loop(
             Ok(Some(r)) => r,
             _ => break, // client EOF ends the conversation
         };
-        state.borrow_mut().transcript.push(super::wiretap::TranscriptRow {
-            dir: "up",
-            data: req.clone(),
-        });
+        state.borrow_mut().transcript.push(super::wiretap::TranscriptRow { dir: "up", data: req.clone() });
         let resp: Option<Vec<u8>> = if let Some((up_stream, ubuf)) = up.as_mut() {
             // Record: forward the request, read one response turn, capture the pair.
             if up_stream.write_all(&framing.encode(&req)).await.is_err() {
@@ -765,11 +704,7 @@ async fn turn_loop(
             match read_frame(up_stream, ubuf, &framing).await {
                 Ok(Some(r)) => {
                     if let Some(rec) = &state.borrow().recorder {
-                        rec.record(
-                            super::cassette::encode_bytes(&req),
-                            super::cassette::encode_bytes(&r),
-                            None,
-                        );
+                        rec.record(super::cassette::encode_bytes(&req), super::cassette::encode_bytes(&r), None);
                     }
                     Some(r)
                 }
@@ -784,10 +719,7 @@ async fn turn_loop(
             None
         };
         let Some(resp) = resp else { break };
-        state.borrow_mut().transcript.push(super::wiretap::TranscriptRow {
-            dir: "down",
-            data: resp.clone(),
-        });
+        state.borrow_mut().transcript.push(super::wiretap::TranscriptRow { dir: "down", data: resp.clone() });
         if client.write_all(&framing.encode(&resp)).await.is_err() {
             break;
         }
@@ -802,20 +734,19 @@ fn parse_rate(s: &str) -> mlua::Result<f64> {
     } else if let Some(n) = s.strip_suffix("bps") {
         (n, 1.0)
     } else {
-        return Err(err(format!(
-            "throttle: rate must end in bps/kbps/mbps, got {s:?}"
-        )));
+        return Err(err(format!("throttle: rate must end in bps/kbps/mbps, got {s:?}")));
     };
-    let v: f64 = num
-        .trim()
-        .parse()
-        .map_err(|_| err(format!("throttle: bad rate {s:?}")))?;
+    let v: f64 = num.trim().parse().map_err(|_| err(format!("throttle: bad rate {s:?}")))?;
     Ok(v * mult / 8.0) // bits → bytes per second
 }
 
 /// Forward one hunk of data with the current faults applied: latency first (continuous, both
 /// directions), then corruption (same length, different bytes), then throttled writes.
-async fn forward(data: Vec<u8>, faults: (Option<Duration>, bool, Option<f64>), dst: &mut (impl AsyncWrite + Unpin)) -> std::io::Result<()> {
+async fn forward(
+    data: Vec<u8>,
+    faults: (Option<Duration>, bool, Option<f64>),
+    dst: &mut (impl AsyncWrite + Unpin),
+) -> std::io::Result<()> {
     let (latency, corrupt, throttle) = faults;
     if let Some(l) = latency {
         tokio::time::sleep(l).await;
@@ -885,21 +816,10 @@ async fn pump(
         };
         let faults = {
             let s = state.borrow();
-            (
-                s.faults.latency,
-                s.faults.corrupt,
-                s.faults.throttle_bytes_per_sec,
-            )
+            (s.faults.latency, s.faults.corrupt, s.faults.throttle_bytes_per_sec)
         };
-        state.borrow_mut().transcript.push(super::wiretap::TranscriptRow {
-            dir,
-            data: data.clone(),
-        });
-        let wire = if framing.is_raw() {
-            data
-        } else {
-            framing.encode(&data)
-        };
+        state.borrow_mut().transcript.push(super::wiretap::TranscriptRow { dir, data: data.clone() });
+        let wire = if framing.is_raw() { data } else { framing.encode(&data) };
         let deliver = forward(wire, faults, &mut dst);
         let ok = tokio::select! {
             _ = dropped.wait_for(|d| *d) => false,
@@ -972,7 +892,8 @@ impl UserData for ProxyUd {
         super::wiretap::add_transcript_method(methods);
 
         methods.add_method("latency", |_, this, d: String| {
-            this.state.borrow_mut().faults.latency = Some(parse_duration(&d).ok_or_else(|| err(format!("bad duration {d:?}")))?);
+            this.state.borrow_mut().faults.latency =
+                Some(parse_duration(&d).ok_or_else(|| err(format!("bad duration {d:?}")))?);
             Ok(())
         });
         methods.add_method("corrupt", |_, this, ()| {
@@ -1018,8 +939,7 @@ impl UserData for ProxyUd {
 fn flush_recorder(state: &Rc<RefCell<ProxyState>>) -> mlua::Result<()> {
     let rec = state.borrow().recorder.clone();
     if let Some(rec) = rec {
-        rec.flush()
-            .map_err(|e| err(format!("socket.proxy: writing cassette: {e}")))?;
+        rec.flush().map_err(|e| err(format!("socket.proxy: writing cassette: {e}")))?;
     }
     Ok(())
 }
@@ -1032,49 +952,37 @@ fn proxy_config(opts: &Table) -> mlua::Result<(Option<String>, Framing, Mode, Op
     let upstream = opts.get::<Option<String>>("upstream")?;
     let framing = Framing::parse("socket.proxy", opts.get::<Option<Value>>("framing")?)?;
     let cassette = opts.get::<Option<String>>("cassette")?;
-    let mode_str = opts
-        .get::<Option<String>>("mode")?
-        .unwrap_or_else(|| "passthrough".to_string());
+    let mode_str = opts.get::<Option<String>>("mode")?.unwrap_or_else(|| "passthrough".to_string());
 
     let mode = match mode_str.as_str() {
         "passthrough" => Mode::Passthrough,
         "record" => Mode::Record,
         "replay" => Mode::Replay,
         "auto" => {
-            let cas = cassette.as_ref().ok_or_else(|| {
-                err("socket.proxy: mode \"auto\" needs a `cassette` — nothing to key on")
-            })?;
+            let cas = cassette
+                .as_ref()
+                .ok_or_else(|| err("socket.proxy: mode \"auto\" needs a `cassette` — nothing to key on"))?;
             if std::path::Path::new(cas).exists() {
                 Mode::Replay
             } else {
                 Mode::Record
             }
         }
-        other => {
-            return Err(err(format!(
-                "socket.proxy: mode must be passthrough|record|replay|auto, got {other:?}"
-            )))
-        }
+        other => return Err(err(format!("socket.proxy: mode must be passthrough|record|replay|auto, got {other:?}"))),
     };
 
     // Cassettes require framing (matching needs turns) and a cassette path; replay needs no
     // upstream, every other mode does.
     if mode != Mode::Passthrough && framing.is_raw() {
-        return Err(err(
-            "socket.proxy: a cassette needs framing — a raw byte stream has no turn to key on",
-        ));
+        return Err(err("socket.proxy: a cassette needs framing — a raw byte stream has no turn to key on"));
     }
     let cassette = if mode == Mode::Passthrough {
         None
     } else {
-        Some(cassette.ok_or_else(|| {
-            err(format!("socket.proxy: mode {mode_str:?} needs a `cassette`"))
-        })?)
+        Some(cassette.ok_or_else(|| err(format!("socket.proxy: mode {mode_str:?} needs a `cassette`")))?)
     };
     if mode != Mode::Replay {
-        let up = upstream
-            .as_ref()
-            .ok_or_else(|| err(format!("socket.proxy: mode {mode_str:?} needs `upstream`")))?;
+        let up = upstream.as_ref().ok_or_else(|| err(format!("socket.proxy: mode {mode_str:?} needs `upstream`")))?;
         parse_addr(up)?; // fail at the call site, not on first connect
     }
     Ok((upstream, framing, mode, cassette))
@@ -1085,16 +993,12 @@ fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
         crate::opts::reject_unknown(&opts, PROXY_OPTS, "socket.proxy")?;
         let (upstream, framing, mode, cassette) = proxy_config(&opts)?;
 
-        let addr_s = opts
-            .get::<Option<String>>("addr")?
-            .unwrap_or_else(|| "tcp://127.0.0.1:0".to_string());
+        let addr_s = opts.get::<Option<String>>("addr")?.unwrap_or_else(|| "tcp://127.0.0.1:0".to_string());
         let (acceptor, addr) = Acceptor::bind(&parse_addr(&addr_s)?)?;
 
         let mut init = ProxyState::default();
         let player = if mode == Mode::Replay {
-            let path = cassette
-                .as_ref()
-                .ok_or_else(|| err("socket.proxy: replay needs a `cassette`"))?;
+            let path = cassette.as_ref().ok_or_else(|| err("socket.proxy: replay needs a `cassette`"))?;
             let p = super::cassette::Player::load_of(path, BYTE_TURN_KINDS)
                 .map_err(|e| err(format!("socket.proxy: {e}")))?;
             Some(Rc::new(RefCell::new(p)))
@@ -1102,15 +1006,9 @@ fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
             None
         };
         if mode == Mode::Record {
-            let redact = opts
-                .get::<Option<Vec<String>>>("redact")?
-                .unwrap_or_default();
-            let path = cassette
-                .clone()
-                .ok_or_else(|| err("socket.proxy: recording needs a `cassette`"))?;
-            init.recorder = Some(Rc::new(
-                super::cassette::Recorder::new(path, "socket").with_redactions(redact),
-            ));
+            let redact = opts.get::<Option<Vec<String>>>("redact")?.unwrap_or_default();
+            let path = cassette.clone().ok_or_else(|| err("socket.proxy: recording needs a `cassette`"))?;
+            init.recorder = Some(Rc::new(super::cassette::Recorder::new(path, "socket").with_redactions(redact)));
         }
         let state: Rc<RefCell<ProxyState>> = Rc::new(RefCell::new(init));
         let (drop_tx, drop_rx) = tokio::sync::watch::channel(false);
@@ -1159,12 +1057,7 @@ fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
             }
         });
 
-        let ud = lua.create_userdata(ProxyUd {
-            addr,
-            state,
-            dropped: drop_tx,
-            shutdown: RefCell::new(Some(tx)),
-        })?;
+        let ud = lua.create_userdata(ProxyUd { addr, state, dropped: drop_tx, shutdown: RefCell::new(Some(tx)) })?;
         super::manage("socket.proxy", &ctx, &ud)?;
         Ok(ud)
     })

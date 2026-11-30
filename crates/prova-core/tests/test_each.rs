@@ -3,9 +3,7 @@ use std::path::PathBuf;
 use prova_core::{discover_path, run_path, NullReporter};
 
 fn testdata(file: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata")
-        .join(file)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join(file)
 }
 
 /// `test_each` generates one passing test per case (top-level and inside a group), the case reaches
@@ -25,17 +23,11 @@ fn test_each_generates_one_test_per_case() {
 #[test]
 fn test_each_names_fill_placeholders() {
     let names = discover_path(&testdata("test_each.lua")).expect("discover test_each.lua");
-    assert!(
-        names.iter().any(|n| n.ends_with("squares 3")),
-        "expected a substituted name 'squares 3', got: {names:?}"
-    );
+    assert!(names.iter().any(|n| n.ends_with("squares 3")), "expected a substituted name 'squares 3', got: {names:?}");
     assert!(
         names.iter().any(|n| n.ends_with("doubles 6")),
         "expected a substituted group name 'doubles 6', got: {names:?}"
     );
     // No unsubstituted placeholder should survive.
-    assert!(
-        !names.iter().any(|n| n.contains('{')),
-        "no placeholder should remain: {names:?}"
-    );
+    assert!(!names.iter().any(|n| n.contains('{')), "no placeholder should remain: {names:?}");
 }

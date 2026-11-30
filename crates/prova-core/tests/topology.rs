@@ -3,9 +3,7 @@ use std::path::PathBuf;
 use prova_core::{run_path, run_path_with, NullReporter, PortMode, RunConfig};
 
 fn testdata(file: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata")
-        .join(file)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join(file)
 }
 
 /// A `prova.topology` is usable in test mode exactly like a fixture (`t:use`), and defaults to
@@ -31,11 +29,9 @@ fn port_mode_is_exposed_to_lua_as_prova_ports() {
         std::env::set_var("EXPECTED_PORTS", expected);
         let config = RunConfig::new(1).with_ports(mode);
         let mut reporter = NullReporter;
-        let summary = run_path_with(&testdata("port_mode.lua"), &mut reporter, &config)
-            .expect("run port_mode.lua");
+        let summary = run_path_with(&testdata("port_mode.lua"), &mut reporter, &config).expect("run port_mode.lua");
         assert_eq!(summary.passed, 1, "{mode:?}: prova.ports == {expected:?}");
         assert_eq!(summary.failed, 0, "{mode:?}: no failures");
     }
     std::env::remove_var("EXPECTED_PORTS");
 }
-

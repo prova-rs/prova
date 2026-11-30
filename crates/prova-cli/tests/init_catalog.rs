@@ -55,27 +55,14 @@ fn cleanup(project: &Path) {
 fn list_prints_the_builtin_default() {
     let (project, xdg) = scratch("list");
     let out = init(&project, &xdg, &["--list"]);
-    assert!(
-        out.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("project"), "no `project` key in: {stdout}");
     // A key alone is not a catalog listing — the description is what makes it choosable.
-    let line = stdout
-        .lines()
-        .find(|l| l.contains("project"))
-        .unwrap_or_default();
-    assert!(
-        line.trim().len() > "project".len() + 4,
-        "`project` listed without a description: {line:?}"
-    );
+    let line = stdout.lines().find(|l| l.contains("project")).unwrap_or_default();
+    assert!(line.trim().len() > "project".len() + 4, "`project` listed without a description: {line:?}");
     // `--list` is scriptable: it must not scaffold anything as a side effect.
-    assert!(
-        !project.join("prova.toml").exists() && !project.join("prova").exists(),
-        "--list wrote to the project"
-    );
+    assert!(!project.join("prova.toml").exists() && !project.join("prova").exists(), "--list wrote to the project");
     cleanup(&project);
 }
 
@@ -91,21 +78,11 @@ fn list_unions_user_entries_with_the_builtin() {
          source = \"/tmp/does-not-need-to-exist\"\n",
     );
     let out = init(&project, &xdg, &["--list"]);
-    assert!(
-        out.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("service"), "user entry missing: {stdout}");
-    assert!(
-        stdout.contains("A service proof suite"),
-        "user description missing: {stdout}"
-    );
-    assert!(
-        stdout.contains("default"),
-        "built-in `default` was lost when user config added a key: {stdout}"
-    );
+    assert!(stdout.contains("A service proof suite"), "user description missing: {stdout}");
+    assert!(stdout.contains("default"), "built-in `default` was lost when user config added a key: {stdout}");
     cleanup(&project);
 }
 
@@ -116,23 +93,11 @@ fn list_unions_user_entries_with_the_builtin() {
 fn unknown_key_errors_and_lists_the_available_keys() {
     let (project, xdg) = scratch("unknown");
     let out = init(&project, &xdg, &["bogus"]);
-    assert!(
-        !out.status.success(),
-        "expected non-zero exit for an unknown catalog key"
-    );
+    assert!(!out.status.success(), "expected non-zero exit for an unknown catalog key");
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("bogus"),
-        "error omits the bad key: {stderr}"
-    );
-    assert!(
-        stderr.contains("project"),
-        "error should list the available keys: {stderr}"
-    );
-    assert!(
-        !project.join("prova.toml").exists() && !project.join("prova").exists(),
-        "a failed init scaffolded anyway"
-    );
+    assert!(stderr.contains("bogus"), "error omits the bad key: {stderr}");
+    assert!(stderr.contains("project"), "error should list the available keys: {stderr}");
+    assert!(!project.join("prova.toml").exists() && !project.join("prova").exists(), "a failed init scaffolded anyway");
     cleanup(&project);
 }
 
@@ -145,9 +110,6 @@ fn malformed_config_is_an_error_not_a_silent_fallback() {
     let out = init(&project, &xdg, &["--list"]);
     assert!(!out.status.success(), "expected non-zero for broken config");
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("config.toml"),
-        "error should name the offending file: {stderr}"
-    );
+    assert!(stderr.contains("config.toml"), "error should name the offending file: {stderr}");
     cleanup(&project);
 }

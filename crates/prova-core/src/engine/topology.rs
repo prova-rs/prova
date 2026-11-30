@@ -76,16 +76,11 @@ pub(super) fn exec_topology_registrations(lua: &Lua, config: &RunConfig) -> mlua
         !s.is_empty()
             && s.split('.').all(|seg| {
                 let mut c = seg.chars();
-                c.next()
-                    .is_some_and(|f| f.is_ascii_alphabetic() || f == '_')
+                c.next().is_some_and(|f| f.is_ascii_alphabetic() || f == '_')
                     && c.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
             })
     };
-    let is_alias = |s: &str| {
-        !s.is_empty()
-            && s.chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    };
+    let is_alias = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     for r in &config.topology_registrations {
         if !is_alias(&r.alias) || !is_ident_path(&r.plugin) || !is_ident_path(&r.factory) {
             return Err(mlua::Error::RuntimeError(format!(
@@ -98,24 +93,15 @@ pub(super) fn exec_topology_registrations(lua: &Lua, config: &RunConfig) -> mlua
         // receives them as a second argument, `factory(ctx, <options>)`. The options literal is
         // produced by the CLI's serializer, whose output is a self-contained Lua value expression.
         let code = match &r.options {
-            None => format!(
-                "prova.topology(\"{}\", (require(\"{}\")).{})",
-                r.alias, r.plugin, r.factory
-            ),
+            None => format!("prova.topology(\"{}\", (require(\"{}\")).{})", r.alias, r.plugin, r.factory),
             Some(opts) => format!(
                 "prova.topology(\"{}\", function(ctx) return (require(\"{}\")).{}(ctx, {}) end)",
                 r.alias, r.plugin, r.factory, opts
             ),
         };
-        lua.load(&code)
-            .set_name(format!("@[topologies].{}", r.alias))
-            .exec()
-            .map_err(|e| {
-                mlua::Error::RuntimeError(format!(
-                    "topology {:?} (require(\"{}\").{}): {e}",
-                    r.alias, r.plugin, r.factory
-                ))
-            })?;
+        lua.load(&code).set_name(format!("@[topologies].{}", r.alias)).exec().map_err(|e| {
+            mlua::Error::RuntimeError(format!("topology {:?} (require(\"{}\").{}): {e}", r.alias, r.plugin, r.factory))
+        })?;
     }
     Ok(())
 }
@@ -125,9 +111,8 @@ pub(super) fn exec_topology_registrations(lua: &Lua, config: &RunConfig) -> mlua
 fn load_topology_state(files: &[PathBuf], config: &RunConfig) -> mlua::Result<(Lua, SharedCollector)> {
     let (lua, col) = build_lua("up".to_string(), config)?;
     for file in files {
-        let code = std::fs::read_to_string(file).map_err(|e| {
-            mlua::Error::RuntimeError(format!("cannot read {}: {e}", file.display()))
-        })?;
+        let code = std::fs::read_to_string(file)
+            .map_err(|e| mlua::Error::RuntimeError(format!("cannot read {}: {e}", file.display())))?;
         lua.load(&code).set_name(file_chunk_name(file)).exec()?;
     }
     exec_topology_registrations(&lua, config)?;
@@ -156,15 +141,12 @@ pub(super) fn load_topology(
             Some(id) => *id,
             None => {
                 let hint = if c.topologies.is_empty() {
-                    "no topologies are defined (declare one with prova.topology(name, fn))"
-                        .to_string()
+                    "no topologies are defined (declare one with prova.topology(name, fn))".to_string()
                 } else {
                     let avail: Vec<&str> = c.topologies.keys().map(String::as_str).collect();
                     format!("available: {}", avail.join(", "))
                 };
-                return Err(mlua::Error::RuntimeError(format!(
-                    "no topology named {name:?} ({hint})"
-                )));
+                return Err(mlua::Error::RuntimeError(format!("no topology named {name:?} ({hint})")));
             }
         }
     };
@@ -273,20 +255,14 @@ pub(super) fn extract_endpoints(value: &Value, topo_name: &str) -> Vec<Endpoint>
     let mut out = Vec::new();
     if let Value::Table(t) = value {
         if let Ok(Value::String(u)) = t.get::<Value>("url") {
-            out.push(Endpoint {
-                name: topo_name.to_string(),
-                url: u.to_string_lossy().to_string(),
-            });
+            out.push(Endpoint { name: topo_name.to_string(), url: u.to_string_lossy().to_string() });
         }
         for pair in t.pairs::<Value, Value>() {
             let Ok((Value::String(key), Value::Table(rt))) = pair else {
                 continue;
             };
             if let Ok(Value::String(u)) = rt.get::<Value>("url") {
-                out.push(Endpoint {
-                    name: key.to_string_lossy().to_string(),
-                    url: u.to_string_lossy().to_string(),
-                });
+                out.push(Endpoint { name: key.to_string_lossy().to_string(), url: u.to_string_lossy().to_string() });
             }
         }
     }
@@ -333,11 +309,7 @@ pub struct HeldTopology {
 /// once, its teardowns are parked on the returned holder, and the held value is also published as a
 /// Lua **global named after the topology** (so `eval_warm` snippets can address it directly, e.g.
 /// `return orders.db.url`). A mid-provision failure still reaps whatever came up before erroring.
-pub fn hold_topology(
-    files: &[PathBuf],
-    name: &str,
-    config: &RunConfig,
-) -> mlua::Result<HeldTopology> {
+pub fn hold_topology(files: &[PathBuf], name: &str, config: &RunConfig) -> mlua::Result<HeldTopology> {
     let (lua, col, state, id) = load_topology(files, name, config)?;
     let rt = new_runtime()?;
     let provisioned = block_on_local(&rt, async {
@@ -352,16 +324,7 @@ pub fn hold_topology(
     });
     let (value, endpoints) = provisioned?;
     lua.globals().set(name, value.clone())?;
-    Ok(HeldTopology {
-        name: name.to_string(),
-        lua,
-        col,
-        state,
-        value,
-        endpoints,
-        rt,
-        config: config.clone(),
-    })
+    Ok(HeldTopology { name: name.to_string(), lua, col, state, value, endpoints, rt, config: config.clone() })
 }
 
 impl HeldTopology {
@@ -397,20 +360,12 @@ impl HeldTopology {
         // then load exactly as a cold suite would (one file at index 0; several under per-file
         // groups), so node paths and selection match their cold-run spelling.
         if files.len() == 1 {
-            let stem = files[0]
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("tests")
-                .to_string();
+            let stem = files[0].file_stem().and_then(|s| s.to_str()).unwrap_or("tests").to_string();
             *self.col.borrow_mut() = Collector::new(stem);
             self.col.borrow_mut().set_file_path(0, &files[0]);
-            let code = std::fs::read_to_string(&files[0]).map_err(|e| {
-                mlua::Error::RuntimeError(format!("cannot read {}: {e}", files[0].display()))
-            })?;
-            self.lua
-                .load(&code)
-                .set_name(file_chunk_name(&files[0]))
-                .exec()?;
+            let code = std::fs::read_to_string(&files[0])
+                .map_err(|e| mlua::Error::RuntimeError(format!("cannot read {}: {e}", files[0].display())))?;
+            self.lua.load(&code).set_name(file_chunk_name(&files[0])).exec()?;
         } else {
             *self.col.borrow_mut() = Collector::new(self.name.clone());
             load_member_files(&self.lua, &self.col, files)?;
@@ -421,11 +376,9 @@ impl HeldTopology {
         // warm-runnable after the collector reset. Names the files DID declare are left alone:
         // that is the both-doors package, and `prova.topology` refuses duplicates by design.
         {
-            let declared: std::collections::HashSet<String> =
-                self.col.borrow().topologies.keys().cloned().collect();
+            let declared: std::collections::HashSet<String> = self.col.borrow().topologies.keys().cloned().collect();
             let mut cfg = self.config.clone();
-            cfg.topology_registrations
-                .retain(|r| !declared.contains(&r.alias));
+            cfg.topology_registrations.retain(|r| !declared.contains(&r.alias));
             exec_topology_registrations(&self.lua, &cfg)?;
         }
 
@@ -436,8 +389,7 @@ impl HeldTopology {
             let (plan, switch_deselected, switch_dropped, switched_off) =
                 apply_switch_filter(plan, &self.config.switches, selection);
             let (plan, mut deselected, mut dropped) = apply_selection(plan, selection);
-            let (plan, falsify_deselected, falsify_dropped) =
-                apply_falsify_filter(plan, self.config.falsify);
+            let (plan, falsify_deselected, falsify_dropped) = apply_falsify_filter(plan, self.config.falsify);
             let (plan, spec_deselected, spec_dropped) =
                 apply_specs_filter(plan, self.config.promises_only, self.config.proofs_only);
             deselected += switch_deselected + falsify_deselected + spec_deselected;
@@ -473,17 +425,9 @@ impl HeldTopology {
                     self.name
                 ))
             })?;
-            state
-                .suite
-                .borrow_mut()
-                .cache
-                .insert(id, self.value.clone());
+            state.suite.borrow_mut().cache.insert(id, self.value.clone());
             for idx in 0..=files.len() {
-                state
-                    .file_scope(idx)
-                    .borrow_mut()
-                    .cache
-                    .insert(id, self.value.clone());
+                state.file_scope(idx).borrow_mut().cache.insert(id, self.value.clone());
             }
             (plan, deselected, dropped, switched_off, state)
         };
@@ -492,12 +436,7 @@ impl HeldTopology {
         config.selection = selection.clone();
 
         reporter.event(&Event::RunStarted);
-        let mut summary = Summary {
-            deselected,
-            deselected_paths: dropped,
-            switched_off,
-            ..Summary::default()
-        };
+        let mut summary = Summary { deselected, deselected_paths: dropped, switched_off, ..Summary::default() };
         // The holder's runtime, not a fresh one: held resources may be bound to it.
         block_on_local(&self.rt, async {
             let started = Instant::now();
@@ -505,12 +444,7 @@ impl HeldTopology {
             // Tear down the run's own scopes only. The injected instance is a cached value with no
             // teardown registered here; its teardowns stay parked on the holder's state.
             let mut late = teardown_file_scopes(&state).await;
-            late.extend(teardown_results(
-                "suite",
-                teardown_scope(&state.suite).await,
-                None,
-                None,
-            ));
+            late.extend(teardown_results("suite", teardown_scope(&state.suite).await, None, None));
             emit_finished(reporter, &mut summary, &late);
             summary.duration = started.elapsed();
         });
@@ -541,16 +475,8 @@ impl HeldTopology {
             interned: None,
         });
         if let Some(&id) = self.col.borrow().topologies.get(&self.name) {
-            state
-                .suite
-                .borrow_mut()
-                .cache
-                .insert(id, self.value.clone());
-            state
-                .file_scope(0)
-                .borrow_mut()
-                .cache
-                .insert(id, self.value.clone());
+            state.suite.borrow_mut().cache.insert(id, self.value.clone());
+            state.file_scope(0).borrow_mut().cache.insert(id, self.value.clone());
         }
         eval_with_state(&self.lua, &self.rt, code, &state)
     }

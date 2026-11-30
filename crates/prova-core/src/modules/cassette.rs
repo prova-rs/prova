@@ -63,12 +63,7 @@ pub(crate) struct Recorder {
 
 impl Recorder {
     pub fn new(path: String, kind: &'static str) -> Recorder {
-        Recorder {
-            path,
-            kind,
-            turns: RefCell::new(Vec::new()),
-            redact: Vec::new(),
-        }
+        Recorder { path, kind, turns: RefCell::new(Vec::new()), redact: Vec::new() }
     }
     /// Literal strings scrubbed from the serialized cassette at flush time (record-time redaction).
     pub fn with_redactions(mut self, redact: Vec<String>) -> Recorder {
@@ -76,22 +71,14 @@ impl Recorder {
         self
     }
     pub fn record(&self, key: String, response: String, code: Option<i64>) {
-        self.turns.borrow_mut().push(Turn {
-            key,
-            response,
-            code,
-        });
+        self.turns.borrow_mut().push(Turn { key, response, code });
     }
     /// Flush the cassette to disk (the close/scope-exit flush point). A recorder that saw nothing
     /// still writes an empty cassette — the file's existence is what `auto` mode keys on next run.
     pub fn flush(&self) -> std::io::Result<()> {
-        let cas = Cassette {
-            version: 1,
-            kind: self.kind.to_string(),
-            turns: self.turns.borrow().clone(),
-        };
-        let text = serde_json::to_string_pretty(&cas)
-            .map_err(|e| std::io::Error::other(format!("encoding cassette: {e}")))?;
+        let cas = Cassette { version: 1, kind: self.kind.to_string(), turns: self.turns.borrow().clone() };
+        let text =
+            serde_json::to_string_pretty(&cas).map_err(|e| std::io::Error::other(format!("encoding cassette: {e}")))?;
         std::fs::write(&self.path, scrub(text, &self.redact))
     }
 }
@@ -130,11 +117,7 @@ impl Player {
         let cas: Cassette = serde_json::from_str(&text)
             .map_err(|e| std::io::Error::other(format!("parsing cassette {path:?}: {e}")))?;
         let n = cas.turns.len();
-        Ok(Player {
-            kind: Some(cas.kind),
-            turns: cas.turns,
-            consumed: vec![false; n],
-        })
+        Ok(Player { kind: Some(cas.kind), turns: cas.turns, consumed: vec![false; n] })
     }
     /// Every recorded key, in order (with duplicates) — for a consumer that renders the whole
     /// cassette up front (the shell replay shim's static `case` arms) rather than answering live.
@@ -173,9 +156,7 @@ pub(crate) fn encode_bytes(b: &[u8]) -> String {
 pub(crate) fn decode_bytes(s: &str) -> Vec<u8> {
     if let Some(rest) = s.strip_prefix("b64:") {
         use base64::Engine;
-        base64::engine::general_purpose::STANDARD
-            .decode(rest)
-            .unwrap_or_default()
+        base64::engine::general_purpose::STANDARD.decode(rest).unwrap_or_default()
     } else {
         s.as_bytes().to_vec()
     }
@@ -241,8 +222,7 @@ mod tests {
     fn recorder_scrubs_before_writing() {
         let dir = make_tempdir().unwrap();
         let path = dir.join("cas.json").to_string_lossy().into_owned();
-        let rec = Recorder::new(path.clone(), "shell")
-            .with_redactions(vec!["hunter2".to_string()]);
+        let rec = Recorder::new(path.clone(), "shell").with_redactions(vec!["hunter2".to_string()]);
         rec.record("login hunter2".into(), "ok hunter2".into(), Some(0));
         rec.flush().unwrap();
         let written = std::fs::read_to_string(&path).unwrap();

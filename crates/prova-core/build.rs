@@ -59,14 +59,13 @@ fn stub_opts() {
         // Value shapes only: `prova.Name` (a lowercase `prova.str` is a module, and a generic
         // `prova.Fixture<T>` names no option table).
         let Some(base) = class.name.strip_prefix("prova.") else { continue };
-        let shape = base.starts_with(|c: char| c.is_ascii_uppercase())
-            && base.chars().all(|c| c.is_ascii_alphanumeric());
+        let shape =
+            base.starts_with(|c: char| c.is_ascii_uppercase()) && base.chars().all(|c| c.is_ascii_alphanumeric());
         if !shape || !seen.insert(class.name.clone()) {
             continue;
         }
-        let fields = stub_classes::fields_of(&classes, &class.name).unwrap_or_else(|| {
-            panic!("stub class {} names a parent no stub declares", class.name)
-        });
+        let fields = stub_classes::fields_of(&classes, &class.name)
+            .unwrap_or_else(|| panic!("stub class {} names a parent no stub declares", class.name));
         let list = fields.iter().map(|f| format!("{f:?}")).collect::<Vec<_>>().join(", ");
         out.push_str(&format!(
             "/// The fields of `{}`.\npub const {}: &[&str] = &[{list}];\n",

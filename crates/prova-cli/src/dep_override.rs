@@ -43,20 +43,20 @@ pub(crate) const ENV_PREFIX: &str = "PROVA_DEP_";
 /// Parse `name=spec` (as `--dep` gives it).
 pub(crate) fn parse(entry: &str, origin: &str) -> Result<DepOverride, String> {
     match entry.split_once('=') {
-        Some((name, spec)) if !name.is_empty() && !spec.is_empty() => Ok(DepOverride {
-            name: name.to_string(),
-            pin: parse_pin(spec)?,
-            origin: origin.to_string(),
-        }),
-        _ => Err(format!(
-            "{origin} expects name=<tag|rev|path> (e.g. --dep standards=v1.4.0), got {entry:?}"
-        )),
+        Some((name, spec)) if !name.is_empty() && !spec.is_empty() => {
+            Ok(DepOverride { name: name.to_string(), pin: parse_pin(spec)?, origin: origin.to_string() })
+        }
+        _ => Err(format!("{origin} expects name=<tag|rev|path> (e.g. --dep standards=v1.4.0), got {entry:?}")),
     }
 }
 
 fn parse_pin(spec: &str) -> Result<Pin, String> {
     let non_empty = |kind: &str, v: &str| {
-        if v.is_empty() { Err(format!("{kind}: needs a value")) } else { Ok(v.to_string()) }
+        if v.is_empty() {
+            Err(format!("{kind}: needs a value"))
+        } else {
+            Ok(v.to_string())
+        }
     };
     if let Some(v) = spec.strip_prefix("tag:") {
         return non_empty("tag", v).map(Pin::Tag);

@@ -65,11 +65,7 @@ pub fn contract_base() -> PathBuf {
 /// why no black-box proof can reach it on macOS — mutation testing said so, and this function
 /// exists so a unit test can.
 fn fixed_per_user_base() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".cache")
-        .join("prova")
-        .join("scratch")
+    dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join(".cache").join("prova").join("scratch")
 }
 
 /// The base for SCRATCH roots — run scope directories, broker workspaces.
@@ -101,11 +97,7 @@ fn darwin_user_temp_dir() -> Option<PathBuf> {
             return None;
         }
         let mut buf = vec![0u8; needed];
-        let wrote = libc::confstr(
-            libc::_CS_DARWIN_USER_TEMP_DIR,
-            buf.as_mut_ptr() as *mut libc::c_char,
-            buf.len(),
-        );
+        let wrote = libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, buf.as_mut_ptr() as *mut libc::c_char, buf.len());
         if wrote == 0 {
             return None;
         }

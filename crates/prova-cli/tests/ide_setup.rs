@@ -44,12 +44,7 @@ fn cleanup(project: &Path) {
 /// The core annotation stubs install to the stable `<data>/prova/lua/annotations/` dir (unversioned;
 /// freshness rides a `.version` stamp inside it).
 fn core_stub_exists(xdg: &Path) -> bool {
-    xdg.join("data")
-        .join("prova")
-        .join("lua")
-        .join("annotations")
-        .join("prova.lua")
-        .is_file()
+    xdg.join("data").join("prova").join("lua").join("annotations").join("prova.lua").is_file()
 }
 
 /// A scratch project with a NESTED manifest (`.prova/prova.toml`), plus an isolated XDG home. The
@@ -60,11 +55,7 @@ fn scratch_nested(tag: &str) -> (PathBuf, PathBuf) {
     let project = base.join("project");
     std::fs::create_dir_all(project.join(".prova")).unwrap();
     std::fs::create_dir_all(project.join("proofs")).unwrap();
-    std::fs::write(
-        project.join(".prova/prova.toml"),
-        "[run]\nproofs = [\"proofs\"]\n",
-    )
-    .unwrap();
+    std::fs::write(project.join(".prova/prova.toml"), "[run]\nproofs = [\"proofs\"]\n").unwrap();
     let xdg = base.join("xdg");
     std::fs::create_dir_all(&xdg).unwrap();
     (project, xdg)
@@ -78,11 +69,7 @@ fn scratch_nested(tag: &str) -> (PathBuf, PathBuf) {
 fn nested_home_writes_luarc_at_the_editor_root_not_inside_prova() {
     let (project, xdg) = scratch_nested("nested");
     let out = ide_setup(&project, &xdg, &[]);
-    assert!(
-        out.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     assert!(
         project.join(".luarc.json").is_file(),
         "`.luarc.json` should sit at the project (editor) root, beside `.prova/`"
@@ -99,11 +86,7 @@ fn nested_home_writes_luarc_at_the_editor_root_not_inside_prova() {
 fn writes_luarc_and_installs_stubs() {
     let (project, xdg) = scratch("basic");
     let out = ide_setup(&project, &xdg, &[]);
-    assert!(
-        out.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let luarc = project.join(".luarc.json");
     assert!(luarc.is_file(), "`.luarc.json` was not created");
     let text = std::fs::read_to_string(&luarc).unwrap();
@@ -128,33 +111,16 @@ fn merges_alongside_another_tools_entry() {
     .unwrap();
 
     let out = ide_setup(&project, &xdg, &[]);
-    assert!(
-        out.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
 
-    let doc: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&luarc).unwrap()).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&luarc).unwrap()).unwrap();
     let lib = doc["workspace.library"].as_array().unwrap();
-    let has = |needle: &str| {
-        lib.iter()
-            .any(|v| v.as_str().is_some_and(|s| s.contains(needle)))
-    };
-    assert!(
-        has("archetect"),
-        "the other tool's entry was dropped: {lib:?}"
-    );
+    let has = |needle: &str| lib.iter().any(|v| v.as_str().is_some_and(|s| s.contains(needle)));
+    assert!(has("archetect"), "the other tool's entry was dropped: {lib:?}");
     assert!(has("prova"), "prova's own entry was not added: {lib:?}");
     // Foreign keys are preserved; the user's runtime.version is not overridden.
-    assert_eq!(
-        doc["runtime.version"], "Lua 5.3",
-        "user's runtime.version was overwritten"
-    );
-    assert_eq!(
-        doc["diagnostics.globals"][0], "vim",
-        "a foreign key was lost"
-    );
+    assert_eq!(doc["runtime.version"], "Lua 5.3", "user's runtime.version was overwritten");
+    assert_eq!(doc["diagnostics.globals"][0], "vim", "a foreign key was lost");
     cleanup(&project);
 }
 
@@ -169,14 +135,8 @@ fn idempotent_second_run() {
     let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
     let lib = doc["workspace.library"].as_array().unwrap();
     // The core annotations dir appears once (path contains ".../annotations/<version>").
-    let core_entries = lib
-        .iter()
-        .filter(|v| v.as_str().is_some_and(|s| s.contains("annotations")))
-        .count();
-    assert_eq!(
-        core_entries, 1,
-        "duplicate core entry after re-run: {lib:?}"
-    );
+    let core_entries = lib.iter().filter(|v| v.as_str().is_some_and(|s| s.contains("annotations"))).count();
+    assert_eq!(core_entries, 1, "duplicate core entry after re-run: {lib:?}");
     cleanup(&project);
 }
 
@@ -185,19 +145,9 @@ fn idempotent_second_run() {
 fn manage_never_installs_stubs_but_no_luarc() {
     let (project, xdg) = scratch("never");
     let out = ide_setup(&project, &xdg, &["--manage", "never"]);
-    assert!(
-        out.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(
-        !project.join(".luarc.json").exists(),
-        "`.luarc.json` should not exist under --manage never"
-    );
-    assert!(
-        core_stub_exists(&xdg),
-        "stubs should still be installed under --manage never"
-    );
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(!project.join(".luarc.json").exists(), "`.luarc.json` should not exist under --manage never");
+    assert!(core_stub_exists(&xdg), "stubs should still be installed under --manage never");
     cleanup(&project);
 }
 
@@ -216,9 +166,6 @@ fn errors_without_a_project() {
         .env("XDG_CONFIG_HOME", base.join("config"))
         .output()
         .expect("run prova ide setup");
-    assert!(
-        !out.status.success(),
-        "expected failure with no manifest in the tree"
-    );
+    assert!(!out.status.success(), "expected failure with no manifest in the tree");
     std::fs::remove_dir_all(&base).ok();
 }

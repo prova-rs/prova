@@ -19,13 +19,8 @@ fn write(root: &Path, rel: &str, body: &str) {
 }
 
 fn up_no_arg(cwd: &Path) -> (bool, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_prova"))
-        .current_dir(cwd)
-        .arg("up")
-        .output()
-        .unwrap();
-    let combined =
-        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    let out = Command::new(env!("CARGO_BIN_EXE_prova")).current_dir(cwd).arg("up").output().unwrap();
+    let combined = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     (out.status.success(), combined)
 }
 
@@ -36,18 +31,10 @@ fn up_no_arg(cwd: &Path) -> (bool, String) {
 fn a_registered_plugin_topology_is_listed() {
     let dir = tmp("bridge");
     // The plugin: `require("site")` returns a namespace whose `web` field is a topology factory.
-    write(
-        &dir,
-        ".prova/plugins/site/init.lua",
-        "return { web = function(ctx) return { url = \"http://x\" } end }\n",
-    );
+    write(&dir, ".prova/plugins/site/init.lua", "return { web = function(ctx) return { url = \"http://x\" } end }\n");
     // A file under the run paths, so discovery has something to scan (the topology itself comes from
     // the manifest, not this file).
-    write(
-        &dir,
-        "proofs/placeholder_test.lua",
-        "prova.test(\"placeholder\", function(t) t:expect(1):equals(1) end)\n",
-    );
+    write(&dir, "proofs/placeholder_test.lua", "prova.test(\"placeholder\", function(t) t:expect(1):equals(1) end)\n");
     // The manifest registers the plugin's factory under a topology name.
     write(
         &dir,
@@ -62,24 +49,15 @@ fn a_registered_plugin_topology_is_listed() {
 
     let (ok, out) = up_no_arg(&dir);
     assert!(ok, "listing should succeed: {out}");
-    assert!(
-        out.contains("homepage"),
-        "the registered topology `homepage` is listed: {out}"
-    );
+    assert!(out.contains("homepage"), "the registered topology `homepage` is listed: {out}");
 
     // And it's addressable by name through the stand-up path, not just the listing path: asking for a
     // name that doesn't exist reports the registered one as available (proving `load_topology` execs
     // the registration too, without our test having to hold a live topology).
-    let out = Command::new(env!("CARGO_BIN_EXE_prova"))
-        .current_dir(&dir)
-        .args(["up", "does-not-exist"])
-        .output()
-        .unwrap();
+    let out =
+        Command::new(env!("CARGO_BIN_EXE_prova")).current_dir(&dir).args(["up", "does-not-exist"]).output().unwrap();
     let combined = String::from_utf8_lossy(&out.stderr).to_string();
-    assert!(
-        combined.contains("homepage"),
-        "the registered topology is available to the stand-up path: {combined}"
-    );
+    assert!(combined.contains("homepage"), "the registered topology is available to the stand-up path: {combined}");
 }
 
 /// A plugin ADVERTISES its topologies (`[[package.topologies]]`), and a project references one by its
@@ -96,16 +74,8 @@ fn an_advertised_topology_is_referenced_by_name() {
         "[package]\nname = \"pg\"\n\n\
          [[package.topologies]]\nname = \"single\"\nfactory = \"topologies.single\"\n",
     );
-    write(
-        &dir,
-        "pg/init.lua",
-        "return { topologies = { single = function(ctx) return { url = \"pg\" } end } } \n",
-    );
-    write(
-        &dir,
-        "proofs/p_test.lua",
-        "prova.test(\"p\", function(t) t:expect(1):equals(1) end)\n",
-    );
+    write(&dir, "pg/init.lua", "return { topologies = { single = function(ctx) return { url = \"pg\" } end } } \n");
+    write(&dir, "proofs/p_test.lua", "prova.test(\"p\", function(t) t:expect(1):equals(1) end)\n");
     write(
         &dir,
         ".prova.toml",
@@ -116,10 +86,7 @@ fn an_advertised_topology_is_referenced_by_name() {
 
     let (ok, out) = up_no_arg(&dir);
     assert!(ok, "listing should succeed: {out}");
-    assert!(
-        out.contains("db"),
-        "the topology referenced via the plugin's advertisement is listed: {out}"
-    );
+    assert!(out.contains("db"), "the topology referenced via the plugin's advertisement is listed: {out}");
 }
 
 /// Referencing an advertised name the plugin doesn't publish fails loudly, listing what it does — the
@@ -133,16 +100,8 @@ fn an_unadvertised_topology_name_fails_clearly() {
         "[package]\nname = \"pg\"\n\n\
          [[package.topologies]]\nname = \"single\"\nfactory = \"topologies.single\"\n",
     );
-    write(
-        &dir,
-        "pg/init.lua",
-        "return { topologies = { single = function(ctx) return {} end } }\n",
-    );
-    write(
-        &dir,
-        "proofs/p_test.lua",
-        "prova.test(\"p\", function(t) t:expect(1):equals(1) end)\n",
-    );
+    write(&dir, "pg/init.lua", "return { topologies = { single = function(ctx) return {} end } }\n");
+    write(&dir, "proofs/p_test.lua", "prova.test(\"p\", function(t) t:expect(1):equals(1) end)\n");
     write(
         &dir,
         ".prova.toml",
@@ -159,16 +118,8 @@ fn an_unadvertised_topology_name_fails_clearly() {
 #[test]
 fn both_factory_and_topology_is_an_error() {
     let dir = tmp("both");
-    write(
-        &dir,
-        ".prova/plugins/site/init.lua",
-        "return { web = function(ctx) return {} end }\n",
-    );
-    write(
-        &dir,
-        "proofs/p_test.lua",
-        "prova.test(\"p\", function(t) t:expect(1):equals(1) end)\n",
-    );
+    write(&dir, ".prova/plugins/site/init.lua", "return { web = function(ctx) return {} end }\n");
+    write(&dir, "proofs/p_test.lua", "prova.test(\"p\", function(t) t:expect(1):equals(1) end)\n");
     write(
         &dir,
         ".prova.toml",
@@ -185,16 +136,8 @@ fn both_factory_and_topology_is_an_error() {
 #[test]
 fn a_bad_factory_reference_fails_clearly() {
     let dir = tmp("badref");
-    write(
-        &dir,
-        ".prova/plugins/site/init.lua",
-        "return { web = function(ctx) return {} end }\n",
-    );
-    write(
-        &dir,
-        "proofs/p_test.lua",
-        "prova.test(\"p\", function(t) t:expect(1):equals(1) end)\n",
-    );
+    write(&dir, ".prova/plugins/site/init.lua", "return { web = function(ctx) return {} end }\n");
+    write(&dir, "proofs/p_test.lua", "prova.test(\"p\", function(t) t:expect(1):equals(1) end)\n");
     write(
         &dir,
         ".prova.toml",

@@ -167,10 +167,8 @@ fn select(listing: &serde_json::Value, a: &Args) -> Result<Vec<Case>, String> {
 
 /// A file-name-safe spelling of a case key, bounded so a deep module path cannot overflow NAME_MAX.
 fn sanitize(key: &str) -> String {
-    let s: String = key
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') { c } else { '_' })
-        .collect();
+    let s: String =
+        key.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') { c } else { '_' }).collect();
     s.chars().take(150).collect()
 }
 
@@ -394,8 +392,13 @@ mod unix {
             .and_then(|t| crate::manifest::Manifest::parse(&t).ok())
             .unwrap_or_default();
         // A --listing file is the caller's argument (78); running `cargo nextest list` is the runtime's (2).
-        let listed = listing(a, &home, manifest.stress.nextest.clone())
-            .map_err(|why| if a.listing.is_some() { refuse(why) } else { failed(why) })?;
+        let listed = listing(a, &home, manifest.stress.nextest.clone()).map_err(|why| {
+            if a.listing.is_some() {
+                refuse(why)
+            } else {
+                failed(why)
+            }
+        })?;
         let cases = select(&listed, a).map_err(refuse)?;
         if cases.is_empty() {
             return Err(refuse("the selection matched no case — a stress of nothing is vacuous".into()));
@@ -440,7 +443,12 @@ mod unix {
 
     /// A stop (SIGINT/SIGTERM/SIGHUP) kills every live copy's group and every burner, then exits 130.
     /// The handler only counts (crate::interrupt); this thread does the killing.
-    fn arm_stop(live: Arc<Mutex<Live>>, done: Arc<AtomicBool>, pids: Vec<i32>, tmp_root: PathBuf) -> std::thread::JoinHandle<()> {
+    fn arm_stop(
+        live: Arc<Mutex<Live>>,
+        done: Arc<AtomicBool>,
+        pids: Vec<i32>,
+        tmp_root: PathBuf,
+    ) -> std::thread::JoinHandle<()> {
         crate::interrupt::arm();
         std::thread::spawn(move || {
             while !done.load(Ordering::SeqCst) {
@@ -465,7 +473,13 @@ mod unix {
     }
 
     /// Run every copy, `par` at once, and tally them per case.
-    fn run_copies(a: &Args, cases: Vec<Case>, tmp_root: &Path, fail_dir: &Path, live: &Arc<Mutex<Live>>) -> BTreeMap<String, Tally> {
+    fn run_copies(
+        a: &Args,
+        cases: Vec<Case>,
+        tmp_root: &Path,
+        fail_dir: &Path,
+        live: &Arc<Mutex<Live>>,
+    ) -> BTreeMap<String, Tally> {
         let jobs: Vec<(usize, usize)> =
             (0..cases.len()).flat_map(|c| (0..a.copies).map(move |_| c)).enumerate().collect();
         let tallies: Arc<Mutex<BTreeMap<String, Tally>>> = Arc::default();
@@ -474,7 +488,8 @@ mod unix {
         let (cases, jobs) = (Arc::new(cases), Arc::new(jobs));
         let workers: Vec<_> = (0..a.par.min(jobs.len()))
             .map(|_| {
-                let (cases, jobs, next, tallies, live) = (cases.clone(), jobs.clone(), next.clone(), tallies.clone(), live.clone());
+                let (cases, jobs, next, tallies, live) =
+                    (cases.clone(), jobs.clone(), next.clone(), tallies.clone(), live.clone());
                 let (tmp_root, fail_dir) = (tmp_root.to_path_buf(), fail_dir.to_path_buf());
                 std::thread::spawn(move || loop {
                     let i = next.fetch_add(1, Ordering::SeqCst);
@@ -651,7 +666,13 @@ mod unix {
             let d = scratch("copies");
             let a = Args { copies: 3, par: 2, timeout_secs: 30, ..Args::default() };
             let live: Arc<Mutex<Live>> = Arc::default();
-            let t = run_copies(&a, vec![case("/usr/bin/true", "ok"), case("/usr/bin/false", "red")], &d.join("tmp"), &d.join("fail"), &live);
+            let t = run_copies(
+                &a,
+                vec![case("/usr/bin/true", "ok"), case("/usr/bin/false", "red")],
+                &d.join("tmp"),
+                &d.join("fail"),
+                &live,
+            );
             assert_eq!((t["b ok"].pass, t["b ok"].fail), (3, 0));
             assert_eq!((t["b red"].pass, t["b red"].fail, t["b red"].logs.len()), (0, 3, 3));
             assert!(std::fs::read_to_string(&t["b red"].logs[0]).unwrap().contains("# b red"));
@@ -699,7 +720,8 @@ mod unix {
         fn a_hung_copy_is_killed_and_a_stopped_run_spawns_nothing() {
             let d = scratch("timeout");
             let live: Mutex<Live> = Mutex::default();
-            let sleeper = Case { binary_id: "b".into(), binary: "/bin/sleep".into(), cwd: "/".into(), name: "30".into() };
+            let sleeper =
+                Case { binary_id: "b".into(), binary: "/bin/sleep".into(), cwd: "/".into(), name: "30".into() };
             // `sleep --exact 30 …` is a usage error on some platforms; a real hang needs a shell.
             let hang = d.join("hang.sh");
             std::fs::write(&hang, "#!/bin/sh\nexec sleep 30\n").unwrap();
@@ -711,7 +733,14 @@ mod unix {
             assert!(started.elapsed() < Duration::from_secs(20));
             assert!(std::fs::read_to_string(&log).unwrap().contains("TIMEOUT after 1s"));
             live.lock().unwrap().stopping = true;
-            assert!(!copy(&case("/usr/bin/true", "ok"), 2, &d.join("t2"), &d.join("fail/s.log"), Duration::from_secs(5), &live));
+            assert!(!copy(
+                &case("/usr/bin/true", "ok"),
+                2,
+                &d.join("t2"),
+                &d.join("fail/s.log"),
+                Duration::from_secs(5),
+                &live
+            ));
             let _ = std::fs::remove_dir_all(&d);
         }
 
@@ -769,7 +798,19 @@ mod tests {
 
     #[test]
     fn the_command_line_parses_and_refuses() {
-        let a = args(&["--copies", "3", "--par=2", "--burners", "1", "--timeout", "30s", "-E", "test(x)", "--", "--workspace"]);
+        let a = args(&[
+            "--copies",
+            "3",
+            "--par=2",
+            "--burners",
+            "1",
+            "--timeout",
+            "30s",
+            "-E",
+            "test(x)",
+            "--",
+            "--workspace",
+        ]);
         assert_eq!((a.copies, a.par, a.burners, a.timeout_secs), (3, 2, 1, 30));
         assert_eq!(a.filterset.as_deref(), Some("test(x)"));
         assert_eq!(a.nextest, Some(vec!["--workspace".to_string()]));

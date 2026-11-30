@@ -64,14 +64,8 @@ fn line_and_delimiter_append_their_terminator_and_raw_appends_nothing() {
 #[test]
 fn a_framing_table_names_exactly_one_strategy() {
     let l = lua();
-    assert!(matches!(
-        framing_from(&l, |t| t.set("length_prefixed", 4).unwrap()).unwrap(),
-        Framing::LengthPrefixed(4)
-    ));
-    assert!(matches!(
-        framing_from(&l, |t| t.set("delimiter", "||").unwrap()).unwrap(),
-        Framing::Delimiter(_)
-    ));
+    assert!(matches!(framing_from(&l, |t| t.set("length_prefixed", 4).unwrap()).unwrap(), Framing::LengthPrefixed(4)));
+    assert!(matches!(framing_from(&l, |t| t.set("delimiter", "||").unwrap()).unwrap(), Framing::Delimiter(_)));
 
     let both = framing_from(&l, |t| {
         t.set("length_prefixed", 4).unwrap();
@@ -105,18 +99,12 @@ fn absent_framing_is_raw_and_an_unknown_name_is_refused() {
     assert!(Framing::parse("socket", None).unwrap().is_raw());
     assert!(Framing::parse("socket", Some(Value::Nil)).unwrap().is_raw());
     assert!(matches!(Framing::parse("socket", s(&l, "line")).unwrap(), Framing::Line));
-    assert!(matches!(
-        Framing::parse("socket", s(&l, "content_length")).unwrap(),
-        Framing::ContentLength
-    ));
+    assert!(matches!(Framing::parse("socket", s(&l, "content_length")).unwrap(), Framing::ContentLength));
 
     let err = Framing::parse("socket", s(&l, "lines")).unwrap_err().to_string();
     assert!(err.contains("length_prefixed"), "the alternatives are named: {err}");
     assert!(err.contains("content_length"), "…including the newest one: {err}");
-    assert!(
-        Framing::parse("socket", Some(Value::Integer(4))).is_err(),
-        "a number is not a framing"
-    );
+    assert!(Framing::parse("socket", Some(Value::Integer(4))).is_err(), "a number is not a framing");
 }
 
 // ── framing: the scanner ───────────────────────────────────────────────────────────────────────
@@ -154,8 +142,7 @@ fn content_length_reads_the_declared_body_past_other_headers() {
     assert_eq!(Framing::ContentLength.take_frame(&mut buf).unwrap(), b"hello".to_vec());
     assert!(buf.is_empty());
 
-    let mut multi =
-        b"Content-Type: application/vscode-jsonrpc\r\ncontent-length: 2\r\n\r\nhi".to_vec();
+    let mut multi = b"Content-Type: application/vscode-jsonrpc\r\ncontent-length: 2\r\n\r\nhi".to_vec();
     assert_eq!(
         Framing::ContentLength.take_frame(&mut multi).unwrap(),
         b"hi".to_vec(),
@@ -274,10 +261,8 @@ fn an_absent_selector_accepts_the_next_turn_whatever_it_is() {
 #[test]
 fn a_predicate_selector_runs_over_the_turn() {
     let l = lua();
-    let f: mlua::Function = l
-        .load(r#"function(turn) return type(turn) == "string" and turn:match("^ready") ~= nil end"#)
-        .eval()
-        .unwrap();
+    let f: mlua::Function =
+        l.load(r#"function(turn) return type(turn) == "string" and turn:match("^ready") ~= nil end"#).eval().unwrap();
     let sel = Selector::parse("recv", Codec::Bytes, Some(Value::Function(f))).unwrap();
 
     let ready = Codec::Bytes.decode(&l, b"ready to serve").unwrap();
@@ -293,14 +278,10 @@ fn a_shape_selector_over_byte_turns_is_refused_not_left_to_time_out() {
     let l = lua();
     let shape = l.create_table().unwrap();
     shape.set("id", 1).unwrap();
-    let err = Selector::parse("recv", Codec::Bytes, Some(Value::Table(shape)))
-        .unwrap_err()
-        .to_string();
+    let err = Selector::parse("recv", Codec::Bytes, Some(Value::Table(shape))).unwrap_err().to_string();
     assert!(err.contains("codec = \"json\""), "the first cure is named: {err}");
     assert!(err.contains("function predicate"), "the second cure too: {err}");
 
-    let err = Selector::parse("recv", Codec::Json, Some(Value::Integer(3)))
-        .unwrap_err()
-        .to_string();
+    let err = Selector::parse("recv", Codec::Json, Some(Value::Integer(3))).unwrap_err().to_string();
     assert!(err.contains("table"), "a scalar `where` is refused: {err}");
 }

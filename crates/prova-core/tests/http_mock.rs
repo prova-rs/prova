@@ -13,9 +13,7 @@ use prova_core::{run_path, NullReporter};
 /// is a wiring regression a unit test would never catch, which is why it is proved end-to-end here.
 #[test]
 fn http_mock_stubs_records_and_runs_lua_handlers() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata")
-        .join("http_mock.lua");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join("http_mock.lua");
     let mut reporter = NullReporter;
     let summary = run_path(&path, &mut reporter).expect("run http_mock.lua");
     assert_eq!(summary.failed, 0, "failed");

@@ -150,11 +150,7 @@ fn parse_cli(cli_args: Vec<String>) -> Result<Cli, ExitCode> {
 impl Cli {
     /// The value flags that shape WHAT runs: selection axes, profile/manifest, packages, jobs,
     /// topology attach, the record path, and selective heed. Returns whether `arg` was consumed.
-    fn run_flag(
-        &mut self,
-        arg: &str,
-        args: &mut impl Iterator<Item = String>,
-    ) -> Result<bool, ExitCode> {
+    fn run_flag(&mut self, arg: &str, args: &mut impl Iterator<Item = String>) -> Result<bool, ExitCode> {
         // `--dep name=<tag|rev|path>` (repeatable): override a declared dependency's pin, this run only.
         if let Some(v) = value_flag(arg, args, &["--dep"]) {
             self.deps.push(v);
@@ -240,26 +236,19 @@ impl Cli {
         } else if let Some(sels) = arg.strip_prefix("--update-baseline=") {
             // Named banking (docs/design/verifiers.md#baseline-bank-policy): move exactly the
             // matching metrics. An empty list is the bare form misspelled — refuse it.
-            let names: Vec<String> = sels
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(String::from)
-                .collect();
+            let names: Vec<String> =
+                sels.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
             if names.is_empty() {
-                eprintln!("prova: --update-baseline= expects metric name(s), e.g. --update-baseline=rust.coverage.unit");
+                eprintln!(
+                    "prova: --update-baseline= expects metric name(s), e.g. --update-baseline=rust.coverage.unit"
+                );
                 return Err(crate::exit::config());
             }
             self.update_baseline = Some(prova_core::baselines::BankSelection::Named(names));
         } else if let Some(sels) = arg.strip_prefix("--heed=") {
-            let list: Vec<String> = sels
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(String::from)
-                .collect();
-            self.heed =
-                std::mem::take(&mut self.heed).merge(crate::manifest::Heed::Matching(list));
+            let list: Vec<String> =
+                sels.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
+            self.heed = std::mem::take(&mut self.heed).merge(crate::manifest::Heed::Matching(list));
         } else {
             return Ok(false);
         }
@@ -268,11 +257,7 @@ impl Cli {
 
     /// The value flags that shape OUTPUT: format, progress, color, report sinks, snapshot
     /// reconciliation, and the companion config override. Returns whether `arg` was consumed.
-    fn output_flag(
-        &mut self,
-        arg: &str,
-        args: &mut impl Iterator<Item = String>,
-    ) -> Result<bool, ExitCode> {
+    fn output_flag(&mut self, arg: &str, args: &mut impl Iterator<Item = String>) -> Result<bool, ExitCode> {
         // `--format json` and `--format=json` both work.
         if let Some(v) = value_flag(arg, args, &["--format"]) {
             match v.as_str() {
@@ -321,9 +306,7 @@ impl Cli {
             match v.as_str() {
                 "ignore" | "warn" | "delete" => self.unreferenced = v,
                 other => {
-                    eprintln!(
-                        "prova: unknown --unreferenced {other:?} (expected ignore|warn|delete)"
-                    );
+                    eprintln!("prova: unknown --unreferenced {other:?} (expected ignore|warn|delete)");
                     return Err(crate::exit::config());
                 }
             }
@@ -366,18 +349,12 @@ impl Cli {
             // The tests lane's state flags, derived from the registry (`--promise(s)` /
             // `--proof(s)`): two bools rather than one slot because the run parser owns them
             // beyond the lane report; build_config refuses the contradictory pair.
-            arg if prova_core::lanes::TESTS.state_flag(arg) == Some("promise") => {
-                self.promises_only = true
-            }
-            arg if prova_core::lanes::TESTS.state_flag(arg) == Some("proof") => {
-                self.proofs_only = true
-            }
+            arg if prova_core::lanes::TESTS.state_flag(arg) == Some("promise") => self.promises_only = true,
+            arg if prova_core::lanes::TESTS.state_flag(arg) == Some("proof") => self.proofs_only = true,
             "--due" => self.due = true,
             "--allow-empty" => self.allow_empty = true,
             "--update-snapshots" | "-u" => self.update_snapshots = true,
-            "--update-baseline" => {
-                self.update_baseline = Some(prova_core::baselines::BankSelection::GoalCarrying)
-            }
+            "--update-baseline" => self.update_baseline = Some(prova_core::baselines::BankSelection::GoalCarrying),
             "--update" | "-U" => self.update_force = true,
             "--reprovision" => self.reprovision = true,
             "--offline" => self.offline = true,
@@ -438,9 +415,7 @@ fn resolve_env(cli: &mut Cli, home: &Option<Home>, layout: &XdgSystemLayout) -> 
     let explicit = !cli.explicit_paths.is_empty();
     if !explicit {
         let Some(home) = &home else {
-            eprintln!(
-                "usage: prova <file-or-dir>...   or   prova [--profile NAME]  (reads prova.toml)"
-            );
+            eprintln!("usage: prova <file-or-dir>...   or   prova [--profile NAME]  (reads prova.toml)");
             return Err(crate::exit::config());
         };
         let env = resolve_from_manifest(
@@ -482,8 +457,8 @@ fn resolve_env(cli: &mut Cli, home: &Option<Home>, layout: &XdgSystemLayout) -> 
                 cli.update_force,
                 cli.offline,
                 false,
-            &cli.deps,
-        )?;
+                &cli.deps,
+            )?;
             env.suites = BTreeMap::new();
             env.manage = Manage::Never;
             Ok(RunEnv { base_dir: PathBuf::from("."), paths, env })
@@ -584,51 +559,39 @@ fn build_config(
     }
     // `[isolation]`: every process this run's proofs spawn gets the run's own roots.
     prova_core::isolation::set(isolation(&env.env, &cli.switches));
-    let mut config = engine_config(
-        env.env.jobs,
-        &env.env.dependencies,
-        home.as_ref(),
-        std::sync::Arc::clone(progress_sink),
-    )
-    .with_update_snapshots(cli.update_snapshots)
-    .with_due(cli.due)
-    .with_promises_only(cli.promises_only)
-    .with_proofs_only(cli.proofs_only)
-    .with_falsify(cli.falsify)
-    .with_timeout_cap(cli.timeout_cap)
-    // A machine report owns stdout, one record per line: a suite's print goes to stderr (E, 2026-11-19).
-    .with_print_to_stderr(!matches!(env.env.format, Format::Console))
-    // Thrown switches: the manifest's ([run] ∪ profile) ∪ the CLI's `-s` — all doors union
-    // (docs/design/manifest.md#switches-not-env-capabilities).
-    .with_switches(env.env.switches.iter().cloned().chain(cli.switches.iter().cloned()))
-    .with_capabilities(std::mem::take(&mut env.env.capabilities))
-    .with_globals_inject(std::mem::take(&mut env.env.globals_inject))
-    .with_deputed_tracking(deputed.clone())
-    .with_measurement_tracking(measurements.clone())
-    // Custody lives beside the rest of prova's generated state, and only when there IS a package:
-    // without one there is nowhere durable to file an artifact, so a report names where it lies.
-    .with_report_tracking(
-        reports.clone(),
-        home.as_ref().map(|h| h.dir.join(".prova/var/reports")),
-    );
+    let mut config =
+        engine_config(env.env.jobs, &env.env.dependencies, home.as_ref(), std::sync::Arc::clone(progress_sink))
+            .with_update_snapshots(cli.update_snapshots)
+            .with_due(cli.due)
+            .with_promises_only(cli.promises_only)
+            .with_proofs_only(cli.proofs_only)
+            .with_falsify(cli.falsify)
+            .with_timeout_cap(cli.timeout_cap)
+            // A machine report owns stdout, one record per line: a suite's print goes to stderr (E, 2026-11-19).
+            .with_print_to_stderr(!matches!(env.env.format, Format::Console))
+            // Thrown switches: the manifest's ([run] ∪ profile) ∪ the CLI's `-s` — all doors union
+            // (docs/design/manifest.md#switches-not-env-capabilities).
+            .with_switches(env.env.switches.iter().cloned().chain(cli.switches.iter().cloned()))
+            .with_capabilities(std::mem::take(&mut env.env.capabilities))
+            .with_globals_inject(std::mem::take(&mut env.env.globals_inject))
+            .with_deputed_tracking(deputed.clone())
+            .with_measurement_tracking(measurements.clone())
+            // Custody lives beside the rest of prova's generated state, and only when there IS a package:
+            // without one there is nowhere durable to file an artifact, so a report names where it lies.
+            .with_report_tracking(reports.clone(), home.as_ref().map(|h| h.dir.join(".prova/var/reports")));
     // `[modules]` and each module's proofs directory (docs/plans/module-proofs.md): what a module
     // adapter reads as `prova.modules`, and what `t.module` answers from.
     if let Some(h) = home.as_ref() {
         let dirs = crate::suites::module_dirs(&h.dir, &env.env.proofs);
         let m = &env.env.modules;
-        config = config.with_modules(
-            prova_core::BuildModules { from: m.from.clone(), reads: m.reads.clone() },
-            dirs,
-        );
+        config = config.with_modules(prova_core::BuildModules { from: m.from.clone(), reads: m.reads.clone() }, dirs);
     }
 
     // `--last-failed`: fold the previous run's failed node paths into the selection as exact nodes.
     if cli.last_failed {
         match load_last_failed(home) {
             Some(paths) if !paths.is_empty() => cli.selection.nodes.extend(paths),
-            _ => eprintln!(
-                "prova: --last-failed: no failure state from a previous run here; running everything"
-            ),
+            _ => eprintln!("prova: --last-failed: no failure state from a previous run here; running everything"),
         }
     }
     // The lane's baked tags join the selection as their own gate (`!` splits into excludes,
@@ -737,13 +700,7 @@ fn sync_ide_annotations(cli: &Cli, home: &Option<Home>, env: &RunEnv, layout: &X
         return;
     }
     let Some(home) = home else { return };
-    match annotations::setup(
-        home,
-        &env.env.dependencies.roots,
-        env.env.manage,
-        layout,
-        PROVA_VERSION,
-    ) {
+    match annotations::setup(home, &env.env.dependencies.roots, env.env.manage, layout, PROVA_VERSION) {
         Ok(outcome) => report_annotations(&outcome),
         Err(err) => eprintln!("prova: IDE annotations: {err}"),
     }
@@ -752,11 +709,7 @@ fn sync_ide_annotations(cli: &Cli, home: &Option<Home>, env: &RunEnv, layout: &X
 /// The opt-in classes, listed: the census from collection (bodies never execute), the
 /// thrown-by column from the manifest — so an ad-hoc-only class is a stated fact, never a
 /// hidden test population (docs/design/manifest.md#switches-are-discoverable).
-fn switches_listing(
-    suites: &[prova_core::Suite],
-    config: &prova_core::RunConfig,
-    home: &Option<Home>,
-) -> ExitCode {
+fn switches_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig, home: &Option<Home>) -> ExitCode {
     let census = prova_core::collect_switch_census(suites, config);
     if census.is_empty() {
         println!(
@@ -767,11 +720,8 @@ fn switches_listing(
     }
     // Who throws each class, straight from the manifest (config already unioned them for THIS
     // run; the listing answers for every profile, so it re-reads the declarations).
-    let mut throwers: std::collections::BTreeMap<&str, Vec<String>> =
-        std::collections::BTreeMap::new();
-    let manifest_text = home
-        .as_ref()
-        .and_then(|h| std::fs::read_to_string(&h.manifest).ok());
+    let mut throwers: std::collections::BTreeMap<&str, Vec<String>> = std::collections::BTreeMap::new();
+    let manifest_text = home.as_ref().and_then(|h| std::fs::read_to_string(&h.manifest).ok());
     let parsed = manifest_text.as_deref().and_then(|t| Manifest::parse(t).ok());
     if let Some(m) = &parsed {
         for s in &m.run.switches {
@@ -793,17 +743,11 @@ fn switches_listing(
     // The reverse direction: a config throw naming a class nobody declares is a stale row.
     for (class, who) in &throwers {
         if !census.contains_key(*class) {
-            println!(
-                "  {class:<12} 0 gated · thrown by: {} — no test declares this class (stale?)",
-                who.join(", ")
-            );
+            println!("  {class:<12} 0 gated · thrown by: {} — no test declares this class (stale?)", who.join(", "));
         }
     }
     println!();
-    println!(
-        "  {} class(es) · throw ad hoc with -s <switch>, or `prova run <profile>` where listed",
-        census.len()
-    );
+    println!("  {} class(es) · throw ad hoc with -s <switch>, or `prova run <profile>` where listed", census.len());
     ExitCode::SUCCESS
 }
 
@@ -841,11 +785,7 @@ fn backfill_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig
 /// so the listed collection is exactly what a run would collect (suite-level `spec`/`requires`/
 /// name). `--list-tagged` state-tags each node with its side of the promise⇄proof duality;
 /// plain `--list` stays bare paths (stable, machine-friendly).
-fn nodes_listing(
-    suites: &[prova_core::Suite],
-    config: &prova_core::RunConfig,
-    tagged: bool,
-) -> ExitCode {
+fn nodes_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig, tagged: bool) -> ExitCode {
     for suite in suites {
         match discover_suite(suite, config) {
             Ok(nodes) if tagged => nodes.iter().for_each(|n| {
@@ -887,9 +827,7 @@ fn placement_handshake(manifest_broker: Option<&str>) -> Result<(), ExitCode> {
         }
     }
     #[cfg(not(unix))]
-    if manifest_broker.is_some()
-        || std::env::var("PROVA_PLACEMENT_BROKER").is_ok_and(|v| !v.trim().is_empty())
-    {
+    if manifest_broker.is_some() || std::env::var("PROVA_PLACEMENT_BROKER").is_ok_and(|v| !v.trim().is_empty()) {
         eprintln!("prova: a placement broker is configured, but the placement transport is a unix socket — unavailable on this platform");
         return Err(crate::exit::host());
     }
@@ -900,20 +838,12 @@ fn placement_handshake(manifest_broker: Option<&str>) -> Result<(), ExitCode> {
 /// GitHub Actions sink — fanned out through a MultiReporter so a CI run can print to the console
 /// and drop a results.xml at once, wrapped in the FailureRecorder that feeds `--last-failed` and
 /// the run record.
-fn build_reporter(
-    cli: &Cli,
-    env: &RunEnv,
-    home: &Option<Home>,
-) -> Result<FailureRecorder, ExitCode> {
+fn build_reporter(cli: &Cli, env: &RunEnv, home: &Option<Home>) -> Result<FailureRecorder, ExitCode> {
     // Color resolution, per key: CLI flag > `PROVA_COLOR` env > manifest > auto. Format never
     // auto-switches (a piped console run stays console, just uncolored); only color detects.
     let color = cli
         .color
-        .or_else(|| {
-            std::env::var("PROVA_COLOR")
-                .ok()
-                .and_then(|v| report::ColorMode::parse(&v))
-        })
+        .or_else(|| std::env::var("PROVA_COLOR").ok().and_then(|v| report::ColorMode::parse(&v)))
         .or(env.env.color)
         .unwrap_or(report::ColorMode::Auto);
     // `--quiet` can only *enable* — a flag that silences must not be silently un-silenced.
@@ -933,17 +863,10 @@ fn build_reporter(
     // `--junit PATH` wins over the manifest's `junit` key (a home-relative path, so a CI profile
     // needs no extra flag). The suite is named after the package (the home directory's basename),
     // and run metadata rides along as `<properties>`.
-    let junit_path: Option<PathBuf> = cli
-        .junit
-        .as_ref()
-        .map(PathBuf::from)
-        .or_else(|| env.env.junit.as_ref().map(|p| env.base_dir.join(p)));
+    let junit_path: Option<PathBuf> =
+        cli.junit.as_ref().map(PathBuf::from).or_else(|| env.env.junit.as_ref().map(|p| env.base_dir.join(p)));
     if let Some(path) = &junit_path {
-        let suite_name = home
-            .as_ref()
-            .and_then(|h| h.dir.file_name())
-            .and_then(|n| n.to_str())
-            .unwrap_or("prova");
+        let suite_name = home.as_ref().and_then(|h| h.dir.file_name()).and_then(|n| n.to_str()).unwrap_or("prova");
         let mut properties = vec![
             ("prova.version".to_string(), PROVA_VERSION.to_string()),
             ("prova.jobs".to_string(), env.env.jobs.to_string()),
@@ -952,9 +875,7 @@ fn build_reporter(
             properties.push(("prova.profile".to_string(), name.clone()));
         }
         match std::fs::File::create(path) {
-            Ok(file) => sinks.push(Box::new(
-                JUnitReporter::new(file, suite_name).with_properties(properties),
-            )),
+            Ok(file) => sinks.push(Box::new(JUnitReporter::new(file, suite_name).with_properties(properties))),
             Err(e) => {
                 eprintln!("prova: cannot open junit report file {path:?}: {e}");
                 return Err(crate::exit::host());
@@ -965,11 +886,7 @@ fn build_reporter(
     // annotations + step summary compose with whatever --format prints.
     let gha = cli
         .gha
-        .or_else(|| {
-            std::env::var("PROVA_GHA")
-                .ok()
-                .and_then(|v| report::GhaMode::parse(&v))
-        })
+        .or_else(|| std::env::var("PROVA_GHA").ok().and_then(|v| report::GhaMode::parse(&v)))
         .or(env.env.github)
         .unwrap_or(report::GhaMode::Auto);
     if gha.enabled() {
@@ -1052,11 +969,7 @@ fn store_run_record(
     // The flake ledger: append-only, never truncated — the one account of "red in run A, green in
     // run B on the same tree" that outlives both runs' records.
     // A not-now run has no flakes: what failed was the environment, never the proof.
-    let flakes = if prova_core::admission_refused() {
-        Vec::new()
-    } else {
-        reporter.flakes.events.clone()
-    };
+    let flakes = if prova_core::admission_refused() { Vec::new() } else { reporter.flakes.events.clone() };
     crate::flakes::append_ledger(home.as_ref(), &flakes);
     // The record's output is bounded as a whole, not only per case (D m/21985).
     let mut deputed = record::deputed_rows(&drain(&accounts.deputed));
@@ -1104,11 +1017,7 @@ fn store_run_record(
             build_dir: reporter.build_dir.clone(),
             measurements: record::measurement_rows(measurements),
             reports: record::report_rows(&drain(&accounts.reports)),
-            attached: accounts
-                .attached
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone(),
+            attached: accounts.attached.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
             dependency_overrides: accounts.dependency_overrides.clone(),
         },
         cli.record_to.as_deref(),
@@ -1139,11 +1048,7 @@ fn report_empty_selection(selection: &prova_core::Selection, deselected: usize) 
                 .collect::<Vec<_>>()
         ));
     }
-    eprintln!(
-        "prova: selection matched no tests ({}) — {} deselected",
-        asked.join(", "),
-        deselected
-    );
+    eprintln!("prova: selection matched no tests ({}) — {} deselected", asked.join(", "), deselected);
     eprintln!(
         "prova: a selection that matches nothing is usually a typo; pass --allow-empty if \
          selecting nothing is intended here."
@@ -1160,7 +1065,9 @@ fn collect_run_suites(env: &RunEnv, from_manifest: bool) -> Result<Vec<prova_cor
         }
     };
     if suites.is_empty() {
-        eprintln!("prova: no declaration files found (looked for *.prova.lua, plus the accepted *_test.lua / *.test.lua)");
+        eprintln!(
+            "prova: no declaration files found (looked for *.prova.lua, plus the accepted *_test.lua / *.test.lua)"
+        );
         if let Some(hint) = stray_proof_hint(&env.base_dir, &env.paths) {
             eprintln!("prova: {hint}");
         }
@@ -1172,10 +1079,7 @@ fn collect_run_suites(env: &RunEnv, from_manifest: bool) -> Result<Vec<prova_cor
 /// `--unreferenced warn|delete`: track referenced `.snap` files so we can reconcile orphans after
 /// the run. Sound only on a **full** run — a selection (`-k`/`--tags`/`--node`/`--last-failed`)
 /// would make unrun tests' snapshots look orphaned — so skip (with a note) when a filter is active.
-fn track_snapshots(
-    cli: &Cli,
-    config: &mut prova_core::RunConfig,
-) -> Option<prova_core::SnapshotRegistry> {
+fn track_snapshots(cli: &Cli, config: &mut prova_core::RunConfig) -> Option<prova_core::SnapshotRegistry> {
     if cli.unreferenced == "ignore" {
         return None;
     }
@@ -1186,9 +1090,7 @@ fn track_snapshots(
         return None;
     }
     if !config.selection.is_empty() {
-        eprintln!(
-            "prova: --unreferenced is skipped on a filtered run (it needs the full suite to be sound)"
-        );
+        eprintln!("prova: --unreferenced is skipped on a filtered run (it needs the full suite to be sound)");
         return None;
     }
     let reg: prova_core::SnapshotRegistry =
@@ -1213,11 +1115,7 @@ fn reminders_listing(
         println!("prova: no reminder matches the selection");
         return ExitCode::SUCCESS;
     }
-    let recorded = home
-        .as_ref()
-        .and_then(record::load)
-        .map(|r| r.reminders)
-        .unwrap_or_default();
+    let recorded = home.as_ref().and_then(record::load).map(|r| r.reminders).unwrap_or_default();
     list_reminders(&declared, &recorded, state)
 }
 

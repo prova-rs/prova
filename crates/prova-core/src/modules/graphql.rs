@@ -2,7 +2,6 @@ use std::time::Duration;
 
 use mlua::{Lua, LuaSerdeExt, Table, UserData, UserDataMethods, Value};
 
-
 fn err(msg: impl Into<String>) -> mlua::Error {
     mlua::Error::RuntimeError(msg.into())
 }
@@ -28,12 +27,7 @@ struct Request {
     tls: super::tls::Tls,
 }
 
-fn build_request(
-    lua: &Lua,
-    client: &GraphqlClient,
-    query: String,
-    variables: Option<Value>,
-) -> mlua::Result<Request> {
+fn build_request(lua: &Lua, client: &GraphqlClient, query: String, variables: Option<Value>) -> mlua::Result<Request> {
     let mut payload = serde_json::Map::new();
     payload.insert("query".into(), serde_json::Value::String(query));
     if let Some(v) = variables {
@@ -69,27 +63,18 @@ async fn send(req: Request) -> mlua::Result<(u16, serde_json::Value)> {
         #[cfg(not(feature = "tls"))]
         unreachable!("a non-default policy cannot be parsed without the `tls` feature")
     };
-    let mut r = http
-        .post(&req.url)
-        .header("content-type", "application/json")
-        .body(req.body);
+    let mut r = http.post(&req.url).header("content-type", "application/json").body(req.body);
     for (k, v) in req.headers {
         r = r.header(k, v);
     }
     if let Some(t) = req.timeout {
         r = r.timeout(t);
     }
-    let resp = r
-        .send()
-        .await
-        .map_err(|e| err(format!("graphql request failed: {e}")))?;
+    let resp = r.send().await.map_err(|e| err(format!("graphql request failed: {e}")))?;
     let status = resp.status().as_u16();
-    let text = resp
-        .text()
-        .await
-        .map_err(|e| err(format!("reading graphql response: {e}")))?;
-    let json: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|e| err(format!("graphql response is not JSON: {e}")))?;
+    let text = resp.text().await.map_err(|e| err(format!("reading graphql response: {e}")))?;
+    let json: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| err(format!("graphql response is not JSON: {e}")))?;
     Ok((status, json))
 }
 
@@ -99,9 +84,7 @@ async fn send(req: Request) -> mlua::Result<(u16, serde_json::Value)> {
 /// array becomes a nil hole that ends the Lua sequence there; JSON APIs under test rarely
 /// return interior array nulls, and nil ergonomics win for assertions.
 fn json_to_lua(lua: &Lua, v: &serde_json::Value) -> mlua::Result<Value> {
-    let opts = mlua::SerializeOptions::new()
-        .serialize_none_to_null(false)
-        .serialize_unit_to_null(false);
+    let opts = mlua::SerializeOptions::new().serialize_none_to_null(false).serialize_unit_to_null(false);
     lua.to_value_with(v, opts)
 }
 
@@ -111,10 +94,7 @@ fn errors_of(json: &serde_json::Value) -> Option<String> {
         Some(serde_json::Value::Array(a)) if !a.is_empty() => Some(
             a.iter()
                 .map(|e| {
-                    e.get("message")
-                        .and_then(|m| m.as_str())
-                        .map(|s| s.to_string())
-                        .unwrap_or_else(|| e.to_string())
+                    e.get("message").and_then(|m| m.as_str()).map(|s| s.to_string()).unwrap_or_else(|| e.to_string())
                 })
                 .collect::<Vec<_>>()
                 .join("; "),
@@ -126,51 +106,30 @@ fn errors_of(json: &serde_json::Value) -> Option<String> {
 impl UserData for GraphqlClient {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         // query(query, variables?) → data table; raises if the response carries GraphQL errors.
-        methods.add_async_method(
-            "query",
-            |lua, this, (query, variables): (String, Option<Value>)| {
-                let req = build_request(&lua, &this, query, variables);
-                async move {
-                    let (_status, json) = send(req?).await?;
-                    if let Some(errors) = errors_of(&json) {
-                        return Err(err(format!("graphql errors: {errors}")));
-                    }
-                    let data = json.get("data").cloned().unwrap_or(serde_json::Value::Null);
-                    json_to_lua(&lua, &data)
+        methods.add_async_method("query", |lua, this, (query, variables): (String, Option<Value>)| {
+            let req = build_request(&lua, &this, query, variables);
+            async move {
+                let (_status, json) = send(req?).await?;
+                if let Some(errors) = errors_of(&json) {
+                    return Err(err(format!("graphql errors: {errors}")));
                 }
-            },
-        );
+                let data = json.get("data").cloned().unwrap_or(serde_json::Value::Null);
+                json_to_lua(&lua, &data)
+            }
+        });
 
         // execute(query, variables?) → { data, errors, status }; never raises on GraphQL errors.
-        methods.add_async_method(
-            "execute",
-            |lua, this, (query, variables): (String, Option<Value>)| {
-                let req = build_request(&lua, &this, query, variables);
-                async move {
-                    let (status, json) = send(req?).await?;
-                    let out = lua.create_table()?;
-                    out.set("status", status)?;
-                    out.set(
-                        "data",
-                        json_to_lua(
-                            &lua,
-                            &json.get("data").cloned().unwrap_or(serde_json::Value::Null),
-                        )?,
-                    )?;
-                    out.set(
-                        "errors",
-                        json_to_lua(
-                            &lua,
-                            &json
-                                .get("errors")
-                                .cloned()
-                                .unwrap_or(serde_json::Value::Null),
-                        )?,
-                    )?;
-                    Ok(out)
-                }
-            },
-        );
+        methods.add_async_method("execute", |lua, this, (query, variables): (String, Option<Value>)| {
+            let req = build_request(&lua, &this, query, variables);
+            async move {
+                let (status, json) = send(req?).await?;
+                let out = lua.create_table()?;
+                out.set("status", status)?;
+                out.set("data", json_to_lua(&lua, &json.get("data").cloned().unwrap_or(serde_json::Value::Null))?)?;
+                out.set("errors", json_to_lua(&lua, &json.get("errors").cloned().unwrap_or(serde_json::Value::Null))?)?;
+                Ok(out)
+            }
+        });
     }
 }
 
@@ -180,16 +139,10 @@ pub(crate) fn make(lua: &Lua) -> mlua::Result<Table> {
     graphql.set(
         "client",
         lua.create_function(|lua, opts: Table| {
-            let (url, headers, timeout) =
-                super::client_opts(&opts, "graphql.client", "url")?;
+            let (url, headers, timeout) = super::client_opts(&opts, "graphql.client", "url")?;
             let tls = super::tls::Tls::from_opts(&opts, "graphql.client")?;
             super::tls::Tls::require_for_url("graphql.client", &url)?;
-            lua.create_userdata(GraphqlClient {
-                url,
-                headers,
-                timeout,
-                tls,
-            })
+            lua.create_userdata(GraphqlClient { url, headers, timeout, tls })
         })?,
     )?;
     Ok(graphql)

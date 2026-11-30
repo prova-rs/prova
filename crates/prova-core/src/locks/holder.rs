@@ -93,12 +93,7 @@ fn now_secs() -> u64 {
 /// `var/` is read-only should still be able to serialize its builds. A failure here costs
 /// diagnosability, never correctness — so it returns `None` rather than an error, and the
 /// resulting state (`held`, no record) is one the readers below already have a word for.
-pub fn register(
-    lock_path: &Path,
-    token: &str,
-    shared: bool,
-    package: Option<&Path>,
-) -> Option<PathBuf> {
+pub fn register(lock_path: &Path, token: &str, shared: bool, package: Option<&Path>) -> Option<PathBuf> {
     let dir = dir_for(lock_path);
     std::fs::create_dir_all(&dir).ok()?;
     let record = Holder {
@@ -136,8 +131,7 @@ pub fn read_all(lock_path: &Path) -> Vec<Entry> {
     let mut out = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let Some(pid) = name.to_str().and_then(|n| n.strip_suffix(".json")).and_then(|n| n.parse::<u32>().ok())
-        else {
+        let Some(pid) = name.to_str().and_then(|n| n.strip_suffix(".json")).and_then(|n| n.parse::<u32>().ok()) else {
             continue;
         };
         if !process_is_alive(pid as i32) {

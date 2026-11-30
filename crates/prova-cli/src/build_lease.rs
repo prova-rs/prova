@@ -90,11 +90,7 @@ fn hold_within(dir: &Path, wait: std::time::Duration) -> std::io::Result<File> {
     loop {
         std::fs::create_dir_all(dir)?;
         let path = dir.join(LEASE);
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)?;
+        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
         match file.try_lock_shared() {
             Ok(()) if is_the_path(&file, &path) => return Ok(file),
             Ok(()) => eprintln!(
@@ -178,13 +174,8 @@ fn build_dir() -> Result<Option<PathBuf>, String> {
         .join()
         .map_err(|_| "cargo metadata's reader panicked".to_owned())?
         .map_err(|e| format!("cargo metadata's output: {e}"))?;
-    let meta: serde_json::Value =
-        serde_json::from_slice(&stdout).map_err(|e| format!("cargo metadata's JSON: {e}"))?;
-    let pick = |k: &str| {
-        meta.get(k)
-            .and_then(serde_json::Value::as_str)
-            .map(PathBuf::from)
-    };
+    let meta: serde_json::Value = serde_json::from_slice(&stdout).map_err(|e| format!("cargo metadata's JSON: {e}"))?;
+    let pick = |k: &str| meta.get(k).and_then(serde_json::Value::as_str).map(PathBuf::from);
     pick("build_directory")
         .or_else(|| pick("target_directory"))
         .map(Some)
@@ -237,10 +228,7 @@ mod tests {
         let two = hold_at(&dir).unwrap_or_else(|e| panic!("{e}"));
         assert!(!sweep_takes(&dir), "busy while a run holds it");
         drop(one);
-        assert!(
-            !sweep_takes(&dir),
-            "still busy while the second run holds it"
-        );
+        assert!(!sweep_takes(&dir), "still busy while the second run holds it");
         drop(two);
         // A child another test thread forks mid-spawn holds a copy of every fd until its exec (machine_slot's retake,
         // E m/14323), so a just-dropped lock may still read held for that moment: a few looks, never one.
@@ -261,10 +249,7 @@ mod tests {
     fn a_child_that_outlives_the_run_does_not_hold_its_lease() {
         let dir = std::env::temp_dir().join(format!("prova-build-lease-child-{}", std::process::id()));
         let lease = hold_at(&dir).unwrap_or_else(|e| panic!("{e}"));
-        let mut child = std::process::Command::new("/bin/sleep")
-            .arg("30")
-            .spawn()
-            .unwrap_or_else(|e| panic!("{e}"));
+        let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap_or_else(|e| panic!("{e}"));
         drop(lease);
         let freed = (0..50).any(|_| {
             sweep_takes(&dir) || {
@@ -374,7 +359,8 @@ mod tests {
             .open(blocked.join(LEASE))
             .unwrap_or_else(|e| panic!("{e}"));
         sweep.lock().unwrap_or_else(|e| panic!("{e}"));
-        let refused = Held { _file: hold_within(&blocked, std::time::Duration::from_millis(200)).ok(), dir: Some(blocked) };
+        let refused =
+            Held { _file: hold_within(&blocked, std::time::Duration::from_millis(200)).ok(), dir: Some(blocked) };
         let named_none = refused.dir();
         drop((refused, sweep));
         drop(std::fs::remove_dir_all(&root));

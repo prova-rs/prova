@@ -65,7 +65,11 @@ fn build_release(out: &Path, sign: &str, commit: Option<String>) -> Result<(), S
         cargo.args(["--bin", product]);
     }
     // OpenSSL compiled in, as `cargo xtask install` builds it: the binary runs on any host.
-    run(cargo.env("PRODUCT_COMMIT", short).env("PRODUCT_DIRTY", "false").env("OPENSSL_STATIC", "1").current_dir(&root))?;
+    run(cargo
+        .env("PRODUCT_COMMIT", short)
+        .env("PRODUCT_DIRTY", "false")
+        .env("OPENSSL_STATIC", "1")
+        .current_dir(&root))?;
     let target_dir = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}\n", out.display()))?;
     let mut staged = Vec::new();

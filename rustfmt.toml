@@ -1,0 +1,7 @@
+# Checked-in formatting authority (prova-project-standards `cargo/rustfmt`): the style is declared
+# here, not implied by whichever toolchain is installed, so `cargo fmt` cannot rewrite the repo.
+# 120 and the compact heuristics are the org standard; the default 100 would grow files and push
+# the size ratchets upward.
+edition = "2024"
+max_width = 120
+use_small_heuristics = "Max"

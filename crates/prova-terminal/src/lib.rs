@@ -211,9 +211,7 @@ impl Signal {
 
 /// Take the pty writer lock, recovering from poisoning: a writer is a byte sink, and a panicked
 /// holder leaves at worst a partial write — recovering beats refusing every later send.
-fn lock_writer(
-    m: &Mutex<Option<Box<dyn Write + Send>>>,
-) -> MutexGuard<'_, Option<Box<dyn Write + Send>>> {
+fn lock_writer(m: &Mutex<Option<Box<dyn Write + Send>>>) -> MutexGuard<'_, Option<Box<dyn Write + Send>>> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -556,8 +554,7 @@ impl Session {
     /// geometry follows — `stty size` inside the session reports the new numbers.
     pub fn resize(&mut self, cols: u16, rows: u16) -> Result<(), Error> {
         let m = self.master.as_ref().ok_or(Error::Closed)?;
-        m.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
-            .map_err(|e| Error::Io(e.to_string()))?;
+        m.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }).map_err(|e| Error::Io(e.to_string()))?;
         let mut b = lock_buf(&self.buf);
         b.parser.screen_mut().set_size(rows, cols);
         b.shadow.set_size(rows, cols);
@@ -608,11 +605,7 @@ impl Session {
     pub fn diagnose(&mut self) -> Stall {
         let (screen, bytes, reader) = {
             let b = lock_buf(&self.buf);
-            (
-                b.parser.screen().contents(),
-                b.raw.len(),
-                b.end.clone().unwrap_or_else(|| "still streaming".to_string()),
-            )
+            (b.parser.screen().contents(), b.raw.len(), b.end.clone().unwrap_or_else(|| "still streaming".to_string()))
         };
         let child = match self.child.try_wait() {
             Ok(Some(status)) => format!("exited ({status:?})"),
@@ -774,8 +767,7 @@ fn color_name(c: vt100::Color) -> String {
 #[cfg(unix)]
 fn process_tree(root: Option<u32>) -> String {
     let Some(root) = root else { return String::new() };
-    let Ok(out) = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid=,stat=,command="]).output()
-    else {
+    let Ok(out) = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid=,stat=,command="]).output() else {
         return String::new();
     };
     let text = String::from_utf8_lossy(&out.stdout);
@@ -810,8 +802,7 @@ fn process_tree(root: Option<u32>) -> String {
         }
     }
 
-    let listed: Vec<&str> =
-        rows.iter().filter(|(pid, _, _)| keep.contains(pid)).map(|(_, _, line)| *line).collect();
+    let listed: Vec<&str> = rows.iter().filter(|(pid, _, _)| keep.contains(pid)).map(|(_, _, line)| *line).collect();
     if listed.is_empty() {
         return String::new();
     }
@@ -876,13 +867,12 @@ mod tests {
         s.signal("TERM").expect("signal");
         until(bound, || s.try_wait().expect("try_wait"));
 
-        let mut exiter = Session::spawn(&SpawnSpec::new(vec!["sh".into(), "-c".into(), "exit 3".into()]))
-            .expect("spawn sh");
+        let mut exiter =
+            Session::spawn(&SpawnSpec::new(vec!["sh".into(), "-c".into(), "exit 3".into()])).expect("spawn sh");
         let status = until(bound, || exiter.try_wait().expect("try_wait"));
         assert_eq!(status.code, 3, "the real exit code");
 
-        let quiet = Session::spawn(&SpawnSpec::new(vec!["sh".into(), "-c".into(), "exit 0".into()]))
-            .expect("spawn sh");
+        let quiet = Session::spawn(&SpawnSpec::new(vec!["sh".into(), "-c".into(), "exit 0".into()])).expect("spawn sh");
         let ended = until(bound, || match quiet.check_expect(b"never-appears") {
             ExpectCheck::Pending => None,
             other => Some(other),
@@ -921,16 +911,17 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn wait_until_returns_the_satisfying_frame_or_none() {
-        let s = Session::spawn(&SpawnSpec::new(vec!["sh".into(), "-c".into(), "sleep 0.2; printf ready; sleep 5".into()]))
-            .expect("spawn sh");
+        let s =
+            Session::spawn(&SpawnSpec::new(vec!["sh".into(), "-c".into(), "sleep 0.2; printf ready; sleep 5".into()]))
+                .expect("spawn sh");
         let started = Instant::now();
         let frame = s.wait_until(Duration::from_secs(5), |f| f.contains("ready")).expect("ready appears");
         assert!(frame.line(0).starts_with("ready"));
         assert!(started.elapsed() < Duration::from_secs(3), "woken by the output: {:?}", started.elapsed());
         assert!(s.wait_until(Duration::from_millis(200), |f| f.contains("never")).is_none(), "the bound");
 
-        let done = Session::spawn(&SpawnSpec::new(vec!["sh".into(), "-c".into(), "printf done".into()]))
-            .expect("spawn sh");
+        let done =
+            Session::spawn(&SpawnSpec::new(vec!["sh".into(), "-c".into(), "printf done".into()])).expect("spawn sh");
         let started = Instant::now();
         assert!(done.wait_until(Duration::from_secs(5), |f| f.contains("never")).is_none());
         assert!(started.elapsed() < Duration::from_secs(3), "an ended stream gives up at once");
@@ -941,8 +932,12 @@ mod tests {
     #[test]
     fn on_output_fires_for_output_and_at_the_end() {
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-        let s = Session::spawn(&SpawnSpec::new(vec!["sh".into(), "-c".into(), "sleep 0.2; printf a; sleep 0.3; printf b".into()]))
-            .expect("spawn sh");
+        let s = Session::spawn(&SpawnSpec::new(vec![
+            "sh".into(),
+            "-c".into(),
+            "sleep 0.2; printf a; sleep 0.3; printf b".into(),
+        ]))
+        .expect("spawn sh");
         let fired = Arc::new(AtomicUsize::new(0));
         let buf = s.buf.clone();
         let ended_seen = Arc::new(AtomicBool::new(false));

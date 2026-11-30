@@ -54,10 +54,8 @@ pub fn configured(layout: &dyn SystemLayout) -> Result<Vec<RegistryRef>, String>
     if !path.is_file() {
         return Ok(regs);
     }
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let user: RegistriesConfig =
-        toml::from_str(&text).map_err(|e| format!("invalid {}: {e}", path.display()))?;
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let user: RegistriesConfig = toml::from_str(&text).map_err(|e| format!("invalid {}: {e}", path.display()))?;
     for r in user.registries {
         match regs.iter_mut().find(|e| e.name == r.name) {
             Some(existing) => *existing = r,
@@ -128,10 +126,7 @@ fn registry_dir(
     }
     let dir = PathBuf::from(&reg.source);
     if !dir.is_dir() {
-        return Err(format!(
-            "registry {}: source {} is not a directory",
-            reg.name, reg.source
-        ));
+        return Err(format!("registry {}: source {} is not a directory", reg.name, reg.source));
     }
     Ok((dir, None))
 }
@@ -139,12 +134,7 @@ fn registry_dir(
 /// List `<dir>/<subdir>/*.toml`, sorted. A missing or unreadable directory is a warning naming it,
 /// not a failure: a registry that serves plugins but no archetypes (or the reverse) is normal, and
 /// tolerance is the contract on both scans.
-fn entry_files(
-    reg: &RegistryRef,
-    dir: &Path,
-    subdir: &str,
-    warnings: &mut Vec<String>,
-) -> Vec<PathBuf> {
+fn entry_files(reg: &RegistryRef, dir: &Path, subdir: &str, warnings: &mut Vec<String>) -> Vec<PathBuf> {
     let entries_dir = dir.join(subdir);
     if !entries_dir.is_dir() {
         // Silent: an archetype-less plugin registry (or vice versa) is a normal shape, not a problem
@@ -157,11 +147,7 @@ fn entry_files(
             .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("toml"))
             .collect(),
         Err(e) => {
-            warnings.push(format!(
-                "registry {}: cannot read {}: {e}",
-                reg.name,
-                entries_dir.display()
-            ));
+            warnings.push(format!("registry {}: cannot read {}: {e}", reg.name, entries_dir.display()));
             return Vec::new();
         }
     };
@@ -176,11 +162,7 @@ fn load_entries(reg: &RegistryRef, dir: &Path, warnings: &mut Vec<String>) -> Ve
     let files = entry_files(reg, dir, "registry", warnings);
     let mut out = Vec::new();
     for path in files {
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("<entry>")
-            .to_string();
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("<entry>").to_string();
         let skip = |warnings: &mut Vec<String>, why: String| {
             warnings.push(format!("registry {}: skipping entry {stem}: {why}", reg.name));
         };
@@ -200,19 +182,11 @@ fn load_entries(reg: &RegistryRef, dir: &Path, warnings: &mut Vec<String>) -> Ve
         };
         let schema = file.schema.unwrap_or(KNOWN_SCHEMA);
         if schema != KNOWN_SCHEMA {
-            skip(
-                &mut *warnings,
-                format!("schema {schema} is newer than this binary understands ({KNOWN_SCHEMA})"),
-            );
+            skip(&mut *warnings, format!("schema {schema} is newer than this binary understands ({KNOWN_SCHEMA})"));
             continue;
         }
-        let (Some(name), Some(repo), Some(description)) =
-            (file.name, file.repo, file.description)
-        else {
-            skip(
-                &mut *warnings,
-                "missing a required field (name, repo, description)".to_string(),
-            );
+        let (Some(name), Some(repo), Some(description)) = (file.name, file.repo, file.description) else {
+            skip(&mut *warnings, "missing a required field (name, repo, description)".to_string());
             continue;
         };
         out.push(Entry {
@@ -320,16 +294,9 @@ struct ArchetypeFile {
 fn load_archetypes(reg: &RegistryRef, dir: &Path, warnings: &mut Vec<String>) -> Vec<ArchetypeEntry> {
     let mut out = Vec::new();
     for path in entry_files(reg, dir, "archetypes", warnings) {
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("<entry>")
-            .to_string();
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("<entry>").to_string();
         let mut skip = |why: String| {
-            warnings.push(format!(
-                "registry {}: skipping archetype {stem}: {why}",
-                reg.name
-            ));
+            warnings.push(format!("registry {}: skipping archetype {stem}: {why}", reg.name));
         };
         let text = match std::fs::read_to_string(&path) {
             Ok(t) => t,
@@ -347,13 +314,10 @@ fn load_archetypes(reg: &RegistryRef, dir: &Path, warnings: &mut Vec<String>) ->
         };
         let schema = file.schema.unwrap_or(KNOWN_SCHEMA);
         if schema != KNOWN_SCHEMA {
-            skip(format!(
-                "schema {schema} is newer than this binary understands ({KNOWN_SCHEMA})"
-            ));
+            skip(format!("schema {schema} is newer than this binary understands ({KNOWN_SCHEMA})"));
             continue;
         }
-        let (Some(name), Some(repo), Some(description)) = (file.name, file.repo, file.description)
-        else {
+        let (Some(name), Some(repo), Some(description)) = (file.name, file.repo, file.description) else {
             skip("missing a required field (name, repo, description)".to_string());
             continue;
         };
@@ -371,10 +335,7 @@ fn load_archetypes(reg: &RegistryRef, dir: &Path, warnings: &mut Vec<String>) ->
 
 /// Every archetype the configured registries serve, sorted by (name, registry). Warnings are
 /// returned rather than printed so the caller decides whether this is a listing or a lookup.
-pub fn archetypes(
-    layout: &dyn SystemLayout,
-    warnings: &mut Vec<String>,
-) -> Result<Vec<ArchetypeEntry>, String> {
+pub fn archetypes(layout: &dyn SystemLayout, warnings: &mut Vec<String>) -> Result<Vec<ArchetypeEntry>, String> {
     let git_opts = GitFetchOptions::default();
     let mut out = Vec::new();
     let mut errors = Vec::new();
@@ -403,11 +364,7 @@ pub fn lookup_archetype(
     let all = archetypes(layout, warnings)?;
     let hits: Vec<ArchetypeEntry> = all.into_iter().filter(|a| a.name == key).collect();
     if hits.len() > 1 {
-        let names = hits
-            .iter()
-            .map(|a| a.registry.clone())
-            .collect::<Vec<_>>()
-            .join(", ");
+        let names = hits.iter().map(|a| a.registry.clone()).collect::<Vec<_>>().join(", ");
         warnings.push(format!(
             "archetype {key:?} is served by more than one registry ({names}) — using {}",
             hits[0].registry
@@ -497,8 +454,7 @@ fn print_info(e: &Entry) {
 /// Line-based on purpose — the edit touches exactly one line and preserves everything else
 /// byte-for-byte (comments, ordering, formatting).
 fn write_pin(manifest: &Path, name: &str, repo: &str, refv: &str) -> Result<(), String> {
-    let text = std::fs::read_to_string(manifest)
-        .map_err(|e| format!("cannot read {}: {e}", manifest.display()))?;
+    let text = std::fs::read_to_string(manifest).map_err(|e| format!("cannot read {}: {e}", manifest.display()))?;
     let pin = format!("{name} = {{ git = \"{repo}\", tag = \"{refv}\" }}");
     let mut lines: Vec<String> = text.lines().map(String::from).collect();
 
@@ -509,8 +465,7 @@ fn write_pin(manifest: &Path, name: &str, repo: &str, refv: &str) -> Result<(), 
             if key == name {
                 lines[i] = pin;
                 let out = lines.join("\n") + "\n";
-                return std::fs::write(manifest, out)
-                    .map_err(|e| format!("cannot write {}: {e}", manifest.display()));
+                return std::fs::write(manifest, out).map_err(|e| format!("cannot write {}: {e}", manifest.display()));
             }
             i += 1;
         }
@@ -540,10 +495,8 @@ fn add(spec: &str, entries: &[Entry]) -> Result<String, String> {
         None => (None, rest),
     };
 
-    let candidates: Vec<&Entry> = entries
-        .iter()
-        .filter(|e| e.name == name && registry.is_none_or(|r| e.registry == r))
-        .collect();
+    let candidates: Vec<&Entry> =
+        entries.iter().filter(|e| e.name == name && registry.is_none_or(|r| e.registry == r)).collect();
     let entry = match candidates.as_slice() {
         [] => {
             return Err(match registry {
@@ -702,11 +655,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let git_opts = GitFetchOptions {
-        force,
-        offline,
-        interval: Duration::from_secs(24 * 60 * 60),
-    };
+    let git_opts = GitFetchOptions { force, offline, interval: Duration::from_secs(24 * 60 * 60) };
     let loaded = match load_all(&layout, &git_opts) {
         Ok(loaded) => loaded,
         Err(e) => {
@@ -736,15 +685,12 @@ pub fn run(args: Vec<String>) -> ExitCode {
 /// The learn-slot rendering: configured registries + the search-first move. No fetch happens
 /// here — learning must work offline; names and sources come from config alone.
 pub fn learn_lines(cli: bool) -> String {
-    let regs = XdgSystemLayout::new()
-        .map_err(|e| e.to_string())
-        .and_then(|l| configured(&l));
+    let regs = XdgSystemLayout::new().map_err(|e| e.to_string()).and_then(|l| configured(&l));
     match regs {
         Ok(regs) => {
             let width = regs.iter().map(|r| r.name.len()).max().unwrap_or(0);
-            let mut out: Vec<String> = vec![
-                "**Registries** (searchable plugin indexes; trust = the org you listed):".into(),
-            ];
+            let mut out: Vec<String> =
+                vec!["**Registries** (searchable plugin indexes; trust = the org you listed):".into()];
             for r in &regs {
                 out.push(format!("  {:<width$}  {}", r.name, r.source));
             }
@@ -791,19 +737,13 @@ mod tests {
             entry("https://github.com/acme/acme-arch", Some("v1.0")).source(),
             "https://github.com/acme/acme-arch.git#v1.0"
         );
-        assert_eq!(
-            entry("https://github.com/acme/acme-arch", None).source(),
-            "https://github.com/acme/acme-arch.git"
-        );
+        assert_eq!(entry("https://github.com/acme/acme-arch", None).source(), "https://github.com/acme/acme-arch.git");
         // Already-suffixed (and trailing-slash) forms are left alone rather than double-suffixed.
         assert_eq!(
             entry("https://github.com/acme/acme-arch.git", Some("v2")).source(),
             "https://github.com/acme/acme-arch.git#v2"
         );
-        assert_eq!(
-            entry("https://github.com/acme/acme-arch/", None).source(),
-            "https://github.com/acme/acme-arch.git"
-        );
+        assert_eq!(entry("https://github.com/acme/acme-arch/", None).source(), "https://github.com/acme/acme-arch.git");
     }
 
     #[test]
@@ -856,11 +796,8 @@ mod tests {
         )
         .unwrap();
         std::fs::write(reg_dir.join("broken.toml"), "name = [not toml").unwrap();
-        std::fs::write(
-            reg_dir.join("future.toml"),
-            "schema = 2\nname = \"n\"\nrepo = \"r\"\ndescription = \"d\"\n",
-        )
-        .unwrap();
+        std::fs::write(reg_dir.join("future.toml"), "schema = 2\nname = \"n\"\nrepo = \"r\"\ndescription = \"d\"\n")
+            .unwrap();
         std::fs::write(reg_dir.join("bare.toml"), "name = \"only-a-name\"\n").unwrap();
         std::fs::write(reg_dir.join("README.md"), "not an entry").unwrap();
 

@@ -8,9 +8,7 @@ use std::process::{Command, Output};
 
 /// Absolute path to a fixture archetype under this crate's `tests/fixtures/`.
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
 }
 
 /// A fresh project dir (the cwd for `init`) plus an isolated XDG home whose `config/prova/config.toml`
@@ -78,10 +76,7 @@ fn renders_the_selected_archetype_into_the_project() {
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     assert!(project.join("prova.toml").is_file(), "manifest not rendered");
     assert!(project.join("README.md").is_file(), "README not rendered");
-    assert!(
-        project.join("proofs/example_test.lua").is_file(),
-        "proof not rendered into the answered proof_dir"
-    );
+    assert!(project.join("proofs/example_test.lua").is_file(), "proof not rendered into the answered proof_dir");
     // IDE wiring ran as the finishing step.
     assert!(project.join(".luarc.json").is_file(), "`.luarc.json` not written");
     cleanup(&project);
@@ -96,10 +91,7 @@ fn forwards_the_archetypes_user_output() {
     let out = init(&project, &xdg, &["basic", "--headless"]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains("scaffolded baked"),
-        "archetype output.print not forwarded to stdout: {stdout}"
-    );
+    assert!(stdout.contains("scaffolded baked"), "archetype output.print not forwarded to stdout: {stdout}");
     cleanup(&project);
 }
 
@@ -158,10 +150,7 @@ fn headless_errors_on_an_unanswerable_prompt() {
 fn keyless_without_a_tty_errors_clearly() {
     let (project, xdg) = scratch("notty");
     let out = init(&project, &xdg, &[]); // no key; the test child's stdin is not a terminal
-    assert!(
-        !out.status.success(),
-        "keyless init without a terminal should not succeed"
-    );
+    assert!(!out.status.success(), "keyless init without a terminal should not succeed");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains("--list") || stderr.contains("terminal"),

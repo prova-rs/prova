@@ -14,9 +14,7 @@ use std::time::Duration;
 
 use anstream::AutoStream;
 use anstyle::{AnsiColor, Style};
-use prova_core::{
-    flaky_summary_segment, reuse_summary_segment, spec_summary_segment, Event, Outcome, Reporter,
-};
+use prova_core::{flaky_summary_segment, reuse_summary_segment, spec_summary_segment, Event, Outcome, Reporter};
 
 /// How to color stdout. Resolution order for the run path: `--color` flag > `PROVA_COLOR` env >
 /// manifest `color` key > `Auto`. Under `Auto`, anstream additionally honors `NO_COLOR` and
@@ -85,10 +83,7 @@ impl GhaMode {
         match self {
             GhaMode::On => true,
             GhaMode::Off => false,
-            GhaMode::Auto => {
-                std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
-                    && prova_core::run_depth() == 0
-            }
+            GhaMode::Auto => std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true") && prova_core::run_depth() == 0,
         }
     }
 }
@@ -172,10 +167,7 @@ impl HumanReporter {
         if let Some(file) = file {
             sections.push(self.rel_file(file));
             if let Some(first) = segments.first() {
-                let stem = std::path::Path::new(file)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("");
+                let stem = std::path::Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or("");
                 if *first == stem {
                     segments.remove(0);
                 }
@@ -188,12 +180,7 @@ impl HumanReporter {
     /// Print the header levels of `sections` that differ from the last printed chain — the
     /// transition rendering that turns the flat event stream into a tree.
     fn enter(&mut self, sections: &[String], has_file: bool) {
-        let common = self
-            .sections
-            .iter()
-            .zip(sections)
-            .take_while(|(a, b)| a == b)
-            .count();
+        let common = self.sections.iter().zip(sections).take_while(|(a, b)| a == b).count();
         for (level, section) in sections.iter().enumerate().skip(common) {
             let indent = "  ".repeat(level);
             if level == 0 && has_file {
@@ -321,11 +308,7 @@ impl GitHubReporter {
         line: Option<u32>,
         path: &str,
     ) {
-        println!(
-            "::{level} {}::{}",
-            self.props(file, line, path),
-            gha_escape_data(detail)
-        );
+        println!("::{level} {}::{}", self.props(file, line, path), gha_escape_data(detail));
         self.rows.push(SummaryRow {
             mark,
             path: path.to_string(),
@@ -385,10 +368,7 @@ impl GitHubReporter {
                     "| {} | {} | {} | {} |\n",
                     row.mark,
                     summary_cell(&row.path),
-                    row.location
-                        .as_deref()
-                        .map(|l| format!("`{l}`"))
-                        .unwrap_or_default(),
+                    row.location.as_deref().map(|l| format!("`{l}`")).unwrap_or_default(),
                     summary_cell(&row.detail)
                 ));
             }
@@ -404,14 +384,7 @@ impl GitHubReporter {
 impl Reporter for GitHubReporter {
     fn event(&mut self, event: &Event) {
         match event {
-            Event::NodeFinished {
-                path,
-                outcome,
-                message,
-                file,
-                line,
-                ..
-            } => match outcome {
+            Event::NodeFinished { path, outcome, message, file, line, .. } => match outcome {
                 Outcome::Failed => {
                     self.annotate("error", "❌", message.unwrap_or("test failed"), *file, *line, path);
                 }
@@ -423,9 +396,7 @@ impl Reporter for GitHubReporter {
                     // while the promise surface burns down. And it is EXPECTED red: first error
                     // line only, no traceback noise (the console reporter's rule holds in
                     // annotations too).
-                    let detail = message
-                        .map(|m| m.lines().next().unwrap_or(m))
-                        .unwrap_or("promised");
+                    let detail = message.map(|m| m.lines().next().unwrap_or(m)).unwrap_or("promised");
                     self.annotate("notice", "📝", detail, *file, *line, path);
                 }
                 Outcome::Passed => {}
@@ -462,9 +433,7 @@ impl HumanReporter {
         // leaf — a file-less run — still reads as a row, not a heading).
         let indent = "  ".repeat(sections.len().max(1));
         // `:line` only — the file is the section header above.
-        let line_col = line
-            .map(|l| format!("  {DIM}:{l}{DIM:#}"))
-            .unwrap_or_default();
+        let line_col = line.map(|l| format!("  {DIM}:{l}{DIM:#}")).unwrap_or_default();
         let location = self.location(file, line);
         let out = &mut self.out;
         match outcome {
@@ -478,25 +447,15 @@ impl HumanReporter {
                 );
             }
             Outcome::Skipped => {
-                let reason = message
-                    .map(|m| format!("  {DIM}— {m}{DIM:#}"))
-                    .unwrap_or_default();
+                let reason = message.map(|m| format!("  {DIM}— {m}{DIM:#}")).unwrap_or_default();
                 let _ = writeln!(out, "{indent}{SKIP}SKIP{SKIP:#}  {leaf}{reason}{line_col}");
             }
             Outcome::Failed => {
-                let _ = writeln!(
-                    out,
-                    "{indent}{FAIL}FAIL{FAIL:#}  {leaf}  {DIM}({}){DIM:#}{line_col}",
-                    dur(duration)
-                );
+                let _ = writeln!(out, "{indent}{FAIL}FAIL{FAIL:#}  {leaf}  {DIM}({}){DIM:#}{line_col}", dur(duration));
                 if let Some(m) = message {
                     write_message(out, &format!("{indent}      "), m);
                 }
-                self.failures.push(Recap {
-                    path: path.to_string(),
-                    message: message.map(str::to_string),
-                    location,
-                });
+                self.failures.push(Recap { path: path.to_string(), message: message.map(str::to_string), location });
             }
             Outcome::Promised => {
                 // An open promise: expected-red, so no recap entry and no rerun line — the
@@ -534,11 +493,7 @@ impl HumanReporter {
                 if let Some(m) = &f.message {
                     write_message(out, "        ", m);
                 }
-                let _ = writeln!(
-                    out,
-                    "        {DIM}rerun: prova --node {:?}{DIM:#}",
-                    f.path
-                );
+                let _ = writeln!(out, "        {DIM}rerun: prova --node {:?}{DIM:#}", f.path);
             }
         }
         // The flake recap: every flake named, with the run that failed it, the run that passed it,
@@ -551,11 +506,7 @@ impl HumanReporter {
                 if let Some(m) = &f.first_failure {
                     write_message(out, "        ", m);
                 }
-                let _ = writeln!(
-                    out,
-                    "        {DIM}failed in {}, passed in {}{DIM:#}",
-                    f.failed_run, f.passed_run
-                );
+                let _ = writeln!(out, "        {DIM}failed in {}, passed in {}{DIM:#}", f.failed_run, f.passed_run);
                 let _ = writeln!(out, "        {DIM}{}{DIM:#}", reproduce_line(f));
             }
         }
@@ -582,16 +533,10 @@ impl HumanReporter {
         // rows, truthful about why they did not run, and gone entirely once thrown
         // (docs/design/manifest.md#switches-not-env-capabilities).
         if !summary.switched_off.is_empty() {
-            let classes = summary
-                .switched_off
-                .iter()
-                .map(|(class, n)| format!("{class} ({n})"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let _ = writeln!(
-                out,
-                "{DIM}switched off: {classes} — throw with -s <switch> or a profile's switches{DIM:#}"
-            );
+            let classes =
+                summary.switched_off.iter().map(|(class, n)| format!("{class} ({n})")).collect::<Vec<_>>().join(", ");
+            let _ =
+                writeln!(out, "{DIM}switched off: {classes} — throw with -s <switch> or a profile's switches{DIM:#}");
         }
     }
 }
@@ -600,10 +545,7 @@ impl HumanReporter {
 /// `prova stress` as an exact filterset; a prova leaf re-runs by node.
 fn reproduce_line(f: &prova_core::ledger::FlakeEvent) -> String {
     match (&f.deputed, &f.node) {
-        (Some(d), _) => format!(
-            "stress: prova stress -E 'binary_id(={}) & test(={})' --copies 32",
-            d.suite, d.name
-        ),
+        (Some(d), _) => format!("stress: prova stress -E 'binary_id(={}) & test(={})' --copies 32", d.suite, d.name),
         (None, Some(node)) => format!("rerun: prova --node {node:?}"),
         (None, None) => format!("rerun: prova -k {:?}", f.test),
     }
@@ -613,25 +555,8 @@ impl Reporter for HumanReporter {
     fn event(&mut self, event: &Event) {
         match event {
             Event::NodeFinished {
-                path,
-                outcome,
-                duration,
-                assertions,
-                message,
-                file,
-                line,
-                promise_reason,
-                ..
-            } => self.node_finished(
-                path,
-                *outcome,
-                *duration,
-                *assertions,
-                *message,
-                *file,
-                *line,
-                *promise_reason,
-            ),
+                path, outcome, duration, assertions, message, file, line, promise_reason, ..
+            } => self.node_finished(path, *outcome, *duration, *assertions, *message, *file, *line, *promise_reason),
             Event::RunFinished { summary } => self.run_finished(summary),
             _ => {}
         }
@@ -676,17 +601,10 @@ mod tests {
     /// Annotation paths are workspace-relative or kept verbatim — never mangled halfway.
     #[test]
     fn github_reporter_relativizes_only_inside_the_workspace() {
-        let r = GitHubReporter {
-            workspace: PathBuf::from("/ws"),
-            step_summary: None,
-            rows: Vec::new(),
-        };
+        let r = GitHubReporter { workspace: PathBuf::from("/ws"), step_summary: None, rows: Vec::new() };
         assert_eq!(r.rel("/ws/proofs/a.lua"), "proofs/a.lua");
         assert_eq!(r.rel("/elsewhere/a.lua"), "/elsewhere/a.lua");
-        assert_eq!(
-            r.props(Some("/ws/p.lua"), Some(9), "engine › t"),
-            "file=p.lua,line=9,title=engine › t"
-        );
+        assert_eq!(r.props(Some("/ws/p.lua"), Some(9), "engine › t"), "file=p.lua,line=9,title=engine › t");
         assert_eq!(r.props(None, Some(9), "t"), "title=t");
     }
 }

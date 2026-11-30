@@ -4,13 +4,9 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::time::Duration;
 
-use mlua::{
-    Function, Lua, LuaSerdeExt, Table, UserData, UserDataFields, UserDataMethods,
-    Value,
-};
+use mlua::{Function, Lua, LuaSerdeExt, Table, UserData, UserDataFields, UserDataMethods, Value};
 use prost_reflect::{
-    DescriptorPool, DeserializeOptions, DynamicMessage, MessageDescriptor, MethodDescriptor,
-    SerializeOptions,
+    DescriptorPool, DeserializeOptions, DynamicMessage, MessageDescriptor, MethodDescriptor, SerializeOptions,
 };
 use tonic::codegen::Service as _;
 use tonic::{Code, Request as TonicRequest, Response as TonicResponse, Status};
@@ -157,10 +153,7 @@ struct StubHandle {
 /// The client's options, mirrored: what `call_status` *reports* is what `:reply` *takes*. One
 /// spelling in both directions, so a test reads the same as the failure it reproduces.
 fn serialize_opts() -> SerializeOptions {
-    SerializeOptions::new()
-        .skip_default_fields(false)
-        .use_proto_field_name(true)
-        .stringify_64_bit_integers(false)
+    SerializeOptions::new().skip_default_fields(false).use_proto_field_name(true).stringify_64_bit_integers(false)
 }
 
 fn deserialize_opts() -> DeserializeOptions {
@@ -171,10 +164,8 @@ pub(crate) fn mock_fn(lua: &Lua) -> mlua::Result<Function> {
     lua.create_function(|lua, (ctx, opts): (Value, Option<Table>)| {
         super::runtime_only("grpc.mock")?;
         let opts = opts.ok_or_else(|| {
-            err(
-                "grpc.mock(ctx, opts): a mock must be told its schema — pass `proto = \"…\"`. \
-                 Unlike grpc.client, it cannot learn one by reflection: it *is* the server.",
-            )
+            err("grpc.mock(ctx, opts): a mock must be told its schema — pass `proto = \"…\"`. \
+                 Unlike grpc.client, it cannot learn one by reflection: it *is* the server.")
         })?;
         let server = start(lua, &opts)?;
         let ud = lua.create_userdata(server)?;
@@ -196,16 +187,11 @@ const PROXY_OPTS: &[&str] = crate::stub_opts::GRPC_PROXY_OPTS;
 fn start(lua: &Lua, opts: &Table) -> mlua::Result<GrpcMock> {
     crate::opts::reject_unknown(opts, MOCK_OPTS, "grpc.mock")?;
     let (pool, fds_bytes) = compile_schema(opts)?;
-    let allow_handler_errors = opts
-        .get::<Option<bool>>("allow_handler_errors")?
-        .unwrap_or(false);
+    let allow_handler_errors = opts.get::<Option<bool>>("allow_handler_errors")?.unwrap_or(false);
     // `network` — opt into a host-gateway vantage, binding all interfaces. Same contract as
     // http.mock: true → host.docker.internal, a string overrides the host name.
     let network_host = parse_network(opts)?;
-    let state: Shared = Rc::new(RefCell::new(MockState {
-        allow_handler_errors,
-        ..Default::default()
-    }));
+    let state: Shared = Rc::new(RefCell::new(MockState { allow_handler_errors, ..Default::default() }));
     serve(lua, pool, fds_bytes, state, network_host)
 }
 
@@ -215,10 +201,7 @@ fn parse_network(opts: &Table) -> mlua::Result<Option<String>> {
         Some(Value::String(name)) => Some(name.to_string_lossy().to_string()),
         Some(Value::Boolean(false)) | None | Some(Value::Nil) => None,
         Some(other) => {
-            return Err(err(format!(
-                "grpc.mock: `network` must be true or a host name, got a {}",
-                other.type_name()
-            )))
+            return Err(err(format!("grpc.mock: `network` must be true or a host name, got a {}", other.type_name())))
         }
     })
 }
@@ -239,28 +222,14 @@ fn serve(
     let reflect_v1alpha = tonic_reflection::server::Builder::configure()
         .register_encoded_file_descriptor_set(&fds_bytes)
         .build_v1alpha()
-        .map_err(|e| {
-            err(format!(
-                "grpc.mock: building v1alpha reflection service: {e}"
-            ))
-        })?;
+        .map_err(|e| err(format!("grpc.mock: building v1alpha reflection service: {e}")))?;
 
-    let bind_ip = if network_host.is_some() {
-        "0.0.0.0"
-    } else {
-        "127.0.0.1"
-    };
-    let std_listener = std::net::TcpListener::bind((bind_ip, 0))
-        .map_err(|e| err(format!("grpc.mock: bind: {e}")))?;
-    std_listener
-        .set_nonblocking(true)
-        .map_err(|e| err(format!("grpc.mock: set_nonblocking: {e}")))?;
-    let port = std_listener
-        .local_addr()
-        .map_err(|e| err(format!("grpc.mock: local_addr: {e}")))?
-        .port();
-    let listener = tokio::net::TcpListener::from_std(std_listener)
-        .map_err(|e| err(format!("grpc.mock: from_std: {e}")))?;
+    let bind_ip = if network_host.is_some() { "0.0.0.0" } else { "127.0.0.1" };
+    let std_listener = std::net::TcpListener::bind((bind_ip, 0)).map_err(|e| err(format!("grpc.mock: bind: {e}")))?;
+    std_listener.set_nonblocking(true).map_err(|e| err(format!("grpc.mock: set_nonblocking: {e}")))?;
+    let port = std_listener.local_addr().map_err(|e| err(format!("grpc.mock: local_addr: {e}")))?.port();
+    let listener =
+        tokio::net::TcpListener::from_std(std_listener).map_err(|e| err(format!("grpc.mock: from_std: {e}")))?;
 
     let (tx, mut rx) = tokio::sync::oneshot::channel::<()>();
 
@@ -340,10 +309,10 @@ fn compile_schema(opts: &Table) -> mlua::Result<(DescriptorPool, Vec<u8>)> {
                 other.type_name()
             )))
         }
-        None => return Err(err(
-            "grpc.mock: pass `proto = \"path/to/service.proto\"` — a mock must be told the \
-                 schema it serves",
-        )),
+        None => {
+            return Err(err("grpc.mock: pass `proto = \"path/to/service.proto\"` — a mock must be told the \
+                 schema it serves"))
+        }
     };
     if protos.is_empty() {
         return Err(err("grpc.mock: `proto` is empty"));
@@ -401,20 +370,13 @@ async fn dispatch(
         decode_into: desc.input(), // a server decodes the request
     };
     let mut grpc = tonic::server::Grpc::new(codec);
-    let svc = DynService {
-        lua,
-        state,
-        method: full,
-        output: desc.output(),
-    };
+    let svc = DynService { lua, state, method: full, output: desc.output() };
     grpc.unary(svc, req).await
 }
 
 fn lookup_method(pool: &DescriptorPool, full: &str) -> Option<MethodDescriptor> {
     let (service, method) = full.split_once('/')?;
-    pool.get_service_by_name(service)?
-        .methods()
-        .find(|m| m.name() == method)
+    pool.get_service_by_name(service)?.methods().find(|m| m.name() == method)
 }
 
 fn status_only(status: Status) -> hyper::Response<tonic::body::Body> {
@@ -432,8 +394,7 @@ struct DynService {
 
 impl tonic::server::UnaryService<DynamicMessage> for DynService {
     type Response = DynamicMessage;
-    type Future =
-        Pin<Box<dyn Future<Output = Result<TonicResponse<DynamicMessage>, Status>> + 'static>>;
+    type Future = Pin<Box<dyn Future<Output = Result<TonicResponse<DynamicMessage>, Status>> + 'static>>;
 
     fn call(&mut self, request: TonicRequest<DynamicMessage>) -> Self::Future {
         let lua = self.lua.clone();
@@ -451,8 +412,8 @@ async fn answer(
     output: prost_reflect::MessageDescriptor,
     request: DynamicMessage,
 ) -> Result<TonicResponse<DynamicMessage>, Status> {
-    let req_json = message_to_json(&request)
-        .map_err(|e| Status::internal(format!("grpc.mock: decoding request: {e}")))?;
+    let req_json =
+        message_to_json(&request).map_err(|e| Status::internal(format!("grpc.mock: decoding request: {e}")))?;
 
     // A grpc.proxy replaces the stub path with native forward (record) or cassette (replay).
     if state.borrow().proxy.is_some() {
@@ -473,14 +434,7 @@ async fn answer(
     let matched_idx = match find_match(&lua, &state, &method) {
         Ok(i) => i,
         Err(e) => {
-            record(
-                &state,
-                &method,
-                &req_json,
-                "Internal",
-                false,
-                Some(e.to_string()),
-            );
+            record(&state, &method, &req_json, "Internal", false, Some(e.to_string()));
             return Err(Status::internal(format!("grpc.mock: matching failed: {e}")));
         }
     };
@@ -515,41 +469,17 @@ async fn answer(
     }
 
     if spec.code != Code::Ok {
-        record(
-            &state,
-            &method,
-            &req_json,
-            &format!("{:?}", spec.code),
-            matched_idx.is_some(),
-            error,
-        );
+        record(&state, &method, &req_json, &format!("{:?}", spec.code), matched_idx.is_some(), error);
         return Err(Status::new(spec.code, spec.message));
     }
 
-    let json = spec
-        .response
-        .unwrap_or(serde_json::Value::Object(Default::default()));
-    let msg = DynamicMessage::deserialize_with_options(output, &json, &deserialize_opts())
-        .map_err(|e| {
-            let m = format!("grpc.mock: building the reply for {method:?}: {e}");
-            record(
-                &state,
-                &method,
-                &req_json,
-                "Internal",
-                true,
-                Some(m.clone()),
-            );
-            Status::internal(m)
-        })?;
-    record(
-        &state,
-        &method,
-        &req_json,
-        "Ok",
-        matched_idx.is_some(),
-        error,
-    );
+    let json = spec.response.unwrap_or(serde_json::Value::Object(Default::default()));
+    let msg = DynamicMessage::deserialize_with_options(output, &json, &deserialize_opts()).map_err(|e| {
+        let m = format!("grpc.mock: building the reply for {method:?}: {e}");
+        record(&state, &method, &req_json, "Internal", true, Some(m.clone()));
+        Status::internal(m)
+    })?;
+    record(&state, &method, &req_json, "Ok", matched_idx.is_some(), error);
     Ok(TonicResponse::new(msg))
 }
 
@@ -559,17 +489,8 @@ async fn run_handler(
     method: &str,
     req_json: &serde_json::Value,
 ) -> (ReplySpec, Option<String>) {
-    let internal = |m: String| {
-        (
-            ReplySpec {
-                code: Code::Internal,
-                message: m.clone(),
-                response: None,
-                delay: None,
-            },
-            Some(m),
-        )
-    };
+    let internal =
+        |m: String| (ReplySpec { code: Code::Internal, message: m.clone(), response: None, delay: None }, Some(m));
     let tbl = match req_to_lua(lua, method, req_json) {
         Ok(t) => t,
         Err(e) => return internal(format!("grpc.mock: handler input: {e}")),
@@ -579,22 +500,14 @@ async fn run_handler(
             Ok(s) => (s, None),
             Err(e) => internal(format!("grpc.mock: handler reply: {e}")),
         },
-        Ok(other) => internal(format!(
-            "grpc.mock: handler must return a reply table, returned a {}",
-            other.type_name()
-        )),
+        Ok(other) => {
+            internal(format!("grpc.mock: handler must return a reply table, returned a {}", other.type_name()))
+        }
         Err(e) => internal(format!("grpc.mock: handler raised: {e}")),
     }
 }
 
-fn record(
-    state: &Shared,
-    method: &str,
-    request: &serde_json::Value,
-    code: &str,
-    matched: bool,
-    error: Option<String>,
-) {
+fn record(state: &Shared, method: &str, request: &serde_json::Value, code: &str, matched: bool, error: Option<String>) {
     // Only a *stub's* failure counts as a handler error. A mock that deliberately answers
     // `NotFound` is doing its job; a handler that raised is our bug.
     if let Some(e) = &error {
@@ -638,8 +551,7 @@ fn find_match(lua: &Lua, state: &Shared, method: &str) -> mlua::Result<Option<us
 
 fn message_to_json(msg: &DynamicMessage) -> Result<serde_json::Value, String> {
     let mut ser = serde_json::Serializer::new(Vec::new());
-    msg.serialize_with_options(&mut ser, &serialize_opts())
-        .map_err(|e| e.to_string())?;
+    msg.serialize_with_options(&mut ser, &serialize_opts()).map_err(|e| e.to_string())?;
     serde_json::from_slice(&ser.into_inner()).map_err(|e| e.to_string())
 }
 
@@ -689,18 +601,14 @@ fn parse_code(name: &str) -> mlua::Result<Code> {
         ("unauthenticated", Code::Unauthenticated),
     ];
     let key = name.replace(['_', '-'], "").to_ascii_lowercase();
-    NAMES
-        .iter()
-        .find(|(n, _)| *n == key)
-        .map(|(_, c)| *c)
-        .ok_or_else(|| {
-            err(format!(
-                "grpc.mock: unknown status code {name:?}. Valid: Ok, Cancelled, Unknown, \
+    NAMES.iter().find(|(n, _)| *n == key).map(|(_, c)| *c).ok_or_else(|| {
+        err(format!(
+            "grpc.mock: unknown status code {name:?}. Valid: Ok, Cancelled, Unknown, \
                  InvalidArgument, DeadlineExceeded, NotFound, AlreadyExists, PermissionDenied, \
                  ResourceExhausted, FailedPrecondition, Aborted, OutOfRange, Unimplemented, \
                  Internal, Unavailable, DataLoss, Unauthenticated"
-            ))
-        })
+        ))
+    })
 }
 
 fn parse_reply(lua: &Lua, t: &Table) -> mlua::Result<ReplySpec> {
@@ -714,24 +622,14 @@ fn parse_reply(lua: &Lua, t: &Table) -> mlua::Result<ReplySpec> {
         None => None,
     };
     if code != Code::Ok && response.is_some() {
-        return Err(err(
-            "grpc.mock reply: has both a non-Ok `code` and a `response` — an RPC answers with a \
-             message or a status, not both",
-        ));
+        return Err(err("grpc.mock reply: has both a non-Ok `code` and a `response` — an RPC answers with a \
+             message or a status, not both"));
     }
     let delay = match t.get::<Option<String>>("delay")? {
-        Some(s) => Some(
-            parse_duration(&s)
-                .ok_or_else(|| err(format!("grpc.mock reply: bad `delay` duration {s:?}")))?,
-        ),
+        Some(s) => Some(parse_duration(&s).ok_or_else(|| err(format!("grpc.mock reply: bad `delay` duration {s:?}")))?),
         None => None,
     };
-    Ok(ReplySpec {
-        code,
-        message,
-        response,
-        delay,
-    })
+    Ok(ReplySpec { code, message, response, delay })
 }
 
 impl UserData for GrpcMock {
@@ -740,9 +638,7 @@ impl UserData for GrpcMock {
         fields.add_field_method_get("host", |_, this| Ok(this.host.clone()));
         fields.add_field_method_get("port", |_, this| Ok(this.port));
         // The universal driver-target alias — what grpc.client(...) takes: "host:port".
-        fields.add_field_method_get("endpoint", |_, this| {
-            Ok(format!("{}:{}", this.host, this.port))
-        });
+        fields.add_field_method_get("endpoint", |_, this| Ok(format!("{}:{}", this.host, this.port)));
         fields.add_field_method_get("network", |lua, this| {
             super::wiretap::network_table(lua, &this.network_host, this.port)
         });
@@ -760,10 +656,7 @@ impl UserData for GrpcMock {
                 s.stubs.push(stub);
                 s.stubs.len() - 1
             };
-            lua.create_userdata(StubHandle {
-                state: this.state.clone(),
-                idx,
-            })
+            lua.create_userdata(StubHandle { state: this.state.clone(), idx })
         });
 
         // The §6 filter contract, same as the http facet — see `journal_keep`.
@@ -781,8 +674,7 @@ impl UserData for GrpcMock {
         // The fault vocabulary (cohesion) — meaningful on a grpc.proxy; latency/drop/after are
         // transport-generic. corrupt/throttle are byte-level and stay socket-only by design.
         methods.add_method("latency", |_, this, d: String| {
-            let dur = parse_duration(&d)
-                .ok_or_else(|| err(format!("grpc.proxy latency: bad duration {d:?}")))?;
+            let dur = parse_duration(&d).ok_or_else(|| err(format!("grpc.proxy latency: bad duration {d:?}")))?;
             this.state.borrow_mut().faults.latency = Some(dur);
             Ok(())
         });
@@ -791,12 +683,8 @@ impl UserData for GrpcMock {
             Ok(())
         });
         methods.add_method("after", |lua, this, d: String| {
-            let delay = parse_duration(&d)
-                .ok_or_else(|| err(format!("grpc.proxy after: bad duration {d:?}")))?;
-            lua.create_userdata(GrpcFuse {
-                delay,
-                state: this.state.clone(),
-            })
+            let delay = parse_duration(&d).ok_or_else(|| err(format!("grpc.proxy after: bad duration {d:?}")))?;
+            lua.create_userdata(GrpcFuse { delay, state: this.state.clone() })
         });
     }
 }
@@ -819,8 +707,7 @@ impl UserData for GrpcFuse {
             Ok(())
         });
         methods.add_method("latency", |_, this, d: String| {
-            let dur = parse_duration(&d)
-                .ok_or_else(|| err(format!("grpc.proxy latency: bad duration {d:?}")))?;
+            let dur = parse_duration(&d).ok_or_else(|| err(format!("grpc.proxy latency: bad duration {d:?}")))?;
             let delay = this.delay;
             let state = this.state.clone();
             tokio::task::spawn_local(async move {
@@ -857,14 +744,7 @@ fn grpc_stop(this: &GrpcMock) -> mlua::Result<()> {
 fn flush_grpc_cassette(state: &Shared) -> mlua::Result<()> {
     use base64::Engine;
     let s = state.borrow();
-    let Some(Proxy::Record {
-        turns,
-        cassette,
-        fds_bytes,
-        redact,
-        ..
-    }) = &s.proxy
-    else {
+    let Some(Proxy::Record { turns, cassette, fds_bytes, redact, .. }) = &s.proxy else {
         return Ok(());
     };
     if cassette.is_empty() {
@@ -876,12 +756,10 @@ fn flush_grpc_cassette(state: &Shared) -> mlua::Result<()> {
         fds: base64::engine::general_purpose::STANDARD.encode(fds_bytes),
         turns: turns.clone(),
     };
-    let text = serde_json::to_string_pretty(&cas)
-        .map_err(|e| err(format!("grpc.proxy: encoding cassette: {e}")))?;
+    let text = serde_json::to_string_pretty(&cas).map_err(|e| err(format!("grpc.proxy: encoding cassette: {e}")))?;
     // Cross-transport redaction floor: scrub literal secrets before the file hits disk.
     let text = super::cassette::scrub(text, redact);
-    std::fs::write(cassette, text)
-        .map_err(|e| err(format!("grpc.proxy: writing cassette {cassette:?}: {e}")))
+    std::fs::write(cassette, text).map_err(|e| err(format!("grpc.proxy: writing cassette {cassette:?}: {e}")))
 }
 
 /// The proxy's answer path — record forwards to the upstream and captures the pair; replay
@@ -906,8 +784,8 @@ async fn proxy_answer(
     if let Some((channel, pool)) = record_ctx {
         return match super::grpc::invoke(&channel, &pool, method, request, None).await {
             Ok(resp) => {
-                let resp_json = message_to_json(&resp)
-                    .map_err(|e| Status::internal(format!("grpc.proxy: encoding reply: {e}")))?;
+                let resp_json =
+                    message_to_json(&resp).map_err(|e| Status::internal(format!("grpc.proxy: encoding reply: {e}")))?;
                 push_turn(state, method, req_json.clone(), Some(resp_json), "Ok");
                 record(state, method, req_json, "Ok", true, None);
                 Ok(TonicResponse::new(resp))
@@ -940,16 +818,14 @@ async fn proxy_answer(
     };
     match hit {
         Some(turn) => {
-            let code = parse_code(&turn.code)
-                .unwrap_or(Code::Internal);
+            let code = parse_code(&turn.code).unwrap_or(Code::Internal);
             if code != Code::Ok {
                 record(state, method, req_json, &turn.code, true, None);
                 return Err(Status::new(code, "grpc.proxy: replayed error"));
             }
             let resp_json = turn.response.unwrap_or(serde_json::Value::Null);
-            let msg = json_to_message(output, &resp_json).map_err(|e| {
-                Status::internal(format!("grpc.proxy: rebuilding reply from cassette: {e}"))
-            })?;
+            let msg = json_to_message(output, &resp_json)
+                .map_err(|e| Status::internal(format!("grpc.proxy: rebuilding reply from cassette: {e}")))?;
             record(state, method, req_json, "Ok", true, None);
             Ok(TonicResponse::new(msg))
         }
@@ -974,24 +850,15 @@ fn push_turn(
 ) {
     let mut s = state.borrow_mut();
     if let Some(Proxy::Record { turns, .. }) = &mut s.proxy {
-        turns.push(GrpcTurn {
-            method: method.to_string(),
-            request,
-            response,
-            code: code.to_string(),
-        });
+        turns.push(GrpcTurn { method: method.to_string(), request, response, code: code.to_string() });
     }
 }
 
 /// Reverse of `message_to_json`: build a `DynamicMessage` of `desc` from recorded JSON.
-fn json_to_message(
-    desc: &MessageDescriptor,
-    json: &serde_json::Value,
-) -> Result<DynamicMessage, String> {
+fn json_to_message(desc: &MessageDescriptor, json: &serde_json::Value) -> Result<DynamicMessage, String> {
     let text = json.to_string();
     let mut de = serde_json::Deserializer::from_str(&text);
-    DynamicMessage::deserialize_with_options(desc.clone(), &mut de, &deserialize_opts())
-        .map_err(|e| e.to_string())
+    DynamicMessage::deserialize_with_options(desc.clone(), &mut de, &deserialize_opts()).map_err(|e| e.to_string())
 }
 
 pub(crate) fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
@@ -1019,19 +886,14 @@ fn resolve_proxy_mode(mode_str: &str, cassette: Option<&str>) -> mlua::Result<&'
         "passthrough" | "record" => "record", // passthrough forwards; it just doesn't flush
         "replay" => "replay",
         "auto" => {
-            let cas =
-                cassette.ok_or_else(|| err("grpc.proxy: mode \"auto\" needs a `cassette`"))?;
+            let cas = cassette.ok_or_else(|| err("grpc.proxy: mode \"auto\" needs a `cassette`"))?;
             if std::path::Path::new(cas).exists() {
                 "replay"
             } else {
                 "record"
             }
         }
-        other => {
-            return Err(err(format!(
-                "grpc.proxy: mode must be passthrough|record|replay|auto, got {other:?}"
-            )))
-        }
+        other => return Err(err(format!("grpc.proxy: mode must be passthrough|record|replay|auto, got {other:?}"))),
     })
 }
 
@@ -1039,9 +901,7 @@ async fn start_proxy(lua: &Lua, opts: &Table) -> mlua::Result<GrpcMock> {
     crate::opts::reject_unknown(opts, PROXY_OPTS, "grpc.proxy")?;
     let upstream = opts.get::<Option<String>>("upstream")?;
     let cassette = opts.get::<Option<String>>("cassette")?;
-    let mode_str = opts
-        .get::<Option<String>>("mode")?
-        .unwrap_or_else(|| "passthrough".to_string());
+    let mode_str = opts.get::<Option<String>>("mode")?.unwrap_or_else(|| "passthrough".to_string());
     let network_host = parse_network(opts)?;
 
     let mode = resolve_proxy_mode(&mode_str, cassette.as_deref())?;
@@ -1052,30 +912,19 @@ async fn start_proxy(lua: &Lua, opts: &Table) -> mlua::Result<GrpcMock> {
 
     let (pool, fds_bytes, proxy) = if mode == "replay" {
         use base64::Engine;
-        let path = cassette
-            .clone()
-            .ok_or_else(|| err("grpc.proxy: replay needs a `cassette`"))?;
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| err(format!("grpc.proxy: reading cassette {path:?}: {e}")))?;
-        let cas: GrpcCassette = serde_json::from_str(&text)
-            .map_err(|e| err(format!("grpc.proxy: parsing cassette {path:?}: {e}")))?;
+        let path = cassette.clone().ok_or_else(|| err("grpc.proxy: replay needs a `cassette`"))?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| err(format!("grpc.proxy: reading cassette {path:?}: {e}")))?;
+        let cas: GrpcCassette =
+            serde_json::from_str(&text).map_err(|e| err(format!("grpc.proxy: parsing cassette {path:?}: {e}")))?;
         let fds_bytes = base64::engine::general_purpose::STANDARD
             .decode(&cas.fds)
             .map_err(|e| err(format!("grpc.proxy: decoding cassette schema: {e}")))?;
         let pool = super::grpc::pool_from_fds_bytes(&fds_bytes)?;
         let n = cas.turns.len();
-        (
-            pool,
-            fds_bytes,
-            Proxy::Replay {
-                turns: cas.turns,
-                consumed: vec![false; n],
-            },
-        )
+        (pool, fds_bytes, Proxy::Replay { turns: cas.turns, consumed: vec![false; n] })
     } else {
-        let up = upstream
-            .clone()
-            .ok_or_else(|| err(format!("grpc.proxy: mode {mode_str:?} needs `upstream`")))?;
+        let up = upstream.clone().ok_or_else(|| err(format!("grpc.proxy: mode {mode_str:?} needs `upstream`")))?;
         // Dial + reflect, exactly as grpc.client does at construction.
         let channel = super::grpc::connect_channel(&up).await?;
         let pool = super::grpc::build_pool(&channel).await?;
@@ -1098,31 +947,16 @@ async fn start_proxy(lua: &Lua, opts: &Table) -> mlua::Result<GrpcMock> {
     // leaving `cassette` empty (flush is a no-op on an empty path check below).
     let proxy = if !recording {
         match proxy {
-            Proxy::Record {
-                channel,
-                pool,
-                turns,
-                fds_bytes,
-                redact,
-                ..
-            } => Proxy::Record {
-                channel,
-                pool,
-                turns,
-                cassette: String::new(),
-                fds_bytes,
-                redact,
-            },
+            Proxy::Record { channel, pool, turns, fds_bytes, redact, .. } => {
+                Proxy::Record { channel, pool, turns, cassette: String::new(), fds_bytes, redact }
+            }
             other => other,
         }
     } else {
         proxy
     };
 
-    let state: Shared = Rc::new(RefCell::new(MockState {
-        proxy: Some(proxy),
-        ..Default::default()
-    }));
+    let state: Shared = Rc::new(RefCell::new(MockState { proxy: Some(proxy), ..Default::default() }));
     serve(lua, pool, fds_bytes, state, network_host)
 }
 

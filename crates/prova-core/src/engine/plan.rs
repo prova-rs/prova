@@ -144,29 +144,16 @@ pub(super) fn collect_leaves(
                 ancestors.push(format!("{}{}", node.name, node.params.suffix()));
             }
             let mut child_inherited = inherited.clone();
-            child_inherited
-                .deps
-                .extend(node.opts.depends_on.iter().copied());
-            child_inherited
-                .locks
-                .extend(node.opts.locks.iter().cloned());
+            child_inherited.deps.extend(node.opts.depends_on.iter().copied());
+            child_inherited.locks.extend(node.opts.locks.iter().cloned());
             child_inherited.serial |= node.opts.serial;
-            child_inherited
-                .requires
-                .extend(node.opts.requires.iter().cloned());
+            child_inherited.requires.extend(node.opts.requires.iter().cloned());
             child_inherited.tags.extend(node.opts.tags.iter().cloned());
             child_inherited.switches.extend(node.opts.switch.iter().cloned());
             child_inherited.inputs.extend(node.opts.inputs.iter().cloned());
             let mut ids = Vec::new();
             for &child in &node.children {
-                ids.extend(collect_leaves(
-                    col,
-                    child,
-                    ancestors,
-                    &child_inherited,
-                    leaves,
-                    node_leaves,
-                ));
+                ids.extend(collect_leaves(col, child, ancestors, &child_inherited, leaves, node_leaves));
             }
             if named {
                 ancestors.pop();
@@ -175,22 +162,13 @@ pub(super) fn collect_leaves(
         }
         NodeKind::Flow => {
             ancestors.push(format!("{}{}", node.name, node.params.suffix()));
-            let steps = node
-                .children
-                .iter()
-                .map(|&c| plan_item(&col.nodes[c], ancestors))
-                .collect();
+            let steps = node.children.iter().map(|&c| plan_item(&col.nodes[c], ancestors)).collect();
             ancestors.pop();
             let id = push_leaf(leaves, PlanUnit::Flow { steps }, node, inherited);
             vec![id]
         }
         NodeKind::Test => {
-            let id = push_leaf(
-                leaves,
-                PlanUnit::Test(plan_item(node, ancestors)),
-                node,
-                inherited,
-            );
+            let id = push_leaf(leaves, PlanUnit::Test(plan_item(node, ancestors)), node, inherited);
             vec![id]
         }
     };
@@ -283,11 +261,7 @@ pub(super) fn apply_switch_filter(
             if l.switches.iter().all(|s| thrown.contains(s)) {
                 return true;
             }
-            if l.unit
-                .leaf_paths()
-                .iter()
-                .any(|p| sel.nodes.iter().any(|n| n == p))
-            {
+            if l.unit.leaf_paths().iter().any(|p| sel.nodes.iter().any(|n| n == p)) {
                 return true;
             }
             for s in l.switches.iter().filter(|s| !thrown.contains(*s)) {
@@ -311,11 +285,8 @@ pub(super) fn apply_specs_filter(
     if !promises_only && !proofs_only {
         return (plan, 0, Vec::new());
     }
-    let keep = plan
-        .leaves
-        .iter()
-        .map(|l| if proofs_only { l.promises.is_none() } else { l.promises.is_some() })
-        .collect();
+    let keep =
+        plan.leaves.iter().map(|l| if proofs_only { l.promises.is_none() } else { l.promises.is_some() }).collect();
     narrow_plan(plan, keep)
 }
 
@@ -339,10 +310,7 @@ pub(super) fn apply_reuse_filter(
             let items = l.unit.items();
             items.is_empty()
                 || !items.iter().all(|item| {
-                    reuse.contains(&qualify_leaf_path(
-                        &item.path,
-                        file_paths.get(item.file).map(PathBuf::as_path),
-                    ))
+                    reuse.contains(&qualify_leaf_path(&item.path, file_paths.get(item.file).map(PathBuf::as_path)))
                 })
         })
         .collect();
@@ -376,11 +344,7 @@ pub(super) fn plan_input_reuse(
             keys.insert(path, key);
         }
     }
-    let carried = if ir.carry {
-        crate::reuse::carried(&ir.store, &keys, &config.reuse)
-    } else {
-        BTreeMap::new()
-    };
+    let carried = if ir.carry { crate::reuse::carried(&ir.store, &keys, &config.reuse) } else { BTreeMap::new() };
     (keys, carried)
 }
 
@@ -403,11 +367,7 @@ fn root_relative(file: &Path, root: &Path) -> String {
 /// which proofs produced no evidence. Naming them is the whole point (docs/plans/agent-reliability.md).
 pub(super) fn narrow_plan(plan: Plan, mut keep: Vec<bool>) -> (Plan, usize, Vec<(String, usize)>) {
     // Dependency closure: selected leaves drag their upstream gates in, transitively.
-    let mut work: Vec<usize> = keep
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &k)| k.then_some(i))
-        .collect();
+    let mut work: Vec<usize> = keep.iter().enumerate().filter_map(|(i, &k)| k.then_some(i)).collect();
     while let Some(i) = work.pop() {
         for &d in &plan.leaves[i].deps {
             if !keep[d] {
@@ -426,12 +386,7 @@ pub(super) fn narrow_plan(plan: Plan, mut keep: Vec<bool>) -> (Plan, usize, Vec<
         .iter()
         .enumerate()
         .filter(|(i, _)| !keep[*i])
-        .flat_map(|(_, leaf)| {
-            leaf.unit
-                .items()
-                .into_iter()
-                .map(|item| (item.path.clone(), item.file))
-        })
+        .flat_map(|(_, leaf)| leaf.unit.items().into_iter().map(|item| (item.path.clone(), item.file)))
         .collect();
     if deselected == 0 {
         return (plan, 0, dropped);
@@ -516,12 +471,7 @@ pub(super) fn find_cycle(leaves: &[Leaf]) -> Option<Vec<String>> {
             }
         }
         if !progressed {
-            return Some(
-                (0..n)
-                    .filter(|&i| !resolved[i])
-                    .map(|i| unit_name(&leaves[i]).to_string())
-                    .collect(),
-            );
+            return Some((0..n).filter(|&i| !resolved[i]).map(|i| unit_name(&leaves[i]).to_string()).collect());
         }
     }
     None
@@ -543,11 +493,7 @@ pub(super) fn build_plan(col: &Collector, caps: &Capabilities) -> mlua::Result<P
         if !matches!(node.kind, NodeKind::Group) {
             continue;
         }
-        let name = if node.name.is_empty() {
-            "the suite".to_string()
-        } else {
-            format!("group {:?}", node.name)
-        };
+        let name = if node.name.is_empty() { "the suite".to_string() } else { format!("group {:?}", node.name) };
         if node.opts.promises.is_some() {
             return Err(mlua::Error::RuntimeError(format!(
                 "promises is test-level only — flag each open test, not {name}"
@@ -561,20 +507,10 @@ pub(super) fn build_plan(col: &Collector, caps: &Capabilities) -> mlua::Result<P
     }
     let mut leaves = Vec::new();
     let mut node_leaves = HashMap::new();
-    collect_leaves(
-        col,
-        0,
-        &mut Vec::new(),
-        &Inherited::default(),
-        &mut leaves,
-        &mut node_leaves,
-    );
+    collect_leaves(col, 0, &mut Vec::new(), &Inherited::default(), &mut leaves, &mut node_leaves);
     expand_deps(&mut leaves, &node_leaves);
     if let Some(cycle) = find_cycle(&leaves) {
-        return Err(mlua::Error::RuntimeError(format!(
-            "dependency cycle detected among units: {}",
-            cycle.join(", ")
-        )));
+        return Err(mlua::Error::RuntimeError(format!("dependency cycle detected among units: {}", cycle.join(", "))));
     }
     // Only pay the global-token cost when someone actually asked for serial execution. A serial
     // leaf holds it exclusively; everyone else reads it, so a serial leaf waits for all others to
@@ -620,10 +556,7 @@ pub(super) fn resolve_requires(leaves: &mut [Leaf], caps: &Capabilities) -> mlua
         for cap in &leaf.requires {
             // `Ok(None)` = satisfied; `Ok(Some(reason))` = unmet, and why; `Err` = misconfigured.
             // Memoized: version probes shell out.
-            let status = cache
-                .entry(cap.clone())
-                .or_insert_with(|| caps.expr_status(cap))
-                .clone();
+            let status = cache.entry(cap.clone()).or_insert_with(|| caps.expr_status(cap)).clone();
             let unmet = match status {
                 Err(e) => return Err(mlua::Error::RuntimeError(e)),
                 Ok(None) => None,

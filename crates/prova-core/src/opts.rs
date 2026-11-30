@@ -46,12 +46,7 @@ pub(crate) struct Closed<'a> {
 impl<'a> Closed<'a> {
     /// The common case: everything advertised, no deprecation history.
     pub fn of(accepted: &'a [&'a str]) -> Self {
-        Self {
-            accepted,
-            hidden: &[],
-            teachings: &[],
-            example: None,
-        }
+        Self { accepted, hidden: &[], teachings: &[], example: None }
     }
 
     /// Refuse any key this surface cannot honor. `site` names the verb in the error, and should
@@ -80,12 +75,7 @@ impl<'a> Closed<'a> {
             return Ok(());
         }
         unknown.sort();
-        let advertised: Vec<&str> = self
-            .accepted
-            .iter()
-            .copied()
-            .filter(|k| !self.hidden.contains(k))
-            .collect();
+        let advertised: Vec<&str> = self.accepted.iter().copied().filter(|k| !self.hidden.contains(k)).collect();
         let mut parts: Vec<String> = unknown
             .iter()
             .map(|key| match self.teachings.iter().find(|(r, _)| r == key) {
@@ -157,14 +147,10 @@ mod tests {
     #[test]
     fn a_near_miss_is_suggested_and_a_far_one_is_not() {
         let lua = mlua::Lua::new();
-        let near = reject_unknown(&table(&lua, &[("tiemout", "1")]), &["timeout"], "s")
-            .unwrap_err()
-            .to_string();
+        let near = reject_unknown(&table(&lua, &[("tiemout", "1")]), &["timeout"], "s").unwrap_err().to_string();
         assert!(near.contains("did you mean `timeout`"), "{near}");
 
-        let far = reject_unknown(&table(&lua, &[("parallelism", "1")]), &["timeout"], "s")
-            .unwrap_err()
-            .to_string();
+        let far = reject_unknown(&table(&lua, &[("parallelism", "1")]), &["timeout"], "s").unwrap_err().to_string();
         assert!(!far.contains("did you mean"), "no guess when nothing is close: {far}");
     }
 
@@ -176,11 +162,7 @@ mod tests {
         let lua = mlua::Lua::new();
         let t = table(&lua, &[("zulu", "1"), ("alpha", "2"), ("mike", "3")]);
         let err = reject_unknown(&t, &["known"], "s").unwrap_err().to_string();
-        let (a, m, z) = (
-            err.find("alpha").unwrap(),
-            err.find("mike").unwrap(),
-            err.find("zulu").unwrap(),
-        );
+        let (a, m, z) = (err.find("alpha").unwrap(), err.find("mike").unwrap(), err.find("zulu").unwrap());
         assert!(a < m && m < z, "sorted, not table order: {err}");
     }
 
@@ -189,12 +171,8 @@ mod tests {
     #[test]
     fn a_hidden_key_is_accepted_but_unadvertised() {
         let lua = mlua::Lua::new();
-        let closed = Closed {
-            accepted: &["locks", "resources"],
-            hidden: &["resources"],
-            teachings: &[],
-            example: None,
-        };
+        let closed =
+            Closed { accepted: &["locks", "resources"], hidden: &["resources"], teachings: &[], example: None };
         assert!(closed.check(&table(&lua, &[("resources", "x")]), "s").is_ok());
 
         let err = closed.check(&table(&lua, &[("bogus", "x")]), "s").unwrap_err().to_string();

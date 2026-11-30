@@ -49,10 +49,7 @@ fn split_note(s: &str) -> (String, Option<String>) {
     match s.split_once('#') {
         Some((ty, note)) => {
             let note = note.trim();
-            (
-                ty.trim().to_string(),
-                (!note.is_empty()).then(|| note.to_string()),
-            )
+            (ty.trim().to_string(), (!note.is_empty()).then(|| note.to_string()))
         }
         None => (s.trim().to_string(), None),
     }
@@ -60,11 +57,7 @@ fn split_note(s: &str) -> (String, Option<String>) {
 
 /// Collapse accumulated `---` prose lines into one summary line.
 fn collapse(prose: &[String]) -> String {
-    prose
-        .join(" ")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    prose.join(" ").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Parse one `---@meta` LuaCATS stub into help entries.
@@ -95,11 +88,7 @@ fn flush_class(class: &mut Option<OpenClass>, out: &mut Vec<HelpEntry>) {
             .join(", ");
         out.push(HelpEntry {
             name,
-            signature: if body.is_empty() {
-                "{}".into()
-            } else {
-                format!("{{ {body} }}")
-            },
+            signature: if body.is_empty() { "{}".into() } else { format!("{{ {body} }}") },
             summary,
         });
     }
@@ -217,21 +206,13 @@ pub fn parse_stub_with(src: &str, keep_deprecated: bool) -> Vec<HelpEntry> {
             flush_class(&mut class, &mut out);
             if let Some((name, _)) = rest.split_once('(') {
                 let name = modules.real_path(name.trim());
-                let args = params
-                    .iter()
-                    .map(|(n, ty)| format!("{n}: {ty}"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                let args = params.iter().map(|(n, ty)| format!("{n}: {ty}")).collect::<Vec<_>>().join(", ");
                 let sig = match &ret {
                     Some(r) => format!("({args}) -> {r}"),
                     None => format!("({args})"),
                 };
                 if !name.is_empty() && (keep_deprecated || !deprecated) {
-                    out.push(HelpEntry {
-                        name,
-                        signature: sig,
-                        summary: collapse(&prose),
-                    });
+                    out.push(HelpEntry { name, signature: sig, summary: collapse(&prose) });
                 }
             }
             prose.clear();
@@ -258,10 +239,7 @@ pub fn parse_stub_with(src: &str, keep_deprecated: bool) -> Vec<HelpEntry> {
 
 /// Every entry from the embedded core stubs, sorted by name.
 pub fn core_entries() -> Vec<HelpEntry> {
-    let mut out: Vec<HelpEntry> = CORE_STUBS
-        .iter()
-        .flat_map(|(_, src)| parse_stub(src))
-        .collect();
+    let mut out: Vec<HelpEntry> = CORE_STUBS.iter().flat_map(|(_, src)| parse_stub(src)).collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out.dedup_by(|a, b| a.name == b.name);
     out
@@ -274,23 +252,15 @@ pub fn stub_entries_in(library_dir: &std::path::Path) -> Vec<HelpEntry> {
     let Ok(read) = std::fs::read_dir(library_dir) else {
         return Vec::new();
     };
-    let mut files: Vec<std::path::PathBuf> = read
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "lua"))
-        .collect();
+    let mut files: Vec<std::path::PathBuf> =
+        read.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "lua")).collect();
     files.sort();
-    files
-        .iter()
-        .filter_map(|p| std::fs::read_to_string(p).ok())
-        .flat_map(|src| parse_stub(&src))
-        .collect()
+    files.iter().filter_map(|p| std::fs::read_to_string(p).ok()).flat_map(|src| parse_stub(&src)).collect()
 }
 
 /// The full surface: core entries plus each plugin root's `library/` stubs, sorted and deduped
 /// (first writer wins, so the core cannot be shadowed by a plugin).
-pub fn entries_with_packages<'a>(
-    package_roots: impl IntoIterator<Item = &'a std::path::Path>,
-) -> Vec<HelpEntry> {
+pub fn entries_with_packages<'a>(package_roots: impl IntoIterator<Item = &'a std::path::Path>) -> Vec<HelpEntry> {
     let mut out = core_entries();
     for root in package_roots {
         out.extend(stub_entries_in(&root.join("library")));
@@ -328,13 +298,8 @@ function shell.spawn(command, opts) end
         );
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "shell.spawn");
-        assert_eq!(
-            entries[0].signature,
-            "(command: string, opts?: prova.SpawnOpts) -> prova.Process"
-        );
-        assert!(entries[0]
-            .summary
-            .starts_with("Start a long-running command"));
+        assert_eq!(entries[0].signature, "(command: string, opts?: prova.SpawnOpts) -> prova.Process");
+        assert!(entries[0].summary.starts_with("Start a long-running command"));
         // Prose wraps across lines in the stubs — it must collapse to one line.
         assert!(!entries[0].summary.contains('\n'));
     }
@@ -354,20 +319,11 @@ local ShellResult = {}
 function ShellResult:ok() end
 "#,
         );
-        let sr = entries
-            .iter()
-            .find(|e| e.name == "prova.ShellResult")
-            .expect("class entry");
-        assert_eq!(
-            sr.signature,
-            "{ code: integer, stdout: string, duration: number  -- seconds }"
-        );
+        let sr = entries.iter().find(|e| e.name == "prova.ShellResult").expect("class entry");
+        assert_eq!(sr.signature, "{ code: integer, stdout: string, duration: number  -- seconds }");
         assert_eq!(sr.summary, "The result of a finished command.");
         // The method documented under the class is its own entry.
-        let ok = entries
-            .iter()
-            .find(|e| e.name == "ShellResult:ok")
-            .expect("method entry");
+        let ok = entries.iter().find(|e| e.name == "ShellResult:ok").expect("method entry");
         assert_eq!(ok.signature, "() -> boolean");
     }
 
@@ -399,16 +355,10 @@ function prova.resource(token) end
         // And on the real stubs: the retired resource words are gone from help, the new pair is in.
         let all = core_entries();
         for gone in ["prova.resource", "prova.shared"] {
-            assert!(
-                !all.iter().any(|e| e.name == gone),
-                "`{gone}` is deprecated and must not be advertised by help()"
-            );
+            assert!(!all.iter().any(|e| e.name == gone), "`{gone}` is deprecated and must not be advertised by help()");
         }
         for live in ["prova.writes", "prova.reads", "prova.port"] {
-            assert!(
-                all.iter().any(|e| e.name == live),
-                "help() must cover `{live}`"
-            );
+            assert!(all.iter().any(|e| e.name == live), "help() must cover `{live}`");
         }
     }
 
@@ -445,22 +395,10 @@ function prova.resource(token) end
     #[test]
     fn the_real_stubs_cover_what_cost_probes() {
         let all = core_entries();
-        assert!(
-            all.len() > 20,
-            "expected a substantial surface, got {}",
-            all.len()
-        );
+        assert!(all.len() > 20, "expected a substantial surface, got {}", all.len());
         // Each of these was a wasted round-trip during the first dogfood (agent-ergonomics.md §0).
-        for name in [
-            "shell.run",
-            "shell.spawn",
-            "prova.ShellResult",
-            "Context:tempdir",
-        ] {
-            assert!(
-                all.iter().any(|e| e.name == name),
-                "help() must cover `{name}`"
-            );
+        for name in ["shell.run", "shell.spawn", "prova.ShellResult", "Context:tempdir"] {
+            assert!(all.iter().any(|e| e.name == name), "help() must cover `{name}`");
         }
         // Filtering is how an agent narrows 100+ entries to the one it needs.
         assert!(!filter(&all, "shell").is_empty());

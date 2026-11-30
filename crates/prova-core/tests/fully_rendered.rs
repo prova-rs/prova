@@ -7,9 +7,7 @@ use prova_core::{run_path, NullReporter};
 /// negative cases use `:never()`).
 #[test]
 fn is_fully_rendered_detects_leftover_markers() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata")
-        .join("fully_rendered.lua");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join("fully_rendered.lua");
     let mut reporter = NullReporter;
     let summary = run_path(&path, &mut reporter).expect("run fully_rendered.lua");
     assert_eq!(summary.passed, 4, "passed");

@@ -291,12 +291,7 @@ impl Topic {
             .iter()
             .copied()
             .find(|t| t.key() == needle)
-            .or_else(|| {
-                Topic::ALIASES
-                    .iter()
-                    .find(|(alias, _)| *alias == needle)
-                    .map(|(_, t)| *t)
-            })
+            .or_else(|| Topic::ALIASES.iter().find(|(alias, _)| *alias == needle).map(|(_, t)| *t))
     }
 }
 
@@ -371,7 +366,6 @@ struct PackageFacts {
     spec_first: bool,
 }
 
-
 /// The package's **local** plugins: the requirable subdirectories of `[run] plugin_root`.
 ///
 /// These are plugins in every sense that matters to an author — `require("<name>")` resolves them —
@@ -415,12 +409,9 @@ impl ContextDoc {
     /// doc is never silently absent.
     pub fn hook(&self) -> String {
         match std::fs::read_to_string(&self.path) {
-            Ok(text) => text
-                .lines()
-                .find(|l| !l.trim().is_empty())
-                .unwrap_or("")
-                .trim_start_matches(['#', ' '])
-                .to_string(),
+            Ok(text) => {
+                text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim_start_matches(['#', ' ']).to_string()
+            }
             Err(_) => format!("(missing: {})", self.declared),
         }
     }
@@ -456,11 +447,7 @@ impl RenderEnv {
                         .display()
                         .to_string(),
                     home_dir: home.dir.clone(),
-                    nook_dir: home
-                        .manifest
-                        .parent()
-                        .map(|p| p.to_path_buf())
-                        .unwrap_or_else(|| home.dir.clone()),
+                    nook_dir: home.manifest.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| home.dir.clone()),
                     resolved,
                     specs: m.specs.as_ref().map(|s| s.source.clone()).unwrap_or_default(),
                     run_switches: m.run.switches.clone(),
@@ -485,10 +472,8 @@ impl RenderEnv {
                     Some(rest) => dirs::home_dir().unwrap_or_default().join(rest),
                     None => p.home_dir.join(declared),
                 };
-                let stem = path
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_else(|| declared.clone());
+                let stem =
+                    path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| declared.clone());
                 ContextDoc { key: format!("ctx:{stem}"), declared: declared.clone(), path }
             })
             .collect()
@@ -517,11 +502,7 @@ fn describe_source(source: &PackageSource) -> String {
     match source {
         PackageSource::Path(s) => s.clone(),
         PackageSource::Detailed(d) => {
-            let origin = d
-                .git
-                .clone()
-                .or_else(|| d.path.clone())
-                .unwrap_or_default();
+            let origin = d.git.clone().or_else(|| d.path.clone()).unwrap_or_default();
             let pin = [("tag", &d.tag), ("branch", &d.branch), ("rev", &d.rev)]
                 .into_iter()
                 .find_map(|(k, v)| v.as_ref().map(|v| format!(" ({k} {v})")))
@@ -534,9 +515,7 @@ fn describe_source(source: &PackageSource) -> String {
 /// The `prova init` catalog listing, with the transport-appropriate render hint.
 fn render_init_catalog(transport: Transport) -> String {
     {
-        let layout = prova_core::XdgSystemLayout::new()
-            .map_err(|e| e.to_string())
-            .and_then(|l| Catalog::load(&l));
+        let layout = prova_core::XdgSystemLayout::new().map_err(|e| e.to_string()).and_then(|l| Catalog::load(&l));
         match layout {
             Ok(catalog) => {
                 let width = catalog.entries.keys().map(String::len).max().unwrap_or(0);
@@ -547,14 +526,10 @@ fn render_init_catalog(transport: Transport) -> String {
                     .collect();
                 out.push(String::new());
                 out.push(match transport {
-                    Transport::Cli => {
-                        "Render one: `prova init <key>` (`--headless` in automation).".into()
-                    }
-                    Transport::Mcp => {
-                        "Render one by shelling out: `prova init <key> --headless` — no MCP \
+                    Transport::Cli => "Render one: `prova init <key>` (`--headless` in automation).".into(),
+                    Transport::Mcp => "Render one by shelling out: `prova init <key> --headless` — no MCP \
                          tool scaffolds a package."
-                            .into()
-                    }
+                        .into(),
                 });
                 out.join("\n")
             }
@@ -566,22 +541,13 @@ fn render_init_catalog(transport: Transport) -> String {
 /// The package vocabulary: local packages and `[dependencies]`, as one `require` list.
 fn render_packages(env: &RenderEnv) -> String {
     match &env.package {
-        Some(p)
-            if !p.resolved.dependencies.is_empty() || !local_packages(p).is_empty() =>
-        {
+        Some(p) if !p.resolved.dependencies.is_empty() || !local_packages(p).is_empty() => {
             // BOTH kinds, because `require("<name>")` does not distinguish them. Listing only
             // the `[plugins]` table told a package with three working local plugins that it had
             // "none" — a true statement about one manifest key, and a false answer to the
             // question actually being asked ("what vocabulary do I have here?").
             let local = local_packages(p);
-            let width = p
-                .resolved
-                .dependencies
-                .keys()
-                .chain(local.iter())
-                .map(String::len)
-                .max()
-                .unwrap_or(0);
+            let width = p.resolved.dependencies.keys().chain(local.iter()).map(String::len).max().unwrap_or(0);
             let root = p.resolved.packages_dir.as_deref().unwrap_or("");
             let rows: Vec<String> = local
                 .iter()
@@ -593,10 +559,7 @@ fn render_packages(env: &RenderEnv) -> String {
                         .map(|(name, src)| format!("  {name:<width$}  {}", describe_source(src))),
                 )
                 .collect();
-            format!(
-                "**Packages** (`require(\"<name>\")` in any proof):\n{}",
-                rows.join("\n")
-            )
+            format!("**Packages** (`require(\"<name>\")` in any proof):\n{}", rows.join("\n"))
         }
         Some(_) => "**Packages**: none — declare external ones under `[dependencies]` in the \
                     manifest, or author local ones under `[run] packages`."
@@ -632,7 +595,9 @@ fn render_topologies(env: &RenderEnv, transport: Transport) -> String {
                 .collect();
             let verb = match transport {
                 Transport::Cli => "`prova up <name>` holds one live; proofs `t:use` the same definition",
-                Transport::Mcp => "`up { name }` holds one warm in the server; `run`/`eval` with `topology` then hit it",
+                Transport::Mcp => {
+                    "`up { name }` holds one warm in the server; `run`/`eval` with `topology` then hit it"
+                }
             };
             format!("**Topologies**:\n{}\n  {verb}.", rows.join("\n"))
         }
@@ -679,10 +644,8 @@ fn render_capabilities(env: &RenderEnv, transport: Transport) -> String {
                             format!("prova's built-in `{preset}`")
                         }
                     };
-                    let overrides = if !matches!(
-                        reg.factory,
-                        prova_core::CapabilityFactory::Intrinsic(_)
-                    ) && prova_core::is_builtin_capability(&reg.name)
+                    let overrides = if !matches!(reg.factory, prova_core::CapabilityFactory::Intrinsic(_))
+                        && prova_core::is_builtin_capability(&reg.name)
                     {
                         "  — OVERRIDES the built-in of that name"
                     } else {
@@ -694,8 +657,7 @@ fn render_capabilities(env: &RenderEnv, transport: Transport) -> String {
             let policy = match p.resolved.capabilities.undeclared {
                 prova_core::UndeclaredPolicy::Probe => String::new(),
                 prova_core::UndeclaredPolicy::Warn => {
-                    "\n  `\"*\" = \"warn\"`: an undeclared name is probed on PATH and taught."
-                        .to_string()
+                    "\n  `\"*\" = \"warn\"`: an undeclared name is probed on PATH and taught.".to_string()
                 }
                 prova_core::UndeclaredPolicy::Error => {
                     "\n  `\"*\" = \"error\"`: the vocabulary is CLOSED — an undeclared name fails \
@@ -703,10 +665,7 @@ fn render_capabilities(env: &RenderEnv, transport: Transport) -> String {
                         .to_string()
                 }
             };
-            format!(
-                "**Capabilities declared here**:\n{}{policy}\n  {verb}.",
-                rows.join("\n")
-            )
+            format!("**Capabilities declared here**:\n{}{policy}\n  {verb}.", rows.join("\n"))
         }
         Some(_) => format!(
             "**Capabilities**: none declared — every name in `requires` resolves by built-in or \
@@ -752,8 +711,7 @@ fn render_context_files(env: &RenderEnv) -> String {
                     );
                 }
             } else {
-                let rows: Vec<String> =
-                    docs.iter().map(|d| format!("  {}  {}", d.key, d.hook())).collect();
+                let rows: Vec<String> = docs.iter().map(|d| format!("  {}  {}", d.key, d.hook())).collect();
                 out.push_str(&format!(
                     "**Project context** (read with `prova learn ctx:<stem>`):\n{}",
                     rows.join("\n")
@@ -795,11 +753,7 @@ fn render_profiles(env: &RenderEnv, transport: Transport) -> String {
                     if !profile.dependencies.is_empty() {
                         chips.push("dependencies".to_string());
                     }
-                    let what = if chips.is_empty() {
-                        "(no overrides)".to_string()
-                    } else {
-                        chips.join(" · ")
-                    };
+                    let what = if chips.is_empty() { "(no overrides)".to_string() } else { chips.join(" · ") };
                     match &profile.description {
                         Some(d) => format!("  {name}  — {d}\n           {what}"),
                         None => format!("  {name}  — {what}"),
@@ -831,10 +785,7 @@ fn render_switches(env: &RenderEnv) -> String {
             }
             for (name, profile) in &p.profiles {
                 if !profile.switches.is_empty() {
-                    thrown.push(format!(
-                        "{} (profile `{name}`)",
-                        profile.switches.join(", ")
-                    ));
+                    thrown.push(format!("{} (profile `{name}`)", profile.switches.join(", ")));
                 }
             }
             let lead = "**Switches** (opt-in classes: `switch = \"<class>\"` is off unless \
@@ -865,12 +816,7 @@ fn render_slot(slot: Slot, env: &RenderEnv, transport: Transport) -> String {
                  directory below the package root holds `*.prova.lua` proofs (`*_test.lua` is the \
                  accepted older spelling). Put new proofs there.",
                 p.manifest_name,
-                p.resolved
-                    .proofs
-                    .iter()
-                    .map(|s| format!("\"{s}\""))
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                p.resolved.proofs.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(", "),
             ),
             None => env.no_package_line(transport),
         },
@@ -932,11 +878,7 @@ fn render_slot(slot: Slot, env: &RenderEnv, transport: Transport) -> String {
         Slot::Switches => render_switches(env),
         Slot::Artifacts => match &env.package {
             Some(p) => {
-                let config = p
-                    .resolved
-                    .config
-                    .as_deref()
-                    .unwrap_or("prova.lua (beside the manifest, if present)");
+                let config = p.resolved.config.as_deref().unwrap_or("prova.lua (beside the manifest, if present)");
                 format!(
                     "**Prova's own files**: manifest `{}` (capabilities are declared in its \
                      `[capabilities]`) · Lua companion `{config}` (DEPRECATED — it only ever held \
@@ -989,12 +931,7 @@ pub fn render(topic: Topic, env: &RenderEnv, transport: Transport) -> String {
 /// transport-appropriate next move.
 pub fn listing(env: &RenderEnv, transport: Transport) -> String {
     let context = env.context_docs();
-    let width = Topic::ALL
-        .iter()
-        .map(|t| t.key().len())
-        .chain(context.iter().map(|d| d.key.len()))
-        .max()
-        .unwrap_or(0);
+    let width = Topic::ALL.iter().map(|t| t.key().len()).chain(context.iter().map(|d| d.key.len())).max().unwrap_or(0);
     let mut out = vec!["Topics — progressive disclosure, one screen each:".to_string(), String::new()];
     for topic in Topic::ALL {
         out.push(format!("  {:<width$}  {}", topic.key(), topic.hook()));
@@ -1075,7 +1012,6 @@ pub fn run(args: Vec<String>) -> ExitCode {
 mod tests {
     use super::*;
 
-
     /// Local plugins are listed from `plugin_root`, because `require("<name>")` resolves them and an
     /// author asking "what do I have here?" means both kinds. A directory without `init.lua` is not a
     /// plugin, and neither is a stray file.
@@ -1090,10 +1026,7 @@ mod tests {
         std::fs::create_dir_all(root.join("not-a-plugin")).unwrap(); // no init.lua
         std::fs::write(root.join("README.md"), "# plugins").unwrap(); // not a directory
 
-        assert_eq!(
-            local_packages_in(&base, Some(".prova/plugins")),
-            vec!["minion".to_string(), "policy".to_string()]
-        );
+        assert_eq!(local_packages_in(&base, Some(".prova/plugins")), vec!["minion".to_string(), "policy".to_string()]);
         // No `plugin_root` declared, or one that does not exist: no plugins, no error.
         assert!(local_packages_in(&base, None).is_empty());
         assert!(local_packages_in(&base, Some("nope")).is_empty());
@@ -1119,11 +1052,7 @@ mod tests {
     fn every_slot_in_every_topic_is_in_the_vocabulary() {
         for topic in Topic::ALL {
             for name in slots_in(topic.source()) {
-                assert!(
-                    Slot::parse(&name).is_some(),
-                    "topic `{}` uses unknown slot `{{{{{name}}}}}`",
-                    topic.key()
-                );
+                assert!(Slot::parse(&name).is_some(), "topic `{}` uses unknown slot `{{{{{name}}}}}`", topic.key());
             }
         }
     }
@@ -1153,10 +1082,7 @@ mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for (alias, target) in Topic::ALIASES {
             assert!(seen.insert(*alias), "alias {alias:?} appears twice");
-            assert!(
-                Topic::ALL.iter().all(|t| t.key() != *alias),
-                "alias {alias:?} shadows a topic key"
-            );
+            assert!(Topic::ALL.iter().all(|t| t.key() != *alias), "alias {alias:?} shadows a topic key");
             assert_eq!(Topic::resolve(alias), Some(*target));
         }
         assert_eq!(Topic::resolve("mocks"), Some(Topic::Doubles));
@@ -1176,10 +1102,7 @@ mod tests {
         // Default: spec_first on → the nudge renders.
         std::fs::write(nook.join("prova.toml"), manifest("")).unwrap();
         let env = RenderEnv::at(&base);
-        assert!(
-            render_slot(Slot::Agent, &env, Transport::Cli).contains("Spec-first"),
-            "spec_first defaults on"
-        );
+        assert!(render_slot(Slot::Agent, &env, Transport::Cli).contains("Spec-first"), "spec_first defaults on");
 
         // Opt out → the slot is empty (silent, not a message).
         std::fs::write(nook.join("prova.toml"), manifest("[agent]\nspec_first = false\n")).unwrap();
@@ -1202,27 +1125,15 @@ mod tests {
             for transport in [Transport::Cli, Transport::Mcp] {
                 let text = render(*topic, &env, transport);
                 assert!(!text.trim().is_empty(), "topic `{}` rendered empty", topic.key());
-                assert!(
-                    !text.contains("{{"),
-                    "topic `{}` leaked an unrendered slot",
-                    topic.key()
-                );
-                assert!(
-                    !text.contains("\n\n\n"),
-                    "topic `{}` renders gappy (empty slots must collapse)",
-                    topic.key()
-                );
+                assert!(!text.contains("{{"), "topic `{}` leaked an unrendered slot", topic.key());
+                assert!(!text.contains("\n\n\n"), "topic `{}` renders gappy (empty slots must collapse)", topic.key());
                 assert!(
                     text.matches("No prova.toml found").count() <= 1,
                     "topic `{}` repeats the no-package guidance",
                     topic.key()
                 );
                 let lines = text.lines().count();
-                assert!(
-                    lines <= 90,
-                    "topic `{}` is {lines} lines — split it (one screen per topic)",
-                    topic.key()
-                );
+                assert!(lines <= 90, "topic `{}` is {lines} lines — split it (one screen per topic)", topic.key());
             }
         }
     }

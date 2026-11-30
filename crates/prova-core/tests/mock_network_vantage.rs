@@ -26,9 +26,7 @@ fn mock_network_vantage_wiring() {
         );
         return;
     }
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata")
-        .join("mock_network_vantage.lua");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join("mock_network_vantage.lua");
     let mut reporter = NullReporter;
     let summary = run_path(&path, &mut reporter).expect("run mock_network_vantage.lua");
     // `failed == 0` only. Most checks here are host-independent, but two probe the machine's routable

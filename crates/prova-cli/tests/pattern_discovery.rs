@@ -20,11 +20,7 @@ fn name_pattern_discovers_proofs_dirs_at_any_depth() {
     )
     .unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_prova"))
-        .current_dir(&dir)
-        .arg("--json")
-        .output()
-        .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_prova")).current_dir(&dir).arg("--json").output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.contains("\"passed\":2") || stdout.contains("passed\": 2"),

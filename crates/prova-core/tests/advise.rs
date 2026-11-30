@@ -45,11 +45,7 @@ prova.test("the census", function(t)
     t:skip("advisory: two families grew")
 end)
 "#);
-    assert_eq!(
-        (summary.skipped, summary.failed, summary.passed),
-        (1, 0, 0),
-        "the verdict is the skip's alone"
-    );
+    assert_eq!((summary.skipped, summary.failed, summary.passed), (1, 0, 0), "the verdict is the skip's alone");
     let advice = of_type(&events, "advice");
     assert_eq!(advice.len(), 2, "{events:#?}");
     assert_eq!(advice[0]["path"], "the census");
@@ -59,20 +55,9 @@ end)
     );
     assert_eq!(advice[1]["family"], "attach_relation");
     // Sent before the test's finish, so a reader holding a node's advice knows it when the node ends.
-    let at = |e: &serde_json::Value| {
-        events
-            .iter()
-            .position(|x| std::ptr::eq(x, e))
-            .expect("in the stream")
-    };
-    let finished = events
-        .iter()
-        .position(|e| e["type"] == "node_finished")
-        .expect("finished");
-    assert!(
-        at(advice[1]) < finished,
-        "advice precedes its node_finished"
-    );
+    let at = |e: &serde_json::Value| events.iter().position(|x| std::ptr::eq(x, e)).expect("in the stream");
+    let finished = events.iter().position(|e| e["type"] == "node_finished").expect("finished");
+    assert!(at(advice[1]) < finished, "advice precedes its node_finished");
     assert_eq!(events[finished]["outcome"], Outcome::Skipped.as_str());
 }
 
@@ -95,14 +80,8 @@ prova.test("no family", function(t) t:advise({ was = 1, now = 2 }) end)
 prova.test("no now", function(t) t:advise({ family = "x", was = 1 }) end)
 "#);
     assert_eq!(summary.failed, 2, "{events:#?}");
-    let messages: Vec<String> = of_type(&events, "node_finished")
-        .iter()
-        .map(|e| e["message"].to_string())
-        .collect();
+    let messages: Vec<String> = of_type(&events, "node_finished").iter().map(|e| e["message"].to_string()).collect();
     assert!(messages[0].contains("needs a family"), "{messages:?}");
     assert!(messages[1].contains("needs now"), "{messages:?}");
-    assert!(
-        of_type(&events, "advice").is_empty(),
-        "nothing half-recorded"
-    );
+    assert!(of_type(&events, "advice").is_empty(), "nothing half-recorded");
 }

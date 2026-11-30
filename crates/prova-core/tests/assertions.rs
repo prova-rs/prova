@@ -3,9 +3,7 @@ use std::path::PathBuf;
 use prova_core::{run_path, NullReporter};
 
 fn run(file: &str) -> prova_core::Summary {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata")
-        .join(file);
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join(file);
     let mut reporter = NullReporter;
     run_path(&path, &mut reporter).expect("run")
 }
@@ -25,8 +23,5 @@ fn all_matchers_pass() {
 fn expect_all_collects_without_early_abort() {
     let summary = run("assertions_soft.lua");
     assert_eq!(summary.passed, 1, "the flag-check test passes");
-    assert_eq!(
-        summary.failed, 1,
-        "the soft block fails once, with both failures"
-    );
+    assert_eq!(summary.failed, 1, "the soft block fails once, with both failures");
 }

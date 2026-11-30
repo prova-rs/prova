@@ -3,9 +3,7 @@ use std::path::PathBuf;
 use prova_core::{discover_suites, run_suites, NullReporter, RunConfig};
 
 fn testdata(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata")
-        .join(name)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join(name)
 }
 
 /// A declared plugin root resolves regardless of where prova was invoked from.
@@ -19,13 +17,8 @@ fn local_plugins_resolve_against_the_project_root() {
     let root = testdata("layout_plugin_root");
     let suites = discover_suites(&root.join("proofs")).expect("discover");
     let mut reporter = NullReporter;
-    let config = RunConfig::new(1)
-        .with_project(&root)
-        .with_package_root(root.join(".prova/plugins"));
+    let config = RunConfig::new(1).with_project(&root).with_package_root(root.join(".prova/plugins"));
     let summary = run_suites(&suites, &mut reporter, &config).expect("run");
     assert_eq!(summary.failed, 0, "failed");
-    assert_eq!(
-        summary.passed, 1,
-        "the local .prova/plugins plugin resolves"
-    );
+    assert_eq!(summary.passed, 1, "the local .prova/plugins plugin resolves");
 }

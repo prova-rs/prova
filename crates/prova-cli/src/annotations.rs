@@ -86,11 +86,7 @@ pub fn setup(
 ) -> Result<Outcome, String> {
     let core_dir = install_core_stubs(layout, version)?;
     let (entries, linked_packages) = library_entries(&core_dir, roots);
-    let mut outcome = Outcome {
-        linked_packages,
-        core_dir,
-        ..Default::default()
-    };
+    let mut outcome = Outcome { linked_packages, core_dir, ..Default::default() };
 
     // The editor pointer goes at the home dir — which IS the project root the editor opens (the parent
     // of a nested `.prova/`/`prova/`), so LuaLS actually finds it.
@@ -143,8 +139,7 @@ fn install_core_stubs(layout: &dyn SystemLayout, version: &str) -> Result<PathBu
         let path = dir.join(name);
         let current = std::fs::read(&path).ok();
         if current.as_deref() != Some(body.as_bytes()) {
-            std::fs::write(&path, body)
-                .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+            std::fs::write(&path, body).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
         }
     }
     let stamp = dir.join(".version");
@@ -159,8 +154,7 @@ fn install_core_stubs(layout: &dyn SystemLayout, version: &str) -> Result<PathBu
                 }
             }
         }
-        std::fs::write(&stamp, version)
-            .map_err(|e| format!("cannot write {}: {e}", stamp.display()))?;
+        std::fs::write(&stamp, version).map_err(|e| format!("cannot write {}: {e}", stamp.display()))?;
     }
     Ok(dir)
 }
@@ -168,10 +162,7 @@ fn install_core_stubs(layout: &dyn SystemLayout, version: &str) -> Result<PathBu
 /// The full `workspace.library` list: the shared core stubs, then each resolved plugin's `library/`
 /// dir referenced in place. Returns the entries alongside the plugin names that contributed one (a
 /// plugin shipping no `library/` simply doesn't appear).
-fn library_entries(
-    core_dir: &Path,
-    roots: &BTreeMap<String, PathBuf>,
-) -> (Vec<String>, Vec<String>) {
+fn library_entries(core_dir: &Path, roots: &BTreeMap<String, PathBuf>) -> (Vec<String>, Vec<String>) {
     let mut entries = vec![path_entry(core_dir)];
     let mut linked = Vec::new();
     for (canonical, root) in roots {
@@ -193,9 +184,7 @@ fn library_entries(
 /// local plugin leaves its (still valid, still existing) path in `workspace.library` until the user
 /// removes it — strictly better than the alternative failure, deleting an entry the user added.
 fn is_managed(entry: &str, layout: &dyn SystemLayout) -> bool {
-    [layout.annotations_dir(), layout.package_cache_dir()]
-        .iter()
-        .any(|root| entry.starts_with(&path_entry(root)))
+    [layout.annotations_dir(), layout.package_cache_dir()].iter().any(|root| entry.starts_with(&path_entry(root)))
 }
 
 /// A `workspace.library` entry for an absolute path, forward-slashed so the JSON reads the same on
@@ -205,11 +194,7 @@ fn path_entry(path: &Path) -> String {
 }
 
 /// The exact key set prova writes into a file it owns. Used to recognize its own handiwork.
-const OUR_KEYS: [&str; 3] = [
-    "runtime.version",
-    "workspace.library",
-    "workspace.checkThirdParty",
-];
+const OUR_KEYS: [&str; 3] = ["runtime.version", "workspace.library", "workspace.checkThirdParty"];
 
 /// A fresh minimal `.luarc.json` for a project prova owns the config of. Returns whether bytes
 /// actually changed — the steady state (this runs every invocation) is a read and no write.
@@ -223,8 +208,7 @@ fn write_fresh_luarc(path: &Path, library: &[String]) -> Result<bool, String> {
     if std::fs::read_to_string(path).ok().as_deref() == Some(text.as_str()) {
         return Ok(false);
     }
-    std::fs::write(path, text)
-        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(true)
 }
 
@@ -253,8 +237,7 @@ fn luarc_is_ours(path: &Path) -> bool {
 ///
 /// Errors (rather than corrupts) if the file isn't parseable JSON — the caller can surface a hint.
 fn merge_luarc(path: &Path, library: &[String], layout: &dyn SystemLayout) -> Result<bool, String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let mut doc: Value = serde_json::from_str(&text).map_err(|e| {
         format!(
             "{} is not plain JSON ({e}); add {library:?} to workspace.library by hand, \
@@ -262,14 +245,9 @@ fn merge_luarc(path: &Path, library: &[String], layout: &dyn SystemLayout) -> Re
             path.display()
         )
     })?;
-    let map = doc
-        .as_object_mut()
-        .ok_or_else(|| format!("{} is not a JSON object", path.display()))?;
+    let map = doc.as_object_mut().ok_or_else(|| format!("{} is not a JSON object", path.display()))?;
 
-    match map
-        .entry("workspace.library".to_string())
-        .or_insert_with(|| json!([]))
-    {
+    match map.entry("workspace.library".to_string()).or_insert_with(|| json!([])) {
         Value::Array(items) => {
             // Sweep out our own stale entries first, so a dropped plugin doesn't accumulate.
             items.retain(|v| match v.as_str() {
@@ -285,25 +263,17 @@ fn merge_luarc(path: &Path, library: &[String], layout: &dyn SystemLayout) -> Re
         other => *other = json!(library),
     }
     // runtime.version: only if the user hasn't set it.
-    map.entry("runtime.version".to_string())
-        .or_insert_with(|| json!("Lua 5.4"));
+    map.entry("runtime.version".to_string()).or_insert_with(|| json!("Lua 5.4"));
 
     write_json_if_changed(path, map, &text)
 }
 
-fn write_json_if_changed(
-    path: &Path,
-    map: &Map<String, Value>,
-    original: &str,
-) -> Result<bool, String> {
-    let text =
-        serde_json::to_string_pretty(&Value::Object(map.clone())).map_err(|e| e.to_string())?
-            + "\n";
+fn write_json_if_changed(path: &Path, map: &Map<String, Value>, original: &str) -> Result<bool, String> {
+    let text = serde_json::to_string_pretty(&Value::Object(map.clone())).map_err(|e| e.to_string())? + "\n";
     if text == original {
         return Ok(false);
     }
-    std::fs::write(path, text)
-        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(true)
 }
 
@@ -331,10 +301,7 @@ mod tests {
             None => base.to_path_buf(),
         };
         std::fs::create_dir_all(&dir).unwrap();
-        Home {
-            manifest: dir.join("prova.toml"),
-            dir,
-        }
+        Home { manifest: dir.join("prova.toml"), dir }
     }
 
     /// A fake plugin dir with a `library/<name>.lua` stub.
@@ -371,10 +338,7 @@ mod tests {
         let (entries, linked) = library_entries(&core, &roots);
 
         assert_eq!(linked, vec!["postgres".to_string()]);
-        assert_eq!(
-            entries,
-            vec![path_entry(&core), path_entry(&plugin.join("library"))]
-        );
+        assert_eq!(entries, vec![path_entry(&core), path_entry(&plugin.join("library"))]);
         assert!(core.join("prova.lua").is_file());
         assert!(core.join("modules.lua").is_file());
         // The plugin's stub is referenced where it already lives — never duplicated.
@@ -395,10 +359,7 @@ mod tests {
         let two = install_core_stubs(&layout, V).unwrap();
         assert_eq!(one, two, "same version must resolve to one shared dir");
         let next = install_core_stubs(&layout, "9.9.9").unwrap();
-        assert_eq!(
-            one, next,
-            "an upgrade refreshes the same stable dir, not a new one"
-        );
+        assert_eq!(one, next, "an upgrade refreshes the same stable dir, not a new one");
         assert!(one.join("prova.lua").is_file());
     }
 
@@ -436,11 +397,7 @@ mod tests {
     fn auto_merges_into_a_user_owned_luarc_nondestructively() {
         let t = Tmp::new("auto-present");
         let home = home_at(&t.0, None);
-        std::fs::write(
-            t.0.join(".luarc.json"),
-            "{ \"diagnostics.globals\": [\"vim\"] }",
-        )
-        .unwrap();
+        std::fs::write(t.0.join(".luarc.json"), "{ \"diagnostics.globals\": [\"vim\"] }").unwrap();
         let layout = layout_at(&t.0);
         let out = setup(&home, &BTreeMap::new(), Manage::Auto, &layout, V).unwrap();
         assert!(!out.luarc_created);
@@ -448,10 +405,7 @@ mod tests {
         assert!(out.luarc_updated, "the merge is a real change");
         let text = std::fs::read_to_string(t.0.join(".luarc.json")).unwrap();
         assert!(text.contains("vim"), "user key clobbered: {text}");
-        assert!(
-            text.contains(&path_entry(&out.core_dir)),
-            "our entry missing: {text}"
-        );
+        assert!(text.contains(&path_entry(&out.core_dir)), "our entry missing: {text}");
     }
 
     /// The steady state is SILENT: once the entries are current, another run neither writes the
@@ -460,11 +414,7 @@ mod tests {
     fn auto_is_silent_and_writeless_in_the_steady_state() {
         let t = Tmp::new("auto-steady");
         let home = home_at(&t.0, None);
-        std::fs::write(
-            t.0.join(".luarc.json"),
-            "{ \"diagnostics.globals\": [\"vim\"] }",
-        )
-        .unwrap();
+        std::fs::write(t.0.join(".luarc.json"), "{ \"diagnostics.globals\": [\"vim\"] }").unwrap();
         let layout = layout_at(&t.0);
         setup(&home, &BTreeMap::new(), Manage::Auto, &layout, V).unwrap();
         let after_first = std::fs::read_to_string(t.0.join(".luarc.json")).unwrap();
@@ -512,10 +462,7 @@ mod tests {
         roots.insert("redis".to_string(), plugin.clone());
         let out = setup(&home, &roots, Manage::Auto, &layout, V).unwrap();
 
-        assert!(
-            !out.luarc_hint,
-            "prova's own file should be refreshed, not hinted about"
-        );
+        assert!(!out.luarc_hint, "prova's own file should be refreshed, not hinted about");
         let text = std::fs::read_to_string(&luarc).unwrap();
         assert!(
             text.contains(&path_entry(&plugin.join("library"))),
@@ -525,10 +472,7 @@ mod tests {
         // ...and dropping it again removes the entry, rather than accumulating.
         setup(&home, &BTreeMap::new(), Manage::Auto, &layout, V).unwrap();
         let text = std::fs::read_to_string(&luarc).unwrap();
-        assert!(
-            !text.contains("plugin-redis"),
-            "stale entry lingered: {text}"
-        );
+        assert!(!text.contains("plugin-redis"), "stale entry lingered: {text}");
     }
 
     /// One user-added key is enough to make the file theirs — prova switches from the canonical
@@ -543,17 +487,11 @@ mod tests {
         setup(&home, &BTreeMap::new(), Manage::Auto, &layout, V).unwrap();
         assert!(luarc_is_ours(&luarc));
 
-        let mut doc: Value =
-            serde_json::from_str(&std::fs::read_to_string(&luarc).unwrap()).unwrap();
-        doc.as_object_mut()
-            .unwrap()
-            .insert("diagnostics.globals".into(), json!(["vim"]));
+        let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&luarc).unwrap()).unwrap();
+        doc.as_object_mut().unwrap().insert("diagnostics.globals".into(), json!(["vim"]));
         std::fs::write(&luarc, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
 
-        assert!(
-            !luarc_is_ours(&luarc),
-            "a user-added key must transfer ownership"
-        );
+        assert!(!luarc_is_ours(&luarc), "a user-added key must transfer ownership");
         // A later sync (here: with a plugin added) merges rather than rewrites.
         let plugin = package_with_stub(&t.0, "redis");
         let mut roots = BTreeMap::new();
@@ -562,10 +500,7 @@ mod tests {
         assert!(out.luarc_updated && !out.luarc_hint);
         let text = std::fs::read_to_string(&luarc).unwrap();
         assert!(text.contains("vim"), "the user's key was clobbered: {text}");
-        assert!(
-            text.contains(&path_entry(&plugin.join("library"))),
-            "plugin entry not merged: {text}"
-        );
+        assert!(text.contains(&path_entry(&plugin.join("library"))), "plugin entry not merged: {text}");
     }
 
     #[test]
@@ -579,9 +514,7 @@ mod tests {
         .unwrap();
         let layout = layout_at(&t.0);
         let out = setup(&home, &BTreeMap::new(), Manage::Always, &layout, V).unwrap();
-        let doc: Value =
-            serde_json::from_str(&std::fs::read_to_string(t.0.join(".luarc.json")).unwrap())
-                .unwrap();
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(t.0.join(".luarc.json")).unwrap()).unwrap();
         // Our entry appended; user's library entry + version + other keys preserved.
         let lib = doc["workspace.library"].as_array().unwrap();
         let ours = path_entry(&out.core_dir);
@@ -613,14 +546,8 @@ mod tests {
         setup(&home, &BTreeMap::new(), Manage::Always, &layout, V).unwrap();
         let doc: Value = serde_json::from_str(&std::fs::read_to_string(&luarc).unwrap()).unwrap();
         let lib = doc["workspace.library"].as_array().unwrap();
-        assert!(
-            !lib.iter().any(|v| v.as_str() == Some(stale.as_str())),
-            "stale managed entry survived: {lib:?}"
-        );
-        assert!(
-            lib.iter().any(|v| v == "types"),
-            "user entry was swept: {lib:?}"
-        );
+        assert!(!lib.iter().any(|v| v.as_str() == Some(stale.as_str())), "stale managed entry survived: {lib:?}");
+        assert!(lib.iter().any(|v| v == "types"), "user entry was swept: {lib:?}");
     }
 
     #[test]
@@ -646,10 +573,7 @@ mod tests {
         // Stable path: the layout's annotations dir verbatim, no version segment.
         assert_eq!(dir, layout.annotations_dir());
         assert!(dir.join("prova.lua").is_file());
-        assert_eq!(
-            std::fs::read_to_string(dir.join(".version")).unwrap(),
-            "1.0.0"
-        );
+        assert_eq!(std::fs::read_to_string(dir.join(".version")).unwrap(), "1.0.0");
 
         // A stub from a prior version that we no longer ship lingers in the shared dir.
         let orphan = dir.join("removed_module.lua");
@@ -658,14 +582,8 @@ mod tests {
         // A version bump re-extracts: stamp advances, orphan reclaimed, current stubs intact.
         let dir2 = install_core_stubs(&layout, "2.0.0").unwrap();
         assert_eq!(dir2, dir);
-        assert_eq!(
-            std::fs::read_to_string(dir.join(".version")).unwrap(),
-            "2.0.0"
-        );
-        assert!(
-            !orphan.exists(),
-            "a stub we no longer ship must be reclaimed on upgrade"
-        );
+        assert_eq!(std::fs::read_to_string(dir.join(".version")).unwrap(), "2.0.0");
+        assert!(!orphan.exists(), "a stub we no longer ship must be reclaimed on upgrade");
         assert!(dir.join("prova.lua").is_file());
     }
 
@@ -680,16 +598,10 @@ mod tests {
         assert!(out.luarc_created);
         let out2 = setup(&home, &BTreeMap::new(), Manage::Always, &layout, V).unwrap();
         assert!(!out2.luarc_created);
-        let doc: Value =
-            serde_json::from_str(&std::fs::read_to_string(t.0.join(".luarc.json")).unwrap())
-                .unwrap();
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(t.0.join(".luarc.json")).unwrap()).unwrap();
         let ours = path_entry(&out2.core_dir);
-        let count = doc["workspace.library"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|v| v.as_str() == Some(ours.as_str()))
-            .count();
+        let count =
+            doc["workspace.library"].as_array().unwrap().iter().filter(|v| v.as_str() == Some(ours.as_str())).count();
         assert_eq!(count, 1);
     }
 }

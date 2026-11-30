@@ -23,13 +23,8 @@ fn write(root: &Path, rel: &str, body: &str) {
 
 /// `prova --list` from `cwd`; returns (success, stdout+stderr).
 fn list(cwd: &Path) -> (bool, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_prova"))
-        .current_dir(cwd)
-        .arg("--list")
-        .output()
-        .unwrap();
-    let combined =
-        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    let out = Command::new(env!("CARGO_BIN_EXE_prova")).current_dir(cwd).arg("--list").output().unwrap();
+    let combined = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     (out.status.success(), combined)
 }
 
@@ -93,24 +88,14 @@ fn prova_nook_and_build_dirs_are_skipped() {
     write(&d, ".prova/prova.toml", "[run]\nproofs = [\"proofs\"]\n");
     write(&d, "proofs/real_test.lua", &proof("real_one"));
     // A plugin's own proofs, tucked in the nook — must not leak into this package's run.
-    write(
-        &d,
-        ".prova/plugins/lib/proofs/plugin_test.lua",
-        &proof("plugin_selftest"),
-    );
+    write(&d, ".prova/plugins/lib/proofs/plugin_test.lua", &proof("plugin_selftest"));
     // A build artifact directory — never scanned.
     write(&d, "target/debug/proofs/junk_test.lua", &proof("build_junk"));
     let (ok, out) = list(&d);
     assert!(ok, "discovery should succeed: {out}");
     assert!(out.contains("real_one"), "the package's own proofs run: {out}");
-    assert!(
-        !out.contains("plugin_selftest"),
-        "a plugin's proofs under .prova/ must NOT be discovered: {out}"
-    );
-    assert!(
-        !out.contains("build_junk"),
-        "target/ must NOT be scanned: {out}"
-    );
+    assert!(!out.contains("plugin_selftest"), "a plugin's proofs under .prova/ must NOT be discovered: {out}");
+    assert!(!out.contains("build_junk"), "target/ must NOT be scanned: {out}");
 }
 
 /// Discovery stops at boundaries: a deeper directory that is its OWN package (has a manifest) is
@@ -129,12 +114,6 @@ fn nested_package_and_testdata_are_excluded() {
     let (ok, out) = list(&d);
     assert!(ok, "discovery should succeed: {out}");
     assert!(out.contains("mine_own"), "own proofs found: {out}");
-    assert!(
-        !out.contains("their_own"),
-        "a nested package's proofs are excluded: {out}"
-    );
-    assert!(
-        !out.contains("just_a_fixture"),
-        "testdata/ is skipped: {out}"
-    );
+    assert!(!out.contains("their_own"), "a nested package's proofs are excluded: {out}");
+    assert!(!out.contains("just_a_fixture"), "testdata/ is skipped: {out}");
 }

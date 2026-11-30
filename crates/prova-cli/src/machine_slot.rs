@@ -36,30 +36,19 @@ pub(crate) fn declared(manifest: &str, home: &Path) -> Option<PathBuf> {
     let value: toml::Value = manifest.parse().ok()?;
     let dir = value.get("machine")?.get("slots")?.as_str()?;
     let dir = PathBuf::from(dir);
-    Some(if dir.is_absolute() {
-        dir
-    } else {
-        home.join(dir)
-    })
+    Some(if dir.is_absolute() { dir } else { home.join(dir) })
 }
 
 fn count(dir: &Path) -> usize {
-    std::fs::read_to_string(dir.join("slots"))
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(DEFAULT_SLOTS)
-        .max(1)
+    std::fs::read_to_string(dir.join("slots")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(DEFAULT_SLOTS).max(1)
 }
 
 /// A free slot in `dir` now, naming `who`, or `None` when every slot is held.
 pub(crate) fn try_take(dir: &Path, who: &str) -> std::io::Result<Option<File>> {
     std::fs::create_dir_all(dir)?;
     for index in 0..count(dir) {
-        let mut file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(dir.join(format!("slot-{index}.lock")))?;
+        let mut file =
+            OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(format!("slot-{index}.lock")))?;
         match file.try_lock() {
             Ok(()) => {
                 file.set_len(0)?;
@@ -93,19 +82,13 @@ pub(crate) fn take(who: &str) -> Held {
             Ok(Some(file)) => break Some(file),
             Ok(None) => {
                 if !said {
-                    eprintln!(
-                        "prova: every machine slot in {} is held; waiting for one",
-                        dir.display()
-                    );
+                    eprintln!("prova: every machine slot in {} is held; waiting for one", dir.display());
                     said = true;
                 }
                 std::thread::sleep(LOOK_AGAIN);
             }
             Err(e) => {
-                eprintln!(
-                    "prova: machine slots in {} unusable ({e}); running without one",
-                    dir.display()
-                );
+                eprintln!("prova: machine slots in {} unusable ({e}); running without one", dir.display());
                 break None;
             }
         }
@@ -125,7 +108,8 @@ pub(crate) fn heavy(verb: &str, args: &[String]) -> bool {
 }
 
 /// Cargo subcommands that compile or run nothing: the only ones `prova lock` runs without a slot.
-const LIGHT_CARGO: [&str; 9] = ["fmt", "metadata", "tree", "locate-project", "pkgid", "search", "version", "help", "--version"];
+const LIGHT_CARGO: [&str; 9] =
+    ["fmt", "metadata", "tree", "locate-project", "pkgid", "search", "version", "help", "--version"];
 
 /// Whether `prova lock <args>` wraps cargo doing heavy work: the command after `--` is cargo (bare
 /// or by path) and its subcommand, after any `+toolchain` and flags, is not one that builds
@@ -183,8 +167,8 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_slot_dropped_beside_a_spawning_thread_is_re_taken_within_a_short_bound() {
-        use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
         let dir = std::env::temp_dir().join(format!("prova-slots-spawn-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("slots"), "1").unwrap();
@@ -225,15 +209,9 @@ mod tests {
         std::fs::write(dir.join("slots"), "2").unwrap();
         let a = try_take(&dir, "a").unwrap().expect("first");
         let b = try_take(&dir, "b").unwrap().expect("second");
-        assert!(
-            try_take(&dir, "c").unwrap().is_none(),
-            "two slots, both held"
-        );
+        assert!(try_take(&dir, "c").unwrap().is_none(), "two slots, both held");
         drop(a);
-        assert!(
-            retake(&dir, "c").is_some(),
-            "a's slot is free once a lets go"
-        );
+        assert!(retake(&dir, "c").is_some(), "a's slot is free once a lets go");
         drop(b);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -241,18 +219,8 @@ mod tests {
     #[test]
     fn a_project_declares_its_machine_slots_and_a_relative_dir_is_its_homes() {
         let home = Path::new("/p");
-        assert_eq!(
-            declared("[machine]\nslots = \"/tmp/x\"\n", home),
-            Some(PathBuf::from("/tmp/x"))
-        );
-        assert_eq!(
-            declared("[machine]\nslots = \"s\"\n", home),
-            Some(PathBuf::from("/p/s"))
-        );
-        assert_eq!(
-            declared("[run]\nproofs = [\"proofs\"]\n", home),
-            None,
-            "no section, no slots"
-        );
+        assert_eq!(declared("[machine]\nslots = \"/tmp/x\"\n", home), Some(PathBuf::from("/tmp/x")));
+        assert_eq!(declared("[machine]\nslots = \"s\"\n", home), Some(PathBuf::from("/p/s")));
+        assert_eq!(declared("[run]\nproofs = [\"proofs\"]\n", home), None, "no section, no slots");
     }
 }

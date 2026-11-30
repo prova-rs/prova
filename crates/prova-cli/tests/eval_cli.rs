@@ -6,12 +6,7 @@ use std::path::Path;
 use std::process::Command;
 
 fn eval_in(dir: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_prova"))
-        .current_dir(dir)
-        .arg("eval")
-        .args(args)
-        .output()
-        .expect("run prova eval")
+    Command::new(env!("CARGO_BIN_EXE_prova")).current_dir(dir).arg("eval").args(args).output().expect("run prova eval")
 }
 
 /// A scratch dir with NO prova.toml anywhere above it, so eval runs manifest-less.
@@ -26,11 +21,7 @@ fn scratch(tag: &str) -> std::path::PathBuf {
 fn expression_prints_its_value_and_exits_zero() {
     let dir = scratch("expr");
     let out = eval_in(&dir, &["return 1 + 1"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "2");
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -38,15 +29,8 @@ fn expression_prints_its_value_and_exits_zero() {
 #[test]
 fn statements_with_an_explicit_return_work() {
     let dir = scratch("stmt");
-    let out = eval_in(
-        &dir,
-        &["local t = {}\nfor i = 1, 3 do t[i] = i * i end\nreturn t[3]"],
-    );
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let out = eval_in(&dir, &["local t = {}\nfor i = 1, 3 do t[i] = i * i end\nreturn t[3]"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "9");
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -56,11 +40,7 @@ fn the_fs_global_is_installed() {
     let dir = scratch("fs");
     std::fs::write(dir.join("probe.txt"), "x").unwrap();
     let out = eval_in(&dir, &["return fs.exists('probe.txt')"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "true");
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -91,11 +71,7 @@ fn a_raising_snippet_exits_one_with_the_error_on_stderr() {
     let dir = scratch("err");
     let out = eval_in(&dir, &["error('boom')"]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("boom"),
-        "stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("boom"), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -158,33 +134,17 @@ fn manifest_plugin_provisions_and_ctx_tears_down() {
     )
     .unwrap();
 
-    let out = eval_in(
-        &dir,
-        &[
-            "--format",
-            "json",
-            "local svc = require('whoami').container(ctx); return svc",
-        ],
-    );
+    let out = eval_in(&dir, &["--format", "json", "local svc = require('whoami').container(ctx); return svc"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "stdout:\n{stdout}\nstderr:\n{stderr}");
     let v: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is JSON");
-    assert!(
-        v["url"].as_str().is_some_and(|u| u.starts_with("http://")),
-        "endpoint printed: {v}"
-    );
+    assert!(v["url"].as_str().is_some_and(|u| u.starts_with("http://")), "endpoint printed: {v}");
     let id = v["id"].as_str().expect("container id in the result");
 
     // Teardown ran before exit: the daemon no longer knows a running container with that id.
-    let ps = Command::new("docker")
-        .args(["ps", "--no-trunc", "--format", "{{.ID}}"])
-        .output()
-        .expect("docker ps");
+    let ps = Command::new("docker").args(["ps", "--no-trunc", "--format", "{{.ID}}"]).output().expect("docker ps");
     let running = String::from_utf8_lossy(&ps.stdout);
-    assert!(
-        !running.contains(id),
-        "container {id} was not reaped by ctx teardown; running:\n{running}"
-    );
+    assert!(!running.contains(id), "container {id} was not reaped by ctx teardown; running:\n{running}");
     std::fs::remove_dir_all(&dir).ok();
 }

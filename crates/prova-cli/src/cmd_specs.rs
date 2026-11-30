@@ -7,11 +7,7 @@ use super::*;
 /// empty surface here means the burndown is COMPLETE — exit 0, not a selection error. (The
 /// tests-lane driver; the retired top-level `prova burndown` is gone.)
 pub(crate) fn burndown_subcommand(args: Vec<String>) -> ExitCode {
-    let mut full = vec![
-        "--promises".to_string(),
-        "--due".to_string(),
-        "--allow-empty".to_string(),
-    ];
+    let mut full = vec!["--promises".to_string(), "--due".to_string(), "--allow-empty".to_string()];
     full.extend(args);
     run(full)
 }
@@ -108,9 +104,8 @@ pub(crate) fn owed_subcommand(args: Vec<String>) -> ExitCode {
     // question — what is owed here? — and attention owed is part of the answer. Read from the run
     // record, never evaluated: `owed` is a query verb and executes nothing. Watching and
     // unevaluated reminders live in `prova reminders`, not here — only DUE is *owed*.
-    let due: Vec<record::ReminderEntry> = record::load(&home)
-        .map(|r| r.reminders.into_iter().filter(|e| e.is_due()).collect())
-        .unwrap_or_default();
+    let due: Vec<record::ReminderEntry> =
+        record::load(&home).map(|r| r.reminders.into_iter().filter(|e| e.is_due()).collect()).unwrap_or_default();
 
     if owed.is_empty() && due.is_empty() {
         println!("prova: nothing owed — no open promises, every claim is covered, and no reminder is due");
@@ -171,9 +166,7 @@ pub(crate) fn capture_anchor(
             ))
         }
     };
-    if id.is_empty()
-        || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
-    {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.') {
         return Err(format!(
             "id {id:?} — an anchor id is one token (ascii letters, digits, -, _, .), it becomes \
              the address `<file>#<id>`"
@@ -182,11 +175,9 @@ pub(crate) fn capture_anchor(
 
     let docs = manifest.specs.as_ref().map(|s| s.scan_roots()).unwrap_or_default();
     if docs.is_empty() {
-        return Err(
-            "no spec source configured — declare one in prova.toml ([[specs.source]] with \
+        return Err("no spec source configured — declare one in prova.toml ([[specs.source]] with \
              type = \"directory\") so captured items have a home the ledger scans"
-                .to_string(),
-        );
+            .to_string());
     }
     let rel = std::path::Path::new(file);
     if rel.is_absolute() || rel.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
@@ -233,9 +224,8 @@ pub(crate) fn capture_anchor(
     std::fs::write(&path, out).map_err(|e| format!("write {}: {e}", path.display()))?;
 
     // Verify: the ledger itself must see the anchor, or the capture did not happen.
-    let rescanned = claims::scan(home_dir, &docs).map_err(|e| {
-        format!("the anchor was written but the rescan failed — inspect {file}: {e}")
-    })?;
+    let rescanned = claims::scan(home_dir, &docs)
+        .map_err(|e| format!("the anchor was written but the rescan failed — inspect {file}: {e}"))?;
     let landed = claims::matching_id(&rescanned, id);
     match landed.as_slice() {
         [one] => Ok((*one).clone()),
@@ -302,13 +292,12 @@ pub(crate) fn capture_subcommand(args: Vec<String>) -> ExitCode {
                 landed.line
             );
             match landed.kind {
-                claims::Kind::Claim => println!(
-                    "  it is now owed; write a proof that `covers = \"{}\"` to discharge it",
-                    landed.address
-                ),
-                claims::Kind::Backlog => println!(
-                    "  on the cold shelf — `prova specs promote {id}` thaws it when its time comes"
-                ),
+                claims::Kind::Claim => {
+                    println!("  it is now owed; write a proof that `covers = \"{}\"` to discharge it", landed.address)
+                }
+                claims::Kind::Backlog => {
+                    println!("  on the cold shelf — `prova specs promote {id}` thaws it when its time comes")
+                }
             }
             ExitCode::SUCCESS
         }
@@ -451,9 +440,7 @@ fn parse_specs_args(args: &[String]) -> Result<(Option<claims::Kind>, bool), Exi
             }
         }
     }
-    let want = state.map(|s| {
-        if s == lane.active { claims::Kind::Claim } else { claims::Kind::Backlog }
-    });
+    let want = state.map(|s| if s == lane.active { claims::Kind::Claim } else { claims::Kind::Backlog });
     Ok((want, undated_only))
 }
 
@@ -548,8 +535,7 @@ pub(crate) fn specs_subcommand(args: Vec<String>) -> ExitCode {
         if c.props.is_empty() {
             println!("  {tag:<8} {:<40} {loc}", c.address);
         } else {
-            let props: Vec<String> =
-                c.props.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            let props: Vec<String> = c.props.iter().map(|(k, v)| format!("{k}={v}")).collect();
             println!("  {tag:<8} {:<40} {loc}  ({})", c.address, props.join(" "));
         }
     }
@@ -585,14 +571,8 @@ mod tests {
     #[test]
     fn specs_filters_compose_and_exclude() {
         assert_eq!(parse_specs_args(&args(&[])).unwrap(), (None, false));
-        assert_eq!(
-            parse_specs_args(&args(&["--claims", "--undated"])).unwrap(),
-            (Some(claims::Kind::Claim), true)
-        );
-        assert_eq!(
-            parse_specs_args(&args(&["--backlog"])).unwrap(),
-            (Some(claims::Kind::Backlog), false)
-        );
+        assert_eq!(parse_specs_args(&args(&["--claims", "--undated"])).unwrap(), (Some(claims::Kind::Claim), true));
+        assert_eq!(parse_specs_args(&args(&["--backlog"])).unwrap(), (Some(claims::Kind::Backlog), false));
         assert!(parse_specs_args(&args(&["--claims", "--backlog"])).is_err());
         assert!(parse_specs_args(&args(&["--backlog", "--claims"])).is_err(), "exclusive both ways");
         assert!(parse_specs_args(&args(&["stray"])).is_err());

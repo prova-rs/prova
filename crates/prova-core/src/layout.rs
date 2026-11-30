@@ -132,10 +132,7 @@ mod tests {
         assert_eq!(layout.data_dir(), PathBuf::from("/tmp/prova-test/data"));
         // The git-checkout cache derives from cache. (There is no machine-global `packages_dir` to
         // assert on — see the note on the trait.)
-        assert_eq!(
-            layout.package_cache_dir(),
-            PathBuf::from("/tmp/prova-test/cache/plugins")
-        );
+        assert_eq!(layout.package_cache_dir(), PathBuf::from("/tmp/prova-test/cache/plugins"));
     }
 
     #[test]

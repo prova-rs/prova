@@ -39,10 +39,7 @@ fn results_convert_to_json_defensively() {
     );
     // A function has no JSON form → its tostring(), not an error.
     let f = eval("return function() end").unwrap();
-    assert!(
-        f.as_str().is_some_and(|s| s.contains("function")),
-        "unserializable values degrade to tostring(): {f}"
-    );
+    assert!(f.as_str().is_some_and(|s| s.contains("function")), "unserializable values degrade to tostring(): {f}");
     // A cyclic table must not hang or panic.
     let cyclic = eval("local t = {}; t.self = t; return t").unwrap();
     assert!(cyclic.is_object(), "cyclic table still reports: {cyclic}");
@@ -56,10 +53,7 @@ fn the_full_environment_is_available() {
     assert_eq!(eval(&code).unwrap(), json!(true));
     assert_eq!(eval("return type(prova.retry)").unwrap(), json!("function"));
     // Async built-ins run (the snippet is driven through the async call path).
-    assert_eq!(
-        eval("prova.sleep(5); return 'awaited'").unwrap(),
-        json!("awaited")
-    );
+    assert_eq!(eval("prova.sleep(5); return 'awaited'").unwrap(), json!("awaited"));
 }
 
 #[test]
@@ -79,10 +73,7 @@ fn ctx_is_a_real_scope_and_tears_down_after_the_snippet() {
     let value = eval(&code).unwrap();
     let dir = value.as_str().expect("tempdir path returned").to_string();
     assert!(marker.is_file(), "ctx:defer teardown ran after the snippet");
-    assert!(
-        !std::path::Path::new(&dir).exists(),
-        "the transient scope's tempdir was removed on teardown"
-    );
+    assert!(!std::path::Path::new(&dir).exists(), "the transient scope's tempdir was removed on teardown");
     let _ = std::fs::remove_file(&marker);
 }
 

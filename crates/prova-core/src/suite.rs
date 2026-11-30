@@ -33,26 +33,12 @@ pub struct Suite {
 
 impl Suite {
     fn singleton(file: PathBuf) -> Suite {
-        let name = file
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("tests")
-            .to_string();
-        Suite {
-            name,
-            setup: None,
-            files: vec![file],
-        }
+        let name = file.file_stem().and_then(|s| s.to_str()).unwrap_or("tests").to_string();
+        Suite { name, setup: None, files: vec![file] }
     }
 
     fn run(&self, reporter: &mut dyn Reporter, config: &RunConfig) -> mlua::Result<Summary> {
-        run_suite_files(
-            &self.name,
-            self.setup.as_deref(),
-            &self.files,
-            reporter,
-            config,
-        )
+        run_suite_files(&self.name, self.setup.as_deref(), &self.files, reporter, config)
     }
 
     /// The file to blame on a suite-level load/collection error: the setup (it loads first), else
@@ -100,36 +86,23 @@ struct ChannelReporter {
 impl Reporter for ChannelReporter {
     fn event(&mut self, event: &Event) {
         let owned = match event {
-            Event::NodeStarted { path } => OwnedEvent::NodeStarted {
-                path: (*path).to_string(),
-            },
-            Event::Advised { path, family, was, now } => OwnedEvent::Advised {
-                path: (*path).to_string(),
-                family: (*family).to_string(),
-                was: *was,
-                now: *now,
-            },
-            Event::NodeFinished {
-                path,
-                outcome,
-                duration,
-                assertions,
-                message,
-                file,
-                line,
-                promise_reason,
-                infra,
-            } => OwnedEvent::NodeFinished {
-                path: (*path).to_string(),
-                outcome: *outcome,
-                duration: *duration,
-                assertions: *assertions,
-                message: message.map(str::to_string),
-                file: file.map(str::to_string),
-                line: *line,
-                promise_reason: promise_reason.map(str::to_string),
-                infra: infra.cloned(),
-            },
+            Event::NodeStarted { path } => OwnedEvent::NodeStarted { path: (*path).to_string() },
+            Event::Advised { path, family, was, now } => {
+                OwnedEvent::Advised { path: (*path).to_string(), family: (*family).to_string(), was: *was, now: *now }
+            }
+            Event::NodeFinished { path, outcome, duration, assertions, message, file, line, promise_reason, infra } => {
+                OwnedEvent::NodeFinished {
+                    path: (*path).to_string(),
+                    outcome: *outcome,
+                    duration: *duration,
+                    assertions: *assertions,
+                    message: message.map(str::to_string),
+                    file: file.map(str::to_string),
+                    line: *line,
+                    promise_reason: promise_reason.map(str::to_string),
+                    infra: infra.cloned(),
+                }
+            }
             Event::RunStarted | Event::RunFinished { .. } => return,
         };
         // A closed receiver only happens if the coordinator has already torn down; drop silently.
@@ -195,16 +168,8 @@ fn collect_suites(dir: &Path, out: &mut Vec<Suite>) -> std::io::Result<()> {
     // rather than being swallowed. Sharing across directories is `require`, never silent inheritance.
     if grouped {
         if !own_tests.is_empty() {
-            let name = dir
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("suite")
-                .to_string();
-            out.push(Suite {
-                name,
-                setup: Some(setup),
-                files: own_tests,
-            });
+            let name = dir.file_name().and_then(|s| s.to_str()).unwrap_or("suite").to_string();
+            out.push(Suite { name, setup: Some(setup), files: own_tests });
         }
     } else {
         // Ungrouped: each test file is its own singleton suite.
@@ -258,11 +223,7 @@ fn collect_dir(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
 /// A single file, or `config.concurrency == 1`, runs inline on this thread (no worker pool),
 /// preserving the exact single-state path. Otherwise a pool of `min(jobs, files)` worker threads —
 /// each with its own Lua state — pulls files off a shared queue and runs them in parallel.
-pub fn run_suite(
-    files: &[PathBuf],
-    reporter: &mut dyn Reporter,
-    config: &RunConfig,
-) -> mlua::Result<Summary> {
+pub fn run_suite(files: &[PathBuf], reporter: &mut dyn Reporter, config: &RunConfig) -> mlua::Result<Summary> {
     let suites: Vec<Suite> = files.iter().cloned().map(Suite::singleton).collect();
     run_suites(&suites, reporter, config)
 }
@@ -271,11 +232,7 @@ pub fn run_suite(
 /// whole run; per-file node events flow through in between. **`--jobs` = concurrent suites**: one
 /// suite, or `concurrency == 1`, runs inline; otherwise a pool of worker threads (each its own Lua
 /// state) runs suites in parallel. Files *within* a suite share that suite's one state.
-pub fn run_suites(
-    suites: &[Suite],
-    reporter: &mut dyn Reporter,
-    config: &RunConfig,
-) -> mlua::Result<Summary> {
+pub fn run_suites(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunConfig) -> mlua::Result<Summary> {
     let started = Instant::now();
     reporter.event(&Event::RunStarted);
 
@@ -338,10 +295,7 @@ fn run_pooled(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunConfig)
             loop {
                 // Recover a poisoned lock: the queue is a plain VecDeque, and a panicked worker
                 // already failed its own suite — the others should still drain the queue.
-                let next = queue
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .pop_front();
+                let next = queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pop_front();
                 let Some(suite) = next else { break };
                 match suite.run(&mut sink, &config) {
                     Ok(s) => {
@@ -458,12 +412,7 @@ fn forward(reporter: &mut dyn Reporter, summary: &mut Summary, event: OwnedEvent
     }
 }
 
-fn report_suite_error(
-    reporter: &mut dyn Reporter,
-    summary: &mut Summary,
-    suite: &Suite,
-    message: &str,
-) {
+fn report_suite_error(reporter: &mut dyn Reporter, summary: &mut Summary, suite: &Suite, message: &str) {
     let file = suite.error_file();
     reporter.event(&Event::NodeStarted { path: &suite.name });
     summary.tally(Outcome::Failed);

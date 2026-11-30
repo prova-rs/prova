@@ -17,18 +17,10 @@ fn prova_acceptance_tests_itself() {
     let mut files: Vec<PathBuf> = std::fs::read_dir(&selftest)
         .expect("read selftest dir")
         .filter_map(|entry| Some(entry.ok()?.path()))
-        .filter(|p| {
-            p.is_file()
-                && p.file_name()
-                    .is_some_and(|n| n.to_string_lossy().ends_with("_test.lua"))
-        })
+        .filter(|p| p.is_file() && p.file_name().is_some_and(|n| n.to_string_lossy().ends_with("_test.lua")))
         .collect();
     files.sort();
-    assert!(
-        !files.is_empty(),
-        "no *_test.lua files found in {}",
-        selftest.display()
-    );
+    assert!(!files.is_empty(), "no *_test.lua files found in {}", selftest.display());
 
     // Point the whole tree (this run and every inner `prova` it spawns, which inherit the env) at a
     // throwaway XDG home, so `cargo test` never writes to the developer's real `~/.cache/prova`.
@@ -51,17 +43,8 @@ fn prova_acceptance_tests_itself() {
         .expect("run prova on its own self-test suite");
 
     if !output.status.success() {
-        eprintln!(
-            "--- prova self-test stdout ---\n{}",
-            String::from_utf8_lossy(&output.stdout)
-        );
-        eprintln!(
-            "--- prova self-test stderr ---\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        eprintln!("--- prova self-test stdout ---\n{}", String::from_utf8_lossy(&output.stdout));
+        eprintln!("--- prova self-test stderr ---\n{}", String::from_utf8_lossy(&output.stderr));
     }
-    assert!(
-        output.status.success(),
-        "prova's self-test suite must pass (prova testing prova)"
-    );
+    assert!(output.status.success(), "prova's self-test suite must pass (prova testing prova)");
 }

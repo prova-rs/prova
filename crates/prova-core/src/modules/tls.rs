@@ -103,12 +103,8 @@ impl Tls {
     /// a handshake failure several layers down, which reads as "the server is misconfigured".
     #[cfg(feature = "tls")]
     fn ca_pem(path: &std::path::Path, who: &str) -> mlua::Result<Vec<u8>> {
-        std::fs::read(path).map_err(|e| {
-            mlua::Error::RuntimeError(format!(
-                "{who}: reading `ca_cert` {}: {e}",
-                path.display()
-            ))
-        })
+        std::fs::read(path)
+            .map_err(|e| mlua::Error::RuntimeError(format!("{who}: reading `ca_cert` {}: {e}", path.display())))
     }
 
     /// The trust anchors from `ca_cert`, parsed as DER.
@@ -118,20 +114,16 @@ impl Tls {
     /// and silently trusting only the defaults would let a proof that believes it is pinned pass
     /// against a public CA.
     #[cfg(all(feature = "tls", any(feature = "grpc", feature = "http", feature = "graphql")))]
-    fn ca_ders(
-        path: &std::path::Path,
-        who: &str,
-    ) -> mlua::Result<Vec<rustls_pki_types::CertificateDer<'static>>> {
+    fn ca_ders(path: &std::path::Path, who: &str) -> mlua::Result<Vec<rustls_pki_types::CertificateDer<'static>>> {
         use rustls_pki_types::pem::PemObject;
         let pem = Self::ca_pem(path, who)?;
         let mut ders = Vec::new();
         for cert in rustls_pki_types::CertificateDer::pem_slice_iter(&pem) {
-            ders.push(cert.map_err(|e| {
-                mlua::Error::RuntimeError(format!(
-                    "{who}: parsing `ca_cert` {}: {e}",
-                    path.display()
-                ))
-            })?);
+            ders.push(
+                cert.map_err(|e| {
+                    mlua::Error::RuntimeError(format!("{who}: parsing `ca_cert` {}: {e}", path.display()))
+                })?,
+            );
         }
         if ders.is_empty() {
             return Err(mlua::Error::RuntimeError(format!(
@@ -155,18 +147,11 @@ impl Tls {
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
-            .map_err(|e| {
-                mlua::Error::RuntimeError(format!("{who}: configuring TLS: {e}"))
-            })?;
+            .map_err(|e| mlua::Error::RuntimeError(format!("{who}: configuring TLS: {e}")))?;
         let config = if self.insecure {
-            builder
-                .dangerous()
-                .with_custom_certificate_verifier(insecure_verifier(provider))
-                .with_no_client_auth()
+            builder.dangerous().with_custom_certificate_verifier(insecure_verifier(provider)).with_no_client_auth()
         } else {
-            builder
-                .with_root_certificates(Arc::new(self.root_store(who)?))
-                .with_no_client_auth()
+            builder.with_root_certificates(Arc::new(self.root_store(who)?)).with_no_client_auth()
         };
         Ok(config)
     }
@@ -178,9 +163,7 @@ impl Tls {
     /// in — unreachable. `webpki-roots` is unconditional, so the store is never empty.
     #[cfg(feature = "tls")]
     fn root_store(&self, who: &str) -> mlua::Result<rustls::RootCertStore> {
-        let mut store = rustls::RootCertStore {
-            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-        };
+        let mut store = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
         let native = rustls_native_certs::load_native_certs();
         store.add_parsable_certificates(native.certs);
         if let Some(path) = &self.ca_cert {
@@ -189,10 +172,7 @@ impl Tls {
             let mut added = 0usize;
             for cert in rustls_pki_types::CertificateDer::pem_slice_iter(&pem) {
                 let cert = cert.map_err(|e| {
-                    mlua::Error::RuntimeError(format!(
-                        "{who}: parsing `ca_cert` {}: {e}",
-                        path.display()
-                    ))
+                    mlua::Error::RuntimeError(format!("{who}: parsing `ca_cert` {}: {e}", path.display()))
                 })?;
                 store.add(cert).map_err(|e| {
                     mlua::Error::RuntimeError(format!(
@@ -233,9 +213,8 @@ impl Tls {
             // One `Certificate` per block, not `from_pem_bundle`: the DER round-trip is already
             // done by `ca_ders`, whose emptiness check is the part worth keeping.
             for der in Self::ca_ders(path, who)? {
-                let cert = reqwest::Certificate::from_der(&der).map_err(|e| {
-                    mlua::Error::RuntimeError(format!("{who}: `ca_cert` is not usable: {e}"))
-                })?;
+                let cert = reqwest::Certificate::from_der(&der)
+                    .map_err(|e| mlua::Error::RuntimeError(format!("{who}: `ca_cert` is not usable: {e}")))?;
                 builder = builder.add_root_certificate(cert);
             }
         }
@@ -254,16 +233,11 @@ impl Tls {
         endpoint: tonic::transport::Endpoint,
         who: &str,
     ) -> mlua::Result<tonic::transport::Endpoint> {
-        let err = |e: tonic::transport::Error| {
-            mlua::Error::RuntimeError(format!("{who}: configuring TLS: {e}"))
-        };
+        let err = |e: tonic::transport::Error| mlua::Error::RuntimeError(format!("{who}: configuring TLS: {e}"));
         if self.insecure {
             let provider = Arc::new(rustls::crypto::ring::default_provider());
             return endpoint
-                .tls_config_with_verifier(
-                    tonic::transport::ClientTlsConfig::new(),
-                    insecure_verifier(provider),
-                )
+                .tls_config_with_verifier(tonic::transport::ClientTlsConfig::new(), insecure_verifier(provider))
                 .map_err(err);
         }
         // `with_enabled_roots` is both compiled root sets — the same policy `root_store` builds by
@@ -271,9 +245,7 @@ impl Tls {
         let mut cfg = tonic::transport::ClientTlsConfig::new().with_enabled_roots();
         if let Some(path) = &self.ca_cert {
             for der in Self::ca_ders(path, who)? {
-                cfg = cfg.ca_certificate(tonic::transport::Certificate::from_pem(
-                    pem_encode(&der),
-                ));
+                cfg = cfg.ca_certificate(tonic::transport::Certificate::from_pem(pem_encode(&der)));
             }
         }
         endpoint.tls_config(cfg).map_err(err)
@@ -349,12 +321,7 @@ fn insecure_verifier(
             cert: &rustls_pki_types::CertificateDer<'_>,
             dss: &rustls::DigitallySignedStruct,
         ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-            rustls::crypto::verify_tls12_signature(
-                message,
-                cert,
-                dss,
-                &self.0.signature_verification_algorithms,
-            )
+            rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
         }
 
         fn verify_tls13_signature(
@@ -363,18 +330,11 @@ fn insecure_verifier(
             cert: &rustls_pki_types::CertificateDer<'_>,
             dss: &rustls::DigitallySignedStruct,
         ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-            rustls::crypto::verify_tls13_signature(
-                message,
-                cert,
-                dss,
-                &self.0.signature_verification_algorithms,
-            )
+            rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
         }
 
         fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-            self.0
-                .signature_verification_algorithms
-                .supported_schemes()
+            self.0.signature_verification_algorithms.supported_schemes()
         }
     }
 
@@ -406,9 +366,7 @@ mod tests {
     #[test]
     fn insecure_is_read() {
         let lua = mlua::Lua::new();
-        let tls =
-            Tls::from_opts(&opts(&lua, &[("insecure", mlua::Value::Boolean(true))]), "http.get")
-                .unwrap();
+        let tls = Tls::from_opts(&opts(&lua, &[("insecure", mlua::Value::Boolean(true))]), "http.get").unwrap();
         assert!(tls.insecure);
         assert!(!tls.is_default());
     }
@@ -416,11 +374,7 @@ mod tests {
     #[test]
     fn insecure_false_is_still_the_default_path() {
         let lua = mlua::Lua::new();
-        let tls = Tls::from_opts(
-            &opts(&lua, &[("insecure", mlua::Value::Boolean(false))]),
-            "http.get",
-        )
-        .unwrap();
+        let tls = Tls::from_opts(&opts(&lua, &[("insecure", mlua::Value::Boolean(false))]), "http.get").unwrap();
         assert!(tls.is_default(), "insecure = false must not build a configured client");
     }
 
@@ -428,9 +382,7 @@ mod tests {
     fn ca_cert_is_read_as_a_path() {
         let lua = mlua::Lua::new();
         let ca = lua.create_string("/tmp/ca.pem").unwrap();
-        let tls =
-            Tls::from_opts(&opts(&lua, &[("ca_cert", mlua::Value::String(ca))]), "http.get")
-                .unwrap();
+        let tls = Tls::from_opts(&opts(&lua, &[("ca_cert", mlua::Value::String(ca))]), "http.get").unwrap();
         assert_eq!(tls.ca_cert, Some(PathBuf::from("/tmp/ca.pem")));
         assert!(!tls.is_default());
     }
@@ -441,13 +393,7 @@ mod tests {
         let lua = mlua::Lua::new();
         let ca = lua.create_string("/tmp/ca.pem").unwrap();
         let err = Tls::from_opts(
-            &opts(
-                &lua,
-                &[
-                    ("insecure", mlua::Value::Boolean(true)),
-                    ("ca_cert", mlua::Value::String(ca)),
-                ],
-            ),
+            &opts(&lua, &[("insecure", mlua::Value::Boolean(true)), ("ca_cert", mlua::Value::String(ca))]),
             "websocket.connect",
         )
         .unwrap_err()
@@ -464,13 +410,7 @@ mod tests {
         let lua = mlua::Lua::new();
         let ca = lua.create_string("/tmp/ca.pem").unwrap();
         let tls = Tls::from_opts(
-            &opts(
-                &lua,
-                &[
-                    ("insecure", mlua::Value::Boolean(false)),
-                    ("ca_cert", mlua::Value::String(ca)),
-                ],
-            ),
+            &opts(&lua, &[("insecure", mlua::Value::Boolean(false)), ("ca_cert", mlua::Value::String(ca))]),
             "http.get",
         )
         .unwrap();
@@ -482,9 +422,7 @@ mod tests {
     fn a_missing_ca_cert_names_the_path() {
         let lua = mlua::Lua::new();
         let ca = lua.create_string("/nonexistent/ca.pem").unwrap();
-        let tls =
-            Tls::from_opts(&opts(&lua, &[("ca_cert", mlua::Value::String(ca))]), "http.get")
-                .unwrap();
+        let tls = Tls::from_opts(&opts(&lua, &[("ca_cert", mlua::Value::String(ca))]), "http.get").unwrap();
         let err = tls.rustls_config("http.get").unwrap_err().to_string();
         assert!(err.contains("ca_cert"), "names the option: {err}");
         assert!(err.contains("/nonexistent/ca.pem"), "names the path: {err}");
@@ -497,17 +435,11 @@ mod tests {
         let dir = std::env::temp_dir().join("prova-tls-empty-ca");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("not-a-cert.pem");
-        std::fs::write(&path, b"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n")
-            .unwrap();
+        std::fs::write(&path, b"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n").unwrap();
         let ca = lua.create_string(path.to_str().unwrap()).unwrap();
-        let tls =
-            Tls::from_opts(&opts(&lua, &[("ca_cert", mlua::Value::String(ca))]), "http.get")
-                .unwrap();
+        let tls = Tls::from_opts(&opts(&lua, &[("ca_cert", mlua::Value::String(ca))]), "http.get").unwrap();
         let err = tls.rustls_config("http.get").unwrap_err().to_string();
-        assert!(
-            err.contains("no CERTIFICATE block"),
-            "says what is wrong with the file: {err}"
-        );
+        assert!(err.contains("no CERTIFICATE block"), "says what is wrong with the file: {err}");
         let _ = std::fs::remove_file(&path);
     }
 
@@ -516,11 +448,7 @@ mod tests {
     #[test]
     fn the_default_root_store_is_not_empty() {
         let store = Tls::default().root_store("http.get").unwrap();
-        assert!(
-            store.roots.len() > 50,
-            "expected Mozilla's bundle, got {} anchors",
-            store.roots.len()
-        );
+        assert!(store.roots.len() > 50, "expected Mozilla's bundle, got {} anchors", store.roots.len());
     }
 
     /// Verified and insecure produce genuinely different configs — the negative control for
@@ -528,12 +456,7 @@ mod tests {
     #[test]
     fn insecure_installs_a_different_verifier() {
         let verified = Tls::default().rustls_config("http.get").unwrap();
-        let insecure = Tls {
-            insecure: true,
-            ca_cert: None,
-        }
-        .rustls_config("http.get")
-        .unwrap();
+        let insecure = Tls { insecure: true, ca_cert: None }.rustls_config("http.get").unwrap();
         // `ClientConfig` exposes no verifier accessor, so compare the observable consequence:
         // a verified config carries the webpki root anchors, a custom-verifier config carries none.
         assert!(

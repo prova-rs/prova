@@ -73,7 +73,9 @@ fn parse_eval_args(args: Vec<String>) -> Result<EvalCli, ExitCode> {
             continue;
         }
         if let Some(v) = value_flag(&arg, &mut it, &["--package", "-P", "--plugin"]) {
-            if arg.starts_with("--plugin") { eprintln!("prova: `--plugin` is deprecated — use `--package` (retires at 1.0)"); }
+            if arg.starts_with("--plugin") {
+                eprintln!("prova: `--plugin` is deprecated — use `--package` (retires at 1.0)");
+            }
             packages.push(v);
             continue;
         }
@@ -82,8 +84,8 @@ fn parse_eval_args(args: Vec<String>) -> Result<EvalCli, ExitCode> {
                 "json" => force_json = true,
                 "console" => {}
                 other => {
-        eprintln!("prova eval: unknown format {other:?} (expected console|json)");
-        return Err(crate::exit::config());
+                    eprintln!("prova eval: unknown format {other:?} (expected console|json)");
+                    return Err(crate::exit::config());
                 }
             }
             continue;
@@ -98,8 +100,8 @@ fn parse_eval_args(args: Vec<String>) -> Result<EvalCli, ExitCode> {
                 use std::io::Read;
                 let mut buf = String::new();
                 if let Err(e) = std::io::stdin().read_to_string(&mut buf) {
-        eprintln!("prova eval: cannot read snippet from stdin: {e}");
-        return Err(crate::exit::host());
+                    eprintln!("prova eval: cannot read snippet from stdin: {e}");
+                    return Err(crate::exit::host());
                 }
                 code = Some(buf);
             }
@@ -109,8 +111,8 @@ fn parse_eval_args(args: Vec<String>) -> Result<EvalCli, ExitCode> {
             "--" if code.is_none() => match it.next() {
                 Some(snippet) => code = Some(snippet),
                 None => {
-        eprintln!("prova eval: `--` with no snippet after it");
-        return Err(crate::exit::config());
+                    eprintln!("prova eval: `--` with no snippet after it");
+                    return Err(crate::exit::config());
                 }
             },
             // A leading `--` on something that is plainly CODE, not a flag. This is the whole
@@ -121,7 +123,7 @@ fn parse_eval_args(args: Vec<String>) -> Result<EvalCli, ExitCode> {
             // A real flag is one word; whitespace or a newline means we are holding source.
             other if other.starts_with("--") && other.chars().any(char::is_whitespace) => {
                 eprintln!(
-        "prova eval: this looks like Lua beginning with a comment, not a flag — an \
+                    "prova eval: this looks like Lua beginning with a comment, not a flag — an \
          argument starting with `--` is parsed as one. Pass the snippet after a `--` \
          separator (`prova eval -- '<code>'`), read it from stdin (`-`), or put a \
          statement on the first line."
@@ -141,9 +143,7 @@ fn parse_eval_args(args: Vec<String>) -> Result<EvalCli, ExitCode> {
     }
 
     let Some(code) = code else {
-        eprintln!(
-            "usage: prova eval '<lua code>'   (or `prova eval -` to read the snippet from stdin)"
-        );
+        eprintln!("usage: prova eval '<lua code>'   (or `prova eval -` to read the snippet from stdin)");
         return Err(crate::exit::config());
     };
     if code.trim().is_empty() {
@@ -154,11 +154,10 @@ fn parse_eval_args(args: Vec<String>) -> Result<EvalCli, ExitCode> {
 }
 
 pub(crate) fn eval_subcommand(args: Vec<String>) -> ExitCode {
-    let EvalCli { code, profile, manifest_path, packages: cli_packages, force_json } =
-        match parse_eval_args(args) {
-            Ok(cli) => cli,
-            Err(code) => return code,
-        };
+    let EvalCli { code, profile, manifest_path, packages: cli_packages, force_json } = match parse_eval_args(args) {
+        Ok(cli) => cli,
+        Err(code) => return code,
+    };
 
     let layout = match XdgSystemLayout::new() {
         Ok(layout) => layout,
@@ -182,12 +181,10 @@ pub(crate) fn eval_subcommand(args: Vec<String>) -> ExitCode {
         }
     };
     let (mut packages_resolved, sources) = match &home {
-        Some(home) => {
-            match resolve_from_manifest(home, profile, None, None, None, &layout, false, false, false, &[]) {
-                Ok(r) => (r.dependencies, r.sources),
-                Err(code) => return code,
-            }
-        }
+        Some(home) => match resolve_from_manifest(home, profile, None, None, None, &layout, false, false, false, &[]) {
+            Ok(r) => (r.dependencies, r.sources),
+            Err(code) => return code,
+        },
         None => (packages::ResolvedPackages::default(), BTreeMap::new()),
     };
     if let Err(code) = layer_cli_packages(&cli_packages, &layout, &sources, &mut packages_resolved) {
@@ -212,10 +209,7 @@ pub(crate) fn eval_subcommand(args: Vec<String>) -> ExitCode {
 pub(crate) fn print_eval_value(value: &serde_json::Value, force_json: bool) {
     use serde_json::Value as J;
     if force_json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(value).unwrap_or_else(|_| "null".into())
-        );
+        println!("{}", serde_json::to_string_pretty(value).unwrap_or_else(|_| "null".into()));
         return;
     }
     match value {
@@ -223,10 +217,7 @@ pub(crate) fn print_eval_value(value: &serde_json::Value, force_json: bool) {
         J::Bool(b) => println!("{b}"),
         J::Number(n) => println!("{n}"),
         J::String(s) => println!("{s}"),
-        other => println!(
-            "{}",
-            serde_json::to_string_pretty(other).unwrap_or_else(|_| "null".into())
-        ),
+        other => println!("{}", serde_json::to_string_pretty(other).unwrap_or_else(|_| "null".into())),
     }
 }
 

@@ -338,20 +338,16 @@ fn parse_duration(s: &str) -> Result<Duration, String> {
         Some(prefix) => (prefix, s.as_bytes()[s.len() - 1].to_ascii_lowercase()),
         None => (s, b's'),
     };
-    let value: u64 = num.trim().parse().map_err(|_| {
-        format!("invalid updates.interval {s:?} (expected e.g. \"7d\", \"12h\", \"3600s\")")
-    })?;
+    let value: u64 = num
+        .trim()
+        .parse()
+        .map_err(|_| format!("invalid updates.interval {s:?} (expected e.g. \"7d\", \"12h\", \"3600s\")"))?;
     let secs = match scale {
         b's' => value,
         b'm' => value * 60,
         b'h' => value * 3600,
         b'd' => value * 86_400,
-        other => {
-            return Err(format!(
-                "invalid updates.interval unit {:?} in {s:?} (use d/h/m/s)",
-                other as char
-            ))
-        }
+        other => return Err(format!("invalid updates.interval unit {:?} in {s:?} (use d/h/m/s)", other as char)),
     };
     Ok(Duration::from_secs(secs))
 }
@@ -390,9 +386,7 @@ impl Manage {
             None | Some("auto") => Ok(Manage::Auto),
             Some("always") => Ok(Manage::Always),
             Some("never") => Ok(Manage::Never),
-            Some(other) => Err(format!(
-                "invalid manage = {other:?} (expected \"auto\", \"always\", or \"never\")"
-            )),
+            Some(other) => Err(format!("invalid manage = {other:?} (expected \"auto\", \"always\", or \"never\")")),
         }
     }
 }
@@ -839,9 +833,7 @@ fn diagnose_unknown_key(err: &str) -> Option<String> {
     let field = err.split("unknown field `").nth(1)?.split('`').next()?;
 
     if let Some((_, replacement, removed_in)) = RETIRED_KEYS.iter().find(|(k, ..)| *k == field) {
-        return Some(format!(
-            "`{field}` was removed in prova {removed_in} — use `{replacement}` instead"
-        ));
+        return Some(format!("`{field}` was removed in prova {removed_in} — use `{replacement}` instead"));
     }
 
     let expected = err.split("expected one of ").nth(1)?;
@@ -855,8 +847,7 @@ fn running_version() -> semver::Version {
     // The build stamps a valid semver; if that invariant ever breaks, 0.0.0 makes every
     // `[requires] prova` gate refuse LOUDLY (naming the absurd version) instead of panicking
     // before the gate can even speak.
-    semver::Version::parse(prova_core::VERSION)
-        .unwrap_or_else(|_| semver::Version::new(0, 0, 0))
+    semver::Version::parse(prova_core::VERSION).unwrap_or_else(|_| semver::Version::new(0, 0, 0))
 }
 
 /// Does the running prova satisfy a `requires.prova` range?
@@ -874,8 +865,7 @@ fn running_version() -> semver::Version {
 /// wants "this or newer" must write `>= 0.13` rather than a bare `0.13`. A bare version is a
 /// caret, and a caret would refuse the very upgrades a suite is supposed to keep working across.
 pub fn prova_requirement_satisfied(req: &str, running: &semver::Version) -> Result<bool, String> {
-    let range = semver::VersionReq::parse(req)
-        .map_err(|e| format!("invalid `requires.prova` range {req:?}: {e}"))?;
+    let range = semver::VersionReq::parse(req).map_err(|e| format!("invalid `requires.prova` range {req:?}: {e}"))?;
     Ok(range.matches(running))
 }
 
@@ -915,13 +905,11 @@ fn check_version_gate(text: &str) -> Result<(), String> {
         return Ok(());
     };
 
-    let declared = declared.as_str().ok_or_else(|| {
-        "[requires] prova must be a version string, e.g. prova = \"0.12\"".to_string()
-    })?;
+    let declared = declared
+        .as_str()
+        .ok_or_else(|| "[requires] prova must be a version string, e.g. prova = \"0.12\"".to_string())?;
     let running = running_version();
-    if prova_requirement_satisfied(declared, &running)
-        .map_err(|e| format!("[requires] prova: {e}"))?
-    {
+    if prova_requirement_satisfied(declared, &running).map_err(|e| format!("[requires] prova: {e}"))? {
         return Ok(());
     }
     Err(format!(
@@ -952,10 +940,7 @@ impl Manifest {
     /// OVERRIDE like `proofs` (a lane defines its set). Thrown switches are authorization, so they
     /// UNION like the guarantees — a laxer context can never silently un-throw what the package
     /// baseline threw (docs/design/manifest.md#switches-not-env-capabilities).
-    fn merged_guarantees(
-        base: &Profile,
-        overlay: Option<&Profile>,
-    ) -> (Vec<String>, Heed, Vec<String>, Vec<String>) {
+    fn merged_guarantees(base: &Profile, overlay: Option<&Profile>) -> (Vec<String>, Heed, Vec<String>, Vec<String>) {
         let mut must_run = base.must_run.clone();
         if let Some(p) = overlay {
             for cap in &p.must_run {
@@ -964,10 +949,7 @@ impl Manifest {
                 }
             }
         }
-        let heed = base
-            .heed
-            .resolve()
-            .merge(overlay.map(|p| p.heed.resolve()).unwrap_or_default());
+        let heed = base.heed.resolve().merge(overlay.map(|p| p.heed.resolve()).unwrap_or_default());
         let lane_tags = match overlay {
             Some(p) if !p.tags.is_empty() => p.tags.clone(),
             _ => base.tags.clone(),
@@ -989,10 +971,7 @@ impl Manifest {
     /// identically. The reserved-name registry (api-freeze §2) is checked on the MERGED set — a
     /// dependency bearing a bundled namespace name is a validation error, never a silent shadow,
     /// and a profile cannot smuggle one in either.
-    fn merged_dependencies(
-        &self,
-        overlay: Option<&Profile>,
-    ) -> Result<BTreeMap<String, PackageSource>, String> {
+    fn merged_dependencies(&self, overlay: Option<&Profile>) -> Result<BTreeMap<String, PackageSource>, String> {
         let mut dependencies = self.dependencies.clone();
         if let Some(p) = overlay {
             for (k, v) in &p.dependencies {
@@ -1015,10 +994,7 @@ impl Manifest {
     /// absent → the default set; present → authoritative, even `inject = []`. Each entry must be
     /// an injectable bundled module or a declared dependency — anything else is a typo that would
     /// silently inject nothing. Validated against the MERGED set so a profile dependency counts.
-    fn validated_globals_inject(
-        &self,
-        dependencies: &BTreeMap<String, PackageSource>,
-    ) -> Result<Vec<String>, String> {
+    fn validated_globals_inject(&self, dependencies: &BTreeMap<String, PackageSource>) -> Result<Vec<String>, String> {
         let globals_inject = match &self.globals {
             Some(g) => g.inject.clone(),
             None => prova_core::default_inject(),
@@ -1042,22 +1018,14 @@ impl Manifest {
         let base = &self.run;
         let overlay = match profile {
             None => None,
-            Some(name) => Some(
-                self.profiles.get(name).ok_or_else(|| {
-                    let available: Vec<&str> =
-                        self.profiles.keys().map(String::as_str).collect();
-                    if available.is_empty() {
-                        format!(
-                            "no such profile {name:?} — prova.toml declares no [profiles.*]"
-                        )
-                    } else {
-                        format!(
-                            "no such profile {name:?} — available: {}",
-                            available.join(", ")
-                        )
-                    }
-                })?,
-            ),
+            Some(name) => Some(self.profiles.get(name).ok_or_else(|| {
+                let available: Vec<&str> = self.profiles.keys().map(String::as_str).collect();
+                if available.is_empty() {
+                    format!("no such profile {name:?} — prova.toml declares no [profiles.*]")
+                } else {
+                    format!("no such profile {name:?} — available: {}", available.join(", "))
+                }
+            })?),
         };
 
         // An omitted (or empty) `proofs` resolves to the default, so zero-config discovery finds every
@@ -1069,12 +1037,8 @@ impl Manifest {
         };
         // A profile that names a directory means "scan here instead" — it replaces, never adds, so
         // selecting a profile can not widen resolution.
-        let packages_dir = overlay
-            .and_then(|p| p.packages.clone())
-            .or_else(|| base.packages.clone());
-        let config = overlay
-            .and_then(|p| p.config.clone())
-            .or_else(|| base.config.clone());
+        let packages_dir = overlay.and_then(|p| p.packages.clone()).or_else(|| base.packages.clone());
+        let config = overlay.and_then(|p| p.config.clone()).or_else(|| base.config.clone());
         let jobs = overlay.and_then(|p| p.jobs).or(base.jobs);
         // No `.or(base…)`: a budget prices one lane's composition, never a lane it wasn't
         // written for — the heavy profiles are exactly where a bare-run budget must not leak.
@@ -1083,27 +1047,16 @@ impl Manifest {
             None => base.budget.as_deref(),
         }
         .map(|s| {
-            prova_core::model::parse_duration(s).ok_or_else(|| {
-                format!("budget {s:?} is not a duration (e.g. \"30s\", \"500ms\", \"5m\")")
-            })
+            prova_core::model::parse_duration(s)
+                .ok_or_else(|| format!("budget {s:?} is not a duration (e.g. \"30s\", \"500ms\", \"5m\")"))
         })
         .transpose()?;
-        let format = overlay
-            .and_then(|p| p.format.clone())
-            .or_else(|| base.format.clone());
-        let color = overlay
-            .and_then(|p| p.color.clone())
-            .or_else(|| base.color.clone());
-        let progress = overlay
-            .and_then(|p| p.progress.clone())
-            .or_else(|| base.progress.clone());
+        let format = overlay.and_then(|p| p.format.clone()).or_else(|| base.format.clone());
+        let color = overlay.and_then(|p| p.color.clone()).or_else(|| base.color.clone());
+        let progress = overlay.and_then(|p| p.progress.clone()).or_else(|| base.progress.clone());
         let quiet = overlay.and_then(|p| p.quiet).or(base.quiet);
-        let github = overlay
-            .and_then(|p| p.github.clone())
-            .or_else(|| base.github.clone());
-        let junit = overlay
-            .and_then(|p| p.junit.clone())
-            .or_else(|| base.junit.clone());
+        let github = overlay.and_then(|p| p.github.clone()).or_else(|| base.github.clone());
+        let junit = overlay.and_then(|p| p.junit.clone()).or_else(|| base.junit.clone());
 
         let mut env = base.env.clone();
         if let Some(p) = overlay {
@@ -1170,10 +1123,7 @@ proofs = ["tests/smoke"]
 "#;
 
     fn env(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-        pairs
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect()
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
     }
 
     #[test]
@@ -1217,17 +1167,15 @@ proofs = ["tests/smoke"]
     /// `ctx:<stem>` topics.
     #[test]
     fn parses_context_docs() {
-        let m = Manifest::parse(
-            "[run]\nproofs = [\"proofs\"]\ncontext = [\"docs/agent.md\", \"~/team/conventions.md\"]\n",
-        );
+        let m =
+            Manifest::parse("[run]\nproofs = [\"proofs\"]\ncontext = [\"docs/agent.md\", \"~/team/conventions.md\"]\n");
         // `context` belongs at the TOP level, not inside [run]. Misplacing it used to be silently
         // ignored — the agent docs simply never loaded, with nothing said. [run] is a closed
         // struct now, so the mistake is reported instead of absorbed.
         let err = m.expect_err("context inside [run] is a misplacement, not a silent no-op");
         assert!(err.contains("context"), "the error names the misplaced key: {err}");
 
-        let m = Manifest::parse("context = [\"docs/agent.md\"]\n[run]\nproofs = [\"proofs\"]\n")
-            .unwrap();
+        let m = Manifest::parse("context = [\"docs/agent.md\"]\n[run]\nproofs = [\"proofs\"]\n").unwrap();
         assert_eq!(m.resolve(None).unwrap().context, vec!["docs/agent.md".to_string()]);
     }
 
@@ -1248,16 +1196,10 @@ nats     = { git = "https://example.com/acme/prova-nats", rev = "abc123", entry 
         .unwrap();
         let r = m.resolve(None).unwrap();
         assert_eq!(r.dependencies.len(), 4);
-        assert_eq!(
-            r.dependencies["greet"],
-            PackageSource::Path("./plugins/greet.lua".into())
-        );
+        assert_eq!(r.dependencies["greet"], PackageSource::Path("./plugins/greet.lua".into()));
         assert_eq!(
             r.dependencies["fixtures"],
-            PackageSource::Detailed(PackageDetail {
-                path: Some("./test-support".into()),
-                ..Default::default()
-            })
+            PackageSource::Detailed(PackageDetail { path: Some("./test-support".into()), ..Default::default() })
         );
         assert_eq!(
             r.dependencies["rabbitmq"],
@@ -1297,10 +1239,7 @@ paths = ["services/rest"]
         let r = m.resolve(None).unwrap();
         assert_eq!(r.suites.len(), 2);
         assert_eq!(r.suites["grpc"].paths, vec!["services/grpc".to_string()]);
-        assert_eq!(
-            r.suites["grpc"].setup.as_deref(),
-            Some("services/grpc/suite.lua")
-        );
+        assert_eq!(r.suites["grpc"].setup.as_deref(), Some("services/grpc/suite.lua"));
         assert_eq!(r.suites["rest"].setup, None);
     }
 
@@ -1323,10 +1262,7 @@ redis = "acme:prova-redis@v1"
         let r = m.resolve(None).unwrap();
         assert_eq!(r.sources["acme"], "github:acme");
         assert_eq!(r.sources["mirror"], "https://git.acme.io/plugins");
-        assert_eq!(
-            r.dependencies["redis"],
-            PackageSource::Path("acme:prova-redis@v1".into())
-        );
+        assert_eq!(r.dependencies["redis"], PackageSource::Path("acme:prova-redis@v1".into()));
     }
 
     #[test]
@@ -1413,20 +1349,11 @@ proofs = ["proofs/smoke"]
         )
         .unwrap();
 
-        assert_eq!(
-            m.resolve(None).unwrap().packages_dir.as_deref(),
-            Some(".prova/plugins")
-        );
+        assert_eq!(m.resolve(None).unwrap().packages_dir.as_deref(), Some(".prova/plugins"));
         // Replaced, not added to.
-        assert_eq!(
-            m.resolve(Some("vendored")).unwrap().packages_dir.as_deref(),
-            Some("vendor/plugins")
-        );
+        assert_eq!(m.resolve(Some("vendored")).unwrap().packages_dir.as_deref(), Some("vendor/plugins"));
         // A profile silent about the root inherits the package's.
-        assert_eq!(
-            m.resolve(Some("smoke")).unwrap().packages_dir.as_deref(),
-            Some(".prova/plugins")
-        );
+        assert_eq!(m.resolve(Some("smoke")).unwrap().packages_dir.as_deref(), Some(".prova/plugins"));
         // No `plugin_root` anywhere means nothing is scanned — no built-in fallback.
         let bare = Manifest::parse("[run]\nproofs = [\"proofs\"]\n").unwrap();
         assert!(bare.resolve(None).unwrap().packages_dir.is_none());
@@ -1453,10 +1380,7 @@ redis = "./plugins/redis-ci.lua"
         // Base run: only the package-wide plugin.
         let base = m.resolve(None).unwrap();
         assert_eq!(base.dependencies.len(), 1);
-        assert_eq!(
-            base.dependencies["redis"],
-            PackageSource::Path("./plugins/redis.lua".into())
-        );
+        assert_eq!(base.dependencies["redis"], PackageSource::Path("./plugins/redis.lua".into()));
 
         // CI profile: adds kafka, and its redis entry wins over the package-wide one.
         let ci = m.resolve(Some("ci")).unwrap();
@@ -1469,10 +1393,7 @@ redis = "./plugins/redis-ci.lua"
                 ..Default::default()
             })
         );
-        assert_eq!(
-            ci.dependencies["redis"],
-            PackageSource::Path("./plugins/redis-ci.lua".into())
-        );
+        assert_eq!(ci.dependencies["redis"], PackageSource::Path("./plugins/redis-ci.lua".into()));
     }
 
     #[test]

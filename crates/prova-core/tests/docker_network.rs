@@ -21,21 +21,12 @@ fn docker_network_proof_runs_or_skips_gracefully() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/docker_network.lua");
     let summary = common::run_proof(&path);
 
-    assert_eq!(
-        summary.failed, 0,
-        "never fails, whether or not docker is present"
-    );
+    assert_eq!(summary.failed, 0, "never fails, whether or not docker is present");
     if docker_available() {
-        assert_eq!(
-            summary.passed, 1,
-            "the network proof passes when docker is present"
-        );
+        assert_eq!(summary.passed, 1, "the network proof passes when docker is present");
         assert_eq!(summary.skipped, 0);
     } else {
-        assert_eq!(
-            summary.skipped, 1,
-            "the network proof skips (requires docker) when it is absent"
-        );
+        assert_eq!(summary.skipped, 1, "the network proof skips (requires docker) when it is absent");
         assert_eq!(summary.passed, 0);
     }
 }

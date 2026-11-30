@@ -13,9 +13,7 @@ use prova_core::{run_path, NullReporter};
 /// pass on both sides of it.
 #[test]
 fn mock_passthrough_records_and_replays() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata")
-        .join("mock_proxy.lua");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join("mock_proxy.lua");
     let mut reporter = NullReporter;
     let summary = run_path(&path, &mut reporter).expect("run mock_proxy.lua");
     assert_eq!(summary.failed, 0, "failed");

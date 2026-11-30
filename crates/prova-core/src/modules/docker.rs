@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use bollard::container::{
-    Config, CreateContainerOptions, LogOutput, LogsOptions, NetworkingConfig,
-    RemoveContainerOptions, StartContainerOptions,
+    Config, CreateContainerOptions, LogOutput, LogsOptions, NetworkingConfig, RemoveContainerOptions,
+    StartContainerOptions,
 };
 use bollard::exec::{CreateExecOptions, StartExecOptions, StartExecResults};
 use bollard::image::CreateImageOptions;
@@ -12,9 +12,7 @@ use bollard::models::{EndpointSettings, HostConfig, PortBinding};
 use bollard::network::CreateNetworkOptions;
 use bollard::Docker;
 use futures::StreamExt;
-use mlua::{
-    AnyUserData, Function, Lua, Table, UserData, UserDataFields, UserDataMethods, Value,
-};
+use mlua::{AnyUserData, Function, Lua, Table, UserData, UserDataFields, UserDataMethods, Value};
 
 use crate::model::parse_duration;
 
@@ -59,13 +57,10 @@ impl UserData for Container {
         // The network alias this container was created with (nil if it joined no network, or
         // joined one without an alias). Set at create time from `docker.run`'s `alias`.
         methods.add_method("network_alias", |_, this, ()| Ok(this.alias.clone()));
-        methods.add_async_method("host_port", |_, this, port: u16| async move {
-            resolved_host_port(&this, port).await
-        });
+        methods
+            .add_async_method("host_port", |_, this, port: u16| async move { resolved_host_port(&this, port).await });
         methods.add_async_method("endpoint", |_, this, port: u16| async move {
-            resolved_host_port(&this, port)
-                .await
-                .map(|hp| format!("127.0.0.1:{hp}"))
+            resolved_host_port(&this, port).await.map(|hp| format!("127.0.0.1:{hp}"))
         });
         methods.add_async_method("logs", |_, this, ()| {
             let client = this.client.clone();
@@ -76,9 +71,7 @@ impl UserData for Container {
         methods.add_async_method("exec", |_, this, cmd: String| {
             let client = this.client.clone();
             let id = this.id.clone();
-            async move {
-                container_exec(&client, &id, vec!["sh".into(), "-c".into(), cmd], None).await
-            }
+            async move { container_exec(&client, &id, vec!["sh".into(), "-c".into(), cmd], None).await }
         });
         // Ergonomic: run a command (argv table = no shell/no quoting, or a string = `sh -c`),
         // optionally piping `opts.stdin`; raise on non-zero exit, return stdout. This is the
@@ -93,10 +86,7 @@ impl UserData for Container {
                 let (code, out, err) = container_exec(&client, &id, argv, stdin).await?;
                 if code != 0 {
                     let detail = if err.trim().is_empty() { &out } else { &err };
-                    return Err(mlua::Error::RuntimeError(format!(
-                        "container:run exited {code}: {}",
-                        detail.trim()
-                    )));
+                    return Err(mlua::Error::RuntimeError(format!("container:run exited {code}: {}", detail.trim())));
                 }
                 Ok(out)
             }
@@ -109,13 +99,7 @@ impl UserData for Container {
             async move {
                 if !already {
                     let _ = client
-                        .remove_container(
-                            &id,
-                            Some(RemoveContainerOptions {
-                                force: true,
-                                ..Default::default()
-                            }),
-                        )
+                        .remove_container(&id, Some(RemoveContainerOptions { force: true, ..Default::default() }))
                         .await;
                 }
                 Ok(())
@@ -190,10 +174,7 @@ fn unique_network_name() -> String {
     format!("prova-net-{}-{}", std::process::id(), n)
 }
 
-pub(crate) fn make(
-    lua: &Lua,
-    progress: &super::Arc<dyn super::Progress>,
-) -> mlua::Result<Table> {
+pub(crate) fn make(lua: &Lua, progress: &super::Arc<dyn super::Progress>) -> mlua::Result<Table> {
     let docker = lua.create_table()?;
     docker.set("run", run_fn(lua, progress)?)?;
     docker.set("build", build_fn(lua, progress)?)?;
@@ -204,24 +185,15 @@ pub(crate) fn make(
         "diagnostics",
         lua.create_function(|lua, ()| {
             let t = lua.create_table()?;
-            t.set(
-                "port_bind_recoveries",
-                PORT_BIND_RECOVERIES.load(Ordering::Relaxed),
-            )?;
-            t.set(
-                "port_bind_failures",
-                PORT_BIND_FAILURES.load(Ordering::Relaxed),
-            )?;
+            t.set("port_bind_recoveries", PORT_BIND_RECOVERIES.load(Ordering::Relaxed))?;
+            t.set("port_bind_failures", PORT_BIND_FAILURES.load(Ordering::Relaxed))?;
             Ok(t)
         })?,
     )?;
     Ok(docker)
 }
 
-fn run_fn(
-    lua: &Lua,
-    progress: &super::Arc<dyn super::Progress>,
-) -> mlua::Result<Function> {
+fn run_fn(lua: &Lua, progress: &super::Arc<dyn super::Progress>) -> mlua::Result<Function> {
     let progress = super::Arc::clone(progress);
     lua.create_async_function(move |lua, opts: Table| {
         let progress = super::Arc::clone(&progress);
@@ -303,28 +275,20 @@ const WAIT_OPTS: &[&str] = crate::stub_opts::DOCKER_WAIT;
 impl BuildSpec {
     fn from_table(t: &Table) -> mlua::Result<Self> {
         crate::opts::reject_unknown(t, BUILD_OPTS, "docker.build")?;
-        let context: String = t.get::<Option<String>>("context")?.ok_or_else(|| {
-            mlua::Error::RuntimeError(
-                "docker.build: `context` (a directory) is required".into(),
-            )
-        })?;
+        let context: String = t
+            .get::<Option<String>>("context")?
+            .ok_or_else(|| mlua::Error::RuntimeError("docker.build: `context` (a directory) is required".into()))?;
         if !std::path::Path::new(&context).is_dir() {
-            return Err(mlua::Error::RuntimeError(format!(
-                "docker.build: context `{context}` is not a directory"
-            )));
+            return Err(mlua::Error::RuntimeError(format!("docker.build: context `{context}` is not a directory")));
         }
-        let dockerfile = t
-            .get::<Option<String>>("dockerfile")?
-            .unwrap_or_else(|| "Dockerfile".to_string());
+        let dockerfile = t.get::<Option<String>>("dockerfile")?.unwrap_or_else(|| "Dockerfile".to_string());
         // Fail here rather than handing the builder a path it rejects with a murkier message.
         if !std::path::Path::new(&context).join(&dockerfile).is_file() {
             return Err(mlua::Error::RuntimeError(format!(
                 "docker.build: no dockerfile at `{dockerfile}` (relative to context `{context}`)"
             )));
         }
-        let tag = t
-            .get::<Option<String>>("tag")?
-            .unwrap_or_else(|| default_build_tag(&context));
+        let tag = t.get::<Option<String>>("tag")?.unwrap_or_else(|| default_build_tag(&context));
 
         let mut buildargs = Vec::new();
         if let Some(args) = t.get::<Option<Table>>("buildargs")? {
@@ -428,10 +392,7 @@ impl BuildSpec {
 /// It costs nothing in requirements: the `docker` capability gate already probes `docker info`
 /// through this same CLI, so any test that can reach a daemon can run it (and
 /// `create_managed_network` sets the shell-out precedent).
-fn build_fn(
-    lua: &Lua,
-    progress: &super::Arc<dyn super::Progress>,
-) -> mlua::Result<Function> {
+fn build_fn(lua: &Lua, progress: &super::Arc<dyn super::Progress>) -> mlua::Result<Function> {
     let progress = super::Arc::clone(progress);
     lua.create_async_function(move |_, opts: Table| {
         let progress = super::Arc::clone(&progress);
@@ -439,8 +400,7 @@ fn build_fn(
         async move {
             super::runtime_only("docker.build")?;
             let spec = spec?;
-            let activity =
-                super::progress::start(&progress, super::Kind::Build, spec.tag.clone());
+            let activity = super::progress::start(&progress, super::Kind::Build, spec.tag.clone());
             let out = build(spec).await;
             match &out {
                 Ok(_) => activity.done(),
@@ -455,25 +415,15 @@ async fn build(spec: BuildSpec) -> mlua::Result<String> {
     let mut cmd = tokio::process::Command::new("docker");
     // The dockerfile is context-relative (Docker's rule); the CLI wants a path it can open, so
     // join it back onto the context for -f.
-    cmd.arg("build")
-        .arg("-f")
-        .arg(std::path::Path::new(&spec.context).join(&spec.dockerfile))
-        .arg("-t")
-        .arg(&spec.tag);
+    cmd.arg("build").arg("-f").arg(std::path::Path::new(&spec.context).join(&spec.dockerfile)).arg("-t").arg(&spec.tag);
     for (k, v) in &spec.buildargs {
         cmd.arg("--build-arg").arg(format!("{k}={v}"));
     }
 
     // Inline `value` secrets need to exist as files for the CLI to read. Hold the temp dir in a
     // guard so it is removed when this function returns — success, failure, or early `?`.
-    let secret_dir = if spec
-        .secrets
-        .iter()
-        .any(|(_, s)| matches!(s, BuildSecret::Value(_)))
-    {
-        Some(SecretDir(
-            crate::engine::make_tempdir().map_err(|e| derr(format!("docker.build: {e}")))?,
-        ))
+    let secret_dir = if spec.secrets.iter().any(|(_, s)| matches!(s, BuildSecret::Value(_))) {
+        Some(SecretDir(crate::engine::make_tempdir().map_err(|e| derr(format!("docker.build: {e}")))?))
     } else {
         None
     };
@@ -487,15 +437,11 @@ async fn build(spec: BuildSpec) -> mlua::Result<String> {
             }
             BuildSecret::Value(value) => {
                 // The guard is created above iff a Value secret exists.
-                let dir = &secret_dir
-                    .as_ref()
-                    .ok_or_else(|| derr("docker.build: secret staging dir was not created"))?
-                    .0;
+                let dir =
+                    &secret_dir.as_ref().ok_or_else(|| derr("docker.build: secret staging dir was not created"))?.0;
                 let path = dir.join(id);
-                write_private(&path, value)
-                    .map_err(|e| derr(format!("docker.build: secret `{id}`: {e}")))?;
-                cmd.arg("--secret")
-                    .arg(format!("id={id},src={}", path.display()));
+                write_private(&path, value).map_err(|e| derr(format!("docker.build: secret `{id}`: {e}")))?;
+                cmd.arg("--secret").arg(format!("id={id},src={}", path.display()));
             }
         }
     }
@@ -515,10 +461,7 @@ async fn build(spec: BuildSpec) -> mlua::Result<String> {
     // wedged builder into a named failure in seconds, and routing through the supervisor also puts
     // the build in its own process group under prova's lease — so `kill -9 prova` no longer leaves
     // a `docker build` running.
-    let output = match super::shell::run_supervised(cmd, None, None, None, spec.first_byte, None)
-        .await
-        .map_err(derr)?
-    {
+    let output = match super::shell::run_supervised(cmd, None, None, None, spec.first_byte, None).await.map_err(derr)? {
         super::shell::Supervised::Finished(output) => output,
         super::shell::Supervised::Mute => {
             let bound = spec.first_byte.unwrap_or(DEFAULT_BUILD_FIRST_BYTE);
@@ -542,22 +485,13 @@ async fn build(spec: BuildSpec) -> mlua::Result<String> {
         // split across both — include each. Never hand back a tag for an image that isn't there.
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let log = [stdout.trim(), stderr.trim()]
-            .iter()
-            .filter(|p| !p.is_empty())
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("\n");
+        let log =
+            [stdout.trim(), stderr.trim()].iter().filter(|p| !p.is_empty()).cloned().collect::<Vec<_>>().join("\n");
         let status = match output.status.code() {
             Some(c) => format!("exit {c}"),
             None => "signalled".to_string(),
         };
-        return Err(derr(format!(
-            "build of `{}` failed ({}):\n{}",
-            spec.dockerfile,
-            status,
-            tail(&log, 4000)
-        )));
+        return Err(derr(format!("build of `{}` failed ({}):\n{}", spec.dockerfile, status, tail(&log, 4000))));
     }
     Ok(spec.tag)
 }
@@ -622,11 +556,7 @@ fn network_fn(lua: &Lua) -> mlua::Result<Function> {
                 })
                 .await
                 .map_err(derr)?;
-            lua.create_userdata(Network {
-                client,
-                name,
-                removed: false,
-            })
+            lua.create_userdata(Network { client, name, removed: false })
         }
     })
 }
@@ -644,21 +574,14 @@ pub(crate) fn create_managed_network(lua: &Lua) -> mlua::Result<AnyUserData> {
         .output()
         .map_err(derr)?;
     if !output.status.success() {
-        return Err(derr(format!(
-            "network create failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
+        return Err(derr(format!("network create failed: {}", String::from_utf8_lossy(&output.stderr).trim())));
     }
     // The one client that cannot negotiate: this seam is synchronous, and negotiation needs an
     // await. Harmless here — this handle only ever removes the network again, which every API
     // version in range agrees on. Everything version-sensitive (container create/start/inspect)
     // goes through `connect()`.
     let client = local_client().map_err(derr)?;
-    lua.create_userdata(Network {
-        client,
-        name,
-        removed: false,
-    })
+    lua.create_userdata(Network { client, name, removed: false })
 }
 
 struct Wait {
@@ -718,13 +641,9 @@ impl Spec {
                 match entry {
                     mlua::Value::Integer(i) => ports.push((i as u16, None)),
                     mlua::Value::Table(t) => {
-                        let container = t
-                            .get::<Option<u16>>("container")?
-                            .or(t.get::<Option<u16>>(1)?)
-                            .ok_or_else(|| {
-                                mlua::Error::RuntimeError(
-                                    "docker.run port table needs a container port".into(),
-                                )
+                        let container =
+                            t.get::<Option<u16>>("container")?.or(t.get::<Option<u16>>(1)?).ok_or_else(|| {
+                                mlua::Error::RuntimeError("docker.run port table needs a container port".into())
                             })?;
                         let host = t.get::<Option<u16>>("host")?.or(t.get::<Option<u16>>(2)?);
                         ports.push((container, host));
@@ -753,12 +672,7 @@ impl Spec {
         // `cmd` is a command vector (argv), run directly in the container with no shell —
         // same convention as `container:run`'s table form.
         let cmd = w.get::<Option<Vec<String>>>("cmd")?;
-        if [port.is_some(), log.is_some(), cmd.is_some()]
-            .iter()
-            .filter(|set| **set)
-            .count()
-            > 1
-        {
+        if [port.is_some(), log.is_some(), cmd.is_some()].iter().filter(|set| **set).count() > 1 {
             return Err(mlua::Error::RuntimeError(
                 "docker.run `wait` takes exactly one of `port`, `log`, or `cmd` — they \
                  are different readiness signals and cannot be combined"
@@ -770,11 +684,14 @@ impl Spec {
             log,
             cmd,
             timeout: match w.get::<Option<String>>("timeout")? {
-                Some(s) => crate::model::require_duration("docker.run wait", "timeout", &s).map_err(mlua::Error::RuntimeError)?,
+                Some(s) => crate::model::require_duration("docker.run wait", "timeout", &s)
+                    .map_err(mlua::Error::RuntimeError)?,
                 None => Duration::from_secs(30),
             },
             every: match w.get::<Option<String>>("every")? {
-                Some(s) => crate::model::require_duration("docker.run wait", "every", &s).map_err(mlua::Error::RuntimeError)?,
+                Some(s) => {
+                    crate::model::require_duration("docker.run wait", "every", &s).map_err(mlua::Error::RuntimeError)?
+                }
                 None => Duration::from_millis(250),
             },
         }))
@@ -782,21 +699,15 @@ impl Spec {
 
     fn from_table(opts: &Table) -> mlua::Result<Spec> {
         crate::opts::reject_unknown(opts, RUN_OPTS, "docker.run")?;
-        let image = opts.get::<Option<String>>("image")?.ok_or_else(|| {
-            mlua::Error::RuntimeError("docker.run requires an `image`".into())
-        })?;
+        let image = opts
+            .get::<Option<String>>("image")?
+            .ok_or_else(|| mlua::Error::RuntimeError("docker.run requires an `image`".into()))?;
         let ports = Self::parse_ports(opts)?;
         // `command` overrides the image's default CMD. Accept a string (whitespace-split) or a
         // list of args — e.g. "bin/pulsar standalone" or { "bin/pulsar", "standalone" }.
         let command = match opts.get::<mlua::Value>("command")? {
-            mlua::Value::String(s) => s
-                .to_str()?
-                .split_whitespace()
-                .map(|w| w.to_string())
-                .collect(),
-            mlua::Value::Table(t) => {
-                t.sequence_values::<String>().collect::<mlua::Result<_>>()?
-            }
+            mlua::Value::String(s) => s.to_str()?.split_whitespace().map(|w| w.to_string()).collect(),
+            mlua::Value::Table(t) => t.sequence_values::<String>().collect::<mlua::Result<_>>()?,
             _ => Vec::new(),
         };
         let mut env = Vec::new();
@@ -808,15 +719,12 @@ impl Spec {
         }
         let wait = Self::parse_wait(opts)?;
         // `network` accepts a `docker.network` handle (read its `.name`) or a raw name string.
-        const NETWORK_EXPECT: &str =
-            "docker.run `network` must be a docker.network handle or a name string";
+        const NETWORK_EXPECT: &str = "docker.run `network` must be a docker.network handle or a name string";
         let network = match opts.get::<Value>("network")? {
             Value::Nil => None,
             Value::String(s) => Some(s.to_str()?.to_string()),
             Value::UserData(ud) => {
-                let net = ud
-                    .borrow::<Network>()
-                    .map_err(|_| mlua::Error::RuntimeError(NETWORK_EXPECT.into()))?;
+                let net = ud.borrow::<Network>().map_err(|_| mlua::Error::RuntimeError(NETWORK_EXPECT.into()))?;
                 Some(net.name.clone())
             }
             other => {
@@ -826,13 +734,9 @@ impl Spec {
         };
         let alias = opts.get::<Option<String>>("alias")?;
         if alias.is_some() && network.is_none() {
-            return Err(mlua::Error::RuntimeError(
-                "docker.run `alias` requires a `network`".into(),
-            ));
+            return Err(mlua::Error::RuntimeError("docker.run `alias` requires a `network`".into()));
         }
-        let extra_hosts = opts
-            .get::<Option<Vec<String>>>("extra_hosts")?
-            .unwrap_or_default();
+        let extra_hosts = opts.get::<Option<Vec<String>>>("extra_hosts")?.unwrap_or_default();
         Ok(Spec {
             image,
             ports,
@@ -884,16 +788,11 @@ async fn connect() -> mlua::Result<Docker> {
     }
 }
 
-
 /// Pull the image only if it isn't already local — `docker run`'s own rule. A locally-BUILT
 /// image (docker.build) exists in no registry, so an unconditional pull fails it with a
 /// misleading "pull access denied / repository does not exist"; and for a pulled image, a
 /// tag that's already present skips a pointless registry round-trip.
-async fn pull_if_absent(
-    client: &Docker,
-    image: &str,
-    progress: &super::Arc<dyn super::Progress>,
-) -> mlua::Result<()> {
+async fn pull_if_absent(client: &Docker, image: &str, progress: &super::Arc<dyn super::Progress>) -> mlua::Result<()> {
     if client.inspect_image(image).await.is_ok() {
         return Ok(());
     }
@@ -902,15 +801,7 @@ async fn pull_if_absent(
     // this reports it instead of discarding it (docs/plans/run-progress-feedback.md #1).
     let activity = super::progress::start(progress, super::Kind::Pull, image.to_string());
     let (from_image, tag) = split_image(image);
-    let mut pull = client.create_image(
-        Some(CreateImageOptions {
-            from_image,
-            tag,
-            ..Default::default()
-        }),
-        None,
-        None,
-    );
+    let mut pull = client.create_image(Some(CreateImageOptions { from_image, tag, ..Default::default() }), None, None);
     // Layer ids seen, so the completion note can say how big the pull actually was. Counting
     // ids rather than stream items: bollard emits many messages per layer.
     let mut layers: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -946,10 +837,7 @@ fn container_config(spec: &Spec) -> Config<String> {
             key,
             Some(vec![PortBinding {
                 host_ip: Some("127.0.0.1".to_string()),
-                host_port: Some(
-                    host.map(|h| h.to_string())
-                        .unwrap_or_else(|| "0".to_string()),
-                ),
+                host_port: Some(host.map(|h| h.to_string()).unwrap_or_else(|| "0".to_string())),
             }]),
         );
     }
@@ -977,10 +865,7 @@ fn container_config(spec: &Spec) -> Config<String> {
     }
 }
 
-async fn start(
-    spec: Spec,
-    progress: &super::Arc<dyn super::Progress>,
-) -> mlua::Result<Container> {
+async fn start(spec: Spec, progress: &super::Arc<dyn super::Progress>) -> mlua::Result<Container> {
     let client = connect().await?;
     pull_if_absent(&client, &spec.image, progress).await?;
     let config = container_config(&spec);
@@ -1005,10 +890,8 @@ async fn start(
     let mut id = String::new();
     let mut ports = HashMap::new();
     for attempt in 1..=attempts {
-        let created = client
-            .create_container(None::<CreateContainerOptions<String>>, config.clone())
-            .await
-            .map_err(derr)?;
+        let created =
+            client.create_container(None::<CreateContainerOptions<String>>, config.clone()).await.map_err(derr)?;
         id = created.id;
         // BETWEEN create and start: the container must see its files at boot, and a started
         // container has already read them (docs/design/agent-ergonomics.md#containerized-mounts).
@@ -1017,19 +900,13 @@ async fn start(
             client
                 .upload_to_container(
                     &id,
-                    Some(bollard::container::UploadToContainerOptions {
-                        path: "/",
-                        ..Default::default()
-                    }),
+                    Some(bollard::container::UploadToContainerOptions { path: "/", ..Default::default() }),
                     archive.into(),
                 )
                 .await
                 .map_err(derr)?;
         }
-        client
-            .start_container(&id, None::<StartContainerOptions<String>>)
-            .await
-            .map_err(derr)?;
+        client.start_container(&id, None::<StartContainerOptions<String>>).await.map_err(derr)?;
 
         // Short and best-effort: mappings are almost always already there, and anything merely
         // late is re-resolved on demand by `host_port`. Nothing here blocks a container that
@@ -1068,8 +945,7 @@ async fn start(
         }
         if attempt == attempts {
             PORT_BIND_FAILURES.fetch_add(1, Ordering::Relaxed);
-            let mut stuck: Vec<String> =
-                scan.bound_empty.iter().map(|p| p.to_string()).collect();
+            let mut stuck: Vec<String> = scan.bound_empty.iter().map(|p| p.to_string()).collect();
             stuck.sort();
             return Err(mlua::Error::RuntimeError(format!(
                 "docker.run: this runtime exposed port(s) {} but bound nothing to them, on \
@@ -1079,15 +955,7 @@ async fn start(
             )));
         }
         // Discard the unusable container before trying again, so a retry cannot leak one.
-        let _ = client
-            .remove_container(
-                &id,
-                Some(RemoveContainerOptions {
-                    force: true,
-                    ..Default::default()
-                }),
-            )
-            .await;
+        let _ = client.remove_container(&id, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
         tokio::time::sleep(BACKOFF[attempt - 1]).await;
     }
 
@@ -1106,8 +974,8 @@ async fn start(
     Ok(container)
 }
 
-mod files;
 mod endpoint;
+mod files;
 use endpoint::local_client;
 mod readiness;
 use readiness::*;
@@ -1125,10 +993,7 @@ async fn tail_logs(client: &Docker, id: &str) -> String {
         return "\n  (container produced no log output)".to_string();
     }
     let start = lines.len().saturating_sub(KEEP);
-    let shown = lines[start..]
-        .iter()
-        .map(|l| format!("\n  | {l}"))
-        .collect::<String>();
+    let shown = lines[start..].iter().map(|l| format!("\n  | {l}")).collect::<String>();
     format!("\n  last {} log line(s):{shown}", lines.len() - start)
 }
 
@@ -1176,37 +1041,21 @@ async fn container_exec(
         .await
         .map_err(derr)?;
     let (mut stdout, mut stderr) = (String::new(), String::new());
-    if let StartExecResults::Attached {
-        mut output,
-        mut input,
-    } = client
-        .start_exec(
-            &exec.id,
-            Some(StartExecOptions {
-                detach: false,
-                ..Default::default()
-            }),
-        )
+    if let StartExecResults::Attached { mut output, mut input } = client
+        .start_exec(&exec.id, Some(StartExecOptions { detach: false, ..Default::default() }))
         .await
         .map_err(derr)?
     {
         if let Some(data) = stdin {
             use tokio::io::AsyncWriteExt;
-            input
-                .write_all(data.as_bytes())
-                .await
-                .map_err(|e| derr(bollard::errors::Error::IOError { err: e }))?;
+            input.write_all(data.as_bytes()).await.map_err(|e| derr(bollard::errors::Error::IOError { err: e }))?;
             let _ = input.shutdown().await;
         }
         drop(input);
         while let Some(item) = output.next().await {
             match item.map_err(derr)? {
-                LogOutput::StdOut { message } => {
-                    stdout.push_str(&String::from_utf8_lossy(&message))
-                }
-                LogOutput::StdErr { message } => {
-                    stderr.push_str(&String::from_utf8_lossy(&message))
-                }
+                LogOutput::StdOut { message } => stdout.push_str(&String::from_utf8_lossy(&message)),
+                LogOutput::StdErr { message } => stderr.push_str(&String::from_utf8_lossy(&message)),
                 _ => {}
             }
         }
@@ -1218,10 +1067,7 @@ async fn container_exec(
 /// Parse `container:run` arguments off the Lua boundary into owned values (so nothing `!Send`
 /// crosses the `await`). A **string** command runs under `sh -c` (a shell — for pipes/globs); an
 /// **argv table** runs directly with no shell, so no quoting is needed. `opts.stdin` is piped in.
-fn parse_run_cmd(
-    cmd: Value,
-    opts: Option<Table>,
-) -> mlua::Result<(Vec<String>, Option<String>)> {
+fn parse_run_cmd(cmd: Value, opts: Option<Table>) -> mlua::Result<(Vec<String>, Option<String>)> {
     let argv = match cmd {
         Value::String(s) => vec!["sh".to_string(), "-c".to_string(), s.to_str()?.to_string()],
         Value::Table(t) => {
@@ -1230,9 +1076,7 @@ fn parse_run_cmd(
                 v.push(item?);
             }
             if v.is_empty() {
-                return Err(mlua::Error::RuntimeError(
-                    "container:run: empty argv table".into(),
-                ));
+                return Err(mlua::Error::RuntimeError("container:run: empty argv table".into()));
             }
             v
         }
@@ -1279,19 +1123,11 @@ mod tests {
     }
 
     fn bind(host_port: &str) -> PortBinding {
-        PortBinding {
-            host_ip: Some("127.0.0.1".to_string()),
-            host_port: Some(host_port.to_string()),
-        }
+        PortBinding { host_ip: Some("127.0.0.1".to_string()), host_port: Some(host_port.to_string()) }
     }
 
-    fn map(
-        entries: Vec<(&str, Option<Vec<PortBinding>>)>,
-    ) -> HashMap<String, Option<Vec<PortBinding>>> {
-        entries
-            .into_iter()
-            .map(|(k, v)| (k.to_string(), v))
-            .collect()
+    fn map(entries: Vec<(&str, Option<Vec<PortBinding>>)>) -> HashMap<String, Option<Vec<PortBinding>>> {
+        entries.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
     }
 
     #[test]
@@ -1325,10 +1161,7 @@ mod tests {
     fn a_binding_without_a_usable_host_port_is_bound_nothing() {
         let no_port = map(vec![(
             "5432/tcp",
-            Some(vec![PortBinding {
-                host_ip: Some("127.0.0.1".to_string()),
-                host_port: None,
-            }]),
+            Some(vec![PortBinding { host_ip: Some("127.0.0.1".to_string()), host_port: None }]),
         )]);
         assert_eq!(classify_port(&no_port, 5432), PortState::BoundNothing);
 
@@ -1367,10 +1200,7 @@ mod tests {
             eprintln!("skipping: docker is not available");
             return;
         }
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("tokio runtime");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
 
         // One spoiled attempt: prova should replace the container and hand back a working one.
         let before = PORT_BIND_RECOVERIES.load(Ordering::Relaxed);
@@ -1396,20 +1226,9 @@ mod tests {
             Ok(_) => panic!("a permanently unbindable port must not be reported as success"),
             Err(e) => e.to_string(),
         };
-        assert!(
-            msg.contains("bound nothing"),
-            "the error must name the runtime defect, got: {msg}"
-        );
-        assert_eq!(
-            PORT_BIND_FAILURES.load(Ordering::Relaxed) - before_fail,
-            1,
-            "giving up must be counted"
-        );
-        assert_eq!(
-            PORT_BIND_RECOVERIES.load(Ordering::Relaxed) - before_recover,
-            0,
-            "giving up is not a recovery"
-        );
+        assert!(msg.contains("bound nothing"), "the error must name the runtime defect, got: {msg}");
+        assert_eq!(PORT_BIND_FAILURES.load(Ordering::Relaxed) - before_fail, 1, "giving up must be counted");
+        assert_eq!(PORT_BIND_RECOVERIES.load(Ordering::Relaxed) - before_recover, 0, "giving up is not a recovery");
     }
 
     /// A container that finished is not a runtime that failed to bind.
@@ -1426,10 +1245,7 @@ mod tests {
             eprintln!("skipping: docker is not available");
             return;
         }
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("tokio runtime");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
 
         let before_recover = PORT_BIND_RECOVERIES.load(Ordering::Relaxed);
         let before_fail = PORT_BIND_FAILURES.load(Ordering::Relaxed);
@@ -1460,10 +1276,7 @@ mod tests {
     /// the one asked for, and must not be mistaken for it.
     #[test]
     fn other_ports_do_not_answer_for_the_one_requested() {
-        let ports = map(vec![
-            ("80/tcp", Some(vec![bind("55000")])),
-            ("5432/udp", Some(vec![bind("55001")])),
-        ]);
+        let ports = map(vec![("80/tcp", Some(vec![bind("55000")])), ("5432/udp", Some(vec![bind("55001")]))]);
         assert_eq!(classify_port(&ports, 5432), PortState::NotYet);
         assert_eq!(classify_port(&ports, 80), PortState::Published(55000));
     }

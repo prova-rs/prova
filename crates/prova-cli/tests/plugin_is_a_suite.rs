@@ -20,13 +20,8 @@ fn write(root: &Path, rel: &str, body: &str) {
 }
 
 fn run(cwd: &Path) -> (bool, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_prova"))
-        .current_dir(cwd)
-        .arg("--json")
-        .output()
-        .unwrap();
-    let combined =
-        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    let out = Command::new(env!("CARGO_BIN_EXE_prova")).current_dir(cwd).arg("--json").output().unwrap();
+    let combined = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     (out.status.success(), combined)
 }
 
@@ -58,26 +53,16 @@ fn one_manifest_is_both_a_requireable_plugin_and_a_runnable_suite() {
     // (a) The suite face: `prova` in mylib/ runs its own proofs — the `[package]` section doesn't
     // interfere with being a runnable project.
     let (ok, out) = run(&base.join("mylib"));
-    assert!(
-        ok && out.contains("\"passed\":1"),
-        "mylib runs its own proofs: {out}"
-    );
+    assert!(ok && out.contains("\"passed\":1"), "mylib runs its own proofs: {out}");
 
     // (b) The plugin face: a consumer declares mylib and require()s it. Resolving the non-conventional
     // `src/mylib.lua` proves the searcher read `prova.toml [package] entry`.
-    write(
-        &base,
-        "app/prova.toml",
-        "[run]\nproofs = [\"proofs\"]\n\n[dependencies]\nmylib = { path = \"../mylib\" }\n",
-    );
+    write(&base, "app/prova.toml", "[run]\nproofs = [\"proofs\"]\n\n[dependencies]\nmylib = { path = \"../mylib\" }\n");
     write(
         &base,
         "app/proofs/uses_test.lua",
         "local m = require(\"mylib\")\nprova.test(\"consumer uses mylib\", function(t) t:expect(m.answer):equals(42) end)\n",
     );
     let (ok, out) = run(&base.join("app"));
-    assert!(
-        ok && out.contains("\"passed\":1"),
-        "consumer require(mylib) resolves via prova.toml [package]: {out}"
-    );
+    assert!(ok && out.contains("\"passed\":1"), "consumer require(mylib) resolves via prova.toml [package]: {out}");
 }

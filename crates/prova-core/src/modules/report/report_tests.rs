@@ -69,9 +69,7 @@ fn the_list_and_map_spellings_agree() {
     lua.globals().set("P", dir.join("a.json").to_str().unwrap()).unwrap();
 
     lua.load(r#"report.publish{ name="m", summary="s", forms = { json = P } }"#).exec().unwrap();
-    lua.load(r#"report.publish{ name="l", summary="s", forms = { { kind="json", path=P } } }"#)
-        .exec()
-        .unwrap();
+    lua.load(r#"report.publish{ name="l", summary="s", forms = { { kind="json", path=P } } }"#).exec().unwrap();
 
     let rows = published(&registry);
     let m = rows.iter().find(|r| r.name == "m").unwrap();
@@ -92,9 +90,7 @@ fn custody_copies_the_artifact_out_of_the_conducts_reach() {
     let (lua, registry) = env(Some(custody.clone()));
     lua.globals().set("P", produced.join("cov.json").to_str().unwrap()).unwrap();
 
-    lua.load(r#"report.publish{ name="coverage", summary="s", forms = { json = P } }"#)
-        .exec()
-        .unwrap();
+    lua.load(r#"report.publish{ name="coverage", summary="s", forms = { json = P } }"#).exec().unwrap();
 
     let rows = published(&registry);
     let filed = &rows[0].forms[0].path;
@@ -117,9 +113,7 @@ fn custody_copies_a_directory_whole() {
     let (lua, registry) = env(Some(custody.clone()));
     lua.globals().set("P", produced.join("html").to_str().unwrap()).unwrap();
 
-    lua.load(r#"report.publish{ name="coverage", summary="s", forms = { html = P } }"#)
-        .exec()
-        .unwrap();
+    lua.load(r#"report.publish{ name="coverage", summary="s", forms = { html = P } }"#).exec().unwrap();
 
     let filed = published(&registry)[0].forms[0].path.clone();
     // The address is the tree's ENTRY POINT, so `open $(…)` lands on the report rather than on a
@@ -156,12 +150,8 @@ fn republishing_a_name_replaces_it() {
     let (lua, registry) = env(None);
     lua.globals().set("P", dir.join("a.json").to_str().unwrap()).unwrap();
 
-    lua.load(r#"report.publish{ name="coverage", summary="first", forms = { json = P } }"#)
-        .exec()
-        .unwrap();
-    lua.load(r#"report.publish{ name="coverage", summary="second", forms = { json = P } }"#)
-        .exec()
-        .unwrap();
+    lua.load(r#"report.publish{ name="coverage", summary="first", forms = { json = P } }"#).exec().unwrap();
+    lua.load(r#"report.publish{ name="coverage", summary="second", forms = { json = P } }"#).exec().unwrap();
 
     let rows = published(&registry);
     assert_eq!(rows.len(), 1, "one row per name");
@@ -216,9 +206,7 @@ fn an_unfilable_artifact_is_reported_where_it_lies() {
     let (lua, registry) = env(Some(custody.clone()));
     lua.globals().set("P", "/nonexistent/nowhere/cov.json").unwrap();
 
-    lua.load(r#"report.publish{ name="coverage", summary="s", forms = { json = P } }"#)
-        .exec()
-        .unwrap();
+    lua.load(r#"report.publish{ name="coverage", summary="s", forms = { json = P } }"#).exec().unwrap();
 
     let filed = published(&registry)[0].forms[0].path.clone();
     assert_eq!(filed, std::path::PathBuf::from("/nonexistent/nowhere/cov.json"));

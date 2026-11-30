@@ -16,9 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use archetect_api::{
-    ClientMessage, ContextValue, ExistingFilePolicy, IoError, ScriptIoHandle, ScriptMessage,
-};
+use archetect_api::{ClientMessage, ContextValue, ExistingFilePolicy, IoError, ScriptIoHandle, ScriptMessage};
 
 /// Re-exported so callers of [`render_headless`] can build answer maps without a direct
 /// archetect-api dependency.
@@ -40,9 +38,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     // `archetect.verify{...}` is authoring sugar composed from prova primitives + fs/shell/yaml, so
     // it lives in Lua rather than Rust. It defines the function; the globals it uses are resolved
     // when it is *called* (at collection), by which point they all exist.
-    lua.load(VERIFY_LUA)
-        .set_name("@prova-archetect/verify")
-        .exec()?;
+    lua.load(VERIFY_LUA).set_name("@prova-archetect/verify").exec()?;
     Ok(())
 }
 
@@ -149,15 +145,12 @@ fn render(lua: &Lua, opts: Table) -> mlua::Result<Table> {
     let source: String = opts
         .get::<Option<String>>("source")?
         .ok_or_else(|| mlua::Error::RuntimeError("archetect.render requires a `source`".into()))?;
-    let switches: Vec<String> = opts
-        .get::<Option<Vec<String>>>("switches")?
-        .unwrap_or_default();
+    let switches: Vec<String> = opts.get::<Option<Vec<String>>>("switches")?.unwrap_or_default();
     let use_defaults = opts.get::<Option<bool>>("defaults")?.unwrap_or(false);
     let answers = parse_answers(opts.get::<Option<Table>>("answers")?)?;
     let destination = match opts.get::<Option<String>>("destination")? {
         Some(d) => PathBuf::from(d),
-        None => temp_destination()
-            .map_err(|e| mlua::Error::RuntimeError(format!("archetect.render tempdir: {e}")))?,
+        None => temp_destination().map_err(|e| mlua::Error::RuntimeError(format!("archetect.render tempdir: {e}")))?,
     };
 
     let writes = render_on_thread(source, destination.clone(), answers, switches, use_defaults)
@@ -214,8 +207,7 @@ fn render_on_thread(
     use_defaults: bool,
 ) -> Result<Vec<String>, String> {
     std::thread::spawn(move || {
-        render_headless(&source, &destination, answers, switches, use_defaults)
-            .map_err(|e| e.to_string())
+        render_headless(&source, &destination, answers, switches, use_defaults).map_err(|e| e.to_string())
     })
     .join()
     .map_err(|_| "archetect render thread panicked".to_string())?
@@ -240,9 +232,7 @@ pub fn render_headless(
     let dest = Utf8PathBuf::from_path_buf(destination.to_path_buf())
         .map_err(|_| ArchetectError::GeneralError("non-UTF-8 destination".into()))?;
 
-    let _serialized = render_mutex()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _serialized = render_mutex().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
 
     let writes = Arc::new(Mutex::new(Vec::new()));
     let diag = Arc::new(Mutex::new(None));
@@ -260,8 +250,8 @@ pub fn render_headless(
     // across runs instead of re-cloning every invocation. Matches `render_interactive`; a fixed XDG
     // path is inherently process-stable, so renders stay warm within a run. (Honors `XDG_CACHE_HOME`,
     // so a test that isolates the cache gets an isolated archetype cache.)
-    let layout = XdgSystemLayout::new()
-        .map_err(|e| ArchetectError::GeneralError(format!("archetect system layout: {e}")))?;
+    let layout =
+        XdgSystemLayout::new().map_err(|e| ArchetectError::GeneralError(format!("archetect system layout: {e}")))?;
 
     let archetect = Archetect::builder()
         .with_driver(handle)
@@ -281,9 +271,8 @@ pub fn render_headless(
 
     fold_diag(archetype.render(ctx), &diag)?;
 
-    let writes = Arc::try_unwrap(writes)
-        .map(|m| m.into_inner().unwrap_or_default())
-        .unwrap_or_else(|arc| lock(&arc).clone());
+    let writes =
+        Arc::try_unwrap(writes).map(|m| m.into_inner().unwrap_or_default()).unwrap_or_else(|arc| lock(&arc).clone());
     Ok(writes)
 }
 
@@ -339,19 +328,15 @@ pub fn render_interactive(
 
     // Serialize per process against archetect-core's process-global source tracking (same reason
     // `render_headless` does). `init` renders once, so this is virtually always uncontended.
-    let _serialized = render_mutex()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _serialized = render_mutex().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
 
     // `offline` forbids the network entirely: cached sources only; `update` is the complementary
     // knob — distrust the archetype cache and re-probe the source (`prova init -U`, one meaning
     // of -U everywhere: refresh cached assets — registry.md#update-flag-means-cached-assets).
-    let configuration = Configuration::default()
-        .with_headless(mode.headless)
-        .with_offline(mode.offline)
-        .with_force_update(mode.update);
-    let layout = XdgSystemLayout::new()
-        .map_err(|e| ArchetectError::GeneralError(format!("archetect system layout: {e}")))?;
+    let configuration =
+        Configuration::default().with_headless(mode.headless).with_offline(mode.offline).with_force_update(mode.update);
+    let layout =
+        XdgSystemLayout::new().map_err(|e| ArchetectError::GeneralError(format!("archetect system layout: {e}")))?;
 
     // The two drivers are different types, so the build+render is inlined per branch rather than
     // routed through one generic helper.
@@ -364,11 +349,8 @@ pub fn render_interactive(
             forward_print: true, // `prova init --headless`: the archetype's announcement is UX
             last_diag: diag.clone(),
         };
-        let archetect = Archetect::builder()
-            .with_driver(handle)
-            .with_configuration(configuration)
-            .with_layout(layout)
-            .build()?;
+        let archetect =
+            Archetect::builder().with_driver(handle).with_configuration(configuration).with_layout(layout).build()?;
         let archetype = archetect.new_archetype(source)?;
         let mut ctx = RenderContext::new(dest, answers);
         for switch in switches {
@@ -547,8 +529,7 @@ fn path_handle(lua: &Lua, path: String) -> mlua::Result<Table> {
         "read",
         lua.create_function(|_, this: Table| {
             let path: String = this.get("path")?;
-            std::fs::read_to_string(&path)
-                .map_err(|e| mlua::Error::RuntimeError(format!("read {path:?}: {e}")))
+            std::fs::read_to_string(&path).map_err(|e| mlua::Error::RuntimeError(format!("read {path:?}: {e}")))
         })?,
     )?;
     Ok(handle)
@@ -561,17 +542,9 @@ fn join(base: &str, rel: &str) -> String {
 fn temp_destination() -> std::io::Result<PathBuf> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let mut path = std::env::temp_dir();
-    path.push(format!(
-        "prova-render-{}-{}-{}",
-        std::process::id(),
-        nanos,
-        n
-    ));
+    path.push(format!("prova-render-{}-{}-{}", std::process::id(), nanos, n));
     std::fs::create_dir_all(&path)?;
     Ok(path)
 }

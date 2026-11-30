@@ -196,9 +196,8 @@ impl CommandProbe {
     /// the vacuous green this whole contract exists to remove.
     pub fn validate(&self, name: &str) -> Result<(), String> {
         if let Some(p) = &self.pattern {
-            regex::Regex::new(p).map_err(|e| {
-                format!("[capabilities] {name}: pattern {p:?} is not a valid regex: {e}")
-            })?;
+            regex::Regex::new(p)
+                .map_err(|e| format!("[capabilities] {name}: pattern {p:?} is not a valid regex: {e}"))?;
         }
         if self.expect.is_some() && self.probe.is_none() {
             return Err(format!(
@@ -217,11 +216,7 @@ impl CommandProbe {
     pub fn docker_equivalent() -> Self {
         Self {
             command: "docker".to_string(),
-            probe: Some(vec![
-                "info".to_string(),
-                "--format".to_string(),
-                "{{.OSType}}".to_string(),
-            ]),
+            probe: Some(vec!["info".to_string(), "--format".to_string(), "{{.OSType}}".to_string()]),
             expect: Some("linux".to_string()),
             version: VersionQuery::Args(vec![
                 "version".to_string(),
@@ -245,12 +240,7 @@ impl CommandProbe {
                 let Some(expected) = &self.expect else {
                     return true;
                 };
-                if self
-                    .stream
-                    .pick(&out, &err)
-                    .trim()
-                    .eq_ignore_ascii_case(expected.trim())
-                {
+                if self.stream.pick(&out, &err).trim().eq_ignore_ascii_case(expected.trim()) {
                     return true;
                 }
                 // The command answered and said something else. That is a definitive NO — retrying
@@ -292,11 +282,7 @@ pub enum CapabilityFactory {
     /// `package = "env", capability = "gpu"` (or `factory = "capabilities.gpu"`) — a Lua predicate,
     /// invoked once at load. `options` is a pre-serialized Lua value expression handed to it as its
     /// only argument, or `None` to call it bare.
-    Package {
-        package: String,
-        factory: String,
-        options: Option<String>,
-    },
+    Package { package: String, factory: String, options: Option<String> },
     /// `command = "..."` and friends — the declarative probe.
     Command(CommandProbe),
     /// `intrinsic = "docker"` — one of prova's own checkers, possibly under a different name.
@@ -306,9 +292,7 @@ pub enum CapabilityFactory {
 /// Is `s` a legal capability name? `[A-Za-z0-9_-]+`, which is also what makes `"*"` safe as the
 /// fall-through policy key: it cannot collide with a name.
 pub(super) fn is_capability_name(s: &str) -> bool {
-    !s.is_empty()
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 /// Is `s` a dotted path of Lua identifiers? Manifest-supplied package and factory names are spliced
@@ -318,8 +302,7 @@ pub(super) fn is_ident_path(s: &str) -> bool {
     !s.is_empty()
         && s.split('.').all(|seg| {
             let mut c = seg.chars();
-            c.next()
-                .is_some_and(|f| f.is_ascii_alphabetic() || f == '_')
+            c.next().is_some_and(|f| f.is_ascii_alphabetic() || f == '_')
                 && c.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
         })
 }
@@ -373,8 +356,7 @@ impl Capabilities {
 
     /// Declare that `name` resolves to the built-in checker `preset`.
     pub fn declare_intrinsic(&mut self, name: &str, preset: &str) {
-        self.intrinsics
-            .insert(name.to_string(), preset.to_string());
+        self.intrinsics.insert(name.to_string(), preset.to_string());
     }
 
     /// Set the `"*"` fall-through policy.
@@ -419,11 +401,7 @@ impl Capabilities {
             out.push((name.clone(), DeclKind::Package));
         }
         out.extend(self.probes.keys().map(|n| (n.clone(), DeclKind::Command)));
-        out.extend(
-            self.intrinsics
-                .keys()
-                .map(|n| (n.clone(), DeclKind::Intrinsic)),
-        );
+        out.extend(self.intrinsics.keys().map(|n| (n.clone(), DeclKind::Intrinsic)));
         out.sort_by(|a, b| a.0.cmp(&b.0));
         out.dedup_by(|a, b| a.0 == b.0);
         out
@@ -448,17 +426,13 @@ impl Capabilities {
     /// *silent* redefinition, and a declaration the report names is not silent
     /// (docs/design/capabilities.md#overriding-a-builtin-is-declared).
     pub fn overrides_builtin(&self, name: &str) -> bool {
-        !matches!(self.declaration(name), None | Some(DeclKind::Intrinsic))
-            && is_builtin_capability(name)
+        !matches!(self.declaration(name), None | Some(DeclKind::Intrinsic)) && is_builtin_capability(name)
     }
 
     /// The undeclared names this run fell through to under [`UndeclaredPolicy::Warn`]. Drained by
     /// the CLI after the run to teach the missing declarations in one block.
     pub fn take_fell_through(&self) -> Vec<String> {
-        let mut set = self
-            .fell_through
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut set = self.fell_through.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         std::mem::take(&mut *set).into_iter().collect()
     }
 
@@ -494,10 +468,7 @@ impl Capabilities {
             return self.memo_available(name, || builtin_available(&owned));
         }
         if self.undeclared == UndeclaredPolicy::Warn {
-            self.fell_through
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(name.to_string());
+            self.fell_through.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(name.to_string());
         }
         let owned = name.to_string();
         self.memo_available(name, || binary_on_path(&owned))
@@ -530,36 +501,16 @@ impl Capabilities {
     /// across a subprocess spawn would let one worker's absent-docker backoff (8 attempts, 300ms
     /// apart) block every other worker asking about `unix`.
     fn memo_available(&self, name: &str, probe: impl FnOnce() -> bool) -> bool {
-        if let Some(hit) = self
-            .memo
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .available
-            .get(name)
-        {
+        if let Some(hit) = self.memo.lock().unwrap_or_else(std::sync::PoisonError::into_inner).available.get(name) {
             return *hit;
         }
         let answer = probe();
-        self.memo
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .available
-            .insert(name.to_string(), answer);
+        self.memo.lock().unwrap_or_else(std::sync::PoisonError::into_inner).available.insert(name.to_string(), answer);
         answer
     }
 
-    fn memo_version(
-        &self,
-        name: &str,
-        probe: impl FnOnce() -> Option<semver::Version>,
-    ) -> Option<semver::Version> {
-        if let Some(hit) = self
-            .memo
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .version
-            .get(name)
-        {
+    fn memo_version(&self, name: &str, probe: impl FnOnce() -> Option<semver::Version>) -> Option<semver::Version> {
+        if let Some(hit) = self.memo.lock().unwrap_or_else(std::sync::PoisonError::into_inner).version.get(name) {
             return hit.clone();
         }
         let answer = probe();
@@ -595,10 +546,9 @@ impl Capabilities {
         match self.version(parsed.name) {
             Some(v) if req.matches(&v) => Ok(None),
             Some(v) => Ok(Some(format!("{} {v} does not satisfy {req}", parsed.name))),
-            None => Ok(Some(format!(
-                "{}'s version could not be determined, so {req} cannot be confirmed",
-                parsed.name
-            ))),
+            None => {
+                Ok(Some(format!("{}'s version could not be determined, so {req} cannot be confirmed", parsed.name)))
+            }
         }
     }
 
@@ -609,9 +559,7 @@ impl Capabilities {
     /// Built-ins pass undeclared: prova defines them, so they are not names the project left
     /// unnailed-down (docs/design/capabilities.md#strict-governs-only-undefined-names).
     fn check_declared(&self, name: &str) -> Result<(), String> {
-        if self.undeclared != UndeclaredPolicy::Error
-            || self.declaration(name).is_some()
-            || is_builtin_capability(name)
+        if self.undeclared != UndeclaredPolicy::Error || self.declaration(name).is_some() || is_builtin_capability(name)
         {
             return Ok(());
         }
@@ -653,42 +601,31 @@ impl Capabilities {
             detail.push(("command".into(), probe.command.clone()));
             match &probe.probe {
                 Some(args) => {
-                    detail.push((
-                        "availability".into(),
-                        format!("{} {}", probe.command, args.join(" ")),
-                    ));
+                    detail.push(("availability".into(), format!("{} {}", probe.command, args.join(" "))));
                     match run_streams(&probe.command, args) {
-                        Some((out, err)) => detail.push((
-                            "→ output".into(),
-                            probe.stream.pick(&out, &err).trim().to_string(),
-                        )),
-                        None => detail.push((
-                            "→ output".into(),
-                            "(the command is absent or exited non-zero)".into(),
-                        )),
+                        Some((out, err)) => {
+                            detail.push(("→ output".into(), probe.stream.pick(&out, &err).trim().to_string()))
+                        }
+                        None => detail.push(("→ output".into(), "(the command is absent or exited non-zero)".into())),
                     }
                     if let Some(expected) = &probe.expect {
                         detail.push(("expect".into(), expected.clone()));
                     }
                 }
-                None => detail.push((
-                    "availability".into(),
-                    format!("`{}` on PATH (no `probe` declared)", probe.command),
-                )),
+                None => {
+                    detail.push(("availability".into(), format!("`{}` on PATH (no `probe` declared)", probe.command)))
+                }
             }
             match &probe.version {
-                VersionQuery::None => detail.push((
-                    "version via".into(),
-                    "nothing — declared `version = false`".into(),
-                )),
-                VersionQuery::Heuristic => detail.push((
-                    "version via".into(),
-                    format!("{} --version (the default heuristic)", probe.command),
-                )),
-                VersionQuery::Args(args) => detail.push((
-                    "version via".into(),
-                    format!("{} {}", probe.command, args.join(" ")),
-                )),
+                VersionQuery::None => {
+                    detail.push(("version via".into(), "nothing — declared `version = false`".into()))
+                }
+                VersionQuery::Heuristic => {
+                    detail.push(("version via".into(), format!("{} --version (the default heuristic)", probe.command)))
+                }
+                VersionQuery::Args(args) => {
+                    detail.push(("version via".into(), format!("{} {}", probe.command, args.join(" "))))
+                }
             }
             // The raw version output is the row that closes the diagnostic gap: a wrong-version
             // skip reported the numbers and never what produced them.
@@ -698,14 +635,10 @@ impl Capabilities {
                     _ => vec!["--version".to_string()],
                 };
                 match run_streams(&probe.command, &args) {
-                    Some((out, err)) => detail.push((
-                        "→ output".into(),
-                        probe.stream.pick(&out, &err).trim().to_string(),
-                    )),
-                    None => detail.push((
-                        "→ output".into(),
-                        "(the command is absent or exited non-zero)".into(),
-                    )),
+                    Some((out, err)) => {
+                        detail.push(("→ output".into(), probe.stream.pick(&out, &err).trim().to_string()))
+                    }
+                    None => detail.push(("→ output".into(), "(the command is absent or exited non-zero)".into())),
                 }
             }
             if let Some(p) = &probe.pattern {
@@ -716,10 +649,7 @@ impl Capabilities {
             detail.push(("checker".into(), format!("prova's built-in {preset:?}")));
         }
         if self.overrides_builtin(name) {
-            detail.push((
-                "overrides".into(),
-                format!("prova's built-in {name:?} — this package redefines it"),
-            ));
+            detail.push(("overrides".into(), format!("prova's built-in {name:?} — this package redefines it")));
         }
         CapabilityExplanation {
             name: name.to_string(),
@@ -751,10 +681,8 @@ pub struct CapabilityExplanation {
 /// overriding dangerous. A manifest `[capabilities]` entry may override a built-in, because the
 /// manifest is the one file a reader consults to learn what a name means.
 pub fn is_builtin_capability(name: &str) -> bool {
-    matches!(
-        name,
-        "docker" | "github" | "network" | "internet" | "unix" | "windows"
-    ) || native_capability_compiled(name).is_some()
+    matches!(name, "docker" | "github" | "network" | "internet" | "unix" | "windows")
+        || native_capability_compiled(name).is_some()
 }
 
 /// The built-in capability vocabulary prova probes by name — the enumerable core behind
@@ -788,9 +716,7 @@ impl<'a> CapabilityExpr<'a> {
         let expr = expr.trim();
         // The name runs until whitespace or the first constraint character, so `git>=1.0` and
         // `git >= 1.0` are the same expression — whitespace is not meaning.
-        let split = expr
-            .find(|c: char| c.is_whitespace() || "<>=^~".contains(c))
-            .unwrap_or(expr.len());
+        let split = expr.find(|c: char| c.is_whitespace() || "<>=^~".contains(c)).unwrap_or(expr.len());
         let (name, rest) = expr.split_at(split);
         let name = name.trim();
         let rest = rest.trim();
@@ -801,10 +727,7 @@ impl<'a> CapabilityExpr<'a> {
             return Ok(Self { name, req: None });
         }
         match semver::VersionReq::parse(rest) {
-            Ok(req) => Ok(Self {
-                name,
-                req: Some(req),
-            }),
+            Ok(req) => Ok(Self { name, req: Some(req) }),
             Err(e) => Err(format!(
                 "invalid capability expression {expr:?}: {e} \
                  (expected a semver constraint like \">= 9\", \"^20\", or \">= 1.0, < 3.0\")"
@@ -890,10 +813,7 @@ pub(super) fn parse_first_version(text: &str) -> Option<semver::Version> {
 
 /// Run `program args…` and capture stdout, or `None` if it cannot be run.
 pub(super) fn run_capture(program: &str, args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new(program)
-        .args(args)
-        .output()
-        .ok()?;
+    let out = std::process::Command::new(program).args(args).output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -906,17 +826,11 @@ pub(super) fn run_capture(program: &str, args: &[&str]) -> Option<String> {
 /// below that decision — and because `expect` and version parsing may want different halves of the
 /// same invocation's output.
 pub(super) fn run_streams(program: &str, args: &[String]) -> Option<(String, String)> {
-    let out = std::process::Command::new(program)
-        .args(args)
-        .output()
-        .ok()?;
+    let out = std::process::Command::new(program).args(args).output().ok()?;
     if !out.status.success() {
         return None;
     }
-    Some((
-        String::from_utf8_lossy(&out.stdout).to_string(),
-        String::from_utf8_lossy(&out.stderr).to_string(),
-    ))
+    Some((String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string()))
 }
 
 /// Is `name` a built-in capability this host provides? The base layer under [`Capabilities`]: a
@@ -1002,11 +916,7 @@ pub fn docker_runs_linux_containers() -> bool {
     std::process::Command::new("docker")
         .args(["info", "--format", "{{.OSType}}"])
         .output()
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .trim()
-                .eq_ignore_ascii_case("linux")
-        })
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().eq_ignore_ascii_case("linux"))
         .unwrap_or(false)
 }
 
@@ -1034,14 +944,8 @@ pub(super) fn binary_on_path(name: &str) -> bool {
 
     let mut candidates = vec![name.to_string()];
     if cfg!(windows) {
-        let pathext =
-            std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
-        candidates.extend(
-            pathext
-                .split(';')
-                .filter(|ext| !ext.is_empty())
-                .map(|ext| format!("{name}{ext}")),
-        );
+        let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+        candidates.extend(pathext.split(';').filter(|ext| !ext.is_empty()).map(|ext| format!("{name}{ext}")));
     }
 
     std::env::split_paths(&path).any(|dir| candidates.iter().any(|file| dir.join(file).is_file()))
@@ -1092,20 +996,11 @@ mod tests {
             ..Default::default()
         };
         assert!(yes.available(), "matching output is available");
-        let no = CommandProbe {
-            expect: Some("windows".into()),
-            ..yes.clone()
-        };
-        assert!(
-            !no.available(),
-            "a command that answers the WRONG thing is unavailable, not available"
-        );
+        let no = CommandProbe { expect: Some("windows".into()), ..yes.clone() };
+        assert!(!no.available(), "a command that answers the WRONG thing is unavailable, not available");
         // Exit code alone is not enough when `expect` is declared — that conflation is the bug the
         // docker checker exists to avoid.
-        let fails = CommandProbe {
-            probe: Some(vec!["-c".into(), "exit 3".into()]),
-            ..yes.clone()
-        };
+        let fails = CommandProbe { probe: Some(vec!["-c".into(), "exit 3".into()]), ..yes.clone() };
         assert!(!fails.available(), "a non-zero exit is unavailable");
     }
 
@@ -1120,10 +1015,7 @@ mod tests {
             command: "sh".into(),
             probe: None,
             expect: None,
-            version: VersionQuery::Args(vec![
-                "-c".into(),
-                "echo 'tool version 4.5.6' 1>&2".into(),
-            ]),
+            version: VersionQuery::Args(vec!["-c".into(), "echo 'tool version 4.5.6' 1>&2".into()]),
             stream: Stream::Stderr,
             pattern: None,
             retries: 1,
@@ -1131,10 +1023,7 @@ mod tests {
         assert_eq!(probe.version(), Some(semver::Version::new(4, 5, 6)));
         // The same invocation read from stdout finds nothing — which is the whole point: the stream
         // is meaning, not decoration.
-        let stdout_only = CommandProbe {
-            stream: Stream::Stdout,
-            ..probe.clone()
-        };
+        let stdout_only = CommandProbe { stream: Stream::Stdout, ..probe.clone() };
         assert_eq!(stdout_only.version(), None);
     }
 
@@ -1144,10 +1033,7 @@ mod tests {
     #[test]
     fn a_pattern_picks_the_right_number_out_of_structure() {
         let text = "Client Version: v1.30.2\nKustomize Version: v5.0.4\n";
-        assert_eq!(
-            extract_version(text, Some("Client Version: v([0-9.]+)")),
-            Some(semver::Version::new(1, 30, 2))
-        );
+        assert_eq!(extract_version(text, Some("Client Version: v([0-9.]+)")), Some(semver::Version::new(1, 30, 2)));
         // The whole match is used when the pattern has no capture group.
         assert_eq!(
             extract_version("build 9.9.9 ok", Some("[0-9]+\\.[0-9]+\\.[0-9]+")),
@@ -1157,33 +1043,19 @@ mod tests {
         // constraint unsatisfiable rather than quietly satisfied.
         assert_eq!(extract_version(text, Some("Server Version: v([0-9.]+)")), None);
         // A two-component version still normalizes, so the pattern author need not pad it.
-        assert_eq!(
-            extract_version("v2.7", Some("v([0-9.]+)")),
-            Some(semver::Version::new(2, 7, 0))
-        );
+        assert_eq!(extract_version("v2.7", Some("v([0-9.]+)")), Some(semver::Version::new(2, 7, 0)));
     }
 
     /// A malformed pattern is a config error at declaration time, not a version that silently never
     /// parses — which would skip forever and read as green.
     #[test]
     fn a_malformed_pattern_is_refused_at_declaration() {
-        let probe = CommandProbe {
-            command: "sh".into(),
-            pattern: Some("([0-9".into()),
-            ..Default::default()
-        };
+        let probe = CommandProbe { command: "sh".into(), pattern: Some("([0-9".into()), ..Default::default() };
         let err = probe.validate("x").expect_err("refused");
         assert!(err.contains("not a valid regex"), "{err}");
         // `expect` without `probe` has nothing to compare against.
-        let orphan = CommandProbe {
-            command: "sh".into(),
-            expect: Some("linux".into()),
-            ..Default::default()
-        };
-        assert!(orphan
-            .validate("x")
-            .expect_err("refused")
-            .contains("needs a `probe`"));
+        let orphan = CommandProbe { command: "sh".into(), expect: Some("linux".into()), ..Default::default() };
+        assert!(orphan.validate("x").expect_err("refused").contains("needs a `probe`"));
     }
 
     /// A declared "no" never falls through to the layers below it. `sh` is on PATH everywhere this
@@ -1194,10 +1066,7 @@ mod tests {
         let mut caps = Capabilities::default();
         assert!(caps.available("sh"), "sh is on PATH, so it starts available");
         caps.register_absent("sh");
-        assert!(
-            !caps.available("sh"),
-            "a declared no must not fall through to a PATH probe that says yes"
-        );
+        assert!(!caps.available("sh"), "a declared no must not fall through to a PATH probe that says yes");
     }
 
     /// The fall-through policy: `probe` answers, `error` refuses as a CONFIG error (an unmet
@@ -1209,9 +1078,8 @@ mod tests {
         assert!(caps.expr_status("some-tool-that-is-not-here").is_ok());
 
         caps.set_undeclared_policy(UndeclaredPolicy::Error);
-        let err = caps
-            .expr_status("some-tool-that-is-not-here")
-            .expect_err("a closed vocabulary refuses an undeclared name");
+        let err =
+            caps.expr_status("some-tool-that-is-not-here").expect_err("a closed vocabulary refuses an undeclared name");
         assert!(err.contains("is not declared"), "{err}");
         // A built-in passes undeclared: prova defines it, so it is not a name left unnailed-down.
         assert!(
@@ -1221,10 +1089,7 @@ mod tests {
         // And declaring it satisfies the policy.
         caps.declare_command(
             "some-tool-that-is-not-here",
-            CommandProbe {
-                command: "some-tool-that-is-not-here".into(),
-                ..Default::default()
-            },
+            CommandProbe { command: "some-tool-that-is-not-here".into(), ..Default::default() },
         );
         assert!(caps.expr_status("some-tool-that-is-not-here").is_ok());
     }
@@ -1248,22 +1113,10 @@ mod tests {
         caps.declare_intrinsic("docker", "docker");
         assert!(!caps.overrides_builtin("docker"), "naming it is not overriding it");
         let mut caps = Capabilities::default();
-        caps.declare_command(
-            "docker",
-            CommandProbe {
-                command: "sh".into(),
-                ..Default::default()
-            },
-        );
+        caps.declare_command("docker", CommandProbe { command: "sh".into(), ..Default::default() });
         assert!(caps.overrides_builtin("docker"));
         // A name prova does not define is never an "override", however it is declared.
-        caps.declare_command(
-            "kubectl",
-            CommandProbe {
-                command: "kubectl".into(),
-                ..Default::default()
-            },
-        );
+        caps.declare_command("kubectl", CommandProbe { command: "kubectl".into(), ..Default::default() });
         assert!(!caps.overrides_builtin("kubectl"));
     }
 

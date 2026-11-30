@@ -1,9 +1,6 @@
 use std::time::{Duration, Instant};
 
-use mlua::{
-    Function, Lua, LuaSerdeExt, Table, UserData, UserDataFields, UserDataMethods, Value,
-};
-
+use mlua::{Function, Lua, LuaSerdeExt, Table, UserData, UserDataFields, UserDataMethods, Value};
 
 /// A response from the `http` module: `res.status`, `res.body`, `res.headers`, `res:json()`,
 /// `res:save(path)`.
@@ -43,12 +40,9 @@ impl UserData for HttpResponse {
         // Decode the body as JSON into a Lua value; raises on non-JSON. JSON nulls become
         // Lua nil (not mlua's null sentinel) so `t:expect(body.field):is_nil()` holds.
         methods.add_method("json", |lua, this, ()| {
-            let value: serde_json::Value = serde_json::from_slice(&this.body).map_err(|e| {
-                mlua::Error::RuntimeError(format!("response body is not JSON: {e}"))
-            })?;
-            let opts = mlua::SerializeOptions::new()
-                .serialize_none_to_null(false)
-                .serialize_unit_to_null(false);
+            let value: serde_json::Value = serde_json::from_slice(&this.body)
+                .map_err(|e| mlua::Error::RuntimeError(format!("response body is not JSON: {e}")))?;
+            let opts = mlua::SerializeOptions::new().serialize_none_to_null(false).serialize_unit_to_null(false);
             lua.to_value_with(&value, opts)
         });
         // `res:save(path)` — write the body to disk byte-for-byte, creating parent directories.
@@ -56,9 +50,8 @@ impl UserData for HttpResponse {
         // move. This is the verb that ends "a proof about HTTP requires curl".
         methods.add_method("save", |_, this, path: String| {
             if let Some(parent) = std::path::Path::new(&path).parent() {
-                std::fs::create_dir_all(parent).map_err(|e| {
-                    mlua::Error::RuntimeError(format!("res:save {path:?}: {e}"))
-                })?;
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| mlua::Error::RuntimeError(format!("res:save {path:?}: {e}")))?;
             }
             std::fs::write(&path, &this.body)
                 .map_err(|e| mlua::Error::RuntimeError(format!("res:save {path:?}: {e}")))?;
@@ -111,53 +104,50 @@ impl UserData for HttpClient {
         client_method(methods, "delete", reqwest::Method::DELETE);
         client_method(methods, "head", reqwest::Method::HEAD);
         client_method(methods, "options", reqwest::Method::OPTIONS);
-        methods.add_async_method(
-            "wait_for",
-            |lua, this, (path, opts): (String, Option<Table>)| {
-                let url = join_url(&this.base_url, &path);
-                let base_headers = this.headers.clone();
-                let base_tls = this.tls.clone();
-                let params = wait_params(&opts);
-                async move {
-                    let p = params?;
-                    // Same precedence as `build_prepared`: a per-call policy REPLACES the
-                    // client's, so `client:get` and `client:wait_for` cannot disagree about which
-                    // certificate policy a request ran under.
-                    let tls = if p.tls.is_default() { base_tls } else { p.tls.clone() };
-                    // Per-call headers layer OVER the client's defaults by name — the same
-                    // precedence `build_prepared` gives an ordinary request, so `client:get` and
-                    // `client:wait_for` cannot disagree about whose Authorization wins.
-                    let mut headers = base_headers.clone();
-                    for (k, v) in p.headers {
-                        upsert_header(&mut headers, k, v);
-                    }
-                    let (expected, timeout, every) = (p.status, p.timeout, p.every);
-                    let deadline = Instant::now() + timeout;
-                    loop {
-                        let prepared = Prepared {
-                            method: reqwest::Method::GET,
-                            url: url.clone(),
-                            headers: headers.clone(),
-                            body: None,
-                            timeout: Some(every),
-                            redirects: None,
-                            tls: tls.clone(),
-                        };
-                        if let Ok(resp) = send(prepared).await {
-                            if resp.status == expected {
-                                return lua.create_userdata(resp);
-                            }
-                        }
-                        if Instant::now() >= deadline {
-                            return Err(mlua::Error::RuntimeError(format!(
-                                "http client wait_for timed out after {timeout:?} waiting for {expected} at {url}"
-                            )));
-                        }
-                        tokio::time::sleep(every).await;
-                    }
+        methods.add_async_method("wait_for", |lua, this, (path, opts): (String, Option<Table>)| {
+            let url = join_url(&this.base_url, &path);
+            let base_headers = this.headers.clone();
+            let base_tls = this.tls.clone();
+            let params = wait_params(&opts);
+            async move {
+                let p = params?;
+                // Same precedence as `build_prepared`: a per-call policy REPLACES the
+                // client's, so `client:get` and `client:wait_for` cannot disagree about which
+                // certificate policy a request ran under.
+                let tls = if p.tls.is_default() { base_tls } else { p.tls.clone() };
+                // Per-call headers layer OVER the client's defaults by name — the same
+                // precedence `build_prepared` gives an ordinary request, so `client:get` and
+                // `client:wait_for` cannot disagree about whose Authorization wins.
+                let mut headers = base_headers.clone();
+                for (k, v) in p.headers {
+                    upsert_header(&mut headers, k, v);
                 }
-            },
-        );
+                let (expected, timeout, every) = (p.status, p.timeout, p.every);
+                let deadline = Instant::now() + timeout;
+                loop {
+                    let prepared = Prepared {
+                        method: reqwest::Method::GET,
+                        url: url.clone(),
+                        headers: headers.clone(),
+                        body: None,
+                        timeout: Some(every),
+                        redirects: None,
+                        tls: tls.clone(),
+                    };
+                    if let Ok(resp) = send(prepared).await {
+                        if resp.status == expected {
+                            return lua.create_userdata(resp);
+                        }
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(mlua::Error::RuntimeError(format!(
+                            "http client wait_for timed out after {timeout:?} waiting for {expected} at {url}"
+                        )));
+                    }
+                    tokio::time::sleep(every).await;
+                }
+            }
+        });
     }
 }
 
@@ -169,39 +159,20 @@ fn client_fn(lua: &Lua) -> mlua::Result<Function> {
         // used many tests later, and an error there names the request rather than the base_url
         // that was actually wrong.
         super::tls::Tls::require_for_url("http.client", &base_url)?;
-        lua.create_userdata(HttpClient {
-            base_url,
-            headers,
-            timeout,
-            tls,
-        })
+        lua.create_userdata(HttpClient { base_url, headers, timeout, tls })
     })
 }
 
-fn client_method<M: UserDataMethods<HttpClient>>(
-    methods: &mut M,
-    name: &'static str,
-    method: reqwest::Method,
-) {
-    methods.add_async_method(
-        name,
-        move |lua, this, (path, opts): (String, Option<Table>)| {
-            let url = join_url(&this.base_url, &path);
-            let prepared = build_prepared(
-                &lua,
-                method.clone(),
-                url,
-                this.headers.clone(),
-                this.timeout,
-                this.tls.clone(),
-                opts,
-            );
-            async move {
-                let resp = send(prepared?).await?;
-                lua.create_userdata(resp)
-            }
-        },
-    );
+fn client_method<M: UserDataMethods<HttpClient>>(methods: &mut M, name: &'static str, method: reqwest::Method) {
+    methods.add_async_method(name, move |lua, this, (path, opts): (String, Option<Table>)| {
+        let url = join_url(&this.base_url, &path);
+        let prepared =
+            build_prepared(&lua, method.clone(), url, this.headers.clone(), this.timeout, this.tls.clone(), opts);
+        async move {
+            let resp = send(prepared?).await?;
+            lua.create_userdata(resp)
+        }
+    });
 }
 
 /// Join a client `base_url` with a per-call `path`. An absolute `path` (starting with a scheme)
@@ -238,15 +209,7 @@ struct Prepared {
 fn method_fn(lua: &Lua, method: reqwest::Method) -> mlua::Result<Function> {
     lua.create_async_function(move |lua, (url, opts): (String, Option<Table>)| {
         let name = format!("http.{}", method.as_str().to_ascii_lowercase());
-        let prepared = build_prepared(
-            &lua,
-            method.clone(),
-            url,
-            Vec::new(),
-            None,
-            super::tls::Tls::default(),
-            opts,
-        );
+        let prepared = build_prepared(&lua, method.clone(), url, Vec::new(), None, super::tls::Tls::default(), opts);
         async move {
             super::runtime_only(&name)?;
             let resp = send(prepared?).await?;
@@ -316,14 +279,9 @@ fn build_prepared(
         }
         if let Some(json) = opts.get::<Option<Value>>("json")? {
             let value: serde_json::Value = lua.from_value(json)?;
-            let encoded = serde_json::to_vec(&value).map_err(|e| {
-                mlua::Error::RuntimeError(format!("http: encoding json body: {e}"))
-            })?;
-            upsert_header(
-                &mut headers,
-                "content-type".into(),
-                "application/json".into(),
-            );
+            let encoded = serde_json::to_vec(&value)
+                .map_err(|e| mlua::Error::RuntimeError(format!("http: encoding json body: {e}")))?;
+            upsert_header(&mut headers, "content-type".into(), "application/json".into());
             body = Some(encoded);
         } else if let Some(form) = opts.get::<Option<Table>>("form")? {
             // The shape OAuth 2.0 token endpoints require, and the reason two proofs shelled out
@@ -345,11 +303,7 @@ fn build_prepared(
                 };
                 ser.append_pair(&k, &v);
             }
-            upsert_header(
-                &mut headers,
-                "content-type".into(),
-                "application/x-www-form-urlencoded".into(),
-            );
+            upsert_header(&mut headers, "content-type".into(), "application/x-www-form-urlencoded".into());
             body = Some(ser.finish().into_bytes());
         } else if let Some(raw) = opts.get::<Option<mlua::String>>("body")? {
             // A Lua string is bytes, so a raw body is sent byte-for-byte — the request-side twin
@@ -376,15 +330,7 @@ fn build_prepared(
     // Checked once, here, for every verb and every client — so `https` in a build without the
     // feature says so instead of surfacing reqwest's "invalid URL, scheme is not http".
     super::tls::Tls::require_for_url("http", &url)?;
-    Ok(Prepared {
-        method,
-        url,
-        headers,
-        body,
-        timeout,
-        redirects,
-        tls,
-    })
+    Ok(Prepared { method, url, headers, body, timeout, redirects, tls })
 }
 
 /// `redirects = false` (or `0`) returns the 3xx itself; `redirects = N` caps the chain; absent is
@@ -410,10 +356,7 @@ fn parse_redirects(opts: &Table) -> mlua::Result<Option<usize>> {
 /// Insert or replace a header by case-insensitive name (so a per-call header overrides a client
 /// default rather than sending both).
 fn upsert_header(headers: &mut Vec<(String, String)>, key: String, value: String) {
-    match headers
-        .iter_mut()
-        .find(|(k, _)| k.eq_ignore_ascii_case(&key))
-    {
+    match headers.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(&key)) {
         Some(existing) => existing.1 = value,
         None => headers.push((key, value)),
     }
@@ -458,9 +401,7 @@ async fn send(prepared: Prepared) -> mlua::Result<HttpResponse> {
             {
                 builder = prepared.tls.apply_reqwest(builder, "http")?;
             }
-            builder
-                .build()
-                .map_err(|e| mlua::Error::RuntimeError(format!("http: building client: {e}")))?
+            builder.build().map_err(|e| mlua::Error::RuntimeError(format!("http: building client: {e}")))?
         }
     };
     let mut req = client.request(prepared.method, &prepared.url);
@@ -473,28 +414,15 @@ async fn send(prepared: Prepared) -> mlua::Result<HttpResponse> {
     if let Some(timeout) = prepared.timeout {
         req = req.timeout(timeout);
     }
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| mlua::Error::RuntimeError(format!("http request failed: {}", why(&e))))?;
+    let resp = req.send().await.map_err(|e| mlua::Error::RuntimeError(format!("http request failed: {}", why(&e))))?;
     let status = resp.status().as_u16();
-    let headers = resp
-        .headers()
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or_default().to_string()))
-        .collect();
+    let headers =
+        resp.headers().iter().map(|(k, v)| (k.to_string(), v.to_str().unwrap_or_default().to_string())).collect();
     // `bytes()`, never `text()`: `text()` is a LOSSY UTF-8 conversion that silently rewrites every
     // invalid byte to U+FFFD (docs/design/agent-ergonomics.md#http-binary-response-corrupted).
-    let body = resp
-        .bytes()
-        .await
-        .map_err(|e| mlua::Error::RuntimeError(format!("reading http response body: {e}")))?
-        .to_vec();
-    Ok(HttpResponse {
-        status,
-        body,
-        headers,
-    })
+    let body =
+        resp.bytes().await.map_err(|e| mlua::Error::RuntimeError(format!("reading http response body: {e}")))?.to_vec();
+    Ok(HttpResponse { status, body, headers })
 }
 
 /// `http.wait_for(url, { status = 200, headers = {…}, timeout = "30s", every = "500ms" })` — poll
@@ -565,10 +493,12 @@ fn wait_params(opts: &Option<Table>) -> mlua::Result<WaitParams> {
             p.status = s;
         }
         if let Some(s) = opts.get::<Option<String>>("timeout")? {
-            p.timeout = crate::model::require_duration("http.wait_for", "timeout", &s).map_err(mlua::Error::RuntimeError)?;
+            p.timeout =
+                crate::model::require_duration("http.wait_for", "timeout", &s).map_err(mlua::Error::RuntimeError)?;
         }
         if let Some(s) = opts.get::<Option<String>>("every")? {
-            p.every = crate::model::require_duration("http.wait_for", "every", &s).map_err(mlua::Error::RuntimeError)?;
+            p.every =
+                crate::model::require_duration("http.wait_for", "every", &s).map_err(mlua::Error::RuntimeError)?;
         }
         if let Some(hdrs) = opts.get::<Option<Table>>("headers")? {
             for pair in hdrs.pairs::<String, String>() {

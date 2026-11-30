@@ -68,9 +68,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
     let home = match home::find(std::path::Path::new(".")) {
         Ok(Some(h)) => h,
         Ok(None) => {
-            eprintln!(
-                "prova ide setup: no prova.toml found in this directory or any parent — run `prova init` first"
-            );
+            eprintln!("prova ide setup: no prova.toml found in this directory or any parent — run `prova init` first");
             return crate::exit::config();
         }
         Err(e) => {
@@ -101,17 +99,8 @@ pub fn run(args: Vec<String>) -> ExitCode {
 /// are one. Plugin roots are left empty here — a plugin's stub is linked on the next `prova` run that
 /// resolves it (the run path already syncs annotations).
 pub fn wire(home: &Home, manage: Manage, layout: &dyn SystemLayout) -> Result<(), String> {
-    let outcome = annotations::setup(
-        home,
-        &Default::default(),
-        manage,
-        layout,
-        crate::PROVA_VERSION,
-    )?;
-    println!(
-        "prova: core IDE annotations at {}",
-        outcome.core_dir.display()
-    );
+    let outcome = annotations::setup(home, &Default::default(), manage, layout, crate::PROVA_VERSION)?;
+    println!("prova: core IDE annotations at {}", outcome.core_dir.display());
     if outcome.luarc_created {
         println!("prova: wrote .luarc.json — open this project in your editor for completion");
         // The pointer holds absolute, machine-local paths, so it is not shareable and should not be
@@ -133,9 +122,7 @@ pub fn wire(home: &Home, manage: Manage, layout: &dyn SystemLayout) -> Result<()
              or set [luals] manage = \"never\""
         );
     }
-    println!(
-        "prova: plugin annotations are linked automatically as you declare them and run `prova`"
-    );
+    println!("prova: plugin annotations are linked automatically as you declare them and run `prova`");
     Ok(())
 }
 
@@ -203,9 +190,7 @@ mod tests {
     // reported ignored for a file that merely talks about it.
     #[test]
     fn a_comment_mentioning_it_does_not_count() {
-        assert!(!luarc_already_ignored(
-            at(Some("# .luarc.json is machine-local\n")).path()
-        ));
+        assert!(!luarc_already_ignored(at(Some("# .luarc.json is machine-local\n")).path()));
     }
 
     // A negation re-includes it; suppressing the note there would be exactly backwards.

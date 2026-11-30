@@ -15,10 +15,7 @@ pub(crate) fn reconcile_unreferenced(registry: Option<&prova_core::SnapshotRegis
     }
     match policy {
         "delete" => {
-            eprintln!(
-                "prova: deleting {} unreferenced snapshot(s):",
-                orphans.len()
-            );
+            eprintln!("prova: deleting {} unreferenced snapshot(s):", orphans.len());
             for p in &orphans {
                 let _ = std::fs::remove_file(p);
                 eprintln!("  deleted {}", p.display());
@@ -197,10 +194,7 @@ pub(crate) fn stray_proof_hint(root: &Path, patterns: &[String]) -> Option<Strin
 
 pub(crate) fn is_skipped_dir(name: &str) -> bool {
     name.starts_with('.')
-        || matches!(
-            name,
-            "prova" | "target" | "node_modules" | "vendor" | "dist" | "build" | "testdata"
-        )
+        || matches!(name, "prova" | "target" | "node_modules" | "vendor" | "dist" | "build" | "testdata")
 }
 
 /// Whether a directory basename matches one of the `[run] proofs` patterns — a glob when the pattern
@@ -241,11 +235,7 @@ pub(crate) fn find_proof_dirs(root: &Path, patterns: &[String]) -> Vec<PathBuf> 
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
         };
-        let mut subdirs: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_dir())
-            .collect();
+        let mut subdirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
         subdirs.sort();
         for path in subdirs {
             let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
@@ -281,10 +271,8 @@ pub(crate) fn expand_pattern(base_dir: &Path, pattern: &str) -> Result<Vec<PathB
     }
     let joined = base_dir.join(pattern);
     let g = joined.to_string_lossy();
-    let mut out: Vec<PathBuf> = glob::glob(&g)
-        .map_err(|e| format!("bad path pattern {pattern:?}: {e}"))?
-        .filter_map(Result::ok)
-        .collect();
+    let mut out: Vec<PathBuf> =
+        glob::glob(&g).map_err(|e| format!("bad path pattern {pattern:?}: {e}"))?.filter_map(Result::ok).collect();
     out.sort();
     Ok(out)
 }
@@ -342,17 +330,12 @@ pub(crate) fn collect_suites(
     for (name, decl) in declared {
         let mut files = Vec::new();
         for p in &decl.paths {
-            let found = discover_files(&base_dir.join(p))
-                .map_err(|err| format!("suite {name:?}: {p}: {err}"))?;
+            let found = discover_files(&base_dir.join(p)).map_err(|err| format!("suite {name:?}: {p}: {err}"))?;
             files.extend(found);
         }
         files.sort();
         if !files.is_empty() {
-            suites.push(Suite {
-                name: name.clone(),
-                setup: decl.setup.as_ref().map(|s| base_dir.join(s)),
-                files,
-            });
+            suites.push(Suite { name: name.clone(), setup: decl.setup.as_ref().map(|s| base_dir.join(s)), files });
         }
     }
     if patterns {
@@ -387,11 +370,7 @@ pub(crate) fn collect_suites(
             files.sort();
             files.dedup();
             suites.push(Suite {
-                name: dir
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("suite")
-                    .to_string(),
+                name: dir.file_name().and_then(|s| s.to_str()).unwrap_or("suite").to_string(),
                 setup: Some(dir.join("suite.lua")),
                 files,
             });
@@ -475,10 +454,7 @@ pub(crate) fn layer_cli_packages(
     for entry in cli_packages {
         match entry.split_once('=') {
             Some((name, source)) if !name.is_empty() && !source.is_empty() => {
-                adhoc.insert(
-                    name.to_string(),
-                    manifest::PackageSource::Path(source.to_string()),
-                );
+                adhoc.insert(name.to_string(), manifest::PackageSource::Path(source.to_string()));
             }
             _ => {
                 eprintln!("prova: -P expects name=source, got {entry:?}");
@@ -546,10 +522,7 @@ fn resolve_manifest_packages(
 
     // Quietly reap plugin source trees unused past the retention window (throttled to ~daily). The
     // run's own trees are leased, so they're never reaped mid-run.
-    let retention = resolved
-        .updates
-        .retention_duration()
-        .unwrap_or(manifest::UpdatesSection::DEFAULT_RETENTION);
+    let retention = resolved.updates.retention_duration().unwrap_or(manifest::UpdatesSection::DEFAULT_RETENTION);
     packages::prune_package_cache(layout, retention);
 
     // The declared plugin dir, absolutised against the package ROOT (like `paths`, and unlike the
@@ -682,9 +655,7 @@ fn check_must_run(
             Ok(None) => {}
             // Unmet: absent, or the wrong version. The reason distinguishes them, because "install
             // docker" and "upgrade dotnet" are different days.
-            Ok(Some(reason)) => unmet.push(format!(
-                "prova: profile {where_:?} guarantees {cap:?}, but {reason}"
-            )),
+            Ok(Some(reason)) => unmet.push(format!("prova: profile {where_:?} guarantees {cap:?}, but {reason}")),
             // The declaration itself is broken — a config error, not an environment one: a
             // malformed expression, or a name this package's closed vocabulary never declared.
             Err(e) => {
@@ -714,10 +685,7 @@ fn check_must_run(
 /// Parse the manifest's output-mode strings (format / color / progress / github), with the CLI's
 /// `--format` taking precedence.
 type OutputModes = (Format, Option<report::ColorMode>, Option<progress::Mode>, Option<report::GhaMode>);
-fn parse_output_modes(
-    cli_format: Option<Format>,
-    resolved: &manifest::Resolved,
-) -> Result<OutputModes, ExitCode> {
+fn parse_output_modes(cli_format: Option<Format>, resolved: &manifest::Resolved) -> Result<OutputModes, ExitCode> {
     let format = match cli_format {
         Some(f) => f,
         None => match resolved.format.as_deref() {
@@ -725,9 +693,7 @@ fn parse_output_modes(
             Some("tap") => Format::Tap,
             None | Some("console") => Format::Console,
             Some(other) => {
-                eprintln!(
-                    "prova: unknown format {other:?} in manifest (expected console|json|tap)"
-                );
+                eprintln!("prova: unknown format {other:?} in manifest (expected console|json|tap)");
                 return Err(crate::exit::config());
             }
         },
@@ -814,10 +780,7 @@ pub(crate) fn resolve_from_manifest(
         crate::exit::config()
     })?;
     if require_proofs && resolved.proofs.is_empty() && resolved.suites.is_empty() {
-        eprintln!(
-            "prova: manifest {} defines no proofs or suites to run",
-            path.display()
-        );
+        eprintln!("prova: manifest {} defines no proofs or suites to run", path.display());
         return Err(crate::exit::config());
     }
 
@@ -852,10 +815,8 @@ pub(crate) fn resolve_from_manifest(
         eprintln!("prova: dependency override, this run only: {}", a.line());
     }
 
-    let packages_resolved =
-        resolve_manifest_packages(&resolved, home, layout, force_update, offline)?;
-    let capabilities =
-        resolve_capabilities(config_override, &resolved, home, &packages_resolved)?;
+    let packages_resolved = resolve_manifest_packages(&resolved, home, layout, force_update, offline)?;
+    let capabilities = resolve_capabilities(config_override, &resolved, home, &packages_resolved)?;
     check_must_run(profile.as_deref(), &resolved, &capabilities)?;
     let jobs = cli_jobs.or(resolved.jobs).unwrap_or(1);
     let (format, color, progress, github) = parse_output_modes(cli_format, &resolved)?;
@@ -925,21 +886,18 @@ mod tests {
     fn find_proof_dirs_prunes_at_matches_packages_and_the_nook() {
         let root = tempdir("discover");
         for d in [
-            "proofs/inner/proofs",     // nested match inside a match — pruned away
-            "src/deep/proofs",         // a match anywhere below root
-            "plugin/proofs",           // shadowed by plugin/prova.toml below
-            ".hidden/proofs",          // hidden dirs are skipped
-            "target/proofs",           // build trees are skipped
+            "proofs/inner/proofs", // nested match inside a match — pruned away
+            "src/deep/proofs",     // a match anywhere below root
+            "plugin/proofs",       // shadowed by plugin/prova.toml below
+            ".hidden/proofs",      // hidden dirs are skipped
+            "target/proofs",       // build trees are skipped
         ] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
         touch(&root.join("plugin/prova.toml")); // makes plugin/ an independent package
 
         let found = find_proof_dirs(&root, &["proofs".to_string()]);
-        let rel: Vec<String> = found
-            .iter()
-            .map(|p| p.strip_prefix(&root).unwrap().display().to_string())
-            .collect();
+        let rel: Vec<String> = found.iter().map(|p| p.strip_prefix(&root).unwrap().display().to_string()).collect();
         assert_eq!(rel, vec!["proofs", "src/deep/proofs"]);
 
         let flat = find_proof_dirs(&root, &[".".to_string()]);

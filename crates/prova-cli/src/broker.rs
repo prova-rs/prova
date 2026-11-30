@@ -99,10 +99,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
     if socket.exists() {
         // Never steal an address: a stale file and a live broker look identical from here, and
         // binding over a live one would strand its clients mid-lease.
-        eprintln!(
-            "prova broker: {} already exists — remove it if stale, or choose another path",
-            socket.display()
-        );
+        eprintln!("prova broker: {} already exists — remove it if stale, or choose another path", socket.display());
         return ExitCode::FAILURE;
     }
 
@@ -239,11 +236,7 @@ impl Broker {
         let now = now_ms();
         let dead: Vec<String> = {
             let leases = lock(&self.leases);
-            leases
-                .iter()
-                .filter(|(_, l)| l.expires_at_ms <= now)
-                .map(|(id, _)| id.clone())
-                .collect()
+            leases.iter().filter(|(_, l)| l.expires_at_ms <= now).map(|(id, _)| id.clone()).collect()
         };
         for id in dead {
             self.drop_lease(&id);
@@ -258,22 +251,14 @@ impl Broker {
         lock(&self.handed).retain(|_, lease| lease != id);
         let orphaned: Vec<(String, Workspace)> = {
             let mut ws = lock(&self.workspaces);
-            let keys: Vec<String> = ws
-                .iter()
-                .filter(|(_, w)| w.creator_lease == id)
-                .map(|(k, _)| k.clone())
-                .collect();
-            keys.into_iter()
-                .filter_map(|k| ws.remove(&k).map(|w| (k, w)))
-                .collect()
+            let keys: Vec<String> = ws.iter().filter(|(_, w)| w.creator_lease == id).map(|(k, _)| k.clone()).collect();
+            keys.into_iter().filter_map(|k| ws.remove(&k).map(|w| (k, w))).collect()
         };
         for (_, w) in orphaned {
             // Forget before delete: jj refuses to forget a workspace whose directory it cannot
             // reconcile in some states, but a forgotten workspace's directory is always deletable.
-            let _ = std::process::Command::new("jj")
-                .args(["workspace", "forget", &w.name])
-                .current_dir(&w.source)
-                .output();
+            let _ =
+                std::process::Command::new("jj").args(["workspace", "forget", &w.name]).current_dir(&w.source).output();
             let _ = std::fs::remove_dir_all(&w.path);
         }
         // When nothing is left to hold, the root goes too. `remove_dir` (not `remove_dir_all`) on
@@ -294,10 +279,7 @@ fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 // ── the connection loop ───────────────────────────────────────────────────────────────────────
@@ -371,9 +353,8 @@ fn error(id: &Value, message: String) -> Value {
 
 fn hello(id: &Value, frame: &Value) -> Value {
     let asked = frame.get("protocol").and_then(Value::as_str).unwrap_or("");
-    let parsed: Option<(u64, u64)> = asked
-        .split_once('.')
-        .and_then(|(maj, min)| Some((maj.parse().ok()?, min.parse().ok()?)));
+    let parsed: Option<(u64, u64)> =
+        asked.split_once('.').and_then(|(maj, min)| Some((maj.parse().ok()?, min.parse().ok()?)));
     match parsed {
         // `<=` is the spec's rule ("a broker MUST accept any client whose minor is <= its own") —
         // it only looks degenerate while PROTOCOL_MINOR is 0, and `==` would silently break the
@@ -388,12 +369,9 @@ fn hello(id: &Value, frame: &Value) -> Value {
                 "nodes": 1,
             })
         }
-        Some(_) => error(
-            id,
-            format!(
-                "cannot speak protocol {asked:?} (this broker speaks {PROTOCOL_MAJOR}.{PROTOCOL_MINOR})"
-            ),
-        ),
+        Some(_) => {
+            error(id, format!("cannot speak protocol {asked:?} (this broker speaks {PROTOCOL_MAJOR}.{PROTOCOL_MINOR})"))
+        }
         None => error(id, format!("malformed protocol version {asked:?}")),
     }
 }
@@ -415,16 +393,10 @@ fn capabilities_of(frame: &Value) -> Result<Vec<Capability>, String> {
     };
     list.iter()
         .map(|c| {
-            let name = c
-                .get("name")
-                .and_then(Value::as_str)
-                .ok_or_else(|| "a capability needs a name".to_string())?;
+            let name = c.get("name").and_then(Value::as_str).ok_or_else(|| "a capability needs a name".to_string())?;
             Ok(Capability {
                 name: name.to_string(),
-                constraint: c
-                    .get("constraint")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
+                constraint: c.get("constraint").and_then(Value::as_str).map(str::to_string),
             })
         })
         .collect()
@@ -457,10 +429,7 @@ fn unsatisfied(broker: &Broker, caps: &[Capability]) -> Result<Option<String>, S
                 .map_err(|e| format!("malformed constraint {constraint:?} for {:?}: {e}", cap.name))?;
             let version = probed_version(broker, &cap.name);
             if !req.matches(&version) {
-                return Ok(Some(format!(
-                    "{} {version} does not satisfy {req}",
-                    cap.name
-                )));
+                return Ok(Some(format!("{} {version} does not satisfy {req}", cap.name)));
             }
         }
     }
@@ -477,9 +446,7 @@ fn which(name: &str) -> Option<PathBuf> {
         return p.is_file().then_some(p);
     }
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
+    std::env::split_paths(&path).map(|dir| dir.join(name)).find(|candidate| candidate.is_file())
 }
 
 /// The version `name` reports, probed once per broker lifetime.
@@ -493,10 +460,7 @@ fn probed_version(broker: &Broker, name: &str) -> semver::Version {
     if let Some(v) = lock(&broker.versions).get(name) {
         return v.clone();
     }
-    let output = std::process::Command::new(name)
-        .arg("--version")
-        .stdin(std::process::Stdio::null())
-        .output();
+    let output = std::process::Command::new(name).arg("--version").stdin(std::process::Stdio::null()).output();
     let text = output
         .map(|o| {
             let mut t = String::from_utf8_lossy(&o.stdout).into_owned();
@@ -505,8 +469,7 @@ fn probed_version(broker: &Broker, name: &str) -> semver::Version {
         })
         .unwrap_or_default();
     let version = first_version_token(&text).unwrap_or_else(|| semver::Version::new(0, 0, 0));
-    lock(&broker.versions)
-        .insert(name.to_string(), version.clone());
+    lock(&broker.versions).insert(name.to_string(), version.clone());
     version
 }
 
@@ -517,10 +480,7 @@ fn first_version_token(text: &str) -> Option<semver::Version> {
         if !word.starts_with(|c: char| c.is_ascii_digit()) {
             continue;
         }
-        let run: String = word
-            .chars()
-            .take_while(|c| c.is_ascii_digit() || *c == '.')
-            .collect();
+        let run: String = word.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
         let mut parts = run.trim_end_matches('.').splitn(3, '.');
         let major: u64 = parts.next()?.parse().ok()?;
         let minor: u64 = parts.next().unwrap_or("0").parse().unwrap_or(0);
@@ -552,9 +512,7 @@ fn claim(broker: &Broker, id: &Value, frame: &Value) -> Value {
     };
     match unsatisfied(broker, &caps) {
         Ok(None) => {}
-        Ok(Some(reason)) => {
-            return json!({ "id": id, "ok": false, "outcome": "unsatisfiable", "reason": reason })
-        }
+        Ok(Some(reason)) => return json!({ "id": id, "ok": false, "outcome": "unsatisfiable", "reason": reason }),
         Err(e) => return error(id, e),
     }
 
@@ -677,10 +635,7 @@ fn release(broker: &Broker, id: &Value, frame: &Value) -> Value {
 /// `materialize` share.
 fn live_lease(broker: &Broker, frame: &Value) -> Result<String, String> {
     broker.reap();
-    let lease_id = frame
-        .get("lease")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "this op needs a lease".to_string())?;
+    let lease_id = frame.get("lease").and_then(Value::as_str).ok_or_else(|| "this op needs a lease".to_string())?;
     let leases = lock(&broker.leases);
     if leases.contains_key(lease_id) {
         Ok(lease_id.to_string())
@@ -698,12 +653,7 @@ fn exec(broker: &Broker, id: &Value, frame: &Value, writer: &mut UnixStream) -> 
     let argv: Vec<String> = frame
         .get("argv")
         .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
         .unwrap_or_default();
     let Some((program, args)) = argv.split_first() else {
         return error(id, "exec needs a non-empty argv".into());
@@ -834,10 +784,7 @@ fn materialize(broker: &Broker, id: &Value, frame: &Value) -> Value {
             // And clean up what the refusal leaves: `jj workspace add` is not atomic — it can
             // register the workspace before `-r` fails to resolve, stranding a stub in the shared
             // store. (Observed on the suite's unknown-change proof, first run.)
-            let _ = std::process::Command::new("jj")
-                .args(["workspace", "forget", &name])
-                .current_dir(source)
-                .output();
+            let _ = std::process::Command::new("jj").args(["workspace", "forget", &name]).current_dir(source).output();
             let _ = std::fs::remove_dir_all(&path);
             let stderr = String::from_utf8_lossy(&o.stderr);
             return error(id, format!("cannot materialize {change:?}: {}", stderr.trim()));
@@ -847,12 +794,7 @@ fn materialize(broker: &Broker, id: &Value, frame: &Value) -> Value {
 
     lock(&broker.workspaces).insert(
         change.to_string(),
-        Workspace {
-            path: path.clone(),
-            name,
-            source: PathBuf::from(source),
-            creator_lease: lease_id,
-        },
+        Workspace { path: path.clone(), name, source: PathBuf::from(source), creator_lease: lease_id },
     );
     // Local warmth is maximal and honestly so: the workspace shares the source's store, so the
     // nearest common ancestor of "requested" and "already here" is the change itself.
@@ -922,12 +864,14 @@ mod tests {
         let granted = resolve(&broker, &id, &serde_json::json!({}));
         assert_eq!(granted["outcome"], "granted", "an empty ask is satisfiable: {granted}");
 
-        let granted = resolve(&broker, &id,
-            &serde_json::json!({ "capabilities": [{ "name": "sh" }] }));
+        let granted = resolve(&broker, &id, &serde_json::json!({ "capabilities": [{ "name": "sh" }] }));
         assert_eq!(granted["outcome"], "granted", "{granted}");
 
-        let unsat = resolve(&broker, &id,
-            &serde_json::json!({ "capabilities": [{ "name": "no-such-tool-zz" }, { "name": "sh" }] }));
+        let unsat = resolve(
+            &broker,
+            &id,
+            &serde_json::json!({ "capabilities": [{ "name": "no-such-tool-zz" }, { "name": "sh" }] }),
+        );
         assert_eq!(unsat["outcome"], "unsatisfiable");
         assert!(unsat["reason"].as_str().unwrap().contains("no-such-tool-zz"), "{unsat}");
 
@@ -936,8 +880,11 @@ mod tests {
         let err = resolve(&broker, &id, &serde_json::json!({ "capabilities": [{}] }));
         assert!(err["message"].as_str().unwrap().contains("needs a name"), "{err}");
 
-        let err = resolve(&broker, &id,
-            &serde_json::json!({ "capabilities": [{ "name": "sh", "constraint": "not-a-req" }] }));
+        let err = resolve(
+            &broker,
+            &id,
+            &serde_json::json!({ "capabilities": [{ "name": "sh", "constraint": "not-a-req" }] }),
+        );
         assert_eq!(err["outcome"], "error", "a malformed constraint is an error, not unmet: {err}");
     }
 }

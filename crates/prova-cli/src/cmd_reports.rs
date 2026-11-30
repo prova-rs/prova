@@ -25,9 +25,7 @@ const HUMAN_KINDS: &[&str] = &["html", "md", "txt", "text"];
 
 /// The form a person would want from this report, if any.
 fn human_form(report: &prova_core::ledger::ReportRow) -> Option<(&str, &str)> {
-    HUMAN_KINDS
-        .iter()
-        .find_map(|k| report.forms.get(*k).map(|p| (*k, p.as_str())))
+    HUMAN_KINDS.iter().find_map(|k| report.forms.get(*k).map(|p| (*k, p.as_str())))
 }
 
 /// Hand a path to the desktop's opener, without waiting for it.
@@ -57,10 +55,7 @@ fn open_path(path: &str) -> std::io::Result<()> {
         c.args(["/C", "start", "", path]);
         c
     };
-    cmd.stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map(|_| ())
+    cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().map(|_| ())
 }
 
 /// Render the whole account, or one report, from the last run's record.
@@ -100,9 +95,7 @@ pub(crate) fn reports_subcommand(args: Vec<String>) -> ExitCode {
                     return crate::exit::config();
                 }
             },
-            other if other.starts_with("--kind=") => {
-                kind = Some(other["--kind=".len()..].to_string())
-            }
+            other if other.starts_with("--kind=") => kind = Some(other["--kind=".len()..].to_string()),
             other if other.starts_with('-') => {
                 eprintln!("prova: reports: unknown flag {other:?} (see --help)");
                 return crate::exit::config();
@@ -256,9 +249,7 @@ fn choose(home: &Home) -> ExitCode {
 
     match inquire::Select::new("Open a report:", picks).prompt() {
         Ok(pick) => open_pick(&pick.name, &pick.kind, &pick.path),
-        Err(
-            inquire::InquireError::OperationCanceled | inquire::InquireError::OperationInterrupted,
-        ) => {
+        Err(inquire::InquireError::OperationCanceled | inquire::InquireError::OperationInterrupted) => {
             eprintln!("prova: reports: cancelled");
             ExitCode::from(130)
         }
@@ -343,10 +334,7 @@ fn one(home: &Home, name: &str, kind: Option<&str>) -> ExitCode {
             }
             None => {
                 let kinds: Vec<&str> = report.forms.keys().map(String::as_str).collect();
-                eprintln!(
-                    "prova: report {name:?} has no {kind:?} form — it comes in: {}",
-                    kinds.join(", ")
-                );
+                eprintln!("prova: report {name:?} has no {kind:?} form — it comes in: {}", kinds.join(", "));
                 return crate::exit::config();
             }
         }

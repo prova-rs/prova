@@ -204,15 +204,12 @@ mod client {
     #[test]
     fn the_url_is_required_under_the_constructors_own_key() {
         let lua = Lua::new();
-        let err = client_opts(&opts(&lua, |_| {}), "http.client", "base_url")
-            .unwrap_err()
-            .to_string();
+        let err = client_opts(&opts(&lua, |_| {}), "http.client", "base_url").unwrap_err().to_string();
         assert!(err.contains("base_url"), "got: {err}");
         assert!(err.contains("http.client"), "the site is named too; got: {err}");
 
         let (url, headers, timeout) =
-            client_opts(&opts(&lua, |t| t.set("url", "http://x").unwrap()), "graphql.client", "url")
-                .unwrap();
+            client_opts(&opts(&lua, |t| t.set("url", "http://x").unwrap()), "graphql.client", "url").unwrap();
         assert_eq!(url, "http://x");
         assert!(headers.is_empty());
         assert!(timeout.is_none());

@@ -113,9 +113,10 @@ impl UserData for ScreenUd {
         methods.add_method("line", |_, this, n: usize| Ok(this.0.line(n).to_string()));
         methods.add_method("contains", |_, this, s: String| Ok(this.0.contains(&s)));
         methods.add_method("cell", |lua, this, (r, c): (usize, usize)| {
-            let cell = this.0.cell(r, c).ok_or_else(|| {
-                err(format!("cell({r}, {c}): outside the {}x{} screen", this.0.rows, this.0.cols))
-            })?;
+            let cell = this
+                .0
+                .cell(r, c)
+                .ok_or_else(|| err(format!("cell({r}, {c}): outside the {}x{} screen", this.0.rows, this.0.cols)))?;
             let t = lua.create_table()?;
             t.set("char", cell.ch.clone())?;
             t.set("fg", cell.fg.clone())?;
@@ -146,52 +147,49 @@ fn add_drive_methods<M: UserDataMethods<TermUd>>(methods: &mut M) {
 
     // Observe-until-match with a timeout — never a sleep. The kernel scans the raw transcript,
     // so a string that scrolled off the screen still counts as observed.
-    methods.add_async_method(
-        "expect",
-        |_, this, (pattern, opts): (mlua::String, Option<Table>)| async move {
-            let needle = pattern.as_bytes().to_vec();
-            let dur = opt_timeout(&opts, DEFAULT_WAIT)?;
-            let deadline = tokio::time::Instant::now() + dur;
-            loop {
-                match this.session.borrow().check_expect(&needle) {
-                    ExpectCheck::Found => return Ok(()),
-                    ExpectCheck::Ended { bytes, why, tail } => {
-                        return Err(err(format!(
-                            "expect {:?}: the stream ended without producing it \
-                             [{bytes} bytes read, {why}] (transcript tail: {tail:?})",
-                            String::from_utf8_lossy(&needle)
-                        )));
-                    }
-                    ExpectCheck::Pending => {}
-                }
-                let now = tokio::time::Instant::now();
-                if now >= deadline {
-                    // An empty screen is the least informative thing a pty failure can show,
-                    // and on its own it cannot distinguish "the program never ran" from "it ran
-                    // and said nothing" from "it spoke and we lost it". Report the facts that
-                    // separate those, so the first recurrence explains itself instead of
-                    // needing a bisect.
-                    let stall = this.session.borrow_mut().diagnose();
+    methods.add_async_method("expect", |_, this, (pattern, opts): (mlua::String, Option<Table>)| async move {
+        let needle = pattern.as_bytes().to_vec();
+        let dur = opt_timeout(&opts, DEFAULT_WAIT)?;
+        let deadline = tokio::time::Instant::now() + dur;
+        loop {
+            match this.session.borrow().check_expect(&needle) {
+                ExpectCheck::Found => return Ok(()),
+                ExpectCheck::Ended { bytes, why, tail } => {
                     return Err(err(format!(
-                        "expect {:?}: not observed within {dur:?}\n\
-                         -- pty: {} bytes read, reader {}, child {} --{}\n\
-                         -- screen --\n{}",
-                        String::from_utf8_lossy(&needle),
-                        stall.bytes,
-                        stall.reader,
-                        stall.child,
-                        stall.tree,
-                        stall.screen
+                        "expect {:?}: the stream ended without producing it \
+                             [{bytes} bytes read, {why}] (transcript tail: {tail:?})",
+                        String::from_utf8_lossy(&needle)
                     )));
                 }
-                // Sleep until the program writes or the deadline passes — never a fixed poll.
-                tokio::select! {
-                    () = this.wake.notified() => {}
-                    () = tokio::time::sleep_until(deadline) => {}
-                }
+                ExpectCheck::Pending => {}
             }
-        },
-    );
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                // An empty screen is the least informative thing a pty failure can show,
+                // and on its own it cannot distinguish "the program never ran" from "it ran
+                // and said nothing" from "it spoke and we lost it". Report the facts that
+                // separate those, so the first recurrence explains itself instead of
+                // needing a bisect.
+                let stall = this.session.borrow_mut().diagnose();
+                return Err(err(format!(
+                    "expect {:?}: not observed within {dur:?}\n\
+                         -- pty: {} bytes read, reader {}, child {} --{}\n\
+                         -- screen --\n{}",
+                    String::from_utf8_lossy(&needle),
+                    stall.bytes,
+                    stall.reader,
+                    stall.child,
+                    stall.tree,
+                    stall.screen
+                )));
+            }
+            // Sleep until the program writes or the deadline passes — never a fixed poll.
+            tokio::select! {
+                () = this.wake.notified() => {}
+                () = tokio::time::sleep_until(deadline) => {}
+            }
+        }
+    });
 }
 
 /// Observing the frame: `:wait_stable`, `:screen()` snapshots, `:resize` (a real SIGWINCH).
@@ -222,9 +220,7 @@ fn add_observe_methods<M: UserDataMethods<TermUd>>(methods: &mut M) {
         }
     });
 
-    methods.add_method("screen", |lua, this, ()| {
-        lua.create_userdata(ScreenUd(this.session.borrow().screen()))
-    });
+    methods.add_method("screen", |lua, this, ()| lua.create_userdata(ScreenUd(this.session.borrow().screen())));
 
     // A real SIGWINCH: the pty is resized, the child is signaled, and the parser's geometry
     // follows — `stty size` inside the session reports the new numbers.
@@ -251,8 +247,7 @@ fn add_lifecycle_methods<M: UserDataMethods<TermUd>>(methods: &mut M) {
         let dur = opt_timeout(&opts, Duration::from_secs(30))?;
         let deadline = tokio::time::Instant::now() + dur;
         loop {
-            let status =
-                this.session.borrow_mut().try_wait().map_err(|e| err(format!("wait: {e}")))?;
+            let status = this.session.borrow_mut().try_wait().map_err(|e| err(format!("wait: {e}")))?;
             if let Some(s) = status {
                 let t = lua.create_table()?;
                 t.set("code", s.code)?;
@@ -352,17 +347,10 @@ fn write_shim(state: &MockCliState) -> mlua::Result<()> {
          input=$(cat)\ncase \"$input\" in\n",
     );
     for (expect, send) in &state.pairs {
-        script.push_str(&format!(
-            "  *{}*) printf '%s' {} ; exit 0 ;;\n",
-            sh_quote(expect),
-            sh_quote(send)
-        ));
+        script.push_str(&format!("  *{}*) printf '%s' {} ; exit 0 ;;\n", sh_quote(expect), sh_quote(send)));
     }
-    script.push_str(
-        "esac\necho 'prova terminal.mock: no scripted expectation matched stdin' >&2\nexit 1\n",
-    );
-    std::fs::write(&state.shim, script)
-        .map_err(|e| err(format!("terminal.mock: writing shim: {e}")))?;
+    script.push_str("esac\necho 'prova terminal.mock: no scripted expectation matched stdin' >&2\nexit 1\n");
+    std::fs::write(&state.shim, script).map_err(|e| err(format!("terminal.mock: writing shim: {e}")))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -386,19 +374,12 @@ impl UserData for MockCliStep {
 
 impl UserData for MockCliUd {
     fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        fields.add_field_method_get("env", |lua, this| {
-            lua.registry_value::<Table>(&this.env)
-        });
-        fields.add_field_method_get("path", |_, this| {
-            Ok(this.state.borrow().shim.to_string_lossy().to_string())
-        });
+        fields.add_field_method_get("env", |lua, this| lua.registry_value::<Table>(&this.env));
+        fields.add_field_method_get("path", |_, this| Ok(this.state.borrow().shim.to_string_lossy().to_string()));
     }
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("expect", |lua, this, pattern: mlua::String| {
-            lua.create_userdata(MockCliStep {
-                state: this.state.clone(),
-                expect: pattern.as_bytes().to_vec(),
-            })
+            lua.create_userdata(MockCliStep { state: this.state.clone(), expect: pattern.as_bytes().to_vec() })
         });
         methods.add_method("stop", |_, this, ()| {
             let dir = this.state.borrow().dir.clone();
@@ -422,19 +403,10 @@ fn mock_fn(lua: &Lua) -> mlua::Result<Function> {
             return Err(err("terminal.mock: `as` is a command NAME, not a path"));
         }
         // One shim dir per mock, first on PATH — teardown removes it.
-        let dir = std::env::temp_dir().join(format!(
-            "prova-term-mock-{}-{}",
-            std::process::id(),
-            name
-        ));
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| err(format!("terminal.mock: mkdir {}: {e}", dir.display())))?;
+        let dir = std::env::temp_dir().join(format!("prova-term-mock-{}-{}", std::process::id(), name));
+        std::fs::create_dir_all(&dir).map_err(|e| err(format!("terminal.mock: mkdir {}: {e}", dir.display())))?;
         let shim = dir.join(&name);
-        let state = Rc::new(RefCell::new(MockCliState {
-            dir: dir.clone(),
-            shim,
-            pairs: Vec::new(),
-        }));
+        let state = Rc::new(RefCell::new(MockCliState { dir: dir.clone(), shim, pairs: Vec::new() }));
         write_shim(&state.borrow())?;
 
         // `env` merges over the spawner's environment (shell.run env semantics), so prepending
@@ -444,10 +416,7 @@ fn mock_fn(lua: &Lua) -> mlua::Result<Function> {
         env.set("PATH", format!("{}:{current}", dir.display()))?;
         let env_key = lua.create_registry_value(env)?;
 
-        let ud = lua.create_userdata(MockCliUd {
-            state,
-            env: env_key,
-        })?;
+        let ud = lua.create_userdata(MockCliUd { state, env: env_key })?;
         super::manage("terminal.mock", &ctx, &ud)?;
         Ok(ud)
     })
@@ -482,7 +451,11 @@ struct TermProxyUd {
     env: mlua::RegistryKey,
 }
 
-fn write_term_shim(state: &TermProxyState, upstream: Option<&str>, replay_frames: Option<&std::path::Path>) -> mlua::Result<()> {
+fn write_term_shim(
+    state: &TermProxyState,
+    upstream: Option<&str>,
+    replay_frames: Option<&std::path::Path>,
+) -> mlua::Result<()> {
     let q = |s: &str| sh_quote(s.as_bytes());
     let script = if let Some(frames) = replay_frames {
         // Replay: reproduce the recorded output on the inherited pty. The real program never runs.
@@ -504,8 +477,7 @@ fn write_term_shim(state: &TermProxyState, upstream: Option<&str>, replay_frames
     } else {
         return Err(err("terminal.proxy: no upstream and no replay frames (internal)"));
     };
-    std::fs::write(&state.shim, script)
-        .map_err(|e| err(format!("terminal.proxy: writing shim: {e}")))?;
+    std::fs::write(&state.shim, script).map_err(|e| err(format!("terminal.proxy: writing shim: {e}")))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -551,8 +523,7 @@ fn term_proxy_stop(this: &TermProxyUd) -> mlua::Result<()> {
             };
             let text = serde_json::to_string_pretty(&cas)
                 .map_err(|e| err(format!("terminal.proxy: encoding cassette: {e}")))?;
-            std::fs::write(&path, text)
-                .map_err(|e| err(format!("terminal.proxy: writing cassette {path:?}: {e}")))?;
+            std::fs::write(&path, text).map_err(|e| err(format!("terminal.proxy: writing cassette {path:?}: {e}")))?;
         }
     }
     let _ = std::fs::remove_dir_all(dir);
@@ -574,16 +545,12 @@ fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
         }
         let upstream = opts.get::<Option<String>>("upstream")?;
         let cassette = opts.get::<Option<String>>("cassette")?;
-        let mode_str = opts
-            .get::<Option<String>>("mode")?
-            .unwrap_or_else(|| "passthrough".to_string());
+        let mode_str = opts.get::<Option<String>>("mode")?.unwrap_or_else(|| "passthrough".to_string());
 
         let mode = match mode_str.as_str() {
             "passthrough" | "record" | "replay" => mode_str.as_str(),
             "auto" => {
-                let cas = cassette
-                    .as_ref()
-                    .ok_or_else(|| err("terminal.proxy: mode \"auto\" needs a `cassette`"))?;
+                let cas = cassette.as_ref().ok_or_else(|| err("terminal.proxy: mode \"auto\" needs a `cassette`"))?;
                 if std::path::Path::new(cas).exists() {
                     "replay"
                 } else {
@@ -591,9 +558,7 @@ fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
                 }
             }
             other => {
-                return Err(err(format!(
-                    "terminal.proxy: mode must be passthrough|record|replay|auto, got {other:?}"
-                )))
+                return Err(err(format!("terminal.proxy: mode must be passthrough|record|replay|auto, got {other:?}")))
             }
         };
         if mode != "passthrough" && cassette.is_none() {
@@ -603,13 +568,8 @@ fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
             return Err(err("terminal.proxy: recording needs an `upstream`"));
         }
 
-        let dir = std::env::temp_dir().join(format!(
-            "prova-term-proxy-{}-{}",
-            std::process::id(),
-            name
-        ));
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| err(format!("terminal.proxy: mkdir {}: {e}", dir.display())))?;
+        let dir = std::env::temp_dir().join(format!("prova-term-proxy-{}-{}", std::process::id(), name));
+        std::fs::create_dir_all(&dir).map_err(|e| err(format!("terminal.proxy: mkdir {}: {e}", dir.display())))?;
         let state = TermProxyState {
             shim: dir.join(&name),
             raw: dir.join("raw"),
@@ -620,13 +580,11 @@ fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
 
         // Replay: decode the cassette's frames to a file the shim `cat`s; no upstream consulted.
         if mode == "replay" {
-            let path = cassette
-                .as_ref()
-                .ok_or_else(|| err("terminal.proxy: mode \"replay\" needs a `cassette`"))?;
-            let text = std::fs::read_to_string(path)
-                .map_err(|e| err(format!("terminal.proxy: reading cassette: {e}")))?;
-            let cas: TermCassette = serde_json::from_str(&text)
-                .map_err(|e| err(format!("terminal.proxy: parsing cassette: {e}")))?;
+            let path = cassette.as_ref().ok_or_else(|| err("terminal.proxy: mode \"replay\" needs a `cassette`"))?;
+            let text =
+                std::fs::read_to_string(path).map_err(|e| err(format!("terminal.proxy: reading cassette: {e}")))?;
+            let cas: TermCassette =
+                serde_json::from_str(&text).map_err(|e| err(format!("terminal.proxy: parsing cassette: {e}")))?;
             let frames_path = dir.join("frames");
             std::fs::write(&frames_path, super::cassette::decode_bytes(&cas.frames))
                 .map_err(|e| err(format!("terminal.proxy: staging replay frames: {e}")))?;
@@ -640,10 +598,7 @@ fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
         env.set("PATH", format!("{}:{current}", dir.display()))?;
         let env_key = lua.create_registry_value(env)?;
 
-        let ud = lua.create_userdata(TermProxyUd {
-            state: Rc::new(RefCell::new(state)),
-            env: env_key,
-        })?;
+        let ud = lua.create_userdata(TermProxyUd { state: Rc::new(RefCell::new(state)), env: env_key })?;
         super::manage("terminal.proxy", &ctx, &ud)?;
         Ok(ud)
     })
@@ -678,18 +633,17 @@ mod tests {
         let state = MockCliState {
             dir: dir.clone(),
             shim: dir.join("psql"),
-            pairs: vec![
-                (b"SELECT 1".to_vec(), b"1 row".to_vec()),
-                (b"it's".to_vec(), b"quoted".to_vec()),
-            ],
+            pairs: vec![(b"SELECT 1".to_vec(), b"1 row".to_vec()), (b"it's".to_vec(), b"quoted".to_vec())],
         };
         write_shim(&state).unwrap();
         let script = std::fs::read_to_string(dir.join("psql")).unwrap();
         assert!(script.starts_with("#!/bin/sh"), "a POSIX responder");
         assert!(script.contains("*'SELECT 1'*) printf '%s' '1 row' ; exit 0 ;;"), "{script}");
         assert!(script.contains(r"'it'\''s'"), "embedded quotes survive: {script}");
-        assert!(script.contains("no scripted expectation matched") && script.contains("exit 1"),
-            "the no-match tail is loud: {script}");
+        assert!(
+            script.contains("no scripted expectation matched") && script.contains("exit 1"),
+            "the no-match tail is loud: {script}"
+        );
         assert!(
             script.find("SELECT 1").unwrap() < script.find("it's escaped").unwrap_or(usize::MAX),
             "pairs render in declaration order"
@@ -719,24 +673,14 @@ mod tests {
     #[test]
     fn spawn_drives_a_real_pty_round_trip() {
         use mlua::ObjectLike;
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let local = tokio::task::LocalSet::new();
         local.block_on(&rt, async {
             let lua = Lua::new();
             lua.globals().set("terminal", make(&lua).unwrap()).unwrap();
-            lua.globals()
-                .set("ctx", lua.create_userdata(StubCtx).unwrap())
-                .unwrap();
+            lua.globals().set("ctx", lua.create_userdata(StubCtx).unwrap()).unwrap();
 
-            let refused = lua
-                .load(r#"terminal.spawn(ctx, {})"#)
-                .exec_async()
-                .await
-                .unwrap_err()
-                .to_string();
+            let refused = lua.load(r#"terminal.spawn(ctx, {})"#).exec_async().await.unwrap_err().to_string();
             assert!(refused.contains("cmd is required"), "{refused}");
 
             let outcome: Table = lua
@@ -771,11 +715,7 @@ mod tests {
                 .unwrap();
             let opts = lua.create_table().unwrap();
             opts.set("timeout", "5s").unwrap();
-            let err = term
-                .call_async_method::<()>("expect", ("never-appears", opts))
-                .await
-                .unwrap_err()
-                .to_string();
+            let err = term.call_async_method::<()>("expect", ("never-appears", opts)).await.unwrap_err().to_string();
             assert!(
                 err.contains("the stream ended without producing it") && err.contains("bytes read"),
                 "the diagnosis names why: {err}"

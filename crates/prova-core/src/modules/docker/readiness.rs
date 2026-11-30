@@ -2,9 +2,9 @@
 //! resolution, the published-ports scan, and `wait_ready` — the contract that `docker.run`
 //! only returns a container that is actually answering.
 
-use std::sync::Arc;
-use crate::progress::{self, Kind, Progress};
 use super::*;
+use crate::progress::{self, Kind, Progress};
+use std::sync::Arc;
 
 /// Is anything LISTENing on `port`, on an address reachable from OUTSIDE the container?
 ///
@@ -56,22 +56,13 @@ pub(super) async fn resolved_host_port(container: &Container, port: u16) -> mlua
             "container port {port} was not published (docker.run was not asked to publish it)"
         )));
     }
-    let late = published_ports(
-        &container.client,
-        &container.id,
-        &[port],
-        Duration::from_secs(15),
-    )
-    .await;
+    let late = published_ports(&container.client, &container.id, &[port], Duration::from_secs(15)).await;
     if let Some(hp) = late.found.get(&port) {
         return Ok(*hp);
     }
     // Say which of the three things went wrong, not just "not published": the daemon would not
     // answer, the container died, or the mapping genuinely never appeared.
-    let why = match (
-        late.last_error,
-        exited_status(&container.client, &container.id).await,
-    ) {
+    let why = match (late.last_error, exited_status(&container.client, &container.id).await) {
         (Some(err), _) => format!(" — docker did not answer: {err}"),
         (None, Some(status)) => format!(" — container {status}"),
         (None, None) => format!(
@@ -79,9 +70,7 @@ pub(super) async fn resolved_host_port(container: &Container, port: u16) -> mlua
             late.last_seen.as_deref().unwrap_or("<none>")
         ),
     };
-    Err(mlua::Error::RuntimeError(format!(
-        "container port {port} was not published{why}"
-    )))
+    Err(mlua::Error::RuntimeError(format!("container port {port} was not published{why}")))
 }
 
 /// What the daemon's port map says about one requested port.
@@ -106,10 +95,7 @@ pub(super) enum PortState {
 /// cue — the misbehaviour being roughly a one-in-750 event.
 pub(super) fn classify_port(ports: &HashMap<String, Option<Vec<PortBinding>>>, want: u16) -> PortState {
     match ports.get(&format!("{want}/tcp")) {
-        Some(Some(binds)) => match binds
-            .first()
-            .and_then(|b| b.host_port.as_ref())
-            .and_then(|s| s.parse::<u16>().ok())
+        Some(Some(binds)) => match binds.first().and_then(|b| b.host_port.as_ref()).and_then(|s| s.parse::<u16>().ok())
         {
             Some(hp) => PortState::Published(hp),
             // Present, but bound to nothing: an empty list, or an entry whose host port is
@@ -135,12 +121,7 @@ pub(super) fn classify_port(ports: &HashMap<String, Option<Vec<PortBinding>>>, w
 /// A network-only resource — reachable by alias, nothing published — is a legitimate topology
 /// member, and making publication an eager precondition failed those containers for a fact they
 /// never needed. Resolution is therefore best-effort here and authoritative in `host_port`.
-pub(super) async fn published_ports(
-    client: &Docker,
-    id: &str,
-    wanted: &[u16],
-    budget: Duration,
-) -> PortScan {
+pub(super) async fn published_ports(client: &Docker, id: &str, wanted: &[u16], budget: Duration) -> PortScan {
     const EVERY: Duration = Duration::from_millis(50);
     let deadline = Instant::now() + budget;
     let mut scan = PortScan::default();
@@ -236,15 +217,10 @@ pub(super) enum Probe {
 
 /// Ask the container's kernel whether `port` is listening.
 pub(super) async fn listening_in_container(container: &Container, port: u16) -> Probe {
-    let cmd = vec![
-        "cat".to_string(),
-        "/proc/net/tcp".to_string(),
-        "/proc/net/tcp6".to_string(),
-    ];
+    let cmd = vec!["cat".to_string(), "/proc/net/tcp".to_string(), "/proc/net/tcp6".to_string()];
     // A missing /proc/net/tcp6 makes `cat` exit non-zero while still printing tcp — so judge by
     // the output, not the exit code.
-    let Ok((_, out, _)) = container_exec(&container.client, &container.id, cmd, None).await
-    else {
+    let Ok((_, out, _)) = container_exec(&container.client, &container.id, cmd, None).await else {
         return Probe::Failed;
     };
     if !out.contains("local_address") {
@@ -282,9 +258,7 @@ pub(super) async fn exited_status(client: &Docker, id: &str) -> Option<String> {
 /// every such resource until timeout.
 pub(super) async fn host_mapping_ready(container: &Container, port: u16) -> bool {
     match container.ports.get(&port) {
-        Some(&host_port) => tokio::net::TcpStream::connect(("127.0.0.1", host_port))
-            .await
-            .is_ok(),
+        Some(&host_port) => tokio::net::TcpStream::connect(("127.0.0.1", host_port)).await.is_ok(),
         None => true,
     }
 }
@@ -329,11 +303,8 @@ pub(super) async fn wait_ready(
             // container starts, so the check passes while the server is still booting — and never
             // fails at all for a container that never listens. It also cannot see an UNPUBLISHED
             // port, which an in-network-only resource legitimately has.
-            let asked = if probe_supported {
-                listening_in_container(container, port).await
-            } else {
-                Probe::Unsupported
-            };
+            let asked =
+                if probe_supported { listening_in_container(container, port).await } else { Probe::Unsupported };
             match asked {
                 // Listening inside is necessary but NOT sufficient. The test dials the
                 // *published* port, and a host-side forwarder can lag the container as easily
@@ -342,9 +313,7 @@ pub(super) async fn wait_ready(
                 // beat after it is. Each check alone is a false positive on one runtime — the
                 // container answers "is the server up", the mapping answers "can the test
                 // reach it", and readiness is both.
-                Probe::Answered(listening) => {
-                    listening && host_mapping_ready(container, port).await
-                }
+                Probe::Answered(listening) => listening && host_mapping_ready(container, port).await,
                 // Retry next tick; this says nothing about readiness either way.
                 Probe::Failed => false,
                 // The image cannot answer (no `cat`/procfs). Fall back to the coarse host-port
@@ -360,11 +329,7 @@ pub(super) async fn wait_ready(
                     } else {
                         probe_supported = false;
                         let reachable = match container.ports.get(&port) {
-                            Some(&host_port) => {
-                                tokio::net::TcpStream::connect(("127.0.0.1", host_port))
-                                    .await
-                                    .is_ok()
-                            }
+                            Some(&host_port) => tokio::net::TcpStream::connect(("127.0.0.1", host_port)).await.is_ok(),
                             None => false,
                         };
                         reachable && exited_status(&container.client, &container.id).await.is_none()
@@ -372,9 +337,7 @@ pub(super) async fn wait_ready(
                 }
             }
         } else if let Some(pattern) = &wait.log {
-            container_logs(&container.client, &container.id)
-                .await?
-                .contains(pattern.as_str())
+            container_logs(&container.client, &container.id).await?.contains(pattern.as_str())
         } else {
             true
         };

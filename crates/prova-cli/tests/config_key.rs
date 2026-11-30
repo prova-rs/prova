@@ -11,11 +11,7 @@ fn scratch(tag: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(d.join("proofs")).unwrap();
     std::fs::create_dir_all(d.join("setup")).unwrap();
     // A config file the manifest does NOT point at — only --config/PROVA_CONFIG reaches it.
-    std::fs::write(
-        d.join("setup/alt.lua"),
-        "runtime.capability(\"alt_ready\", function() return true end)\n",
-    )
-    .unwrap();
+    std::fs::write(d.join("setup/alt.lua"), "runtime.capability(\"alt_ready\", function() return true end)\n").unwrap();
     std::fs::write(
         d.join(".prova.toml"),
         "[run]\nproofs = [\"proofs\"]\n", // no `config` key: default would be prova.lua (absent)
@@ -33,16 +29,9 @@ fn scratch(tag: &str) -> std::path::PathBuf {
 fn config_flag_selects_the_companion() {
     let dir = scratch("flag");
     // Without --config: no companion (prova.lua absent), capability unregistered → the test SKIPS.
-    let out = Command::new(env!("CARGO_BIN_EXE_prova"))
-        .current_dir(&dir)
-        .arg("--json")
-        .output()
-        .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_prova")).current_dir(&dir).arg("--json").output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains("\"skipped\":1") || stdout.contains("skipped\": 1"),
-        "default: gated test skips: {stdout}"
-    );
+    assert!(stdout.contains("\"skipped\":1") || stdout.contains("skipped\": 1"), "default: gated test skips: {stdout}");
 
     // With --config setup/alt.lua: capability registered → the test RUNS.
     let out = Command::new(env!("CARGO_BIN_EXE_prova"))
@@ -51,10 +40,7 @@ fn config_flag_selects_the_companion() {
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains("\"passed\":1") || stdout.contains("passed\": 1"),
-        "--config: gated test runs: {stdout}"
-    );
+    assert!(stdout.contains("\"passed\":1") || stdout.contains("passed\": 1"), "--config: gated test runs: {stdout}");
 
     std::fs::remove_dir_all(&dir).ok();
 }

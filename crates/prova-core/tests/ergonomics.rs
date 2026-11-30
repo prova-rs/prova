@@ -12,9 +12,7 @@ use prova_core::{run_path, NullReporter};
 /// the part that is actually universal.
 #[test]
 fn retry_and_manage_ergonomics() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata")
-        .join("ergonomics.lua");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join("ergonomics.lua");
     let mut reporter = NullReporter;
     let summary = run_path(&path, &mut reporter).expect("run ergonomics.lua");
     assert_eq!(summary.failed, 0, "failed");

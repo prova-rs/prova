@@ -44,8 +44,6 @@ enum Commands {
         args: Vec<String>,
     },
 
-
-
     /// The publish contract Herald runs after a green gate (artichoke RELEASE.md §4): build the
     /// release `prova`, sign it, check the signature, smoke-check `--version`, write release.json
     Release {
@@ -84,7 +82,6 @@ fn main() -> Result<()> {
         Commands::Run { .. } => None,
         _ => hold_cargo_lock(),
     };
-
 
     match cli.command {
         Commands::Install { openssl_static } => {
@@ -153,10 +150,7 @@ fn cargo_env(args: &[&str], env: &[(&str, &str)]) -> Result<()> {
 fn sweep() -> Result<()> {
     ensure_cargo_sweep()?;
     println!("==> Sweeping stale artifacts (>7 days)...");
-    let status = Command::new("cargo")
-        .args(["sweep", "--time", "7"])
-        .status()
-        .context("failed to run cargo sweep")?;
+    let status = Command::new("cargo").args(["sweep", "--time", "7"]).status().context("failed to run cargo sweep")?;
     if !status.success() {
         eprintln!("    Warning: cargo sweep failed, continuing anyway");
     }
@@ -165,19 +159,15 @@ fn sweep() -> Result<()> {
 
 /// Install cargo-sweep if it isn't already present.
 fn ensure_cargo_sweep() -> Result<()> {
-    let cargo_bin = dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
-        .join(".cargo/bin/cargo-sweep");
+    let cargo_bin = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/tmp")).join(".cargo/bin/cargo-sweep");
 
     if cargo_bin.exists() {
         return Ok(());
     }
 
     println!("==> Installing cargo-sweep...");
-    let status = Command::new("cargo")
-        .args(["install", "cargo-sweep"])
-        .status()
-        .context("failed to install cargo-sweep")?;
+    let status =
+        Command::new("cargo").args(["install", "cargo-sweep"]).status().context("failed to install cargo-sweep")?;
     if !status.success() {
         anyhow::bail!("cargo install cargo-sweep failed (exit {})", status);
     }
@@ -243,10 +233,8 @@ fn register_holder(lock_path: &std::path::Path) -> Option<std::path::PathBuf> {
     let pid = std::process::id();
     let package = std::env::current_dir().ok()?.display().to_string();
     let what = std::env::args().collect::<Vec<_>>().join(" ");
-    let acquired_at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let acquired_at =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let json = format!(
         r#"{{"pid":{pid},"token":"cargo","shared":false,"package":{},"what":{},"acquired_at":{acquired_at}}}"#,
         quote(&package),

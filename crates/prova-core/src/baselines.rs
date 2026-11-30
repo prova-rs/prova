@@ -32,10 +32,7 @@ pub struct Baselines {
 
 impl Default for Baselines {
     fn default() -> Self {
-        Baselines {
-            schema: SCHEMA,
-            metrics: BTreeMap::new(),
-        }
+        Baselines { schema: SCHEMA, metrics: BTreeMap::new() }
     }
 }
 
@@ -73,10 +70,7 @@ fn path(root: &Path, set: &str) -> PathBuf {
 /// Read a baseline set, or an empty one if the file is absent/unparseable (a missing floor is not an
 /// error here — the ratchet gate treats "no baseline for this metric" as its own loud failure).
 pub fn load(root: &Path, set: &str) -> Baselines {
-    std::fs::read_to_string(path(root, set))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    std::fs::read_to_string(path(root, set)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
 /// Every banked metric across every set, flattened to name → value — the reminder-condition
@@ -181,9 +175,7 @@ pub fn update(root: &Path, measurements: &[Measurement], selection: &BankSelecti
                             tolerance: None,
                         },
                     );
-                    report
-                        .established
-                        .push(format!("{set}:{} = {}", m.name, m.value));
+                    report.established.push(format!("{set}:{} = {}", m.name, m.value));
                 }
                 Some(existing) => {
                     let improves = match m.direction {
@@ -207,9 +199,7 @@ pub fn update(root: &Path, measurements: &[Measurement], selection: &BankSelecti
                         updated.value = m.value;
                         updated.direction = dir_str;
                         base.metrics.insert(m.name.clone(), updated);
-                        report
-                            .tightened
-                            .push(format!("{set}:{} {from} -> {}", m.name, m.value));
+                        report.tightened.push(format!("{set}:{} {from} -> {}", m.name, m.value));
                     } else {
                         report.refused.push(format!(
                             "{set}:{} would loosen {} -> {} (kept; hand-edit the file to loosen intentionally)",
@@ -220,9 +210,7 @@ pub fn update(root: &Path, measurements: &[Measurement], selection: &BankSelecti
             }
         }
         if let Err(e) = store(root, &set, &base) {
-            report
-                .refused
-                .push(format!("{set}: could not write baseline: {e}"));
+            report.refused.push(format!("{set}: could not write baseline: {e}"));
         }
     }
     if let BankSelection::Named(sels) = selection {
@@ -253,11 +241,7 @@ impl UpdateReport {
         for line in &self.refused {
             eprintln!("prova: baseline REFUSED {line}");
         }
-        if self.established.is_empty()
-            && self.tightened.is_empty()
-            && self.held.is_empty()
-            && self.refused.is_empty()
-        {
+        if self.established.is_empty() && self.tightened.is_empty() && self.held.is_empty() && self.refused.is_empty() {
             eprintln!("prova: --update-baseline: no measurements recorded this run");
         }
         self.refused.is_empty()
@@ -272,19 +256,13 @@ mod tests {
     /// Hand-edit a goal into a committed metric, the way a human schedules a paydown.
     fn schedule_goal(root: &std::path::Path, set: &str, name: &str, goal: f64) {
         let p = root.join(format!(".prova/baselines/{set}.json"));
-        let mut base: Baselines =
-            serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        let mut base: Baselines = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         base.metrics.get_mut(name).unwrap().goal = Some(goal);
         std::fs::write(&p, serde_json::to_string(&base).unwrap()).unwrap();
     }
 
     fn m(name: &str, value: f64, direction: Direction) -> Measurement {
-        Measurement {
-            name: name.to_string(),
-            value,
-            direction,
-            set: "quality".to_string(),
-        }
+        Measurement { name: name.to_string(), value, direction, set: "quality".to_string() }
     }
 
     /// A missing file is an empty set, not an error — "no baseline" is the ratchet GATE's loud
@@ -311,11 +289,7 @@ mod tests {
     #[test]
     fn update_establishes_first_sight() {
         let root = make_tempdir().unwrap();
-        let report = update(
-            &root,
-            &[m("rust.unwraps", 20.0, Direction::LowerIsBetter)],
-            &BankSelection::GoalCarrying,
-        );
+        let report = update(&root, &[m("rust.unwraps", 20.0, Direction::LowerIsBetter)], &BankSelection::GoalCarrying);
         assert_eq!(report.established.len(), 1);
         assert!(report.tightened.is_empty() && report.refused.is_empty());
         let base = load(&root, "quality");
@@ -428,10 +402,7 @@ mod tests {
     #[test]
     fn report_verdict_tracks_refusals() {
         assert!(UpdateReport::default().print());
-        let refused = UpdateReport {
-            refused: vec!["x".to_string()],
-            ..Default::default()
-        };
+        let refused = UpdateReport { refused: vec!["x".to_string()], ..Default::default() };
         assert!(!refused.print());
     }
 

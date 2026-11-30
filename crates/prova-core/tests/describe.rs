@@ -3,9 +3,7 @@ use std::path::PathBuf;
 use prova_core::{discover_path, run_path, NullReporter};
 
 fn testdata(file: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata")
-        .join(file)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join(file)
 }
 
 /// Every test under (possibly nested) `describe` labels runs and passes: 2 in `math`/`math › nested`
@@ -22,35 +20,20 @@ fn describe_tests_all_run() {
 #[test]
 fn describe_nests_labels_in_paths() {
     let names = discover_path(&testdata("describe.lua")).expect("discover describe.lua");
+    assert!(names.iter().any(|n| n.contains("math › adds")), "expected 'math › adds', got: {names:?}");
     assert!(
-        names.iter().any(|n| n.contains("math › adds")),
-        "expected 'math › adds', got: {names:?}"
-    );
-    assert!(
-        names
-            .iter()
-            .any(|n| n.contains("math › nested › multiplies")),
+        names.iter().any(|n| n.contains("math › nested › multiplies")),
         "expected nested label path, got: {names:?}"
     );
     assert!(
-        names
-            .iter()
-            .any(|n| n.contains("math › nested › squares 2")),
+        names.iter().any(|n| n.contains("math › nested › squares 2")),
         "expected test_each nested under describe, got: {names:?}"
     );
     // The post-describe test is back at the root (only the file-stem ancestor, no 'math').
-    let top = names
-        .iter()
-        .find(|n| n.ends_with("top level again"))
-        .expect("top-level test present");
+    let top = names.iter().find(|n| n.ends_with("top level again")).expect("top-level test present");
+    assert!(!top.contains("math"), "the post-describe test must pop back to root, got: {top:?}");
     assert!(
-        !top.contains("math"),
-        "the post-describe test must pop back to root, got: {top:?}"
-    );
-    assert!(
-        names
-            .iter()
-            .any(|n| n.contains("outer › subsection › runs")),
+        names.iter().any(|n| n.contains("outer › subsection › runs")),
         "expected GroupBuilder:describe nesting, got: {names:?}"
     );
 }

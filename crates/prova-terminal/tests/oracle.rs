@@ -97,7 +97,13 @@ use Probe::*;
 
 /// The corpus. Every script is POSIX `printf` except the responder's, which needs bash's `read`.
 const FIXTURES: &[Fixture] = &[
-    Fixture { name: "plain_text", shell: "sh", script: r"printf 'hello\nworld'; sleep 5", probes: &[Text, Cursor], until: None },
+    Fixture {
+        name: "plain_text",
+        shell: "sh",
+        script: r"printf 'hello\nworld'; sleep 5",
+        probes: &[Text, Cursor],
+        until: None,
+    },
     Fixture {
         name: "wrap",
         shell: "sh",
@@ -248,8 +254,21 @@ const FIXTURES: &[Fixture] = &[
 /// The colour vocabulary the kernel speaks (its Cell.fg/bg), for termlens's colours.
 fn lens_color(c: termlens::Color) -> String {
     const NAMES: [&str; 16] = [
-        "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "bright-black",
-        "bright-red", "bright-green", "bright-yellow", "bright-blue", "bright-magenta", "bright-cyan",
+        "black",
+        "red",
+        "green",
+        "yellow",
+        "blue",
+        "magenta",
+        "cyan",
+        "white",
+        "bright-black",
+        "bright-red",
+        "bright-green",
+        "bright-yellow",
+        "bright-blue",
+        "bright-magenta",
+        "bright-cyan",
         "bright-white",
     ];
     match c {
@@ -392,12 +411,7 @@ fn disagreements() -> BTreeMap<String, (Option<String>, Option<String>)> {
 }
 
 fn baseline() -> BTreeSet<String> {
-    BASELINE
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(String::from)
-        .collect()
+    BASELINE.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect()
 }
 
 #[test]

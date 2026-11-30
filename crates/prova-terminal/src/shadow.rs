@@ -175,9 +175,7 @@ fn normalize_colon_colours(seq: &[u8]) -> Option<Vec<u8>> {
         let parts: Vec<&[u8]> = group.split(|&b| b == b':').collect();
         let replacement = match parts.as_slice() {
             [first @ (b"38" | b"48"), b"2", b"", red, green, blue]
-            | [first @ (b"38" | b"48"), b"2", red, green, blue] => {
-                Some(vec![*first, b"2", *red, *green, *blue])
-            }
+            | [first @ (b"38" | b"48"), b"2", red, green, blue] => Some(vec![*first, b"2", *red, *green, *blue]),
             [first @ (b"38" | b"48"), b"5", index] => Some(vec![*first, b"5", *index]),
             _ => None,
         };

@@ -25,13 +25,8 @@ fn write(root: &Path, rel: &str, body: &str) {
 
 /// Run `prova --json` from `cwd`; return (success, stdout+stderr).
 fn run(cwd: &Path) -> (bool, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_prova"))
-        .current_dir(cwd)
-        .arg("--json")
-        .output()
-        .unwrap();
-    let combined =
-        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    let out = Command::new(env!("CARGO_BIN_EXE_prova")).current_dir(cwd).arg("--json").output().unwrap();
+    let combined = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     (out.status.success(), combined)
 }
 
@@ -120,18 +115,10 @@ fn a_deeper_manifest_is_an_independent_package() {
     let dir = tmp("nested-packages");
     // Parent package: a test that FAILS, so we can tell if it ever runs.
     write(&dir, "prova.toml", "[run]\nproofs = [\"proofs\"]\n");
-    write(
-        &dir,
-        "proofs/parent_test.lua",
-        "prova.test(\"PARENT\", function(t) t:expect(1):equals(2) end)\n",
-    );
+    write(&dir, "proofs/parent_test.lua", "prova.test(\"PARENT\", function(t) t:expect(1):equals(2) end)\n");
     // Child package in a subdir: a passing test.
     write(&dir, "sub/prova.toml", "[run]\nproofs = [\"proofs\"]\n");
-    write(
-        &dir,
-        "sub/proofs/child_test.lua",
-        "prova.test(\"child\", function(t) t:expect(1):equals(1) end)\n",
-    );
+    write(&dir, "sub/proofs/child_test.lua", "prova.test(\"child\", function(t) t:expect(1):equals(1) end)\n");
 
     let (ok, out) = run(&dir.join("sub"));
     assert!(
@@ -151,11 +138,7 @@ fn a_deeper_manifest_is_an_independent_package() {
 /// A package that always has something to record.
 fn install_failing(root: &Path, manifest_rel: &str) {
     write(root, manifest_rel, "[run]\nproofs = [\"proofs\"]\n");
-    write(
-        root,
-        "proofs/red_test.lua",
-        "prova.test(\"red\", function(t) t:expect(1):equals(2) end)\n",
-    );
+    write(root, "proofs/red_test.lua", "prova.test(\"red\", function(t) t:expect(1):equals(2) end)\n");
 }
 
 /// All four manifest variants put generated state at `<root>/.prova/var/` — the nook-tucked manifest
@@ -173,14 +156,8 @@ fn every_manifest_variant_records_state_at_the_root() {
         let (ok, out) = run(&dir);
         assert!(!ok, "{tag}: the run must fail so there is state to record: {out}");
 
-        assert!(
-            dir.join(".prova/var/last-failed.json").is_file(),
-            "{tag}: state belongs under <root>/.prova/var/"
-        );
-        assert!(
-            dir.join(".prova/var/.gitignore").is_file(),
-            "{tag}: the state dir must ignore itself"
-        );
+        assert!(dir.join(".prova/var/last-failed.json").is_file(), "{tag}: state belongs under <root>/.prova/var/");
+        assert!(dir.join(".prova/var/.gitignore").is_file(), "{tag}: the state dir must ignore itself");
         // The whole point: nothing generated in the tracked tree.
         assert!(
             !dir.join("last-failed.json").exists() && !dir.join(".last-failed.json").exists(),
@@ -204,10 +181,7 @@ fn state_is_shared_across_invocation_directories() {
     // From inside the nook: home hoists to the parent, so no second state dir appears below it.
     let (ok, out) = run(&dir.join(".prova"));
     assert!(!ok, "the nook run must fail too: {out}");
-    assert!(
-        !dir.join(".prova/.prova").exists(),
-        "a run from inside the nook must not nest a second state dir: {out}"
-    );
+    assert!(!dir.join(".prova/.prova").exists(), "a run from inside the nook must not nest a second state dir: {out}");
 
     // And the record is live for the OTHER invocation directory — one shared piece of state.
     let out = Command::new(env!("CARGO_BIN_EXE_prova"))
@@ -215,8 +189,7 @@ fn state_is_shared_across_invocation_directories() {
         .args(["--last-failed", "--json"])
         .output()
         .unwrap();
-    let combined = String::from_utf8_lossy(&out.stdout).to_string()
-        + &String::from_utf8_lossy(&out.stderr);
+    let combined = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(
         combined.contains("\"failed\":1") && !combined.contains("running everything"),
         "--last-failed from the nook must select the root run's failure: {combined}"
@@ -236,8 +209,7 @@ fn a_relative_state_root_override_is_refused() {
         .env("PROVA_VAR_DIR", "relative/state")
         .output()
         .unwrap();
-    let combined = String::from_utf8_lossy(&out.stdout).to_string()
-        + &String::from_utf8_lossy(&out.stderr);
+    let combined = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
 
     assert!(!out.status.success(), "must refuse: {combined}");
     assert!(

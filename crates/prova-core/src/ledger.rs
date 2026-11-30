@@ -85,7 +85,6 @@ pub struct Infra {
     pub kind: Option<String>,
 }
 
-
 /// The most bytes of one failure's message the record keeps.
 pub const FAILURE_MESSAGE_AT_MOST: usize = 4096;
 
@@ -317,7 +316,6 @@ pub struct MeasurementRow {
     pub set: String,
 }
 
-
 /// One published report — an artifact this run produced and took custody of, with the one line that
 /// says what it shows and every form it is available in.
 ///
@@ -433,16 +431,14 @@ pub struct Record {
 pub mod claims;
 
 pub use claims::{
-    Claim, ClaimError, Kind, Owed, Status, backlog, digest, matching_id, pin, promote, reconcile,
-    scan, scan_reporting, split_pin,
+    backlog, digest, matching_id, pin, promote, reconcile, scan, scan_reporting, split_pin, Claim, ClaimError, Kind,
+    Owed, Status,
 };
 
 /// Read the record at the given path.
 pub fn read_record(path: &Path) -> Result<Record, String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    serde_json::from_str(&text)
-        .map_err(|e| format!("cannot parse {}: {e}", path.display()))
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("cannot parse {}: {e}", path.display()))
 }
 
 /// The verdict for one obligation, against one run.
@@ -481,10 +477,7 @@ pub fn attest(record: &Record, bindings: &[String]) -> Attested {
     }
     for binding in bindings {
         if let Some(skipped) = record.skipped.iter().find(|s| &s.path == binding) {
-            return Attested::NoEvidence {
-                path: binding.clone(),
-                why: skipped.reason.clone(),
-            };
+            return Attested::NoEvidence { path: binding.clone(), why: skipped.reason.clone() };
         }
         if record.deselected.iter().any(|d| d == binding) {
             return Attested::NoEvidence {
@@ -498,12 +491,7 @@ pub fn attest(record: &Record, bindings: &[String]) -> Attested {
             // anything, and `--reuse` carries only a leaf whose DECLARED inputs, declaring file and
             // prova version are byte-identical — the author's declaration is the warrant there.
             Some(Executed::Passed) | Some(Executed::Reused) => {}
-            Some(&outcome) => {
-                return Attested::Red {
-                    path: binding.clone(),
-                    outcome,
-                }
-            }
+            Some(&outcome) => return Attested::Red { path: binding.clone(), outcome },
             // Absent from a record that names its skips and deselections: this proof was not in the
             // run at all. A record from before the proof was written looks exactly like this, which
             // is the correct reading — that run is not evidence for it.
@@ -515,9 +503,7 @@ pub fn attest(record: &Record, bindings: &[String]) -> Attested {
             }
         }
     }
-    Attested::Yes {
-        path: bindings[0].clone(),
-    }
+    Attested::Yes { path: bindings[0].clone() }
 }
 /// The whole account, computed once — every stage of the lifecycle with its count, plus the
 /// debts. The stages, statically: a claim is BOUND when at least one proof covers it. PROMISED is
@@ -533,17 +519,9 @@ pub struct Account {
 }
 
 /// Reconcile claims, obligations and an optional run record into the whole account.
-pub fn account(
-    claims: &[Claim],
-    proofs: &[crate::ProofObligation],
-    record: Option<&Record>,
-) -> Account {
+pub fn account(claims: &[Claim], proofs: &[crate::ProofObligation], record: Option<&Record>) -> Account {
     let bindings_for = |address: &str| -> Vec<String> {
-        proofs
-            .iter()
-            .filter(|p| p.covers.iter().any(|c| split_pin(c).0 == address))
-            .map(|p| p.path.clone())
-            .collect()
+        proofs.iter().filter(|p| p.covers.iter().any(|c| split_pin(c).0 == address)).map(|p| p.path.clone()).collect()
     };
     // The account speaks only of claims. Backlog items are the muted state — captured, but not part
     // of what is CLAIMED/BOUND/ATTESTED — so they are filtered out here exactly as they are from
@@ -552,21 +530,11 @@ pub fn account(
     let claimed = active().count();
     let bound = active().filter(|c| !bindings_for(&c.address).is_empty()).count();
     let promised = proofs.iter().filter(|p| p.promises.is_some()).count();
-    let attested = record.as_ref().map(|r| {
-        active()
-            .filter(|c| attest(r, &bindings_for(&c.address)).is_attested())
-            .count()
-    });
+    let attested =
+        record.as_ref().map(|r| active().filter(|c| attest(r, &bindings_for(&c.address)).is_attested()).count());
     let owed = reconcile(claims, proofs);
-    Account {
-        claimed,
-        bound,
-        promised,
-        attested,
-        owed,
-    }
+    Account { claimed, bound, promised, attested, owed }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -645,10 +613,7 @@ mod tests {
             summary: Counts::default(),
             executed: executed.iter().map(|(p, o)| (p.to_string(), *o)).collect(),
             failures: BTreeMap::new(),
-            skipped: skipped
-                .iter()
-                .map(|(p, r)| Skipped { path: p.to_string(), reason: r.to_string() })
-                .collect(),
+            skipped: skipped.iter().map(|(p, r)| Skipped { path: p.to_string(), reason: r.to_string() }).collect(),
             deselected: desel.iter().map(|d| d.to_string()).collect(),
             reminders: Vec::new(),
             deputed: Vec::new(),
@@ -713,10 +678,7 @@ mod tests {
     #[test]
     fn a_flaky_pass_never_attests() {
         let r = record_with(&[("busy", Executed::Flaky)], &[], &[]);
-        assert_eq!(
-            attest(&r, &["busy".to_string()]),
-            Attested::Red { path: "busy".into(), outcome: Executed::Flaky }
-        );
+        assert_eq!(attest(&r, &["busy".to_string()]), Attested::Red { path: "busy".into(), outcome: Executed::Flaky });
         assert_eq!(serde_json::to_string(&Executed::Flaky).unwrap(), "\"flaky\"");
     }
 

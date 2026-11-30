@@ -3,9 +3,7 @@ use std::path::PathBuf;
 use prova_core::{run_path, NullReporter};
 
 fn testdata(file: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata")
-        .join(file)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join(file)
 }
 
 /// A bare `prova.test` inside a flow body registers at the file root — not as a step — so the
@@ -28,24 +26,18 @@ fn bare_declaration_inside_a_builder_body_is_an_error() {
 #[test]
 fn a_flow_with_no_steps_is_an_error() {
     let mut reporter = NullReporter;
-    let err = run_path(&testdata("builder_empty_flow.lua"), &mut reporter)
-        .expect_err("an empty flow must fail collection");
+    let err =
+        run_path(&testdata("builder_empty_flow.lua"), &mut reporter).expect_err("an empty flow must fail collection");
     let msg = err.to_string();
-    assert!(
-        msg.contains("declared no steps"),
-        "the error must say the flow is empty, got: {msg}"
-    );
+    assert!(msg.contains("declared no steps"), "the error must say the flow is empty, got: {msg}");
 }
 
 /// Same contract for `prova.group`: zero children means the builder argument was ignored.
 #[test]
 fn a_group_with_no_children_is_an_error() {
     let mut reporter = NullReporter;
-    let err = run_path(&testdata("builder_empty_group.lua"), &mut reporter)
-        .expect_err("an empty group must fail collection");
+    let err =
+        run_path(&testdata("builder_empty_group.lua"), &mut reporter).expect_err("an empty group must fail collection");
     let msg = err.to_string();
-    assert!(
-        msg.contains("declared no children"),
-        "the error must say the group is empty, got: {msg}"
-    );
+    assert!(msg.contains("declared no children"), "the error must say the group is empty, got: {msg}");
 }

@@ -9,11 +9,8 @@ fn cli_plugin_flag_is_resolved_and_required() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("tests")).unwrap();
 
-    std::fs::write(
-        root.join("greet.lua"),
-        "local greet = {}\nfunction greet.hi() return \"hi\" end\nreturn greet\n",
-    )
-    .unwrap();
+    std::fs::write(root.join("greet.lua"), "local greet = {}\nfunction greet.hi() return \"hi\" end\nreturn greet\n")
+        .unwrap();
     std::fs::write(
         root.join("tests").join("greet_test.lua"),
         "local greet = require(\"greet\")\n\
@@ -32,10 +29,7 @@ fn cli_plugin_flag_is_resolved_and_required() {
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "prova failed.\nstdout:\n{stdout}\nstderr:\n{stderr}"
-    );
+    assert!(output.status.success(), "prova failed.\nstdout:\n{stdout}\nstderr:\n{stderr}");
     assert!(stdout.contains("cli plugin resolves"), "stdout:\n{stdout}");
 
     std::fs::remove_dir_all(&root).ok();

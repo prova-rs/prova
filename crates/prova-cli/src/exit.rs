@@ -46,7 +46,9 @@ pub(crate) fn panics_in_main_are_internal(body: fn() -> ExitCode) -> ExitCode {
     match std::panic::catch_unwind(body) {
         Ok(code) => code,
         Err(_) => {
-            eprintln!("prova: internal error (a panic, prova's own bug): exit {EXIT_INTERNAL}; report it to prova's owner");
+            eprintln!(
+                "prova: internal error (a panic, prova's own bug): exit {EXIT_INTERNAL}; report it to prova's owner"
+            );
             ExitCode::from(EXIT_INTERNAL)
         }
     }

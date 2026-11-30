@@ -9,10 +9,7 @@ use super::*;
 /// A LocalSet-backed runtime, because everything here is `spawn_local`'d single-thread alongside
 /// the Lua state — the same harness shape every transport's unit tests use.
 fn run<F: std::future::Future<Output = ()>>(f: impl FnOnce() -> F) {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let local = tokio::task::LocalSet::new();
     local.block_on(&rt, f());
 }
@@ -62,11 +59,7 @@ fn session(program: &str, framing: Framing, codec: Codec) -> Session {
 fn a_read_failure_carries_stderr_the_child_status_and_the_label() {
     run(|| async {
         // Writes a complaint to stderr and then sits there saying nothing on stdout.
-        let this = session(
-            "echo 'FATAL: config missing' >&2; sleep 30",
-            Framing::Line,
-            Codec::Bytes,
-        );
+        let this = session("echo 'FATAL: config missing' >&2; sleep 30", Framing::Line, Codec::Bytes);
         // The reader task picks the stderr line up when it is scheduled, not by a fixed time: a 200 ms sleep went
         // red under a loaded suite (E, 2026-11-25). So wait for the line by value, bounded, and say the last seen.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(20);

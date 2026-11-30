@@ -29,12 +29,7 @@ pub(super) fn flake_watch(
     deputed: &prova_core::DeputedRegistry,
 ) -> crate::flakes::Watch {
     let (history, run_id, tree, binary) = match plan {
-        Some(p) => (
-            p.history.clone(),
-            p.header.run_id.clone(),
-            Some(p.header.tree.clone()),
-            p.header.binary.clone(),
-        ),
+        Some(p) => (p.history.clone(), p.header.run_id.clone(), Some(p.header.tree.clone()), p.header.binary.clone()),
         None => (Default::default(), journal::new_run_id(), None, record::binary_fingerprint()),
     };
     crate::flakes::Watch::new(history, run_id, tree, binary, resume, Some(deputed.clone()))
@@ -175,9 +170,7 @@ pub(super) fn plan_journal(
     };
     let history = flake_history(h, &key, &tree, &binary);
     let run_id = journal::new_run_id();
-    *config = std::mem::take(config)
-        .with_reuse(reuse.keys().cloned())
-        .with_run_identity(run_id.clone(), resumed_from);
+    *config = std::mem::take(config).with_reuse(reuse.keys().cloned()).with_run_identity(run_id.clone(), resumed_from);
     Ok(Some(JournalPlan {
         header: journal::Header {
             schema: 1,
@@ -289,8 +282,7 @@ fn plan_input_reuse(
         eprintln!("prova: --reuse: the store {} cannot be created", store.display());
         return Err(crate::exit::host());
     }
-    *config = std::mem::take(config)
-        .with_input_reuse(Some(prova_core::reuse::InputReuse { store, carry: cli.reuse }));
+    *config = std::mem::take(config).with_input_reuse(Some(prova_core::reuse::InputReuse { store, carry: cli.reuse }));
     Ok(())
 }
 
@@ -343,10 +335,7 @@ fn carried(
 /// end still lends them to the next resume; a leaf that executes after all (an executing leaf
 /// depended on it) is journaled again when it settles, and the later row is the one a reader
 /// believes.
-pub(super) fn open_journal(
-    plan: Option<&JournalPlan>,
-    home: &Option<Home>,
-) -> Option<journal::Writer> {
+pub(super) fn open_journal(plan: Option<&JournalPlan>, home: &Option<Home>) -> Option<journal::Writer> {
     let (plan, h) = (plan?, home.as_ref()?);
     let mut writer = journal::Writer::create(h, &plan.header);
     for (path, from) in &plan.reuse {
@@ -384,9 +373,7 @@ pub(super) fn settle(
     summary: &prova_core::Summary,
 ) -> Settled {
     let tree = plan.and_then(|plan| {
-        let after = home
-            .as_ref()
-            .and_then(|h| crate::tree::fingerprint_with(h, &plan.roots).ok());
+        let after = home.as_ref().and_then(|h| crate::tree::fingerprint_with(h, &plan.roots).ok());
         if after.as_deref() == Some(plan.header.tree.as_str()) {
             Some(plan.header.tree.clone())
         } else {
@@ -417,9 +404,7 @@ pub(super) fn settle(
             reused_from.insert(path.clone(), from.clone());
         }
     }
-    let run_id = plan
-        .map(|p| p.header.run_id.clone())
-        .unwrap_or_else(|| reporter.flakes.run_id.clone());
+    let run_id = plan.map(|p| p.header.run_id.clone()).unwrap_or_else(|| reporter.flakes.run_id.clone());
     file_input_passes(cli, config, summary, &executed, &run_id);
     Settled { run_id, tree, executed, reused_from, reused_inputs }
 }
@@ -445,16 +430,10 @@ fn file_input_passes(
     if cli.update_snapshots {
         return;
     }
-    let passed: std::collections::BTreeSet<String> = executed
-        .iter()
-        .filter(|(_, e)| **e == record::Executed::Passed)
-        .map(|(p, _)| p.clone())
-        .collect();
+    let passed: std::collections::BTreeSet<String> =
+        executed.iter().filter(|(_, e)| **e == record::Executed::Passed).map(|(p, _)| p.clone()).collect();
     if let Err(e) = prova_core::reuse::file_passes(&ir.store, &summary.input_keys, &passed, run_id) {
-        eprintln!(
-            "prova: --reuse store {} could not be written ({e}); passes not filed",
-            ir.store.display()
-        );
+        eprintln!("prova: --reuse store {} could not be written ({e}); passes not filed", ir.store.display());
     }
 }
 

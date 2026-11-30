@@ -59,38 +59,35 @@ pub(super) fn conclude_run(
     // account, console only, and silent when nothing published: a run that produces no artifact
     // should say nothing rather than say "none".
     if is_console {
-        let published = accounts
-            .reports
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let published = accounts.reports.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !published.is_empty() {
-            let names = published
-                .iter()
-                .map(|r| r.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
+            let names = published.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ");
             println!("reports: {names} — read with `prova reports <name>`");
         }
     }
 
     // A resumed run is not a full one for the attention account: its reused tests took no
     // measurements and emitted no outcomes, so a condition would read a partial ledger.
-    let full_run = from_manifest && config.selection.is_empty() && !cli.falsify && !cli.promises_only
-        && config.reuse.is_empty();
+    let full_run =
+        from_manifest && config.selection.is_empty() && !cli.falsify && !cli.promises_only && config.reuse.is_empty();
     let reminders = store_run_record(
-        cli, home, suites, config, &summary, &mut reporter, &accounts, full_run, &measurements,
+        cli,
+        home,
+        suites,
+        config,
+        &summary,
+        &mut reporter,
+        &accounts,
+        full_run,
+        &measurements,
         journal_plan,
     );
 
     // `--topology NAME` insisted on attaching — a suite that never declared the topology
     // ran against nothing held, which is exactly what the flag exists to prevent.
     if let Some(want) = &cli.require_topology {
-        let bound = accounts
-            .attached
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .any(|n| n == want);
+        let bound =
+            accounts.attached.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|n| n == want);
         if !bound {
             eprintln!(
                 "prova: --topology {want:?}: the suite never declared it (prova.topology({want:?}, …)) — nothing ran against the held instance"
@@ -139,10 +136,7 @@ pub(super) fn conclude_run(
     // the manifest / a profile, plus this invocation's `--heed`, unioned. Selective heed
     // (`heed = ["line-counts"]`, `--heed=clippy`) gates only the matching DUE reminders.
     let effective_heed = env_heed.merge(cli.heed.clone());
-    let heeded_due = reminders
-        .iter()
-        .filter(|e| e.is_due() && effective_heed.heeds(e))
-        .count();
+    let heeded_due = reminders.iter().filter(|e| e.is_due() && effective_heed.heeds(e)).count();
     if heeded_due > 0 {
         let plural = if heeded_due == 1 { "" } else { "s" };
         eprintln!(

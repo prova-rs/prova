@@ -5,9 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn fixture(rel: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../prova-core/testdata/plugin_lint")
-        .join(rel)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../prova-core/testdata/plugin_lint").join(rel)
 }
 
 #[test]

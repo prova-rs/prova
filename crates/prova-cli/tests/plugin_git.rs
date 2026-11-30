@@ -47,12 +47,7 @@ fn manifest_git_plugin_is_fetched_and_required() {
     git(&["add", "."], &remote);
     git(&["commit", "-q", "-m", "greet plugin"], &remote);
     let rev = String::from_utf8(
-        Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(&remote)
-            .output()
-            .unwrap()
-            .stdout,
+        Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&remote).output().unwrap().stdout,
     )
     .unwrap()
     .trim()
@@ -88,10 +83,7 @@ fn manifest_git_plugin_is_fetched_and_required() {
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "prova failed.\nstdout:\n{stdout}\nstderr:\n{stderr}"
-    );
+    assert!(output.status.success(), "prova failed.\nstdout:\n{stdout}\nstderr:\n{stderr}");
     assert!(stdout.contains("git plugin resolves"), "stdout:\n{stdout}");
 
     // The plugin was fetched into the XDG cache, pinned by rev.

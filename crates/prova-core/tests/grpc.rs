@@ -19,19 +19,10 @@ fn grpc_module_calls_real_server_or_skips() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/grpc.lua");
     let summary = common::run_proof(&path);
 
-    assert_eq!(
-        summary.failed, 0,
-        "never fails, whether or not docker is present"
-    );
+    assert_eq!(summary.failed, 0, "never fails, whether or not docker is present");
     if docker_available() {
-        assert_eq!(
-            summary.passed, 3,
-            "the three gRPC round-trips pass with docker present"
-        );
+        assert_eq!(summary.passed, 3, "the three gRPC round-trips pass with docker present");
     } else {
-        assert_eq!(
-            summary.skipped, 3,
-            "skips (requires docker) when it is absent"
-        );
+        assert_eq!(summary.skipped, 3, "skips (requires docker) when it is absent");
     }
 }

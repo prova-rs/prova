@@ -60,8 +60,8 @@ fn tracked(vcs: &Vcs, var: Option<&Path>) -> Result<(PathBuf, Vec<String>), Stri
     };
     // Bounded like a revision's reads (rule 4): a hung jj or git is named, never a run that never starts.
     cmd.current_dir(root);
-    let stdout = bounded_output(&mut cmd, None, VCS_PATIENCE)
-        .map_err(|why| format!("{tool} in {}: {why}", root.display()))?;
+    let stdout =
+        bounded_output(&mut cmd, None, VCS_PATIENCE).map_err(|why| format!("{tool} in {}: {why}", root.display()))?;
     let paths: Vec<String> = stdout
         .split(|b| *b == split)
         .filter(|p| !p.is_empty())
@@ -107,10 +107,7 @@ pub fn fingerprint(start: &Path) -> Result<String, String> {
 /// [`fingerprint`], never counting what lies under `var` (this package's resolved state directory).
 fn fingerprint_excluding(start: &Path, var: Option<&Path>) -> Result<String, String> {
     let vcs = detect(start).ok_or_else(|| {
-        format!(
-            "{} is not inside a jj or git repository, so there is no tree to fingerprint",
-            start.display()
-        )
+        format!("{} is not inside a jj or git repository, so there is no tree to fingerprint", start.display())
     })?;
     let kind = match vcs {
         Vcs::Jj(_) => "jj",
@@ -167,20 +164,12 @@ pub fn fingerprint_rev(
 }
 
 /// [`fingerprint_rev`]'s digest of the repository containing `start`, at `rev`, never counting `var`.
-fn rev_fingerprint(
-    start: &Path,
-    rev: &str,
-    var: Option<&Path>,
-    patience: Duration,
-) -> Result<String, String> {
+fn rev_fingerprint(start: &Path, rev: &str, var: Option<&Path>, patience: Duration) -> Result<String, String> {
     if rev.is_empty() || rev.starts_with('-') {
         return Err(format!("{rev:?} isn't a revision"));
     }
     let vcs = detect(start).ok_or_else(|| {
-        format!(
-            "{} is not inside a jj or git repository, so there is no tree to fingerprint",
-            start.display()
-        )
+        format!("{} is not inside a jj or git repository, so there is no tree to fingerprint", start.display())
     })?;
     let (kind, root) = match &vcs {
         Vcs::Jj(root) => ("jj", root),
@@ -195,19 +184,14 @@ fn rev_fingerprint(
     let git = |args: &[&str], input: Option<Vec<u8>>| {
         let mut cmd = Command::new("git");
         cmd.args(args).current_dir(root);
-        bounded_output(&mut cmd, input, patience)
-            .map_err(|why| format!("git {}: {why}", args.join(" ")))
+        bounded_output(&mut cmd, input, patience).map_err(|why| format!("git {}: {why}", args.join(" ")))
     };
     let listing = git(&["ls-tree", "-r", "-z", "--full-tree", rev], None)
         .map_err(|why| format!("revision {rev} can't be read: {why}"))?;
     let entries = listed(&listing)?;
     let paths = the_tree(root, entries.keys().cloned().collect(), var);
-    let shas: Vec<&str> = paths
-        .iter()
-        .filter_map(|p| entries.get(p))
-        .filter(|e| e.mode != "160000")
-        .map(|e| e.sha.as_str())
-        .collect();
+    let shas: Vec<&str> =
+        paths.iter().filter_map(|p| entries.get(p)).filter(|e| e.mode != "160000").map(|e| e.sha.as_str()).collect();
     let mut wanted = String::new();
     for sha in &shas {
         wanted.push_str(sha);
@@ -215,10 +199,7 @@ fn rev_fingerprint(
     }
     let blobs = blobs(&git(&["cat-file", "--batch"], Some(wanted.into_bytes()))?)?;
     let bytes_of = |path: &str| resolved(&entries, &blobs, path);
-    Ok(format!(
-        "{kind}:{}",
-        digest_entries(paths.iter().map(|p| (p.as_str(), bytes_of(p))))
-    ))
+    Ok(format!("{kind}:{}", digest_entries(paths.iter().map(|p| (p.as_str(), bytes_of(p))))))
 }
 
 /// `prova tree --rev <rev> [--manifest PATH]`: the fingerprint a run of this package at `rev` records,
@@ -289,21 +270,12 @@ fn listed(out: &[u8]) -> Result<std::collections::BTreeMap<String, Entry>, Strin
     let mut entries = std::collections::BTreeMap::new();
     for row in out.split(|b| *b == 0).filter(|r| !r.is_empty()) {
         let row = String::from_utf8_lossy(row);
-        let (head, path) = row
-            .split_once('\t')
-            .ok_or_else(|| format!("git ls-tree row {row:?} has no path"))?;
+        let (head, path) = row.split_once('\t').ok_or_else(|| format!("git ls-tree row {row:?} has no path"))?;
         let mut fields = head.split(' ');
-        let (Some(mode), Some(_kind), Some(sha)) = (fields.next(), fields.next(), fields.next())
-        else {
+        let (Some(mode), Some(_kind), Some(sha)) = (fields.next(), fields.next(), fields.next()) else {
             return Err(format!("git ls-tree row {row:?} isn't <mode> <type> <sha>"));
         };
-        entries.insert(
-            path.to_owned(),
-            Entry {
-                mode: mode.to_owned(),
-                sha: sha.to_owned(),
-            },
-        );
+        entries.insert(path.to_owned(), Entry { mode: mode.to_owned(), sha: sha.to_owned() });
     }
     Ok(entries)
 }
@@ -313,11 +285,8 @@ fn blobs(out: &[u8]) -> Result<std::collections::HashMap<String, Vec<u8>>, Strin
     let mut found = std::collections::HashMap::new();
     let mut at = 0;
     while at < out.len() {
-        let end = out[at..]
-            .iter()
-            .position(|b| *b == b'\n')
-            .map(|n| at + n)
-            .ok_or("git cat-file: a header with no end")?;
+        let end =
+            out[at..].iter().position(|b| *b == b'\n').map(|n| at + n).ok_or("git cat-file: a header with no end")?;
         let header = String::from_utf8_lossy(&out[at..end]).into_owned();
         at = end + 1;
         let fields: Vec<&str> = header.split(' ').collect();
@@ -325,16 +294,10 @@ fn blobs(out: &[u8]) -> Result<std::collections::HashMap<String, Vec<u8>>, Strin
             continue;
         }
         let [sha, _kind, size] = fields[..] else {
-            return Err(format!(
-                "git cat-file: header {header:?} isn't <sha> <type> <size>"
-            ));
+            return Err(format!("git cat-file: header {header:?} isn't <sha> <type> <size>"));
         };
-        let size: usize = size
-            .parse()
-            .map_err(|_| format!("git cat-file: size in {header:?}"))?;
-        let bytes = out
-            .get(at..at + size)
-            .ok_or("git cat-file: an object shorter than its size")?;
+        let size: usize = size.parse().map_err(|_| format!("git cat-file: size in {header:?}"))?;
+        let bytes = out.get(at..at + size).ok_or("git cat-file: an object shorter than its size")?;
         found.insert(sha.to_owned(), bytes.to_vec());
         at += size + 1;
     }
@@ -384,20 +347,12 @@ fn normalized(base: &str, target: &str) -> Option<String> {
 /// `cmd`'s stdout, `input` written to its stdin, within `patience`: past it the child is killed and
 /// the wait is an error naming the bound, never a hang. A nonzero exit is an error with its first
 /// stderr line. The wait is a channel receive with a deadline, never a poll.
-fn bounded_output(
-    cmd: &mut Command,
-    input: Option<Vec<u8>>,
-    patience: Duration,
-) -> Result<Vec<u8>, String> {
+fn bounded_output(cmd: &mut Command, input: Option<Vec<u8>>, patience: Duration) -> Result<Vec<u8>, String> {
     use std::io::{Read, Write};
     use std::process::Stdio;
-    cmd.stdin(if input.is_some() {
-        Stdio::piped()
-    } else {
-        Stdio::null()
-    })
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("could not start: {e}"))?;
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         std::thread::spawn(move || {
@@ -422,9 +377,7 @@ fn bounded_output(
         Err(_) => {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(format!(
-                "gave no answer within {patience:?}, so it was stopped"
-            ));
+            return Err(format!("gave no answer within {patience:?}, so it was stopped"));
         }
     };
     let status = child.wait().map_err(|e| format!("waiting on it: {e}"))?;
@@ -437,11 +390,7 @@ fn bounded_output(
 
 /// [`digest_entries`] over the working copy: each of `paths` read from under `root`.
 fn digest(root: &Path, paths: &[String]) -> String {
-    digest_entries(
-        paths
-            .iter()
-            .map(|p| (p.as_str(), std::fs::read(root.join(p)).ok())),
-    )
+    digest_entries(paths.iter().map(|p| (p.as_str(), std::fs::read(root.join(p)).ok())))
 }
 
 /// Path, length and bytes of each file, in the order given. A path whose bytes could not be had
@@ -562,11 +511,7 @@ mod tests {
                 .current_dir(&dir)
                 .output()
                 .expect("git starts");
-            assert!(
-                out.status.success(),
-                "git {args:?}: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         };
         git(&["init", "-q"]);
         std::fs::create_dir_all(dir.join("sub")).unwrap();
@@ -587,18 +532,11 @@ mod tests {
     fn a_revision_digests_as_its_clean_checkout_does() {
         let dir = committed("rev-clean");
         let worktree = fingerprint(&dir).unwrap();
-        assert_eq!(
-            rev_fingerprint(&dir, "HEAD", None, VCS_PATIENCE).unwrap(),
-            worktree
-        );
+        assert_eq!(rev_fingerprint(&dir, "HEAD", None, VCS_PATIENCE).unwrap(), worktree);
         std::fs::write(dir.join("a.lua"), "edited").unwrap();
         std::fs::write(dir.join("untracked.lua"), "new").unwrap();
         assert_ne!(fingerprint(&dir).unwrap(), worktree, "the worktree moved");
-        assert_eq!(
-            rev_fingerprint(&dir, "HEAD", None, VCS_PATIENCE).unwrap(),
-            worktree,
-            "the revision didn't"
-        );
+        assert_eq!(rev_fingerprint(&dir, "HEAD", None, VCS_PATIENCE).unwrap(), worktree, "the revision didn't");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -614,43 +552,19 @@ mod tests {
         std::fs::write(dir.join(".prova/var/last-run.json"), "{}").unwrap();
         std::fs::write(var.join("x"), "state").unwrap();
         let out = Command::new("git")
-            .args([
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@t",
-                "add",
-                "-f",
-                "-A",
-            ])
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "add", "-f", "-A"])
             .current_dir(&dir)
             .output()
             .unwrap();
         assert!(out.status.success());
         let out = Command::new("git")
-            .args([
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@t",
-                "commit",
-                "-q",
-                "-m",
-                "state",
-            ])
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "state"])
             .current_dir(&dir)
             .output()
             .unwrap();
         assert!(out.status.success());
-        assert_eq!(
-            rev_fingerprint(&dir, "HEAD", Some(&var), VCS_PATIENCE).unwrap(),
-            base
-        );
-        assert_ne!(
-            rev_fingerprint(&dir, "HEAD", None, VCS_PATIENCE).unwrap(),
-            base,
-            "unnamed, the dir counts"
-        );
+        assert_eq!(rev_fingerprint(&dir, "HEAD", Some(&var), VCS_PATIENCE).unwrap(), base);
+        assert_ne!(rev_fingerprint(&dir, "HEAD", None, VCS_PATIENCE).unwrap(), base, "unnamed, the dir counts");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

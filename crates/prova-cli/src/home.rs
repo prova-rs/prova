@@ -45,10 +45,7 @@ pub struct Home {
 /// *in* such a directory is a nested manifest (home = the parent); the name is the disambiguator, so
 /// those two directory names are reserved for the nested layout.
 fn dir_is_nook(dir: &Path) -> bool {
-    matches!(
-        dir.file_name().and_then(|s| s.to_str()),
-        Some("prova" | ".prova")
-    )
+    matches!(dir.file_name().and_then(|s| s.to_str()), Some("prova" | ".prova"))
 }
 
 /// Whether `dir` is itself a package root — it holds any of the four manifest variants. Proof
@@ -85,15 +82,8 @@ pub fn from_manifest_path(manifest: &Path) -> Home {
         _ => PathBuf::from("."),
     };
     let bare_prova = manifest.file_name().and_then(|s| s.to_str()) == Some("prova.toml");
-    let dir = if bare_prova && dir_is_nook(&mdir) {
-        mdir.parent().unwrap_or(&mdir).to_path_buf()
-    } else {
-        mdir
-    };
-    Home {
-        dir,
-        manifest: manifest.to_path_buf(),
-    }
+    let dir = if bare_prova && dir_is_nook(&mdir) { mdir.parent().unwrap_or(&mdir).to_path_buf() } else { mdir };
+    Home { dir, manifest: manifest.to_path_buf() }
 }
 
 /// A manifest variant discovered at some directory level: its display label and the (root dir,
@@ -114,42 +104,23 @@ struct Candidate {
 fn at(dir: &Path) -> Result<Option<Home>, String> {
     let parent = dir.parent().unwrap_or(dir).to_path_buf();
     // A bare `prova.toml` roots at `dir` normally, but at the parent when `dir` is a nook.
-    let bare_root = if dir_is_nook(dir) {
-        parent
-    } else {
-        dir.to_path_buf()
-    };
+    let bare_root = if dir_is_nook(dir) { parent } else { dir.to_path_buf() };
     let variants = [
         ("prova.toml", dir.join("prova.toml"), bare_root),
         (".prova.toml", dir.join(".prova.toml"), dir.to_path_buf()),
-        (
-            "prova/prova.toml",
-            dir.join("prova").join("prova.toml"),
-            dir.to_path_buf(),
-        ),
-        (
-            ".prova/prova.toml",
-            dir.join(".prova").join("prova.toml"),
-            dir.to_path_buf(),
-        ),
+        ("prova/prova.toml", dir.join("prova").join("prova.toml"), dir.to_path_buf()),
+        (".prova/prova.toml", dir.join(".prova").join("prova.toml"), dir.to_path_buf()),
     ];
 
     let found: Vec<Candidate> = variants
         .into_iter()
         .filter(|(_, manifest, _)| manifest.is_file())
-        .map(|(label, manifest, root)| Candidate {
-            label,
-            dir: root,
-            manifest,
-        })
+        .map(|(label, manifest, root)| Candidate { label, dir: root, manifest })
         .collect();
 
     match found.as_slice() {
         [] => Ok(None),
-        [c] => Ok(Some(Home {
-            dir: c.dir.clone(),
-            manifest: c.manifest.clone(),
-        })),
+        [c] => Ok(Some(Home { dir: c.dir.clone(), manifest: c.manifest.clone() })),
         many => {
             let names: Vec<&str> = many.iter().map(|c| c.label).collect();
             Err(format!(
@@ -278,10 +249,7 @@ mod tests {
         t.write("sub/prova.toml", "[run]\nproofs=[\".\"]\n");
         let root = t.0.canonicalize().unwrap();
         assert_eq!(find(&t.0).unwrap().unwrap().dir, root);
-        assert_eq!(
-            find(&root.join("sub")).unwrap().unwrap().dir,
-            root.join("sub")
-        );
+        assert_eq!(find(&root.join("sub")).unwrap().unwrap().dir, root.join("sub"));
     }
 
     #[test]
@@ -291,10 +259,7 @@ mod tests {
         t.write(".prova/prova.toml", "[run]\nproofs=[\".\"]\n");
         let err = find(&t.0).unwrap_err();
         assert!(err.contains("ambiguous"), "{err}");
-        assert!(
-            err.contains("prova.toml") && err.contains(".prova/prova.toml"),
-            "{err}"
-        );
+        assert!(err.contains("prova.toml") && err.contains(".prova/prova.toml"), "{err}");
     }
 
     #[test]

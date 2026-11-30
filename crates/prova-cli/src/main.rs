@@ -27,25 +27,25 @@ mod capabilities;
 mod catalog;
 mod dep_override;
 mod deprecations;
+/// The flake ledger's detection half: a pass after a failure on the same tree is FLAKY.
+mod exit;
+mod flakes;
 mod home;
 mod ide;
 mod init;
 /// The stop-signal flag `prova start` waits on — the one verb whose child cannot hear Ctrl-C.
 mod interrupt;
+mod journal;
 mod learn;
 mod manifest;
 mod mcp;
 mod packages;
 mod placement;
-mod registry;
 mod progress;
+mod record;
+mod registry;
 /// The spawnable-mock adapter: `prova relay --to <addr>` (docs/plans/stdio-transport.md §4).
 mod relay;
-mod journal;
-/// The flake ledger's detection half: a pass after a failure on the same tree is FLAKY.
-mod exit;
-mod flakes;
-mod record;
 mod report;
 mod runstate;
 mod tree;
@@ -59,9 +59,8 @@ use std::time::{Duration, Instant};
 use home::Home;
 use manifest::{Manage, Manifest, SuiteDecl};
 use prova_core::{
-    discover_files, discover_suite, discover_suites, run_suites, JUnitReporter, JsonReporter,
-    MultiReporter, PortMode, Reporter, RunConfig, Suite, SystemLayout, TapReporter,
-    XdgSystemLayout,
+    discover_files, discover_suite, discover_suites, run_suites, JUnitReporter, JsonReporter, MultiReporter, PortMode,
+    Reporter, RunConfig, Suite, SystemLayout, TapReporter, XdgSystemLayout,
 };
 
 /// The cwd-test serializer: tests that `set_current_dir` are safe under nextest
@@ -79,10 +78,7 @@ impl CwdGuard {
     pub(crate) fn hold() -> Self {
         static CWD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let lock = CWD_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        CwdGuard {
-            _lock: lock,
-            saved: std::env::current_dir().expect("the test process has a cwd"),
-        }
+        CwdGuard { _lock: lock, saved: std::env::current_dir().expect("the test process has a cwd") }
     }
 }
 
@@ -417,11 +413,7 @@ enum Format {
 }
 
 /// Match `--name value` / `--name=value` (and any aliases); returns the value if `arg` is one.
-fn value_flag(
-    arg: &str,
-    args: &mut impl Iterator<Item = String>,
-    names: &[&str],
-) -> Option<String> {
+fn value_flag(arg: &str, args: &mut impl Iterator<Item = String>, names: &[&str]) -> Option<String> {
     for name in names {
         if let Some(v) = arg.strip_prefix(&format!("{name}=")) {
             return Some(v.to_string());
@@ -436,13 +428,12 @@ fn value_flag(
 /// Read and parse the package manifest at `home.manifest` — the shared front half of every verb
 /// that starts from the manifest. Prints the error and yields exit 2 on failure.
 fn read_manifest(home: &home::Home) -> Result<Manifest, ExitCode> {
-    std::fs::read_to_string(&home.manifest)
-        .map_err(|e| e.to_string())
-        .and_then(|text| Manifest::parse(&text))
-        .map_err(|e| {
+    std::fs::read_to_string(&home.manifest).map_err(|e| e.to_string()).and_then(|text| Manifest::parse(&text)).map_err(
+        |e| {
             eprintln!("prova: {e}");
             crate::exit::config()
-        })
+        },
+    )
 }
 
 fn main() -> ExitCode {
@@ -558,11 +549,7 @@ mod tests {
 
         // With library/postgres.lua → silent.
         std::fs::create_dir_all(dir.join("library")).unwrap();
-        std::fs::write(
-            dir.join("library").join("postgres.lua"),
-            "---@meta postgres\n",
-        )
-        .unwrap();
+        std::fs::write(dir.join("library").join("postgres.lua"), "---@meta postgres\n").unwrap();
         assert!(missing_stub_warning(&ns).is_none());
 
         // No namespace at all (headless file with no parent info) → nothing to advise.
@@ -578,17 +565,11 @@ mod tests {
     fn verbs_uttered(doc: &str) -> Vec<String> {
         let mut chunks: Vec<&str> = doc.split("`prova ").skip(1).collect();
         // Fenced examples put commands at line start with no inline backticks.
-        chunks.extend(
-            doc.lines()
-                .map(str::trim_start)
-                .filter_map(|l| l.strip_prefix("prova ")),
-        );
+        chunks.extend(doc.lines().map(str::trim_start).filter_map(|l| l.strip_prefix("prova ")));
         let mut out = Vec::new();
         for chunk in chunks {
-            let word: String = chunk
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-                .collect();
+            let word: String =
+                chunk.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
             if !word.is_empty()
                 && word.chars().next().is_some_and(|c| c.is_ascii_lowercase())
                 && !chunk.starts_with(&format!("{word}."))
@@ -604,16 +585,11 @@ mod tests {
     /// the binary would reject.
     #[test]
     fn skill_and_topics_only_name_real_verbs() {
-        let known: std::collections::BTreeSet<&str> =
-            VERBS.iter().map(|v| v.name).collect();
+        let known: std::collections::BTreeSet<&str> = VERBS.iter().map(|v| v.name).collect();
         // Words that follow `prova ` without being subcommand verbs: run-path/general usage.
         let non_verbs = ["run", "package", "environment", "release"];
         let docs: Vec<(&str, &str)> = std::iter::once(("skill.md", SKILL))
-            .chain(
-                learn::Topic::ALL
-                    .iter()
-                    .map(|t| (t.key(), t.rendered_source_for_lint())),
-            )
+            .chain(learn::Topic::ALL.iter().map(|t| (t.key(), t.rendered_source_for_lint())))
             .collect();
         for (name, doc) in docs {
             for verb in verbs_uttered(doc) {
@@ -693,11 +669,8 @@ mod tests {
         let has_topic = |lane: &str| learn::Topic::resolve(lane).is_some();
         // The live MCP tool surface, read from the router (never a hand-kept list). Every lane must
         // be reachable by a same-named tool, so an agent and a user share one lane vocabulary.
-        let tools: std::collections::BTreeSet<String> = mcp::ProvaMcpServer::tool_router()
-            .list_all()
-            .into_iter()
-            .map(|t| t.name.into_owned())
-            .collect();
+        let tools: std::collections::BTreeSet<String> =
+            mcp::ProvaMcpServer::tool_router().list_all().into_iter().map(|t| t.name.into_owned()).collect();
         let has_tool = |lane: &str| tools.contains(lane);
 
         for lane in prova_core::LANES {
@@ -764,11 +737,8 @@ mod tests {
 
         // Read the LIVE router (never a hand-kept list) — a tool added or renamed in a `#[tool]`
         // attribute is caught without touching this test. Building the router is side-effect-free.
-        let tools: Vec<String> = mcp::ProvaMcpServer::tool_router()
-            .list_all()
-            .into_iter()
-            .map(|t| t.name.into_owned())
-            .collect();
+        let tools: Vec<String> =
+            mcp::ProvaMcpServer::tool_router().list_all().into_iter().map(|t| t.name.into_owned()).collect();
         assert!(!tools.is_empty(), "the MCP router exposes no tools — the wiring is broken");
 
         for tool in &tools {
@@ -792,8 +762,7 @@ mod tests {
         // The teaching half of the parity contract: the allowlist and the redirect table are the
         // same set. A divergent tool name that does not teach is exactly the first-try miss the
         // field report described; a teaching row for a name that dispatches (or is gone) is rot.
-        let taught: std::collections::BTreeSet<&str> =
-            MCP_SPELLINGS.iter().map(|(name, _)| *name).collect();
+        let taught: std::collections::BTreeSet<&str> = MCP_SPELLINGS.iter().map(|(name, _)| *name).collect();
         let allowed: std::collections::BTreeSet<&str> = KNOWN_MCP_ONLY.iter().copied().collect();
         assert_eq!(
             taught, allowed,
@@ -853,16 +822,7 @@ impl Reporter for FailureRecorder {
             self.inner.event(&prova_core::Event::RunFinished { summary: &summary });
             return;
         }
-        if let prova_core::Event::NodeFinished {
-            path,
-            outcome,
-            message,
-            file,
-            line,
-            infra,
-            ..
-        } = event
-        {
+        if let prova_core::Event::NodeFinished { path, outcome, message, file, line, infra, .. } = event {
             // `--last-failed` re-selects with `--node`, which matches the raw path; the record is
             // keyed on the file-qualified one, so two files' same-named tests stay distinct.
             let key = record::qualified(path, *file);
@@ -900,10 +860,9 @@ impl Reporter for FailureRecorder {
                     self.executed.insert(key, record::Executed::Promised);
                 }
                 // Verbatim: a reason paraphrased by the recorder is a reason nobody can act on.
-                prova_core::Outcome::Skipped => self.skipped.push(record::Skipped {
-                    path: key,
-                    reason: message.unwrap_or("skipped").to_string(),
-                }),
+                prova_core::Outcome::Skipped => {
+                    self.skipped.push(record::Skipped { path: key, reason: message.unwrap_or("skipped").to_string() })
+                }
             }
             if let Some(journal) = self.journal.as_mut() {
                 journal.row(row);

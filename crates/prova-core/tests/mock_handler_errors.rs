@@ -15,17 +15,9 @@ use prova_core::{run_path, NullReporter};
 /// that failed unconditionally).
 #[test]
 fn mock_handler_errors_fail_the_owning_scope_unless_allowed() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata")
-        .join("mock_handler_errors.lua");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join("mock_handler_errors.lua");
     let mut reporter = NullReporter;
     let summary = run_path(&path, &mut reporter).expect("run mock_handler_errors.lua");
-    assert_eq!(
-        summary.passed, 6,
-        "passed (bodies; allow_handler_errors opts out)"
-    );
-    assert_eq!(
-        summary.failed, 3,
-        "failed (one teardown leaf per handler error)"
-    );
+    assert_eq!(summary.passed, 6, "passed (bodies; allow_handler_errors opts out)");
+    assert_eq!(summary.failed, 3, "failed (one teardown leaf per handler error)");
 }

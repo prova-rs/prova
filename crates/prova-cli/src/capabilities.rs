@@ -139,14 +139,9 @@ impl CapabilityDecl {
         let (foreign, owner): (Vec<&str>, &str) = match selector {
             Selector::Package => (command_keys.into_iter().flatten().collect(), "command"),
             Selector::Command => (package_keys.into_iter().flatten().collect(), "package"),
-            Selector::Intrinsic => (
-                package_keys
-                    .into_iter()
-                    .chain(command_keys)
-                    .flatten()
-                    .collect(),
-                "package/command",
-            ),
+            Selector::Intrinsic => {
+                (package_keys.into_iter().chain(command_keys).flatten().collect(), "package/command")
+            }
         };
         if foreign.is_empty() {
             return Ok(());
@@ -222,8 +217,7 @@ impl CapabilityDecl {
                 };
                 let stream = match &self.stream {
                     None => prova_core::Stream::default(),
-                    Some(s) => prova_core::Stream::parse(s)
-                        .map_err(|e| format!("[capabilities] {name}: {e}"))?,
+                    Some(s) => prova_core::Stream::parse(s).map_err(|e| format!("[capabilities] {name}: {e}"))?,
                 };
                 prova_core::CapabilityFactory::Command(prova_core::CommandProbe {
                     command: self.command.clone().unwrap_or_default(),
@@ -236,10 +230,7 @@ impl CapabilityDecl {
                 })
             }
         };
-        Ok(prova_core::CapabilityRegistration {
-            name: name.to_string(),
-            factory,
-        })
+        Ok(prova_core::CapabilityRegistration { name: name.to_string(), factory })
     }
 }
 
@@ -271,9 +262,7 @@ pub struct ResolvedCapabilities {
 ///
 /// A whole-section error rather than a per-entry skip: a capability that silently failed to declare
 /// would leave every test gated on it skipping, and the run green.
-pub fn resolve(
-    table: &BTreeMap<String, CapabilityEntry>,
-) -> Result<ResolvedCapabilities, String> {
+pub fn resolve(table: &BTreeMap<String, CapabilityEntry>) -> Result<ResolvedCapabilities, String> {
     let mut out = ResolvedCapabilities::default();
     for (name, entry) in table {
         match entry {
@@ -291,11 +280,9 @@ pub fn resolve(
             }
             CapabilityEntry::Decl(decl) => {
                 if name == "*" {
-                    return Err(
-                        "[capabilities] \"*\" is the fall-through policy, not a capability — its \
+                    return Err("[capabilities] \"*\" is the fall-through policy, not a capability — its \
                          value is a string: \"probe\", \"warn\", or \"error\""
-                            .to_string(),
-                    );
+                        .to_string());
                 }
                 out.registrations.push(decl.resolve(name)?);
             }
@@ -331,19 +318,12 @@ pub fn project_vocabulary(
 
     // The deprecated companion first, so the manifest layers on top of it — the same precedence a
     // run applies (docs/design/capabilities.md#manifest-wins-over-the-companion).
-    let companion_rel = m
-        .run
-        .config
-        .clone()
-        .unwrap_or_else(|| "prova.lua".to_string());
+    let companion_rel = m.run.config.clone().unwrap_or_else(|| "prova.lua".to_string());
     let companion = home.dir.join(&companion_rel);
     if companion.is_file() {
         if let Ok(loaded) = prova_core::load_project_config(&companion, &engine) {
             for name in loaded.registered_names() {
-                origins.push((
-                    name.clone(),
-                    "registered in the companion (deprecated)".to_string(),
-                ));
+                origins.push((name.clone(), "registered in the companion (deprecated)".to_string()));
             }
             caps = loaded;
         }
@@ -352,27 +332,24 @@ pub fn project_vocabulary(
     let Ok(declared) = resolve(&m.capabilities) else {
         return (caps, origins);
     };
-    let (resolved, unresolved) = match prova_core::resolve_capabilities(
-        &declared.registrations,
-        declared.undeclared,
-        &engine,
-    ) {
-        Ok(all) => (all, Vec::new()),
-        // One unreachable package predicate must not take the whole section down with it — the
-        // command and intrinsic declarations resolve from data alone and are still true. Report
-        // those, and name the ones that could not be reached rather than omitting them: a capability
-        // missing from the report reads as "not declared", which is a different fact.
-        Err(_) => {
-            let (data_only, pkg_kind): (Vec<_>, Vec<_>) =
-                declared.registrations.iter().cloned().partition(|r| {
-                    !matches!(r.factory, prova_core::CapabilityFactory::Package { .. })
-                });
-            let partial =
-                prova_core::resolve_capabilities(&data_only, declared.undeclared, &engine)
-                    .unwrap_or_default();
-            (partial, pkg_kind)
-        }
-    };
+    let (resolved, unresolved) =
+        match prova_core::resolve_capabilities(&declared.registrations, declared.undeclared, &engine) {
+            Ok(all) => (all, Vec::new()),
+            // One unreachable package predicate must not take the whole section down with it — the
+            // command and intrinsic declarations resolve from data alone and are still true. Report
+            // those, and name the ones that could not be reached rather than omitting them: a capability
+            // missing from the report reads as "not declared", which is a different fact.
+            Err(_) => {
+                let (data_only, pkg_kind): (Vec<_>, Vec<_>) = declared
+                    .registrations
+                    .iter()
+                    .cloned()
+                    .partition(|r| !matches!(r.factory, prova_core::CapabilityFactory::Package { .. }));
+                let partial =
+                    prova_core::resolve_capabilities(&data_only, declared.undeclared, &engine).unwrap_or_default();
+                (partial, pkg_kind)
+            }
+        };
     for (name, kind) in resolved.declared_names() {
         // An overridden built-in is never described as an ordinary declaration: the name no longer
         // means what a reader of another repo would assume, and saying so is what makes overriding
@@ -385,10 +362,7 @@ pub fn project_vocabulary(
         origins.push((name, origin));
     }
     for reg in &unresolved {
-        origins.push((
-            reg.name.clone(),
-            "declared: package predicate (UNRESOLVED here)".to_string(),
-        ));
+        origins.push((reg.name.clone(), "declared: package predicate (UNRESOLVED here)".to_string()));
     }
     caps.absorb(resolved);
     (caps, origins)
@@ -407,11 +381,7 @@ pub fn teach_undeclared(names: &[String]) {
     eprintln!(
         "prova: {} undeclared {} probed on PATH ([capabilities] \"*\" = \"warn\"). Declare them:",
         names.len(),
-        if names.len() == 1 {
-            "capability was"
-        } else {
-            "capabilities were"
-        }
+        if names.len() == 1 { "capability was" } else { "capabilities were" }
     );
     eprintln!();
     eprintln!("    [capabilities]");
@@ -419,9 +389,7 @@ pub fn teach_undeclared(names: &[String]) {
         eprintln!("    {name} = {{ command = {name:?} }}");
     }
     eprintln!();
-    eprintln!(
-        "prova: then set \"*\" = \"error\" to close the vocabulary. (`prova learn capabilities`)"
-    );
+    eprintln!("prova: then set \"*\" = \"error\" to close the vocabulary. (`prova learn capabilities`)");
 }
 
 #[cfg(test)]
@@ -450,16 +418,9 @@ mod tests {
         .expect("resolves");
         assert_eq!(r.registrations.len(), 3);
         let by_name = |n: &str| {
-            r.registrations
-                .iter()
-                .find(|reg| reg.name == n)
-                .map(|reg| reg.factory.clone())
-                .expect("registered")
+            r.registrations.iter().find(|reg| reg.name == n).map(|reg| reg.factory.clone()).expect("registered")
         };
-        assert_eq!(
-            by_name("docker"),
-            prova_core::CapabilityFactory::Intrinsic("docker".into())
-        );
+        assert_eq!(by_name("docker"), prova_core::CapabilityFactory::Intrinsic("docker".into()));
         // The advertised name resolves through the package's `capabilities` namespace, so a package
         // author owns the path and the consumer names only what was advertised.
         assert_eq!(
@@ -474,10 +435,7 @@ mod tests {
             prova_core::CapabilityFactory::Command(p) => {
                 assert_eq!(p.command, "java");
                 assert_eq!(p.stream, prova_core::Stream::Stderr);
-                assert_eq!(
-                    p.version,
-                    prova_core::VersionQuery::Args(vec!["-version".into()])
-                );
+                assert_eq!(p.version, prova_core::VersionQuery::Args(vec!["-version".into()]));
             }
             other => panic!("expected a command probe, got {other:?}"),
         }
@@ -498,8 +456,7 @@ mod tests {
     fn a_selectorless_or_ambiguous_entry_is_refused() {
         let none = parse("[capabilities]\nx = { retries = 2 }\n").expect_err("refused");
         assert!(none.contains("needs a selector"), "{none}");
-        let two = parse("[capabilities]\nx = { command = \"c\", intrinsic = \"docker\" }\n")
-            .expect_err("refused");
+        let two = parse("[capabilities]\nx = { command = \"c\", intrinsic = \"docker\" }\n").expect_err("refused");
         assert!(two.contains("2 selectors"), "{two}");
     }
 
@@ -507,8 +464,7 @@ mod tests {
     /// would not be.
     #[test]
     fn foreign_keys_are_refused() {
-        let e = parse("[capabilities]\nx = { command = \"c\", capability = \"gpu\" }\n")
-            .expect_err("refused");
+        let e = parse("[capabilities]\nx = { command = \"c\", capability = \"gpu\" }\n").expect_err("refused");
         assert!(e.contains("capability"), "{e}");
         assert!(e.contains("command"), "{e}");
     }
@@ -516,11 +472,9 @@ mod tests {
     /// `version = true` says nothing; `version = false` says something specific.
     #[test]
     fn version_true_is_refused_and_false_means_no_version() {
-        let e = parse("[capabilities]\nx = { command = \"c\", version = true }\n")
-            .expect_err("refused");
+        let e = parse("[capabilities]\nx = { command = \"c\", version = true }\n").expect_err("refused");
         assert!(e.contains("says nothing"), "{e}");
-        let r = parse("[capabilities]\nx = { command = \"c\", version = false }\n")
-            .expect("resolves");
+        let r = parse("[capabilities]\nx = { command = \"c\", version = false }\n").expect("resolves");
         match &r.registrations[0].factory {
             prova_core::CapabilityFactory::Command(p) => {
                 assert_eq!(p.version, prova_core::VersionQuery::None);
@@ -532,8 +486,7 @@ mod tests {
     /// An unknown key is a config error with a name in it, not a silently dropped setting.
     #[test]
     fn an_unknown_key_is_refused() {
-        let e = parse("[capabilities]\nx = { command = \"c\", vershion = [\"-v\"] }\n")
-            .expect_err("refused");
+        let e = parse("[capabilities]\nx = { command = \"c\", vershion = [\"-v\"] }\n").expect_err("refused");
         assert!(e.contains("vershion"), "{e}");
     }
 
@@ -548,10 +501,8 @@ mod tests {
     /// `capability` and `factory` are the two doors into a package, and naming both is unsure.
     #[test]
     fn capability_and_factory_are_mutually_exclusive() {
-        let e = parse(
-            "[capabilities]\nx = { package = \"p\", capability = \"c\", factory = \"a.b\" }\n",
-        )
-        .expect_err("refused");
+        let e = parse("[capabilities]\nx = { package = \"p\", capability = \"c\", factory = \"a.b\" }\n")
+            .expect_err("refused");
         assert!(e.contains("mutually exclusive"), "{e}");
     }
 }

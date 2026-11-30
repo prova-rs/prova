@@ -17,10 +17,8 @@ pub(crate) fn warn_once(key: &'static str, msg: &str) {
     use std::sync::{Mutex, OnceLock};
     static WARNED: OnceLock<Mutex<BTreeSet<&'static str>>> = OnceLock::new();
     // Recover a poisoned lock: the set is plain data, and a lost dedup only repeats a warning.
-    let mut set = WARNED
-        .get_or_init(|| Mutex::new(BTreeSet::new()))
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut set =
+        WARNED.get_or_init(|| Mutex::new(BTreeSet::new())).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if set.insert(key) {
         eprintln!("prova: {msg}");
     }

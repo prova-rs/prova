@@ -25,11 +25,8 @@ use crate::model::{Report, ReportForm, ReportRegistry};
 /// is and reported at its original path rather than failing the run — a proof does not deserve to
 /// go red because its evidence could not be filed.
 fn take_custody(root: &std::path::Path, name: &str, form: &ReportForm) -> std::path::PathBuf {
-    let leaf = form
-        .path
-        .file_name()
-        .map(std::ffi::OsString::from)
-        .unwrap_or_else(|| std::ffi::OsString::from(&form.kind));
+    let leaf =
+        form.path.file_name().map(std::ffi::OsString::from).unwrap_or_else(|| std::ffi::OsString::from(&form.kind));
     let dest_dir = root.join(name);
     if std::fs::create_dir_all(&dest_dir).is_err() {
         return form.path.clone();
@@ -91,8 +88,7 @@ fn parse_forms(table: &Table) -> mlua::Result<Vec<ReportForm>> {
             }),
             _ => {
                 return Err(mlua::Error::RuntimeError(
-                    "report.publish: `forms` takes { kind = path, … } or { { kind = …, path = … }, … }"
-                        .to_string(),
+                    "report.publish: `forms` takes { kind = path, … } or { { kind = …, path = … }, … }".to_string(),
                 ))
             }
         }
@@ -144,9 +140,7 @@ pub(crate) fn make(
             }
             let explains = match opts.get::<Option<Value>>("explains")? {
                 Some(Value::String(s)) => vec![s.to_string_lossy().to_string()],
-                Some(Value::Table(t)) => t
-                    .sequence_values::<String>()
-                    .collect::<mlua::Result<Vec<_>>>()?,
+                Some(Value::Table(t)) => t.sequence_values::<String>().collect::<mlua::Result<Vec<_>>>()?,
                 _ => Vec::new(),
             };
 
@@ -163,9 +157,7 @@ pub(crate) fn make(
             };
 
             if let Some(registry) = reports.as_ref() {
-                let mut held = registry
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut held = registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 // Re-publishing a name REPLACES it: a conduct that runs twice in one run (a
                 // re-measure, a retried fixture) should leave one current report, not two rows
                 // disagreeing about which is the answer.

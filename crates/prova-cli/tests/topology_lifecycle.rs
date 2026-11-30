@@ -9,11 +9,7 @@
 use std::process::Command;
 
 fn prova(root: &std::path::Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_prova"))
-        .current_dir(root)
-        .args(args)
-        .output()
-        .expect("run prova")
+    Command::new(env!("CARGO_BIN_EXE_prova")).current_dir(root).args(args).output().expect("run prova")
 }
 
 #[test]
@@ -57,45 +53,25 @@ fn start_ps_down_supervises_a_detached_topology() {
     // start (detached) — returns once the topology self-registers.
     let out = prova(&root, &["start", "orders"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "start failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "start failed: {}", String::from_utf8_lossy(&out.stderr));
     assert!(stdout.contains("started"), "start stdout: {stdout}");
-    assert!(
-        stdout.contains("http://127.0.0.1:8080"),
-        "endpoints not printed: {stdout}"
-    );
+    assert!(stdout.contains("http://127.0.0.1:8080"), "endpoints not printed: {stdout}");
 
     // ps — the topology is listed as running with its endpoints.
     let ps = prova(&root, &["ps"]);
     let ps_out = String::from_utf8_lossy(&ps.stdout);
-    assert!(
-        ps_out.contains("orders") && ps_out.contains("running"),
-        "ps: {ps_out}"
-    );
-    assert!(
-        ps_out.contains("postgres://127.0.0.1:5432/orders"),
-        "ps endpoints: {ps_out}"
-    );
+    assert!(ps_out.contains("orders") && ps_out.contains("running"), "ps: {ps_out}");
+    assert!(ps_out.contains("postgres://127.0.0.1:5432/orders"), "ps endpoints: {ps_out}");
 
     // down — signals the holder; the detached child runs teardown (marker) and the record is gone.
     let down = prova(&root, &["down", "orders"]);
-    assert!(
-        down.status.success(),
-        "down failed: {}",
-        String::from_utf8_lossy(&down.stderr)
-    );
+    assert!(down.status.success(), "down failed: {}", String::from_utf8_lossy(&down.stderr));
     assert!(
         String::from_utf8_lossy(&down.stdout).contains("torn down"),
         "down stdout: {}",
         String::from_utf8_lossy(&down.stdout)
     );
-    assert!(
-        marker.is_file(),
-        "teardown did not run in the detached child (no marker)"
-    );
+    assert!(marker.is_file(), "teardown did not run in the detached child (no marker)");
 
     // ps again — nothing running.
     let ps2 = prova(&root, &["ps"]);

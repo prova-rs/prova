@@ -144,11 +144,7 @@ fn restore(this: &Session, out: ChildStdout, buf: Vec<u8>) {
 }
 
 /// Scan `buf` for `needle`, pulling more bytes until it appears. The unframed half of `expect`.
-async fn scan_raw<S: AsyncRead + Unpin>(
-    stream: &mut S,
-    buf: &mut Vec<u8>,
-    needle: &[u8],
-) -> std::io::Result<bool> {
+async fn scan_raw<S: AsyncRead + Unpin>(stream: &mut S, buf: &mut Vec<u8>, needle: &[u8]) -> std::io::Result<bool> {
     loop {
         if buf.windows(needle.len()).any(|w| w == needle) {
             return Ok(true);
@@ -177,10 +173,8 @@ fn read_args(this: &Session, opts: &Option<Table>) -> mlua::Result<(Duration, Se
     };
     let sel = Selector::parse("recv", this.codec, t.get::<Option<Value>>("where")?)?;
     if this.framing.is_raw() && !sel.is_any() {
-        return Err(err(
-            "recv: `where` selects among TURNS, and this session is unframed — set framing so the \
-             stream has turns to choose from",
-        ));
+        return Err(err("recv: `where` selects among TURNS, and this session is unframed — set framing so the \
+             stream has turns to choose from"));
     }
     Ok((dur, sel))
 }
@@ -219,14 +213,9 @@ fn add_drive_methods<M: UserDataMethods<Session>>(methods: &mut M) {
         let Some(mut w) = this.stdin.borrow_mut().take() else {
             // Distinguishable from "busy" on purpose: after `:eof()` this is the author's own
             // doing, and saying so is faster than saying the stream is unavailable.
-            return Err(err(
-                "send: stdin is closed (`:eof()` was called, or the session was stopped)",
-            ));
+            return Err(err("send: stdin is closed (`:eof()` was called, or the session was stopped)"));
         };
-        this.transcript.borrow_mut().push(TranscriptRow {
-            dir: "in",
-            data: payload,
-        });
+        this.transcript.borrow_mut().push(TranscriptRow { dir: "in", data: payload });
         let r = w.write_all(&wire).await;
         // A pipe is buffered; without the flush the peer may never see the turn we are about
         // to block waiting for a reply to.
@@ -237,7 +226,6 @@ fn add_drive_methods<M: UserDataMethods<Session>>(methods: &mut M) {
         *this.stdin.borrow_mut() = Some(w);
         r.map_err(|e| err(format!("send: {e}")))
     });
-
 }
 
 /// Observe: the two bounded reads, plus the two evidence surfaces.
@@ -245,11 +233,9 @@ fn add_observe_methods<M: UserDataMethods<Session>>(methods: &mut M) {
     methods.add_async_method("recv", |lua, this, opts: Option<Table>| async move {
         let (dur, sel) = read_args(&this, &opts)?;
         if this.framing.is_raw() {
-            return Err(err(
-                "recv: this session is unframed, so there are no turns to read — set framing \
+            return Err(err("recv: this session is unframed, so there are no turns to read — set framing \
                  (\"line\" for newline-delimited JSON, \"content_length\" for LSP), or use \
-                 :expect(pattern) to scan the raw stream",
-            ));
+                 :expect(pattern) to scan the raw stream"));
         }
         let mut skipped = 0usize;
         let (mut out, mut buf) = checkout(&this, "recv")?;
@@ -260,10 +246,7 @@ fn add_observe_methods<M: UserDataMethods<Session>>(methods: &mut M) {
             super::turn::read_until(&mut out, &mut buf, &framing, |payload| {
                 // Every turn read is transcript, matched or not: the notification that arrived
                 // while we waited for the reply is evidence, not noise.
-                transcript.borrow_mut().push(TranscriptRow {
-                    dir: "out",
-                    data: payload.to_vec(),
-                });
+                transcript.borrow_mut().push(TranscriptRow { dir: "out", data: payload.to_vec() });
                 if sel.is_any() {
                     return Ok(true);
                 }
@@ -278,11 +261,9 @@ fn add_observe_methods<M: UserDataMethods<Session>>(methods: &mut M) {
         restore(&this, out, buf);
         let turns = this.transcript.borrow().len();
         match res {
-            Err(_) => Err(this.diagnose(
-                "recv: timed out",
-                turns,
-                &format!(" after {dur:?}{}", super::turn::waited(skipped)),
-            )),
+            Err(_) => {
+                Err(this.diagnose("recv: timed out", turns, &format!(" after {dur:?}{}", super::turn::waited(skipped))))
+            }
             Ok(Err(e)) => Err(e),
             Ok(Ok(None)) => Err(this.diagnose(
                 "recv: the stream ended without producing a turn",
@@ -295,50 +276,38 @@ fn add_observe_methods<M: UserDataMethods<Session>>(methods: &mut M) {
 
     // Observe-until-match, the unframed sibling of `recv{ where = … }`: block until the
     // stream SHOWS something. On a framed session it scans turns; on a raw one, bytes.
-    methods.add_async_method(
-        "expect",
-        |_, this, (pattern, opts): (mlua::String, Option<Table>)| async move {
-            let dur = opt_timeout(&opts, "expect", DEFAULT_IO_TIMEOUT)?;
-            let needle = pattern.as_bytes().to_vec();
-            let quoted = String::from_utf8_lossy(&needle).to_string();
-            let (mut out, mut buf) = checkout(&this, "expect")?;
-            let framing = this.framing.clone();
-            let transcript = this.transcript.clone();
-            let res = tokio::time::timeout(dur, async {
-                if framing.is_raw() {
-                    return scan_raw(&mut out, &mut buf, &needle)
-                        .await
-                        .map_err(|e| err(format!("expect: {e}")));
-                }
-                super::turn::read_until(&mut out, &mut buf, &framing, |payload| {
-                    transcript.borrow_mut().push(TranscriptRow {
-                        dir: "out",
-                        data: payload.to_vec(),
-                    });
-                    Ok(needle.is_empty() || payload.windows(needle.len()).any(|w| w == needle))
-                })
-                .await
-                .map(|hit| hit.is_some())
-            })
-            .await;
-            restore(&this, out, buf);
-            let turns = this.transcript.borrow().len();
-            match res {
-                Err(_) => Err(this.diagnose(
-                    &format!("expect {quoted:?}: not observed"),
-                    turns,
-                    &format!(" within {dur:?}"),
-                )),
-                Ok(Err(e)) => Err(e),
-                Ok(Ok(false)) => Err(this.diagnose(
-                    &format!("expect {quoted:?}: the stream ended without producing it"),
-                    turns,
-                    "",
-                )),
-                Ok(Ok(true)) => Ok(()),
+    methods.add_async_method("expect", |_, this, (pattern, opts): (mlua::String, Option<Table>)| async move {
+        let dur = opt_timeout(&opts, "expect", DEFAULT_IO_TIMEOUT)?;
+        let needle = pattern.as_bytes().to_vec();
+        let quoted = String::from_utf8_lossy(&needle).to_string();
+        let (mut out, mut buf) = checkout(&this, "expect")?;
+        let framing = this.framing.clone();
+        let transcript = this.transcript.clone();
+        let res = tokio::time::timeout(dur, async {
+            if framing.is_raw() {
+                return scan_raw(&mut out, &mut buf, &needle).await.map_err(|e| err(format!("expect: {e}")));
             }
-        },
-    );
+            super::turn::read_until(&mut out, &mut buf, &framing, |payload| {
+                transcript.borrow_mut().push(TranscriptRow { dir: "out", data: payload.to_vec() });
+                Ok(needle.is_empty() || payload.windows(needle.len()).any(|w| w == needle))
+            })
+            .await
+            .map(|hit| hit.is_some())
+        })
+        .await;
+        restore(&this, out, buf);
+        let turns = this.transcript.borrow().len();
+        match res {
+            Err(_) => {
+                Err(this.diagnose(&format!("expect {quoted:?}: not observed"), turns, &format!(" within {dur:?}")))
+            }
+            Ok(Err(e)) => Err(e),
+            Ok(Ok(false)) => {
+                Err(this.diagnose(&format!("expect {quoted:?}: the stream ended without producing it"), turns, ""))
+            }
+            Ok(Ok(true)) => Ok(()),
+        }
+    });
 
     // The bounded diagnostic tail (last 64KB, oldest dropped). Never part of the frame
     // stream — asserting on a server's LOGS is a different act from reading its protocol.
@@ -418,9 +387,7 @@ const SPAWN_OPTS: &[&str] = crate::stub_opts::STDIO_SPAWN_OPTS;
 fn spawn_fn(lua: &Lua) -> mlua::Result<Function> {
     lua.create_function(|lua, (ctx, opts): (Value, Option<Table>)| {
         super::runtime_only("stdio.spawn")?;
-        let opts = opts.ok_or_else(|| {
-            err("stdio.spawn(ctx, { cmd = … }): the options table is required")
-        })?;
+        let opts = opts.ok_or_else(|| err("stdio.spawn(ctx, { cmd = … }): the options table is required"))?;
         crate::opts::reject_unknown(&opts, SPAWN_OPTS, "stdio.spawn")?;
 
         let cmd = CommandSpec::parse(opts.get::<Value>("cmd")?)
@@ -450,9 +417,7 @@ fn spawn_fn(lua: &Lua) -> mlua::Result<Function> {
             .kill_on_drop(true);
         super::shell::isolate_group(&mut command);
 
-        let mut child = command
-            .spawn()
-            .map_err(|e| err(format!("stdio.spawn {label}: {e}")))?;
+        let mut child = command.spawn().map_err(|e| err(format!("stdio.spawn {label}: {e}")))?;
         let pid = child.id();
         let lease = crate::lease::Lease::register(pid);
         let stdin = child.stdin.take();
@@ -479,7 +444,6 @@ fn spawn_fn(lua: &Lua) -> mlua::Result<Function> {
         Ok(ud)
     })
 }
-
 
 // ── the spawnable adapter: mock (terminate) and proxy (interpose) ──────────────────────────────
 //
@@ -511,14 +475,9 @@ fn spawn_fn(lua: &Lua) -> mlua::Result<Function> {
 //     ends, so a new framing costs it nothing.
 
 /// Write the two-line launcher that makes a listening endpoint spawnable under `name`.
-fn write_relay_shim(
-    dir: &std::path::Path,
-    name: &str,
-    addr: &str,
-) -> mlua::Result<std::path::PathBuf> {
+fn write_relay_shim(dir: &std::path::Path, name: &str, addr: &str) -> mlua::Result<std::path::PathBuf> {
     let shim = dir.join(name);
-    let exe = crate::current_exe()
-        .map_err(|e| err(format!("stdio: locating this prova to point the shim at: {e}")))?;
+    let exe = crate::current_exe().map_err(|e| err(format!("stdio: locating this prova to point the shim at: {e}")))?;
     let script = format!(
         "#!/bin/sh\n\
          # generated by prova — the spawnable adapter (docs/plans/stdio-transport.md §4).\n\
@@ -564,12 +523,8 @@ fn shim_dir(what: &str, name: &str) -> mlua::Result<std::path::PathBuf> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NTH: AtomicU64 = AtomicU64::new(0);
     let nth = NTH.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "prova-{what}-{}-{nth}-{name}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| err(format!("stdio: mkdir {}: {e}", dir.display())))?;
+    let dir = std::env::temp_dir().join(format!("prova-{what}-{}-{nth}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| err(format!("stdio: mkdir {}: {e}", dir.display())))?;
     Ok(dir)
 }
 
@@ -637,11 +592,7 @@ impl UserData for StdioMockUd {
         super::wiretap::add_shim_fields(fields);
     }
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
-        super::socket::add_on_method(
-            methods,
-            |t: &StdioMockUd| &t.state,
-            |t: &StdioMockUd| t.codec,
-        );
+        super::socket::add_on_method(methods, |t: &StdioMockUd| &t.state, |t: &StdioMockUd| t.codec);
         super::wiretap::add_received_method(methods);
         super::wiretap::add_shutdown_methods(methods);
     }
@@ -653,17 +604,14 @@ const MOCK_OPTS: &[&str] = crate::stub_opts::STDIO_MOCK_OPTS;
 fn mock_fn(lua: &Lua) -> mlua::Result<Function> {
     lua.create_function(|lua, (ctx, opts): (Value, Option<Table>)| {
         super::runtime_only("stdio.mock")?;
-        let opts = opts.ok_or_else(|| {
-            err("stdio.mock(ctx, { as = \"name\", framing = … }): the options table is required")
-        })?;
+        let opts =
+            opts.ok_or_else(|| err("stdio.mock(ctx, { as = \"name\", framing = … }): the options table is required"))?;
         crate::opts::reject_unknown(&opts, MOCK_OPTS, "stdio.mock")?;
         let name = shadow_name(&opts, "stdio.mock")?;
         let framing = Framing::parse("stdio.mock", opts.get::<Option<Value>>("framing")?)?;
         if framing.is_raw() {
-            return Err(err(
-                "stdio.mock: framing is required — a mock matches TURNS, and raw bytes have no \
-                 turn boundary",
-            ));
+            return Err(err("stdio.mock: framing is required — a mock matches TURNS, and raw bytes have no \
+                 turn boundary"));
         }
         let codec = Codec::parse("stdio.mock", opts.get::<Option<Value>>("codec")?)?;
 
@@ -690,7 +638,6 @@ fn mock_fn(lua: &Lua) -> mlua::Result<Function> {
         Ok(ud)
     })
 }
-
 
 // ── proxy: interpose ───────────────────────────────────────────────────────────────────────────
 //
@@ -755,8 +702,7 @@ impl UserData for StdioProxyUd {
         super::wiretap::add_transcript_method(methods);
 
         methods.add_method("latency", |_, this, d: String| {
-            let dur = parse_duration(&d)
-                .ok_or_else(|| err(format!("latency: bad duration {d:?}")))?;
+            let dur = parse_duration(&d).ok_or_else(|| err(format!("latency: bad duration {d:?}")))?;
             this.state.borrow_mut().latency = Some(dur);
             Ok(())
         });
@@ -787,8 +733,7 @@ fn stop_proxy(this: &StdioProxyUd) -> mlua::Result<()> {
         let _ = std::fs::remove_file(&this.sock_path);
         let recorder = this.state.borrow().recorder.clone();
         if let Some(r) = recorder {
-            r.flush()
-                .map_err(|e| err(format!("stdio.proxy: writing cassette: {e}")))?;
+            r.flush().map_err(|e| err(format!("stdio.proxy: writing cassette: {e}")))?;
         }
     }
     Ok(())
@@ -800,17 +745,14 @@ const PROXY_OPTS: &[&str] = crate::stub_opts::STDIO_PROXY_OPTS;
 fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
     lua.create_function(|lua, (ctx, opts): (Value, Option<Table>)| {
         super::runtime_only("stdio.proxy")?;
-        let opts = opts.ok_or_else(|| {
-            err("stdio.proxy(ctx, { as = \"name\", upstream = … }): the options table is required")
-        })?;
+        let opts = opts
+            .ok_or_else(|| err("stdio.proxy(ctx, { as = \"name\", upstream = … }): the options table is required"))?;
         crate::opts::reject_unknown(&opts, PROXY_OPTS, "stdio.proxy")?;
         let name = shadow_name(&opts, "stdio.proxy")?;
         let framing = Framing::parse("stdio.proxy", opts.get::<Option<Value>>("framing")?)?;
         if framing.is_raw() {
-            return Err(err(
-                "stdio.proxy: framing is required — an interposed SESSION is a sequence of turns, \
-                 and raw bytes have no turn boundary to pair a request with its response",
-            ));
+            return Err(err("stdio.proxy: framing is required — an interposed SESSION is a sequence of turns, \
+                 and raw bytes have no turn boundary to pair a request with its response"));
         }
         let cassette = opts.get::<Option<String>>("cassette")?;
         let upstream = opts.get::<Option<Value>>("upstream")?;
@@ -825,26 +767,18 @@ fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
                 true => Mode::Replay,
                 false => Mode::Record,
             },
-            other => {
-                return Err(err(format!(
-                    "stdio.proxy: unknown mode {other:?} (passthrough|record|replay|auto)"
-                )))
-            }
+            other => return Err(err(format!("stdio.proxy: unknown mode {other:?} (passthrough|record|replay|auto)"))),
         };
         if mode != Mode::Replay && upstream.is_none() {
-            return Err(err(
-                "stdio.proxy: this mode forwards, so it needs an `upstream` command to spawn \
-                 (replay is the mode that needs none)",
-            ));
+            return Err(err("stdio.proxy: this mode forwards, so it needs an `upstream` command to spawn \
+                 (replay is the mode that needs none)"));
         }
         // Bind the requirement to the VALUE rather than checking and then unwrapping later: the
         // "we already verified this" unwrap is how an invariant and its enforcement drift apart.
         let cassette = match (mode, cassette) {
             (Mode::Passthrough, c) => c,
             (_, Some(c)) => Some(c),
-            (_, None) => {
-                return Err(err("stdio.proxy: record/replay needs a `cassette` path"))
-            }
+            (_, None) => return Err(err("stdio.proxy: record/replay needs a `cassette` path")),
         };
         let upstream = match upstream {
             Some(v) => Some(CommandSpec::parse(v)?),
@@ -861,20 +795,13 @@ fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
         let recorder = match (mode, &cassette) {
             (Mode::Record, Some(path)) => {
                 let redact = opts.get::<Option<Vec<String>>>("redact")?.unwrap_or_default();
-                Some(Rc::new(
-                    super::cassette::Recorder::new(path.clone(), "stdio")
-                        .with_redactions(redact),
-                ))
+                Some(Rc::new(super::cassette::Recorder::new(path.clone(), "stdio").with_redactions(redact)))
             }
             _ => None,
         };
 
-        let state = Rc::new(RefCell::new(ProxyState {
-            transcript: Vec::new(),
-            recorder,
-            latency: None,
-            dropped: false,
-        }));
+        let state =
+            Rc::new(RefCell::new(ProxyState { transcript: Vec::new(), recorder, latency: None, dropped: false }));
 
         let dir = shim_dir("stdio-proxy", &name)?;
         let sock_path = dir.join("proxy.sock");
@@ -988,11 +915,7 @@ async fn interpose(
             let mut s = state.borrow_mut();
             s.transcript.push(TranscriptRow { dir: "down", data: resp.clone() });
             if let Some(rec) = s.recorder.clone() {
-                rec.record(
-                    super::cassette::encode_bytes(&req),
-                    super::cassette::encode_bytes(&resp),
-                    None,
-                );
+                rec.record(super::cassette::encode_bytes(&req), super::cassette::encode_bytes(&resp), None);
             }
         }
         use tokio::io::AsyncWriteExt;

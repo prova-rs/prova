@@ -11,12 +11,30 @@ fn parse(args: &[&str]) -> Result<Cli, ExitCode> {
 #[test]
 fn parse_cli_reads_the_selection_axes_and_run_shape() {
     let cli = parse(&[
-        "-k", "orders", "-k", "!slow-orders",
-        "--tags", "unit, http ,!flaky",
-        "--node", "engine › selects",
-        "-j", "4", "-p", "quality", "-s", "ci,docker", "--switch", "soak",
-        "-P", "pg=./packages/pg", "--record", "out.json", "--topology", "dev",
-        "--heed=ops,security", "--heed=ops",
+        "-k",
+        "orders",
+        "-k",
+        "!slow-orders",
+        "--tags",
+        "unit, http ,!flaky",
+        "--node",
+        "engine › selects",
+        "-j",
+        "4",
+        "-p",
+        "quality",
+        "-s",
+        "ci,docker",
+        "--switch",
+        "soak",
+        "-P",
+        "pg=./packages/pg",
+        "--record",
+        "out.json",
+        "--topology",
+        "dev",
+        "--heed=ops,security",
+        "--heed=ops",
         "proofs/engine",
     ])
     .ok()
@@ -53,9 +71,7 @@ fn parse_cli_refuses_bad_values_at_the_door() {
     ] {
         assert!(parse(bad).is_err(), "{bad:?} must be refused");
     }
-    let cli = parse(&["--format", "json", "--color", "never", "--progress", "always"])
-        .ok()
-        .unwrap();
+    let cli = parse(&["--format", "json", "--color", "never", "--progress", "always"]).ok().unwrap();
     assert!(matches!(cli.format, Some(Format::Json)));
     assert!(matches!(cli.color, Some(report::ColorMode::Never)));
 }

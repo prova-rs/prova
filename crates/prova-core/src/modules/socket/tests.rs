@@ -2,8 +2,8 @@
 //! tests are the part that can move without splitting the implementation. (The framing tests moved
 //! again in 2026-08 — to `turn/tests.rs`, with the type.)
 
-use super::*;
 use super::super::turn::read_exact_buffered;
+use super::*;
 
 /// recv's arity IS the framing: raw connections read exact byte counts (n required),
 /// framed connections read whole turns (a byte count is refused, taught) — and the
@@ -21,10 +21,7 @@ fn recv_args_follow_the_framing() {
     let got = args(&Framing::Line, None).unwrap();
     assert_eq!((got.want, got.timeout), (0, DEFAULT_IO_TIMEOUT));
     assert!(got.selector.is_any(), "no `where` reads the next turn, whatever it is");
-    assert!(
-        args(&Framing::Line, Some(Value::Integer(64))).is_err(),
-        "framed refuses a byte count"
-    );
+    assert!(args(&Framing::Line, Some(Value::Integer(64))).is_err(), "framed refuses a byte count");
     let opts = lua.create_table().unwrap();
     opts.set("timeout", "250ms").unwrap();
     let got = args(&Framing::Line, Some(Value::Table(opts))).unwrap();
@@ -42,9 +39,7 @@ fn recv_refuses_an_option_it_cannot_honor() {
     let lua = Lua::new();
     let opts = lua.create_table().unwrap();
     opts.set("wehre", "x").unwrap();
-    let e = recv_args(&Framing::Line, Codec::Json, Some(Value::Table(opts)), None)
-        .unwrap_err()
-        .to_string();
+    let e = recv_args(&Framing::Line, Codec::Json, Some(Value::Table(opts)), None).unwrap_err().to_string();
     // The refusal is the contract; the "did you mean" is a bonus `suggest::nearest` withholds
     // when nothing is close enough, and a transposition is past its bar. What must hold is
     // that the bad key is NAMED and the accepted set is listed — that is the one jump to a fix.
@@ -61,9 +56,7 @@ fn where_on_an_unframed_connection_is_refused() {
     let f: mlua::Function = lua.load("function() return true end").eval().unwrap();
     let opts = lua.create_table().unwrap();
     opts.set("where", f).unwrap();
-    let e = recv_args(&Framing::Raw, Codec::Bytes, Some(Value::Integer(4)), Some(opts))
-        .unwrap_err()
-        .to_string();
+    let e = recv_args(&Framing::Raw, Codec::Bytes, Some(Value::Integer(4)), Some(opts)).unwrap_err().to_string();
     assert!(e.contains("set framing"), "the cure is named: {e}");
 }
 
@@ -92,8 +85,7 @@ fn proxy_config_speaks_the_mode_contract() {
         t
     };
 
-    let (up, framing, mode, cas) =
-        proxy_config(&opts(&[("upstream", "tcp://127.0.0.1:9")])).unwrap();
+    let (up, framing, mode, cas) = proxy_config(&opts(&[("upstream", "tcp://127.0.0.1:9")])).unwrap();
     assert_eq!(up.as_deref(), Some("tcp://127.0.0.1:9"));
     assert!(framing.is_raw() && mode == Mode::Passthrough && cas.is_none());
 
@@ -115,19 +107,18 @@ fn proxy_config_speaks_the_mode_contract() {
         (opts(&[("mode", "record"), ("framing", "line")]), "cassette"),
         (opts(&[("mode", "auto"), ("framing", "line")]), "cassette"),
         (opts(&[("mode", "record"), ("framing", "line"), ("cassette", "c.json")]), "upstream"),
-        (opts(&[("upstream", "not-an-addr"), ("mode", "record"), ("framing", "line"), ("cassette", "c.json")]), "tcp://"),
+        (
+            opts(&[("upstream", "not-an-addr"), ("mode", "record"), ("framing", "line"), ("cassette", "c.json")]),
+            "tcp://",
+        ),
         (opts(&[("mode", "sideways")]), "passthrough|record|replay|auto"),
     ] {
         let e = proxy_config(&broken).unwrap_err().to_string();
         assert!(e.contains(teaches), "expected the error to teach {teaches:?}: {e}");
     }
 
-    let (up, _, mode, _) = proxy_config(&opts(&[
-        ("mode", "replay"),
-        ("framing", "line"),
-        ("cassette", "c.json"),
-    ]))
-    .unwrap();
+    let (up, _, mode, _) =
+        proxy_config(&opts(&[("mode", "replay"), ("framing", "line"), ("cassette", "c.json")])).unwrap();
     assert!(up.is_none() && mode == Mode::Replay, "replay needs no upstream");
 }
 
@@ -152,10 +143,7 @@ fn parse_addr_schemes() {
 /// (never a half-turn), and raw reads report exactly how much arrived before an early close.
 #[test]
 fn frame_readers_recover_turns_across_chunk_boundaries() {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_io()
-        .build()
-        .unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_io().build().unwrap();
     rt.block_on(async {
         let pair = || async {
             let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -225,17 +213,12 @@ impl UserData for StubCtx {
 #[test]
 fn the_three_postures_round_trip_over_loopback() {
     use mlua::ObjectLike;
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let local = tokio::task::LocalSet::new();
     local.block_on(&rt, async {
         let lua = Lua::new();
         lua.globals().set("socket", make(&lua).unwrap()).unwrap();
-        lua.globals()
-            .set("ctx", lua.create_userdata(StubCtx).unwrap())
-            .unwrap();
+        lua.globals().set("ctx", lua.create_userdata(StubCtx).unwrap()).unwrap();
 
         let outcome: Table = lua
             .load(

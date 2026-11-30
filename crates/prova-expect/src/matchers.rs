@@ -27,11 +27,7 @@ impl Matcher {
             let msg = if passed {
                 String::new()
             } else {
-                let prefix = self
-                    .label
-                    .as_ref()
-                    .map(|l| format!("{l}: "))
-                    .unwrap_or_default();
+                let prefix = self.label.as_ref().map(|l| format!("{l}: ")).unwrap_or_default();
                 let neg = if self.negated { "not: " } else { "" };
                 format!("{prefix}{neg}{}", detail())
             };
@@ -43,11 +39,7 @@ impl Matcher {
         if passed {
             return Ok(());
         }
-        let prefix = self
-            .label
-            .as_ref()
-            .map(|l| format!("{l}: "))
-            .unwrap_or_default();
+        let prefix = self.label.as_ref().map(|l| format!("{l}: ")).unwrap_or_default();
         let neg = if self.negated { "not: " } else { "" };
         let msg = format!("{prefix}{neg}{}", detail());
         if r.soft {
@@ -207,8 +199,7 @@ pub fn serialize_snapshot_subject(subject: &Value, level: Option<&str>) -> Resul
 
 /// Serialize a filesystem path at a snapshot level (see [`serialize_snapshot_subject`]).
 pub fn serialize_path(path: &Path, level: Option<&str>) -> Result<String, String> {
-    let meta = std::fs::metadata(path)
-        .map_err(|e| format!("matches_snapshot: cannot stat {}: {e}", path.display()))?;
+    let meta = std::fs::metadata(path).map_err(|e| format!("matches_snapshot: cannot stat {}: {e}", path.display()))?;
 
     if meta.is_file() {
         // A single file: `content` is the only meaningful level.
@@ -230,15 +221,12 @@ pub fn serialize_path(path: &Path, level: Option<&str>) -> Result<String, String
             let mut out = String::new();
             for rel in &rels {
                 let full = path.join(rel);
-                let body = std::fs::read_to_string(&full)
-                    .unwrap_or_else(|_| "<binary or unreadable>".to_string());
+                let body = std::fs::read_to_string(&full).unwrap_or_else(|_| "<binary or unreadable>".to_string());
                 out.push_str(&format!("=== {rel} ===\n{body}\n"));
             }
             Ok(out.trim_end().to_string())
         }
-        other => Err(format!(
-            "matches_snapshot: unknown level {other:?} (expected \"layout\" or \"content\")"
-        )),
+        other => Err(format!("matches_snapshot: unknown level {other:?} (expected \"layout\" or \"content\")")),
     }
 }
 
@@ -247,8 +235,8 @@ pub fn walk_files_relative(root: &Path) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let entries = std::fs::read_dir(&dir)
-            .map_err(|e| format!("matches_snapshot: cannot read dir {}: {e}", dir.display()))?;
+        let entries =
+            std::fs::read_dir(&dir).map_err(|e| format!("matches_snapshot: cannot read dir {}: {e}", dir.display()))?;
         for entry in entries {
             let entry = entry.map_err(|e| format!("matches_snapshot: dir entry error: {e}"))?;
             let p = entry.path();
@@ -305,8 +293,7 @@ pub fn snapshot_body(doc: &str) -> &str {
 /// Write a snapshot document, creating the `snapshots/` dir if needed. Returns a message on failure.
 pub fn write_snapshot(path: &Path, doc: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)
-            .map_err(|e| format!("cannot create snapshot dir {}: {e}", dir.display()))?;
+        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create snapshot dir {}: {e}", dir.display()))?;
     }
     std::fs::write(path, doc).map_err(|e| format!("cannot write snapshot {}: {e}", path.display()))
 }
@@ -321,11 +308,7 @@ pub fn line_diff(expected: &str, actual: &str) -> String {
     let mut dp = vec![vec![0usize; m + 1]; n + 1];
     for i in (0..n).rev() {
         for j in (0..m).rev() {
-            dp[i][j] = if a[i] == b[j] {
-                dp[i + 1][j + 1] + 1
-            } else {
-                dp[i + 1][j].max(dp[i][j + 1])
-            };
+            dp[i][j] = if a[i] == b[j] { dp[i + 1][j + 1] + 1 } else { dp[i + 1][j].max(dp[i][j + 1]) };
         }
     }
     let mut out = String::new();
@@ -410,30 +393,17 @@ fn add_mode_methods<M: UserDataMethods<Matcher>>(methods: &mut M) {
                 .into(),
         ))
     });
-
 }
 
 /// Structural equality: `:equals` and its alias `:eq`.
 fn add_equality_methods<M: UserDataMethods<Matcher>>(methods: &mut M) {
     methods.add_method("equals", |_, this, other: Value| {
         let pass = values_equal(&this.subject, &other);
-        this.record(pass, || {
-            format!(
-                "expected {}, got {}",
-                display(&other),
-                display(&this.subject)
-            )
-        })
+        this.record(pass, || format!("expected {}, got {}", display(&other), display(&this.subject)))
     });
     methods.add_method("eq", |_, this, other: Value| {
         let pass = values_equal(&this.subject, &other);
-        this.record(pass, || {
-            format!(
-                "expected {}, got {}",
-                display(&other),
-                display(&this.subject)
-            )
-        })
+        this.record(pass, || format!("expected {}, got {}", display(&other), display(&this.subject)))
     });
 
     // Compare the subject against a stored `.snap` file colocated with the test
@@ -447,9 +417,7 @@ fn add_equality_methods<M: UserDataMethods<Matcher>>(methods: &mut M) {
 fn add_snapshot_method<M: UserDataMethods<Matcher>>(methods: &mut M) {
     methods.add_method("matches_snapshot", |_, this, arg: Value| {
         if this.negated {
-            return Err(mlua::Error::RuntimeError(
-                "matches_snapshot cannot be negated".into(),
-            ));
+            return Err(mlua::Error::RuntimeError("matches_snapshot cannot be negated".into()));
         }
         // `arg` is nil | a name string | an options table `{ name?, level? }`.
         let (name, level): (Option<String>, Option<String>) = match arg {
@@ -463,8 +431,7 @@ fn add_snapshot_method<M: UserDataMethods<Matcher>>(methods: &mut M) {
                 )))
             }
         };
-        let actual = serialize_snapshot_subject(&this.subject, level.as_deref())
-            .map_err(mlua::Error::RuntimeError)?;
+        let actual = serialize_snapshot_subject(&this.subject, level.as_deref()).map_err(mlua::Error::RuntimeError)?;
 
         // Resolve the `.snap`/`.snap.new` paths + update flag + a header source label from the
         // per-test snapshot context (advancing the auto-name counter for an unnamed snapshot).
@@ -472,8 +439,7 @@ fn add_snapshot_method<M: UserDataMethods<Matcher>>(methods: &mut M) {
             let mut r = lock(&this.run);
             let ctx = r.snapshot.as_mut().ok_or_else(|| {
                 mlua::Error::RuntimeError(
-                    "matches_snapshot needs a test-file context (no source path recorded for this run)"
-                        .into(),
+                    "matches_snapshot needs a test-file context (no source path recorded for this run)".into(),
                 )
             })?;
             let key = match &name {
@@ -550,37 +516,23 @@ fn add_snapshot_method<M: UserDataMethods<Matcher>>(methods: &mut M) {
 fn add_identity_methods<M: UserDataMethods<Matcher>>(methods: &mut M) {
     methods.add_method("is", |_, this, other: Value| {
         let pass = this.subject == other;
-        this.record(pass, || {
-            format!(
-                "expected {} to be (identity) {}",
-                display(&this.subject),
-                display(&other)
-            )
-        })
+        this.record(pass, || format!("expected {} to be (identity) {}", display(&this.subject), display(&other)))
     });
     methods.add_method("is_true", |_, this, ()| {
         let pass = matches!(this.subject, Value::Boolean(true));
-        this.record(pass, || {
-            format!("expected true, got {}", display(&this.subject))
-        })
+        this.record(pass, || format!("expected true, got {}", display(&this.subject)))
     });
     methods.add_method("is_false", |_, this, ()| {
         let pass = matches!(this.subject, Value::Boolean(false));
-        this.record(pass, || {
-            format!("expected false, got {}", display(&this.subject))
-        })
+        this.record(pass, || format!("expected false, got {}", display(&this.subject)))
     });
     methods.add_method("is_nil", |_, this, ()| {
         let pass = matches!(this.subject, Value::Nil);
-        this.record(pass, || {
-            format!("expected nil, got {}", display(&this.subject))
-        })
+        this.record(pass, || format!("expected nil, got {}", display(&this.subject)))
     });
     methods.add_method("is_truthy", |_, this, ()| {
         let pass = truthy(&this.subject);
-        this.record(pass, || {
-            format!("expected a truthy value, got {}", display(&this.subject))
-        })
+        this.record(pass, || format!("expected a truthy value, got {}", display(&this.subject)))
     });
 }
 
@@ -590,10 +542,7 @@ fn add_content_methods<M: UserDataMethods<Matcher>>(methods: &mut M) {
         let pass = contains(&this.subject, &needle);
         this.record(pass, || {
             let shown = match (&this.subject, &needle) {
-                (Value::String(s), Value::String(n)) => display_windowed(
-                    &s.to_string_lossy(),
-                    &n.to_string_lossy(),
-                ),
+                (Value::String(s), Value::String(n)) => display_windowed(&s.to_string_lossy(), &n.to_string_lossy()),
                 _ => display(&this.subject),
             };
             format!("expected {} to contain {}", shown, display(&needle))
@@ -644,15 +593,11 @@ fn add_content_methods<M: UserDataMethods<Matcher>>(methods: &mut M) {
     });
     methods.add_method("is_file", |_, this, ()| {
         let pass = subject_path(&this.subject).is_some_and(|p| p.is_file());
-        this.record(pass, || {
-            format!("expected {} to be a file", display(&this.subject))
-        })
+        this.record(pass, || format!("expected {} to be a file", display(&this.subject)))
     });
     methods.add_method("is_dir", |_, this, ()| {
         let pass = subject_path(&this.subject).is_some_and(|p| p.is_dir());
-        this.record(pass, || {
-            format!("expected {} to be a directory", display(&this.subject))
-        })
+        this.record(pass, || format!("expected {} to be a directory", display(&this.subject)))
     });
     // Empty means empty for whatever the subject IS: a string with no bytes, a table with no
     // entries, or a path with no children. It read as filesystem-only, so `expect(""):is_empty()`
@@ -670,14 +615,10 @@ fn add_emptiness_methods<M: UserDataMethods<Matcher>>(methods: &mut M) {
         // `expect(""):is_empty()` finally answers about the string.
         let pass = match &this.subject {
             Value::Table(t) => t.clone().pairs::<Value, Value>().next().is_none(),
-            Value::String(s) if subject_path(&this.subject).is_none_or(|p| !p.exists()) => {
-                s.as_bytes().is_empty()
-            }
+            Value::String(s) if subject_path(&this.subject).is_none_or(|p| !p.exists()) => s.as_bytes().is_empty(),
             other => path_is_empty(other),
         };
-        this.record(pass, || {
-            format!("expected {} to be empty", display(&this.subject))
-        })
+        this.record(pass, || format!("expected {} to be empty", display(&this.subject)))
     });
 
     // The signature archetype check: every file under a rendered tree (a path string, or a
@@ -692,12 +633,7 @@ fn add_emptiness_methods<M: UserDataMethods<Matcher>>(methods: &mut M) {
         };
         let pass = offenders.is_empty();
         this.record(pass, || {
-            let shown = offenders
-                .iter()
-                .take(10)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join("\n    ");
+            let shown = offenders.iter().take(10).cloned().collect::<Vec<_>>().join("\n    ");
             let more = if offenders.len() > 10 {
                 format!("\n    … and {} more", offenders.len() - 10)
             } else {
@@ -712,9 +648,7 @@ fn add_emptiness_methods<M: UserDataMethods<Matcher>>(methods: &mut M) {
 
     methods.add_method("is_falsy", |_, this, ()| {
         let pass = !truthy(&this.subject);
-        this.record(pass, || {
-            format!("expected a falsy value, got {}", display(&this.subject))
-        })
+        this.record(pass, || format!("expected a falsy value, got {}", display(&this.subject)))
     });
 
     // Polymorphic on the argument (the `contains` precedent — docs/plans/api-freeze.md §3):
@@ -732,16 +666,13 @@ fn add_shape_methods<M: UserDataMethods<Matcher>>(methods: &mut M) {
             let (pass, subject) = match &this.subject {
                 Value::String(s) => {
                     let subject = s.to_str()?.to_string();
-                    let find: mlua::Function =
-                        lua.globals().get::<Table>("string")?.get("find")?;
+                    let find: mlua::Function = lua.globals().get::<Table>("string")?.get("find")?;
                     let found: Value = find.call((subject.clone(), pattern.clone()))?;
                     (!matches!(found, Value::Nil), subject)
                 }
                 other => (false, display(other)),
             };
-            this.record(pass, || {
-                format!("expected {subject:?} to match pattern {pattern:?}")
-            })
+            this.record(pass, || format!("expected {subject:?} to match pattern {pattern:?}"))
         }
         Value::Table(shape) => {
             let mismatch = match &this.subject {
@@ -754,19 +685,14 @@ fn add_shape_methods<M: UserDataMethods<Matcher>>(methods: &mut M) {
                 None => "matches the shape".to_string(),
             })
         }
-        _ => Err(mlua::Error::RuntimeError(
-            "matches takes a Lua pattern (string) or a shape (table)".into(),
-        )),
+        _ => Err(mlua::Error::RuntimeError("matches takes a Lua pattern (string) or a shape (table)".into())),
     });
 
     methods.add_method("has_length", |_, this, n: i64| {
         let len = value_length(&this.subject);
         this.record(len == Some(n), || match len {
             Some(l) => format!("expected length {n}, got {l}"),
-            None => format!(
-                "expected a string/table of length {n}, got {}",
-                display(&this.subject)
-            ),
+            None => format!("expected a string/table of length {n}, got {}", display(&this.subject)),
         })
     });
 
@@ -778,37 +704,24 @@ fn add_shape_methods<M: UserDataMethods<Matcher>>(methods: &mut M) {
                 break;
             }
         }
-        this.record(pass, || {
-            format!(
-                "expected {} to be one of the given options",
-                display(&this.subject)
-            )
-        })
+        this.record(pass, || format!("expected {} to be one of the given options", display(&this.subject)))
     });
 
     methods.add_method("gt", |_, this, n: f64| {
         let pass = as_number(&this.subject).is_some_and(|x| x > n);
-        this.record(pass, || {
-            format!("expected {} > {n}", display(&this.subject))
-        })
+        this.record(pass, || format!("expected {} > {n}", display(&this.subject)))
     });
     methods.add_method("gte", |_, this, n: f64| {
         let pass = as_number(&this.subject).is_some_and(|x| x >= n);
-        this.record(pass, || {
-            format!("expected {} >= {n}", display(&this.subject))
-        })
+        this.record(pass, || format!("expected {} >= {n}", display(&this.subject)))
     });
     methods.add_method("lt", |_, this, n: f64| {
         let pass = as_number(&this.subject).is_some_and(|x| x < n);
-        this.record(pass, || {
-            format!("expected {} < {n}", display(&this.subject))
-        })
+        this.record(pass, || format!("expected {} < {n}", display(&this.subject)))
     });
     methods.add_method("lte", |_, this, n: f64| {
         let pass = as_number(&this.subject).is_some_and(|x| x <= n);
-        this.record(pass, || {
-            format!("expected {} <= {n}", display(&this.subject))
-        })
+        this.record(pass, || format!("expected {} <= {n}", display(&this.subject)))
     });
 }
 
@@ -829,11 +742,7 @@ impl UserData for Matcher {
 pub fn subject_path(v: &Value) -> Option<PathBuf> {
     match v {
         Value::String(s) => s.to_str().ok().map(|bs| PathBuf::from(&*bs)),
-        Value::Table(t) => t
-            .get::<Option<String>>("path")
-            .ok()
-            .flatten()
-            .map(PathBuf::from),
+        Value::Table(t) => t.get::<Option<String>>("path").ok().flatten().map(PathBuf::from),
         _ => None,
     }
 }
@@ -875,9 +784,7 @@ fn values_equal_at(a: &Value, b: &Value, depth: usize) -> bool {
         (Value::Boolean(x), Value::Boolean(y)) => x == y,
         (Value::Integer(x), Value::Integer(y)) => x == y,
         (Value::Number(x), Value::Number(y)) => x == y,
-        (Value::Integer(x), Value::Number(y)) | (Value::Number(y), Value::Integer(x)) => {
-            (*x as f64) == *y
-        }
+        (Value::Integer(x), Value::Number(y)) | (Value::Number(y), Value::Integer(x)) => (*x as f64) == *y,
         (Value::String(x), Value::String(y)) => x.to_string_lossy() == y.to_string_lossy(),
         // Identity first: the same table IS equal to itself, and short-circuiting here makes a
         // self-referencing structure terminate instead of walking its own cycle forever.
@@ -906,17 +813,8 @@ pub fn subset_mismatch(shape: &Table, subject: &Table, path: &mut Vec<String>) -
         let mismatch = match (&expected, &actual) {
             (Value::Table(es), Value::Table(actual_t)) => subset_mismatch(es, actual_t, path),
             _ if values_equal(&expected, &actual) => None,
-            (_, Value::Nil) => Some(format!(
-                "{}: expected {}, got nothing",
-                path_str(path),
-                display(&expected)
-            )),
-            _ => Some(format!(
-                "{}: expected {}, got {}",
-                path_str(path),
-                display(&expected),
-                display(&actual)
-            )),
+            (_, Value::Nil) => Some(format!("{}: expected {}, got nothing", path_str(path), display(&expected))),
+            _ => Some(format!("{}: expected {}, got {}", path_str(path), display(&expected), display(&actual))),
         };
         path.pop();
         if mismatch.is_some() {
@@ -996,13 +894,9 @@ pub fn path_is_empty(v: &Value) -> bool {
         return false;
     };
     if path.is_dir() {
-        std::fs::read_dir(&path)
-            .map(|mut entries| entries.next().is_none())
-            .unwrap_or(false)
+        std::fs::read_dir(&path).map(|mut entries| entries.next().is_none()).unwrap_or(false)
     } else {
-        std::fs::metadata(&path)
-            .map(|m| m.len() == 0)
-            .unwrap_or(false)
+        std::fs::metadata(&path).map(|m| m.len() == 0).unwrap_or(false)
     }
 }
 
@@ -1035,24 +929,13 @@ pub fn unrendered_markers(root: &Path) -> Vec<String> {
         if let Ok(contents) = std::fs::read_to_string(path) {
             if let Some(idx) = first_marker(&contents) {
                 let line = contents[..idx].matches('\n').count() + 1;
-                let snippet: String = contents[idx..]
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .chars()
-                    .take(60)
-                    .collect();
+                let snippet: String = contents[idx..].lines().next().unwrap_or("").trim().chars().take(60).collect();
                 out.push(format!("{}:{line}: {snippet}", rel.display()));
             }
         }
     };
     if root.is_file() {
-        scan_file(
-            root,
-            Path::new(root.file_name().unwrap_or_default()),
-            &mut out,
-        );
+        scan_file(root, Path::new(root.file_name().unwrap_or_default()), &mut out);
         return out;
     }
     let mut stack = vec![root.to_path_buf()];
@@ -1118,10 +1001,7 @@ pub fn display_windowed(subject: &str, needle: &str) -> String {
         i
     };
     let elide = |n: usize| format!(" …[{n} bytes elided]… ");
-    if let Some(at) = (!needle.is_empty())
-        .then(|| subject.find(needle))
-        .flatten()
-    {
+    if let Some(at) = (!needle.is_empty()).then(|| subject.find(needle)).flatten() {
         let start = clamp(at.saturating_sub(WINDOW));
         let end = clamp((at + needle.len() + WINDOW).min(subject.len()));
         let mut out = String::new();
@@ -1136,12 +1016,7 @@ pub fn display_windowed(subject: &str, needle: &str) -> String {
     } else {
         let head = clamp(WINDOW);
         let tail = clamp(subject.len() - WINDOW);
-        format!(
-            "{:?}{}{:?}",
-            &subject[..head],
-            elide(tail - head),
-            &subject[tail..]
-        )
+        format!("{:?}{}{:?}", &subject[..head], elide(tail - head), &subject[tail..])
     }
 }
 
@@ -1197,16 +1072,24 @@ mod tests {
         let run = new_run();
         let never: mlua::Function = lua.load("return function() return 1 end").eval().unwrap();
         let m = lua
-            .create_userdata(Matcher { subject: Value::Function(never), label: None, negated: false, run: run.clone(), probe: None })
+            .create_userdata(Matcher {
+                subject: Value::Function(never),
+                label: None,
+                negated: false,
+                run: run.clone(),
+                probe: None,
+            })
             .unwrap();
         lua.globals().set("m", m).unwrap();
         let began = std::time::Instant::now();
-        let outcome = lua
-            .load(r#"return m:eventually({ timeout = "30s", every = "1s" }):equals(2)"#)
-            .call_async::<()>(())
-            .await;
+        let outcome =
+            lua.load(r#"return m:eventually({ timeout = "30s", every = "1s" }):equals(2)"#).call_async::<()>(()).await;
         assert!(began.elapsed() < Duration::from_secs(5), "waited for real: {:?}", began.elapsed());
-        assert_eq!(waiter.sleeps.load(std::sync::atomic::Ordering::SeqCst), 30, "one sleep per poll, on the host's clock");
+        assert_eq!(
+            waiter.sleeps.load(std::sync::atomic::Ordering::SeqCst),
+            30,
+            "one sleep per poll, on the host's clock"
+        );
         let failure = lock(&run).failure.clone().or_else(|| outcome.err().map(|e| e.to_string())).unwrap_or_default();
         assert!(failure.contains("timed out after 30s"), "the timeout is the host clock's 30 s: {failure}");
     }

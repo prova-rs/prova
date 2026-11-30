@@ -141,9 +141,7 @@ impl Catalog {
                     .to_string(),
                 // Pinned to the released `v1` tag — reproducible scaffolding that doesn't drift when
                 // the archetype's `main` moves.
-                source: Some(
-                    "https://github.com/prova-rs/prova-init-project-archetype.git#v2".to_string(),
-                ),
+                source: Some("https://github.com/prova-rs/prova-init-project-archetype.git#v2".to_string()),
                 switches: Vec::new(),
                 defaults: false,
                 answers: BTreeMap::new(),
@@ -159,9 +157,7 @@ impl Catalog {
                 // Pinned to the released `v1` tag — reproducible scaffolding that doesn't drift when
                 // the archetype's `main` moves. (The repo is being renamed prova-init-package-\
                 // archetype; GitHub redirects the old name until the pin moves.)
-                source: Some(
-                    "https://github.com/prova-rs/prova-init-package-archetype.git#v2".to_string(),
-                ),
+                source: Some("https://github.com/prova-rs/prova-init-package-archetype.git#v2".to_string()),
                 switches: Vec::new(),
                 defaults: false,
                 answers: BTreeMap::new(),
@@ -176,8 +172,7 @@ impl Catalog {
 
     /// Deprecated entry spellings — the catalog side of the package-vocabulary bridge. Resolution
     /// still lands on the canonical entry; the warning teaches the rename. Retires at 1.0.
-    pub const DEPRECATED_ENTRIES: &'static [(&'static str, &'static str)] =
-        &[("plugin", "package")];
+    pub const DEPRECATED_ENTRIES: &'static [(&'static str, &'static str)] = &[("plugin", "package")];
 
     /// Load the built-in catalog and merge `<config_dir>/config.toml` over it. A missing config file
     /// is normal (most machines have none); an unreadable or malformed one is an error, because
@@ -188,10 +183,8 @@ impl Catalog {
         if !path.is_file() {
             return Ok(catalog);
         }
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        let user: UserConfig =
-            toml::from_str(&text).map_err(|e| format!("invalid {}: {e}", path.display()))?;
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let user: UserConfig = toml::from_str(&text).map_err(|e| format!("invalid {}: {e}", path.display()))?;
         // A user key replaces the built-in of the same name; a new key adds one.
         catalog.entries.extend(user.init);
         Ok(catalog)
@@ -251,9 +244,7 @@ fn note_pinning(key: &str, found: &crate::registry::ArchetypeEntry, warnings: &m
              directory as-is, unpinned"
         ));
     } else if found.latest.is_none() {
-        warnings.push(format!(
-            "archetype {key:?} recommends no `latest` — rendering its default branch, unpinned"
-        ));
+        warnings.push(format!("archetype {key:?} recommends no `latest` — rendering its default branch, unpinned"));
     }
 }
 
@@ -274,8 +265,7 @@ pub fn resolve(
     // rename. A user config that deliberately declares the old key wins (checked first below).
     let key = if catalog.entries.contains_key(key) {
         key
-    } else if let Some((_, new)) = Catalog::DEPRECATED_ENTRIES.iter().find(|(old, _)| *old == key)
-    {
+    } else if let Some((_, new)) = Catalog::DEPRECATED_ENTRIES.iter().find(|(old, _)| *old == key) {
         eprintln!("prova: `prova init {key}` is deprecated — use `prova init {new}` (retires at 1.0)");
         new
     } else {
@@ -288,22 +278,18 @@ pub fn resolve(
             Some(s) => (s.clone(), "the catalog".to_string(), entry.description.clone()),
             None => {
                 // Rung 2: declared for its policy, sourced from a registry.
-                let found = crate::registry::lookup_archetype(key, layout, warnings)?
-                    .ok_or_else(|| {
-                        format!(
-                            "init key {key:?} declares no `source` and no configured registry \
+                let found = crate::registry::lookup_archetype(key, layout, warnings)?.ok_or_else(|| {
+                    format!(
+                        "init key {key:?} declares no `source` and no configured registry \
                              serves an archetype by that name — add a `source`, or check the \
                              registries in config.toml"
-                        )
-                    })?;
+                    )
+                })?;
                 let origin = format!("registry {}", found.registry);
                 // A locally-declared description wins: the config author may well have a better name
                 // for it in their context than the publisher does.
-                let description = if entry.description.is_empty() {
-                    found.description.clone()
-                } else {
-                    entry.description.clone()
-                };
+                let description =
+                    if entry.description.is_empty() { found.description.clone() } else { entry.description.clone() };
                 // Same pinning caveats as rung 4 — declaring the key locally changes the policy that
                 // applies, not where the archetype comes from or how reproducible the render is.
                 note_pinning(key, &found, warnings);
@@ -328,9 +314,7 @@ pub fn resolve(
             Some("allow") => InPackage::Allow,
             Some("deny") | None => InPackage::Deny,
             Some(other) => {
-                warnings.push(format!(
-                    "archetype {key:?}: unknown in_package {other:?} — treating as \"deny\""
-                ));
+                warnings.push(format!("archetype {key:?}: unknown in_package {other:?} — treating as \"deny\""));
                 InPackage::Deny
             }
         };
@@ -412,18 +396,10 @@ mod tests {
     #[test]
     fn builtins_are_self_contained_and_pinned() {
         for (key, entry) in &Catalog::builtin().entries {
-            let source = entry
-                .source
-                .as_ref()
-                .unwrap_or_else(|| panic!("built-in {key:?} must carry a source, not a lookup"));
-            assert!(
-                source.contains('#'),
-                "built-in {key:?} must be pinned to a ref, got {source:?}"
-            );
-            assert!(
-                !entry.description.is_empty(),
-                "built-in {key:?} must describe itself — it is what --list shows"
-            );
+            let source =
+                entry.source.as_ref().unwrap_or_else(|| panic!("built-in {key:?} must carry a source, not a lookup"));
+            assert!(source.contains('#'), "built-in {key:?} must be pinned to a ref, got {source:?}");
+            assert!(!entry.description.is_empty(), "built-in {key:?} must describe itself — it is what --list shows");
         }
     }
 
@@ -525,11 +501,7 @@ mod tests {
         let mut warnings = Vec::new();
         let r = resolve(&c, "project", &at, &mut warnings).expect("built-in project");
 
-        assert!(
-            r.source.contains("prova-init-project-archetype"),
-            "the built-in must win, got {:?}",
-            r.source
-        );
+        assert!(r.source.contains("prova-init-project-archetype"), "the built-in must win, got {:?}", r.source);
         assert_eq!(r.origin, "the catalog");
         std::fs::remove_dir_all(&at.0).ok();
     }

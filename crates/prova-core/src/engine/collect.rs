@@ -165,9 +165,7 @@ pub(super) fn split_opts_body(
             let falsifier = parse_falsified_by(&t.get::<Value>("falsified_by")?)?;
             Ok((parse_opts(&t)?, f, falsifier))
         }
-        _ => Err(mlua::Error::RuntimeError(
-            "expected (name, fn) or (name, opts, fn)".into(),
-        )),
+        _ => Err(mlua::Error::RuntimeError("expected (name, fn) or (name, opts, fn)".into())),
     }
 }
 
@@ -178,12 +176,8 @@ pub(super) fn split_opts_body(
 /// `resources` is the deprecated spelling of `locks`: accepted (it warns in `parse_opts`) but
 /// deliberately not advertised, so the message never teaches a spelling on its way out.
 pub(super) static UNIT_OPTS: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
-    let mut all: Vec<&'static str> = [
-        crate::stub_opts::TEST_OPTS,
-        crate::stub_opts::FLOW_OPTS,
-        crate::stub_opts::GROUP_OPTS,
-    ]
-    .concat();
+    let mut all: Vec<&'static str> =
+        [crate::stub_opts::TEST_OPTS, crate::stub_opts::FLOW_OPTS, crate::stub_opts::GROUP_OPTS].concat();
     all.sort_unstable();
     all.dedup();
     all
@@ -206,11 +200,7 @@ const REMOVED_OPTS: &[crate::opts::Teaching] = &[(
 /// on its way out), and the removed-spelling teachings ride along. The removed-spelling case is
 /// the silent drop with a receipt — when `spec = { … }` stopped being read, every suite still
 /// carrying it had its TOLERATED open specs quietly become hard failures.
-pub(super) fn reject_unknown_opts(
-    t: &mlua::Table,
-    accepted: &[&str],
-    site: &str,
-) -> mlua::Result<()> {
+pub(super) fn reject_unknown_opts(t: &mlua::Table, accepted: &[&str], site: &str) -> mlua::Result<()> {
     crate::opts::Closed {
         accepted,
         hidden: &["resources"],
@@ -260,19 +250,17 @@ pub(super) fn parse_opts(t: &mlua::Table) -> mlua::Result<UnitOpts> {
     // prevent — silently, and only visible when something hung
     // (agent-ergonomics.md#unparseable-durations-are-dropped-not-refused).
     let timeout = match t.get::<Option<String>>("timeout")? {
-        Some(s) => Some(
-            crate::model::require_duration("prova.test", "timeout", &s)
-                .map_err(mlua::Error::RuntimeError)?,
-        ),
+        Some(s) => {
+            Some(crate::model::require_duration("prova.test", "timeout", &s).map_err(mlua::Error::RuntimeError)?)
+        }
         None => None,
     };
     // Same refusal discipline as `timeout` above, and for the same reason: this is the other
     // option whose only job is to bound a unit.
     let idle_timeout = match t.get::<Option<String>>("idle_timeout")? {
-        Some(s) => Some(
-            crate::model::require_duration("prova.test", "idle_timeout", &s)
-                .map_err(mlua::Error::RuntimeError)?,
-        ),
+        Some(s) => {
+            Some(crate::model::require_duration("prova.test", "idle_timeout", &s).map_err(mlua::Error::RuntimeError)?)
+        }
         None => None,
     };
     let tags = t.get::<Option<Vec<String>>>("tags")?.unwrap_or_default();
@@ -292,10 +280,7 @@ pub(super) fn parse_opts(t: &mlua::Table) -> mlua::Result<UnitOpts> {
             })
             .collect::<mlua::Result<Vec<_>>>()?,
     };
-    let lock_vals = match (
-        t.get::<Option<Vec<Value>>>("locks")?,
-        t.get::<Option<Vec<Value>>>("resources")?,
-    ) {
+    let lock_vals = match (t.get::<Option<Vec<Value>>>("locks")?, t.get::<Option<Vec<Value>>>("resources")?) {
         (Some(_), Some(_)) => {
             return Err(mlua::Error::RuntimeError(
                 "a unit carries `locks` or the deprecated `resources`, not both — they are one \
@@ -321,15 +306,10 @@ pub(super) fn parse_opts(t: &mlua::Table) -> mlua::Result<UnitOpts> {
     };
     let locks = match lock_vals {
         None => Vec::new(),
-        Some(vals) => vals
-            .into_iter()
-            .map(parse_resource)
-            .collect::<mlua::Result<Vec<_>>>()?,
+        Some(vals) => vals.into_iter().map(parse_resource).collect::<mlua::Result<Vec<_>>>()?,
     };
     let serial = t.get::<Option<bool>>("serial")?.unwrap_or(false);
-    let requires = t
-        .get::<Option<Vec<String>>>("requires")?
-        .unwrap_or_default();
+    let requires = t.get::<Option<Vec<String>>>("requires")?.unwrap_or_default();
     let switch = match t.get::<Option<String>>("switch")? {
         Some(s) if s.trim().is_empty() => {
             return Err(mlua::Error::RuntimeError(
@@ -404,15 +384,11 @@ pub(super) fn parse_inputs_opt(v: &Value) -> mlua::Result<Vec<String>> {
 pub(super) fn parse_covers_opt(v: &Value) -> mlua::Result<Vec<String>> {
     match v {
         Value::Nil => Ok(Vec::new()),
-        Value::String(s) if !s.to_string_lossy().is_empty() => {
-            Ok(vec![s.to_string_lossy().to_string()])
-        }
+        Value::String(s) if !s.to_string_lossy().is_empty() => Ok(vec![s.to_string_lossy().to_string()]),
         Value::Table(t) => {
             let addrs: Vec<String> = t.clone().sequence_values::<String>().collect::<mlua::Result<_>>()?;
             if addrs.iter().any(|a| a.is_empty()) {
-                return Err(mlua::Error::RuntimeError(
-                    "covers entries must be non-empty addresses".into(),
-                ));
+                return Err(mlua::Error::RuntimeError("covers entries must be non-empty addresses".into()));
             }
             Ok(addrs)
         }
@@ -463,26 +439,17 @@ pub(super) fn parse_proves_opt(v: &Value) -> mlua::Result<Option<String>> {
 /// ad-hoc exclusive token). Anything else is a helpful error rather than a silent no-op.
 pub(super) fn parse_resource(v: Value) -> mlua::Result<ResourceReq> {
     match v {
-        Value::String(s) => Ok(ResourceReq {
-            token: s.to_string_lossy().to_string(),
-            shared: false,
-            machine: false,
-        }),
+        Value::String(s) => Ok(ResourceReq { token: s.to_string_lossy().to_string(), shared: false, machine: false }),
         Value::UserData(ud) => ud
             .borrow::<ResourceRef>()
-            .map(|r| ResourceReq {
-                token: r.token.clone(),
-                shared: r.shared,
-                machine: r.machine,
-            })
+            .map(|r| ResourceReq { token: r.token.clone(), shared: r.shared, machine: r.machine })
             .map_err(|_| mlua::Error::RuntimeError(RESOURCE_ENTRY_ERR.into())),
         _ => Err(mlua::Error::RuntimeError(RESOURCE_ENTRY_ERR.into())),
     }
 }
 
 /// What a `locks` list accepts, said once so the two rejection paths can't drift.
-pub(super) const RESOURCE_ENTRY_ERR: &str =
-    "locks entries must be strings or prova.port/writes/reads refs";
+pub(super) const RESOURCE_ENTRY_ERR: &str = "locks entries must be strings or prova.port/writes/reads refs";
 
 /// Read the optional second argument of `prova.writes`/`reads`: `{ scope = "machine" }` widens
 /// the hold to the whole box; the default (and explicit `"package"`) binds every prova instance
@@ -510,9 +477,5 @@ pub(super) fn resource_ref(
     machine: Option<bool>,
 ) -> mlua::Result<mlua::AnyUserData> {
     let req = parse_resource(v)?;
-    lua.create_userdata(ResourceRef {
-        token: req.token,
-        shared,
-        machine: machine.unwrap_or(req.machine),
-    })
+    lua.create_userdata(ResourceRef { token: req.token, shared, machine: machine.unwrap_or(req.machine) })
 }

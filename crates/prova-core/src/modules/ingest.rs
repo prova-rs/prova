@@ -8,11 +8,7 @@ use mlua::{Lua, Table};
 
 /// Expand `pattern` (a literal path or a glob, resolved against `cwd` when relative) to files.
 /// `who` names the calling verb in errors (`junit.load`, `sarif.load`).
-pub(super) fn resolve_files(
-    pattern: &str,
-    cwd: Option<&str>,
-    who: &str,
-) -> Result<Vec<PathBuf>, String> {
+pub(super) fn resolve_files(pattern: &str, cwd: Option<&str>, who: &str) -> Result<Vec<PathBuf>, String> {
     let full = match cwd {
         Some(base) if !Path::new(pattern).is_absolute() => {
             format!("{}/{}", base.trim_end_matches('/'), pattern)
@@ -82,7 +78,7 @@ mod tests {
 
     /// A malformed glob is the caller's error, named after the verb that asked.
     #[test]
-    fn bad_glob_names_the_verb()  {
+    fn bad_glob_names_the_verb() {
         let err = resolve_files("[", None, "junit.load").unwrap_err();
         assert!(err.contains("junit.load"), "error names the verb: {err}");
     }

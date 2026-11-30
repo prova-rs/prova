@@ -35,11 +35,7 @@ pub struct GitFetchOptions {
 
 impl Default for GitFetchOptions {
     fn default() -> Self {
-        GitFetchOptions {
-            force: false,
-            offline: false,
-            interval: crate::manifest::UpdatesSection::DEFAULT_INTERVAL,
-        }
+        GitFetchOptions { force: false, offline: false, interval: crate::manifest::UpdatesSection::DEFAULT_INTERVAL }
     }
 }
 
@@ -143,7 +139,11 @@ impl PackageError {
 
     /// The exit this error is: [`crate::exit::host`] for a failed fetch, else [`crate::exit::config`].
     pub fn exit(&self) -> std::process::ExitCode {
-        if self.host { crate::exit::host() } else { crate::exit::config() }
+        if self.host {
+            crate::exit::host()
+        } else {
+            crate::exit::config()
+        }
     }
 }
 
@@ -188,10 +188,7 @@ pub fn resolve_packages(
     // loop is simply a plugin already seen rather than an error to report — nothing about a cycle
     // makes an environment wrong, it only needs to stop.
     let mut queue: std::collections::VecDeque<(String, PackageSource, PathBuf, Option<String>)> =
-        plugins
-            .iter()
-            .map(|(n, s)| (n.clone(), s.clone(), base_dir.to_path_buf(), None))
-            .collect();
+        plugins.iter().map(|(n, s)| (n.clone(), s.clone(), base_dir.to_path_buf(), None)).collect();
     let mut queued: std::collections::BTreeSet<String> = plugins.keys().cloned().collect();
 
     while let Some((name, source, dir, via)) = queue.pop_front() {
@@ -211,33 +208,22 @@ pub fn resolve_packages(
             PackageSource::Path(s) => classify_string_source(s, sources).map_err(|e| blame(e.into()))?,
             PackageSource::Detailed(d) => d.clone(),
         };
-        let one =
-            resolve_one(&name, &detail, &dir, layout, prova_version, git_opts).map_err(blame)?;
+        let one = resolve_one(&name, &detail, &dir, layout, prova_version, git_opts).map_err(blame)?;
 
         // Enqueue this plugin's own dependencies, each resolved against ITS manifest directory.
-        let dep_base = one
-            .manifest_dir
-            .clone()
-            .unwrap_or_else(|| one.root.clone());
+        let dep_base = one.manifest_dir.clone().unwrap_or_else(|| one.root.clone());
         for (dep_name, dep_source) in &one.deps {
             // A plugin declaring itself (`kitchen = { path = "." }`, the self-resolution every
             // plugin's own suite uses) is not a dependency to chase.
             if *dep_name == name || !queued.insert(dep_name.clone()) {
                 continue;
             }
-            queue.push_back((
-                dep_name.clone(),
-                dep_source.clone(),
-                dep_base.clone(),
-                Some(name.clone()),
-            ));
+            queue.push_back((dep_name.clone(), dep_source.clone(), dep_base.clone(), Some(name.clone())));
         }
 
         // The entry's directory is the module root — where sibling `require`s resolve.
         if let Some(d) = one.entry.parent() {
-            resolved
-                .namespaces
-                .insert(one.canonical.clone(), d.to_path_buf());
+            resolved.namespaces.insert(one.canonical.clone(), d.to_path_buf());
         }
         resolved.roots.insert(one.canonical.clone(), one.root);
         resolved.named.insert(name.clone(), one.entry);
@@ -271,11 +257,7 @@ pub fn resolve_topology(
     let (factory, mut requires) = match (&decl.factory, &decl.topology) {
         (Some(f), None) => (f.clone(), Vec::new()),
         (None, Some(t)) => advertised(&decl.package, t, plugins)?,
-        (Some(_), Some(_)) => {
-            return Err(format!(
-                "topology {alias:?}: give either `factory` or `topology`, not both"
-            ))
-        }
+        (Some(_), Some(_)) => return Err(format!("topology {alias:?}: give either `factory` or `topology`, not both")),
         (None, None) => {
             return Err(format!(
                 "topology {alias:?}: needs a `factory` (a dotted path) or a `topology` (an advertised name)"
@@ -289,11 +271,7 @@ pub fn resolve_topology(
 /// The factory and advertised `requires` a `plugin` publishes under `topology`. For a declared plugin
 /// the advertisements were captured at resolve time; for an ambient one (under the `plugin_root`),
 /// read its manifest now.
-fn advertised(
-    plugin: &str,
-    topology: &str,
-    plugins: &ResolvedPackages,
-) -> Result<(String, Vec<String>), String> {
+fn advertised(plugin: &str, topology: &str, plugins: &ResolvedPackages) -> Result<(String, Vec<String>), String> {
     let advertised: Vec<AdvertisedTopology> = if let Some(adv) = plugins.advertised.get(plugin) {
         adv.clone()
     } else if let Some(root) = &plugins.search_root {
@@ -304,21 +282,14 @@ fn advertised(
     } else {
         Vec::new()
     };
-    advertised
-        .iter()
-        .find(|a| a.name == topology)
-        .map(|a| (a.factory.clone(), a.requires.clone()))
-        .ok_or_else(|| {
-            let names: Vec<&str> = advertised.iter().map(|a| a.name.as_str()).collect();
-            if names.is_empty() {
-                format!("package {plugin:?} advertises no topologies (wanted {topology:?})")
-            } else {
-                format!(
-                    "package {plugin:?} advertises no topology {topology:?} (has: {})",
-                    names.join(", ")
-                )
-            }
-        })
+    advertised.iter().find(|a| a.name == topology).map(|a| (a.factory.clone(), a.requires.clone())).ok_or_else(|| {
+        let names: Vec<&str> = advertised.iter().map(|a| a.name.as_str()).collect();
+        if names.is_empty() {
+            format!("package {plugin:?} advertises no topologies (wanted {topology:?})")
+        } else {
+            format!("package {plugin:?} advertises no topology {topology:?} (has: {})", names.join(", "))
+        }
+    })
 }
 
 /// Does this `prova up` argument name a git source (a URL or `org/repo@ref` shorthand) rather than a
@@ -359,24 +330,9 @@ pub fn fetch_topology_source(
     let mut one = BTreeMap::new();
     one.insert(require_name.clone(), PackageSource::Path(url.to_string()));
     // base_dir is irrelevant for a git source (only local `path` sources use it).
-    let plugins = resolve_packages(
-        &one,
-        Path::new("."),
-        layout,
-        &BTreeMap::new(),
-        prova_version,
-        git_opts,
-    )?;
-    let advertised = plugins
-        .advertised
-        .get(&require_name)
-        .cloned()
-        .unwrap_or_default();
-    Ok(GitTopologySource {
-        require_name,
-        dependencies: plugins,
-        advertised,
-    })
+    let plugins = resolve_packages(&one, Path::new("."), layout, &BTreeMap::new(), prova_version, git_opts)?;
+    let advertised = plugins.advertised.get(&require_name).cloned().unwrap_or_default();
+    Ok(GitTopologySource { require_name, dependencies: plugins, advertised })
 }
 
 /// A valid Lua identifier derived from a git URL's repo name (`…/prova-parallels.git@main` →
@@ -386,16 +342,7 @@ fn url_require_name(url: &str) -> String {
     let core = split_ref(url).0;
     let core = core.strip_suffix(".git").unwrap_or(core);
     let seg = core.rsplit(['/', ':']).next().unwrap_or(core);
-    let mut out: String = seg
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
+    let mut out: String = seg.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
     if out.is_empty() {
         return "source".to_string();
     }
@@ -432,10 +379,7 @@ struct ResolvedOne {
 ///
 /// The `@ref` becomes the `tag` field, which `git clone --branch` accepts for **either** a tag or a
 /// branch; pin to a commit with the explicit table form (`{ git = "…", rev = "…" }`).
-fn classify_string_source(
-    s: &str,
-    sources: &BTreeMap<String, String>,
-) -> Result<PackageDetail, String> {
+fn classify_string_source(s: &str, sources: &BTreeMap<String, String>) -> Result<PackageDetail, String> {
     if is_git_url(s) {
         let (url, reference) = split_ref(s);
         return Ok(git_detail(url.to_string(), reference));
@@ -448,24 +392,14 @@ fn classify_string_source(
     }
     if let (core, Some(reference)) = split_ref(s) {
         if is_org_repo(core) {
-            return Ok(git_detail(
-                format!("https://github.com/{core}"),
-                Some(reference),
-            ));
+            return Ok(git_detail(format!("https://github.com/{core}"), Some(reference)));
         }
     }
-    Ok(PackageDetail {
-        path: Some(s.to_string()),
-        ..Default::default()
-    })
+    Ok(PackageDetail { path: Some(s.to_string()), ..Default::default() })
 }
 
 fn git_detail(url: String, reference: Option<String>) -> PackageDetail {
-    PackageDetail {
-        git: Some(url),
-        tag: reference,
-        ..Default::default()
-    }
+    PackageDetail { git: Some(url), tag: reference, ..Default::default() }
 }
 
 /// A recognizable git URL (not a shorthand or a path).
@@ -527,11 +461,9 @@ fn is_org_repo(s: &str) -> bool {
     }
     let parts: Vec<&str> = s.split('/').collect();
     parts.len() == 2
-        && parts.iter().all(|p| {
-            !p.is_empty()
-                && p.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        })
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
 }
 
 fn resolve_one(
@@ -554,16 +486,8 @@ fn resolve_one(
 
     // A directory source may carry a `prova.toml` with a `[plugin]` section. When the source is a direct file, its own
     // directory is the plugin root (so a single-file plugin can still declare a manifest beside it).
-    let manifest_dir = if root.is_file() {
-        root.parent().map(Path::to_path_buf)
-    } else {
-        Some(root.clone())
-    };
-    let manifest = manifest_dir
-        .as_deref()
-        .map(read_package_manifest)
-        .transpose()?
-        .flatten();
+    let manifest_dir = if root.is_file() { root.parent().map(Path::to_path_buf) } else { Some(root.clone()) };
+    let manifest = manifest_dir.as_deref().map(read_package_manifest).transpose()?.flatten();
 
     // Compatibility gate: a plugin's `requires.prova` range must admit the running version.
     if let Some(m) = &manifest {
@@ -577,10 +501,7 @@ fn resolve_one(
     let entry = module_file(&root, name, detail.entry.as_deref(), manifest_entry)?;
 
     // Canonical namespace: manifest `[plugin] name`, else the consumer's key.
-    let canonical = manifest
-        .as_ref()
-        .and_then(|m| m.package.name.clone())
-        .unwrap_or_else(|| name.to_string());
+    let canonical = manifest.as_ref().and_then(|m| m.package.name.clone()).unwrap_or_else(|| name.to_string());
 
     // Plugin root: where `prova.toml` and `library/` live (the dir for a directory source, a
     // file's parent for a single-file source).
@@ -588,19 +509,9 @@ fn resolve_one(
 
     // The topologies the plugin advertises (`[[plugin.topologies]]`) — its public topology contract —
     // and the dependencies it needs to honour them.
-    let (advertised, deps) = manifest
-        .map(|m| (m.package.topologies, m.dependencies))
-        .unwrap_or_default();
+    let (advertised, deps) = manifest.map(|m| (m.package.topologies, m.dependencies)).unwrap_or_default();
 
-    Ok(ResolvedOne {
-        entry,
-        canonical,
-        root: plugin_root,
-        advertised,
-        lease,
-        deps,
-        manifest_dir,
-    })
+    Ok(ResolvedOne { entry, canonical, root: plugin_root, advertised, lease, deps, manifest_dir })
 }
 
 /// The plugin namespace for a standalone entry file (`prova plugin lint <file>`): its canonical name
@@ -612,11 +523,7 @@ pub fn namespace_for_file(file: &Path) -> Option<(String, PathBuf)> {
         .ok()
         .flatten()
         .and_then(|m| m.package.name)
-        .or_else(|| {
-            file.file_stem()
-                .and_then(|s| s.to_str())
-                .map(str::to_string)
-        })?;
+        .or_else(|| file.file_stem().and_then(|s| s.to_str()).map(str::to_string))?;
     Some((canonical, dir.to_path_buf()))
 }
 
@@ -627,9 +534,9 @@ fn read_package_manifest(dir: &Path) -> Result<Option<PackageManifest>, String> 
     // be a plugin, a suite, or both. There is no separate `prova-plugin.toml`.
     let path = dir.join("prova.toml");
     match std::fs::read_to_string(&path) {
-        Ok(text) => toml::from_str::<PackageManifest>(&text)
-            .map(Some)
-            .map_err(|e| format!("invalid prova.toml [package]: {e}")),
+        Ok(text) => {
+            toml::from_str::<PackageManifest>(&text).map(Some).map_err(|e| format!("invalid prova.toml [package]: {e}"))
+        }
         Err(_) => Ok(None),
     }
 }
@@ -669,12 +576,7 @@ fn resolve_relative(base_dir: &Path, path: &str) -> PathBuf {
 /// manifest/`init.lua` are the robust paths; `<name>.lua` is a last-ditch back-compat fallback that
 /// couples the file to the consumer's alias (which is exactly why a published plugin declares
 /// `entry` in `prova.toml [plugin]` instead).
-fn module_file(
-    root: &Path,
-    name: &str,
-    entry: Option<&str>,
-    manifest_entry: Option<&str>,
-) -> Result<PathBuf, String> {
+fn module_file(root: &Path, name: &str, entry: Option<&str>, manifest_entry: Option<&str>) -> Result<PathBuf, String> {
     if root.is_file() {
         return Ok(root.to_path_buf());
     }
@@ -682,19 +584,13 @@ fn module_file(
         return Err(format!("{} does not exist", root.display()));
     }
     // A declared entry (consumer override, then the plugin's own manifest) must exist if given.
-    for (source, declared) in [
-        ("[dependencies] entry", entry),
-        ("prova.toml [package] entry", manifest_entry),
-    ] {
+    for (source, declared) in [("[dependencies] entry", entry), ("prova.toml [package] entry", manifest_entry)] {
         if let Some(rel) = declared {
             let candidate = root.join(rel);
             return if candidate.is_file() {
                 Ok(candidate)
             } else {
-                Err(format!(
-                    "{source} {rel:?} not found at {}",
-                    candidate.display()
-                ))
+                Err(format!("{source} {rel:?} not found at {}", candidate.display()))
             };
         }
     }
@@ -739,14 +635,9 @@ pub(crate) fn fetch_git(
     let cache_root = Utf8PathBuf::from_path_buf(cache_root.clone())
         .map_err(|_| format!("plugin cache path is not UTF-8: {}", cache_root.display()))?;
 
-    let opts = FetchOptions {
-        force: git_opts.force,
-        offline: git_opts.offline,
-        interval: git_opts.interval,
-        pin,
-    };
-    let resolved = archetect_git_cache::resolve(url, gitref, &cache_root, &opts)
-        .map_err(|e| format!("fetching {url}: {e}"))?;
+    let opts = FetchOptions { force: git_opts.force, offline: git_opts.offline, interval: git_opts.interval, pin };
+    let resolved =
+        archetect_git_cache::resolve(url, gitref, &cache_root, &opts).map_err(|e| format!("fetching {url}: {e}"))?;
 
     // Only speak up when the cache actually changed — a silent freshness confirmation stays silent.
     match resolved.freshness {
@@ -794,15 +685,9 @@ mod tests {
         plugins.insert("greet".to_string(), PackageSource::Path("greet.lua".into()));
         let layout = RootedSystemLayout::new(dir.join("home"));
 
-        let resolved = resolve_packages(
-            &plugins,
-            &dir,
-            &layout,
-            &BTreeMap::new(),
-            "0.1.1",
-            &GitFetchOptions::default(),
-        )
-        .expect("resolve");
+        let resolved =
+            resolve_packages(&plugins, &dir, &layout, &BTreeMap::new(), "0.1.1", &GitFetchOptions::default())
+                .expect("resolve");
         assert_eq!(resolved.named["greet"], file);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -813,15 +698,8 @@ mod tests {
         let mut plugins = BTreeMap::new();
         plugins.insert("nope".to_string(), PackageSource::Path("nope.lua".into()));
         let layout = RootedSystemLayout::new(&dir);
-        let err = resolve_packages(
-            &plugins,
-            &dir,
-            &layout,
-            &BTreeMap::new(),
-            "0.1.1",
-            &GitFetchOptions::default(),
-        )
-        .unwrap_err();
+        let err = resolve_packages(&plugins, &dir, &layout, &BTreeMap::new(), "0.1.1", &GitFetchOptions::default())
+            .unwrap_err();
         assert!(err.msg.contains("nope"), "{err}");
         assert!(!err.host, "a missing local package is the change's, never the host's");
     }
@@ -834,30 +712,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("prova-plugin-entry-{}", std::process::id()));
         let repo = dir.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
-        std::fs::write(
-            repo.join("rabbitmq.lua"),
-            "return { container = function() end }",
-        )
-        .unwrap();
-        std::fs::write(
-            repo.join("prova.toml"),
-            "[plugin]\nname = \"rabbitmq\"\nentry = \"rabbitmq.lua\"\n",
-        )
-        .unwrap();
+        std::fs::write(repo.join("rabbitmq.lua"), "return { container = function() end }").unwrap();
+        std::fs::write(repo.join("prova.toml"), "[plugin]\nname = \"rabbitmq\"\nentry = \"rabbitmq.lua\"\n").unwrap();
 
         let mut plugins = BTreeMap::new();
         plugins.insert("mq".to_string(), PackageSource::Path("repo".into()));
         let layout = RootedSystemLayout::new(dir.join("home"));
 
-        let resolved = resolve_packages(
-            &plugins,
-            &dir,
-            &layout,
-            &BTreeMap::new(),
-            "0.1.1",
-            &GitFetchOptions::default(),
-        )
-        .expect("resolve");
+        let resolved =
+            resolve_packages(&plugins, &dir, &layout, &BTreeMap::new(), "0.1.1", &GitFetchOptions::default())
+                .expect("resolve");
         assert_eq!(resolved.named["mq"], repo.join("rabbitmq.lua"));
         // Namespaced by canonical name `rabbitmq` (from the manifest), not the alias `mq`.
         assert_eq!(resolved.namespaces["rabbitmq"], repo);
@@ -882,10 +746,7 @@ mod tests {
         assert_eq!(git(&d), ("https://github.com/acme/prova-redis.git", None));
 
         let d = classify_string_source("https://github.com/acme/prova-redis@v1.2", &none).unwrap();
-        assert_eq!(
-            git(&d),
-            ("https://github.com/acme/prova-redis", Some("v1.2"))
-        );
+        assert_eq!(git(&d), ("https://github.com/acme/prova-redis", Some("v1.2")));
 
         // A `git@host:...` scp URL keeps its early `@`.
         let d = classify_string_source("git@github.com:acme/prova-redis.git", &none).unwrap();
@@ -906,10 +767,7 @@ mod tests {
     fn expands_registered_alias() {
         let mut sources = BTreeMap::new();
         sources.insert("acme".to_string(), "github:acme".to_string());
-        sources.insert(
-            "mirror".to_string(),
-            "https://git.acme.io/plugins".to_string(),
-        );
+        sources.insert("mirror".to_string(), "https://git.acme.io/plugins".to_string());
 
         let d = classify_string_source("acme:redis@v1", &sources).unwrap();
         assert_eq!(git(&d), ("https://github.com/acme/redis", Some("v1")));
@@ -934,12 +792,7 @@ mod tests {
     #[test]
     fn plain_paths_stay_paths() {
         let none = BTreeMap::new();
-        for p in [
-            "./plugins/greet.lua",
-            "greet.lua",
-            "../shared/x.lua",
-            "/abs/x.lua",
-        ] {
+        for p in ["./plugins/greet.lua", "greet.lua", "../shared/x.lua", "/abs/x.lua"] {
             let d = classify_string_source(p, &none).unwrap();
             assert_eq!(d.path.as_deref(), Some(p), "{p} should be a path");
             assert!(d.git.is_none(), "{p} should not be git");

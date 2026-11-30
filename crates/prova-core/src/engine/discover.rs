@@ -25,12 +25,8 @@ pub(super) fn group_node(name: String) -> Node {
 /// Keyed by file *index* rather than a path because that is the identity the scope map carries;
 /// where a real path is known it names the node, so a report says which file leaked.
 pub(super) async fn teardown_file_scopes(state: &RunState) -> Vec<NodeResult> {
-    let scopes: Vec<(usize, Rc<RefCell<ScopeState>>)> = state
-        .files
-        .borrow()
-        .iter()
-        .map(|(i, s)| (*i, s.clone()))
-        .collect();
+    let scopes: Vec<(usize, Rc<RefCell<ScopeState>>)> =
+        state.files.borrow().iter().map(|(i, s)| (*i, s.clone())).collect();
     let mut out = Vec::new();
     for (idx, scope) in scopes {
         let errors = teardown_scope(&scope).await;
@@ -135,21 +131,16 @@ pub struct ListNode {
 /// The shared tail of discovery: build the plan (validations included), honor selection and the
 /// `--specs`/`--proofs` state filter, and return the surviving leaves as `ListNode`s (path + state).
 pub(super) fn list_plan(col: &Collector, config: &RunConfig) -> mlua::Result<Vec<ListNode>> {
-    let (plan, _deselected, _dropped) =
-        apply_selection(build_plan(col, &config.capabilities)?, &config.selection);
+    let (plan, _deselected, _dropped) = apply_selection(build_plan(col, &config.capabilities)?, &config.selection);
     let (plan, _falsify_deselected, _) = apply_falsify_filter(plan, config.falsify);
-    let (plan, _spec_deselected, _) =
-        apply_specs_filter(plan, config.promises_only, config.proofs_only);
+    let (plan, _spec_deselected, _) = apply_specs_filter(plan, config.promises_only, config.proofs_only);
     Ok(plan
         .leaves
         .iter()
         .flat_map(|leaf| {
             let promised = leaf.promises.is_some();
             let backed = !leaf.covers.is_empty();
-            leaf.unit
-                .leaf_paths()
-                .into_iter()
-                .map(move |p| ListNode { path: p.to_string(), promised, backed })
+            leaf.unit.leaf_paths().into_iter().map(move |p| ListNode { path: p.to_string(), promised, backed })
         })
         .collect())
 }
@@ -197,10 +188,9 @@ pub fn inspect_package(path: &Path, config: &RunConfig) -> mlua::Result<PackageR
 
     let mut report = PackageReport::default();
     let Value::Table(ns) = value else {
-        report.issues.push(format!(
-            "the package must `return` a namespace table, but returned a {}",
-            value.type_name()
-        ));
+        report
+            .issues
+            .push(format!("the package must `return` a namespace table, but returned a {}", value.type_name()));
         return Ok(report);
     };
 
@@ -210,17 +200,10 @@ pub fn inspect_package(path: &Path, config: &RunConfig) -> mlua::Result<PackageR
         match ns.get::<Value>(facet)? {
             Value::Nil => {}
             Value::Function(_) => report.facets.push(facet.to_string()),
-            other => report.issues.push(format!(
-                "`{facet}` should be a function, but is a {}",
-                other.type_name()
-            )),
+            other => report.issues.push(format!("`{facet}` should be a function, but is a {}", other.type_name())),
         }
     }
 
-    report.shape = Some(if report.facets.is_empty() {
-        PackageShape::Library
-    } else {
-        PackageShape::Resource
-    });
+    report.shape = Some(if report.facets.is_empty() { PackageShape::Library } else { PackageShape::Resource });
     Ok(report)
 }

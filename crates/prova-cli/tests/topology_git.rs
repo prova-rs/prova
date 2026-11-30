@@ -33,11 +33,8 @@ fn remote_topology_plugin(tag: &str, requires: &str) -> (PathBuf, String) {
         ),
     )
     .unwrap();
-    std::fs::write(
-        remote.join("init.lua"),
-        "return { linux_vm = function(ctx) return { url = \"vm\" } end }\n",
-    )
-    .unwrap();
+    std::fs::write(remote.join("init.lua"), "return { linux_vm = function(ctx) return { url = \"vm\" } end }\n")
+        .unwrap();
     git(&["init", "-q"], &remote);
     git(&["add", "."], &remote);
     git(&["commit", "-q", "-m", "topology plugin"], &remote);
@@ -94,10 +91,7 @@ fn up_url_lists_the_repos_advertised_topologies() {
     let (ok, out) = up(&[&url], &xdg);
     std::fs::remove_dir_all(&root).ok();
     assert!(ok, "listing a repo's topologies should succeed: {out}");
-    assert!(
-        out.contains("linux-vm"),
-        "lists the advertised topology: {out}"
-    );
+    assert!(out.contains("linux-vm"), "lists the advertised topology: {out}");
 }
 
 /// `prova up <topology> <url>` where the repo doesn't advertise that name fails loudly, listing what
@@ -111,10 +105,7 @@ fn up_topology_url_rejects_an_unadvertised_name() {
     let (ok, out) = up(&["windows-vm", &url], &xdg);
     std::fs::remove_dir_all(&root).ok();
     assert!(!ok, "an unadvertised name must fail: {out}");
-    assert!(
-        out.contains("linux-vm"),
-        "lists what the repo advertises: {out}"
-    );
+    assert!(out.contains("linux-vm"), "lists what the repo advertises: {out}");
 }
 
 /// `prova up <topology> <url>` honors the topology's advertised `requires`: an unmet one blocks the
@@ -128,8 +119,5 @@ fn up_topology_url_honors_advertised_requires() {
     let (ok, out) = up(&["linux-vm", &url], &xdg);
     std::fs::remove_dir_all(&root).ok();
     assert!(!ok, "an unmet requirement must block up: {out}");
-    assert!(
-        out.contains("definitelymissing"),
-        "names the unmet requirement: {out}"
-    );
+    assert!(out.contains("definitelymissing"), "names the unmet requirement: {out}");
 }

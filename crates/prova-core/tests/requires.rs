@@ -13,9 +13,6 @@ fn requires_skips_on_missing_capability() {
     // "needs sh" + "no requirements" + "needs kafka (compiled in)" pass; the two missing-tool gates
     // + the dependent skip. (The kafka assertion assumes the default-featured test build.)
     assert_eq!(summary.passed, 3, "passed");
-    assert_eq!(
-        summary.failed, 0,
-        "failed (nothing ever fails on a missing capability)"
-    );
+    assert_eq!(summary.failed, 0, "failed (nothing ever fails on a missing capability)");
     assert_eq!(summary.skipped, 3, "skipped");
 }

@@ -15,9 +15,7 @@ use prova_core::{run_path, NullReporter};
 /// swapping in `TokioExecutor` fails to compile rather than failing here.
 #[test]
 fn grpc_mock_serves_reflection_stubs_statuses_and_lua_handlers() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata")
-        .join("grpc_mock.lua");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join("grpc_mock.lua");
     let mut reporter = NullReporter;
     let summary = run_path(&path, &mut reporter).expect("run grpc_mock.lua");
     assert_eq!(summary.failed, 0, "failed");

@@ -108,10 +108,7 @@ const WAIVERS: &[(&str, &str)] = &[
         "archetect.verify",
         "served by the prova binary's host (prova-cli wires prova-archetect); prova-core alone does not",
     ),
-    (
-        "runtime.capability",
-        "served only inside the deprecated prova.lua companion; retires with it at 1.0",
-    ),
+    ("runtime.capability", "served only inside the deprecated prova.lua companion; retires with it at 1.0"),
     ("prova.conduct_cache.file", "the bundled prova.cargo adapter's internal seam, not an authoring API"),
     ("prova.conduct_cache.key", "the bundled prova.cargo adapter's internal seam, not an authoring API"),
     ("prova.conduct_cache.lookup", "the bundled prova.cargo adapter's internal seam, not an authoring API"),
@@ -127,11 +124,7 @@ fn disagreements<'a>(
     let waived = |n: &str| waivers.iter().any(|(w, _)| *w == n);
     let unstubbed = live.difference(stubbed).filter(|n| !waived(n)).collect();
     let unserved = stubbed.difference(live).filter(|n| !waived(n)).collect();
-    let stale = waivers
-        .iter()
-        .map(|(w, _)| *w)
-        .filter(|w| live.contains(*w) == stubbed.contains(*w))
-        .collect();
+    let stale = waivers.iter().map(|(w, _)| *w).filter(|w| live.contains(*w) == stubbed.contains(*w)).collect();
     (unstubbed, unserved, stale)
 }
 
@@ -207,8 +200,8 @@ fn no_option_gate_keeps_a_hand_written_list() {
             for (i, line) in lines.iter().enumerate() {
                 let window = lines[i..lines.len().min(i + 3)].join(" ");
                 let hand_const = line.contains("OPTS: &[&str] = &[");
-                let hand_call = (line.contains("reject_unknown") && window.contains("&[\""))
-                    || line.contains("accepted: &[\"");
+                let hand_call =
+                    (line.contains("reject_unknown") && window.contains("&[\"")) || line.contains("accepted: &[\"");
                 if hand_const || hand_call {
                     let rel = path.strip_prefix(&src).unwrap_or(&path).display().to_string();
                     offenders.push(format!("{rel}:{}: {}", i + 1, line.trim()));

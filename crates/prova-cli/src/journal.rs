@@ -31,7 +31,9 @@ pub enum Line {
     Row(Row),
     /// Written after the last leaf: the tree digest taken again at the end. A journal without one
     /// was killed; one whose `tree` is `None` saw the tree change mid-run.
-    End { tree: Option<String> },
+    End {
+        tree: Option<String>,
+    },
 }
 
 /// Who ran, over what.
@@ -133,10 +135,7 @@ fn path(home: &Home, key: &[String]) -> PathBuf {
 /// A run's identity: its start in epoch millis and the process, which is unique on one machine and
 /// reads as a time to the person who has to find it.
 pub fn new_run_id() -> String {
-    let millis = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
+    let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     format!("run-{millis}-{}", std::process::id())
 }
 

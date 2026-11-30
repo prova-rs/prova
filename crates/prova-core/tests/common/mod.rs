@@ -26,15 +26,8 @@ pub struct FailureCapture {
 
 impl Reporter for FailureCapture {
     fn event(&mut self, event: &Event) {
-        if let Event::NodeFinished {
-            path,
-            outcome: Outcome::Failed,
-            message,
-            ..
-        } = event
-        {
-            self.failures
-                .push(format!("{path}: {}", message.unwrap_or("(no message)")));
+        if let Event::NodeFinished { path, outcome: Outcome::Failed, message, .. } = event {
+            self.failures.push(format!("{path}: {}", message.unwrap_or("(no message)")));
         }
     }
 }
@@ -44,8 +37,7 @@ impl Reporter for FailureCapture {
 #[allow(dead_code)]
 pub fn run_proof(path: &Path) -> Summary {
     let mut reporter = FailureCapture::default();
-    let summary =
-        run_path(path, &mut reporter).unwrap_or_else(|e| panic!("run {}: {e}", path.display()));
+    let summary = run_path(path, &mut reporter).unwrap_or_else(|e| panic!("run {}: {e}", path.display()));
     assert!(
         reporter.failures.is_empty(),
         "{} reported {} failure(s):\n  - {}",
@@ -96,11 +88,9 @@ impl Drop for DockerGuard {
 /// is the trade — a slower suite that means something, over a faster one that cries wolf.
 pub fn docker_guard() -> DockerGuard {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("prova-docker-tests.lock");
-    let file = File::create(&path)
-        .unwrap_or_else(|e| panic!("create docker test lock at {}: {e}", path.display()));
+    let file = File::create(&path).unwrap_or_else(|e| panic!("create docker test lock at {}: {e}", path.display()));
     // Blocks until whichever binary holds it finishes. No timeout: waiting is the entire point, and
     // a test binary that hangs forever is a better signal than one that silently runs concurrently.
-    FileExt::lock_exclusive(&file)
-        .unwrap_or_else(|e| panic!("lock docker test lock at {}: {e}", path.display()));
+    FileExt::lock_exclusive(&file).unwrap_or_else(|e| panic!("lock docker test lock at {}: {e}", path.display()));
     DockerGuard(file)
 }

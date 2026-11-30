@@ -3,7 +3,6 @@
 
 use super::*;
 
-
 // ---------------------------------------------------------------------------------------------
 // The context (`t` / `ctx`) — one type for test bodies and fixture factories
 // ---------------------------------------------------------------------------------------------
@@ -85,10 +84,7 @@ fn conduct_slot_key(def: &FixtureDef, project_dir: Option<&std::path::Path>) -> 
     match &def.identity {
         Some(spec) => {
             let inputs = crate::modules::digest_paths(&spec.inputs, project_dir);
-            format!(
-                "identity:{}",
-                crate::modules::digest_of_parts(&[&spec.command, &inputs])
-            )
+            format!("identity:{}", crate::modules::digest_of_parts(&[&spec.command, &inputs]))
         }
         None => def.name.clone(),
     }
@@ -113,11 +109,7 @@ pub(super) async fn resolve_use(lua: &Lua, this: &Ctx, target: Value) -> mlua::R
                 .position(|d| d.name == name)
                 .ok_or_else(|| mlua::Error::RuntimeError(format!("no fixture named {name:?}")))?
         }
-        _ => {
-            return Err(mlua::Error::RuntimeError(
-                "use() expects a fixture handle or name".into(),
-            ))
-        }
+        _ => return Err(mlua::Error::RuntimeError("use() expects a fixture handle or name".into())),
     };
 
     // `get` (not indexing): an eval snippet can mint a handle *after* the run state was built
@@ -280,24 +272,16 @@ async fn resolve_run_scoped(lua: &Lua, this: &Ctx, def: &FixtureDef) -> mlua::Re
     impl Drop for Settle {
         fn drop(&mut self) {
             if !self.done {
-                self.store
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .insert(
-                        self.name.clone(),
-                        crate::engine::ConductSlot::Poisoned(
-                            "the conduct was abandoned before settling (cancelled or panicked)"
-                                .into(),
-                        ),
-                    );
+                self.store.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
+                    self.name.clone(),
+                    crate::engine::ConductSlot::Poisoned(
+                        "the conduct was abandoned before settling (cancelled or panicked)".into(),
+                    ),
+                );
             }
         }
     }
-    let mut settle = Settle {
-        store: store.clone(),
-        name: key.clone(),
-        done: false,
-    };
+    let mut settle = Settle { store: store.clone(), name: key.clone(), done: false };
 
     let child = Ctx {
         own_scope: ScopeKind::Run,
@@ -376,9 +360,7 @@ impl UserData for Ctx {
         });
 
         // `t.case` — the current `test_each` case (nil for ordinary tests).
-        fields.add_field_method_get("case", |_, this| {
-            Ok(this.case.clone().unwrap_or(Value::Nil))
-        });
+        fields.add_field_method_get("case", |_, this| Ok(this.case.clone().unwrap_or(Value::Nil)));
 
         // `ctx.network` — the topology's ambient managed docker network. Non-nil ONLY inside a
         // `prova.topology` factory (this is the hard invariant that keeps ordinary fixtures
@@ -399,9 +381,8 @@ impl UserData for Ctx {
                 let net_ud = crate::modules::docker::create_managed_network(_lua)?;
                 let net_val = Value::UserData(net_ud);
                 // A teardown that removes the network on scope teardown (LIFO → after its containers).
-                let teardown: Function = _lua
-                    .load("local n = ...\nreturn function() return n:stop() end")
-                    .call(net_val.clone())?;
+                let teardown: Function =
+                    _lua.load("local n = ...\nreturn function() return n:stop() end").call(net_val.clone())?;
                 {
                     let mut s = scope.borrow_mut();
                     s.network = Some(net_val.clone());

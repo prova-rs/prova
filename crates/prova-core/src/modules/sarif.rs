@@ -38,8 +38,7 @@ fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 /// are ignored, and a result with no `level` defaults to `"warning"` (SARIF's own default when a
 /// rule's configuration is absent).
 fn parse_document(json: &str, file: &str, findings: &mut Vec<Finding>) -> Result<(), String> {
-    let doc: Value =
-        serde_json::from_str(json).map_err(|e| format!("{file}: malformed SARIF JSON: {e}"))?;
+    let doc: Value = serde_json::from_str(json).map_err(|e| format!("{file}: malformed SARIF JSON: {e}"))?;
     let Some(runs) = doc.get("runs").and_then(|r| r.as_array()) else {
         return Ok(());
     };
@@ -59,11 +58,7 @@ fn parse_document(json: &str, file: &str, findings: &mut Vec<Finding>) -> Result
                 .unwrap_or_default()
                 .to_string();
             let level = str_at(res, "level").unwrap_or("warning").to_string();
-            let message = res
-                .get("message")
-                .and_then(|m| str_at(m, "text"))
-                .unwrap_or_default()
-                .to_string();
+            let message = res.get("message").and_then(|m| str_at(m, "text")).unwrap_or_default().to_string();
             // The first physical location, when present — where the finding sits in the source.
             let phys = res
                 .get("locations")
@@ -75,19 +70,8 @@ fn parse_document(json: &str, file: &str, findings: &mut Vec<Finding>) -> Result
                 .and_then(|a| str_at(a, "uri"))
                 .unwrap_or_default()
                 .to_string();
-            let line = phys
-                .and_then(|p| p.get("region"))
-                .and_then(|r| r.get("startLine"))
-                .and_then(|n| n.as_u64());
-            findings.push(Finding {
-                tool: tool.clone(),
-                rule,
-                level,
-                message,
-                uri,
-                line,
-                file: file.to_string(),
-            });
+            let line = phys.and_then(|p| p.get("region")).and_then(|r| r.get("startLine")).and_then(|n| n.as_u64());
+            findings.push(Finding { tool: tool.clone(), rule, level, message, uri, line, file: file.to_string() });
         }
     }
     Ok(())
@@ -174,16 +158,13 @@ pub(crate) fn make(lua: &Lua, deputed: Option<DeputedRegistry>) -> mlua::Result<
                 Some(o) => o.get("cwd")?,
                 None => None,
             };
-            let files =
-                super::ingest::resolve_files(&pattern, cwd.as_deref(), "sarif.load")
-                    .map_err(mlua::Error::RuntimeError)?;
+            let files = super::ingest::resolve_files(&pattern, cwd.as_deref(), "sarif.load")
+                .map_err(mlua::Error::RuntimeError)?;
             let mut findings = Vec::new();
             for f in &files {
-                let json = std::fs::read_to_string(f).map_err(|e| {
-                    mlua::Error::RuntimeError(format!("sarif.load: cannot read {}: {e}", f.display()))
-                })?;
-                parse_document(&json, &f.to_string_lossy(), &mut findings)
-                    .map_err(mlua::Error::RuntimeError)?;
+                let json = std::fs::read_to_string(f)
+                    .map_err(|e| mlua::Error::RuntimeError(format!("sarif.load: cannot read {}: {e}", f.display())))?;
+                parse_document(&json, &f.to_string_lossy(), &mut findings).map_err(mlua::Error::RuntimeError)?;
             }
             report_table(lua, &files, &findings)
         })?,
@@ -228,10 +209,7 @@ pub(crate) fn make(lua: &Lua, deputed: Option<DeputedRegistry>) -> mlua::Result<
             }
             let n = rows.len();
             // Recover a poisoned lock: the account is a plain Vec, valid at every step.
-            registry
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .extend(rows);
+            registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner).extend(rows);
             Ok(n)
         })?,
     )?;
@@ -281,11 +259,7 @@ mod tests {
         parse_document(CLIPPY_SARIF, "r.sarif", &mut findings).unwrap();
         assert_eq!(findings.len(), 2);
         assert_eq!(
-            (
-                findings[0].tool.as_str(),
-                findings[0].rule.as_str(),
-                findings[0].level.as_str()
-            ),
+            (findings[0].tool.as_str(), findings[0].rule.as_str(), findings[0].level.as_str()),
             ("clippy", "clippy::unwrap_used", "warning")
         );
         assert_eq!(findings[0].uri, "src/main.rs");

@@ -32,28 +32,13 @@ pub struct Lane {
 
 /// The specs lane, named — so a caller wiring a literal lane reaches it at compile time,
 /// with no lookup to unwrap.
-pub const SPECS: Lane = Lane {
-    key: "specs",
-    medium: "prose ([specs] docs)",
-    latent: "backlog",
-    active: "claim",
-};
+pub const SPECS: Lane = Lane { key: "specs", medium: "prose ([specs] docs)", latent: "backlog", active: "claim" };
 
 /// The tests lane, named.
-pub const TESTS: Lane = Lane {
-    key: "tests",
-    medium: "*.prova.lua",
-    latent: "promise",
-    active: "proof",
-};
+pub const TESTS: Lane = Lane { key: "tests", medium: "*.prova.lua", latent: "promise", active: "proof" };
 
 /// The reminders lane, named.
-pub const REMINDERS: Lane = Lane {
-    key: "reminders",
-    medium: "prova.remind",
-    latent: "watching",
-    active: "due",
-};
+pub const REMINDERS: Lane = Lane { key: "reminders", medium: "prova.remind", latent: "watching", active: "due" };
 
 /// The three lanes, in lifecycle order (spec layer, then proof layer, then the orthogonal attention
 /// rail). The single source of truth for lane identity and state names.
@@ -72,19 +57,13 @@ impl Lane {
     /// lane actually has (alignment invariant 4, docs/plans/query-consolidation.md).
     pub fn state_flag(&self, arg: &str) -> Option<&'static str> {
         let name = arg.strip_prefix("--")?;
-        [self.latent, self.active]
-            .into_iter()
-            .find(|state| name == *state || name.strip_suffix('s') == Some(state))
+        [self.latent, self.active].into_iter().find(|state| name == *state || name.strip_suffix('s') == Some(state))
     }
 
     /// Fold a state flag into a report's ONE state slot — mutual exclusion structural, not
     /// hand-checked per verb: the second, different state is a taught error in the lane's own
     /// vocabulary. `Ok(false)` means the argument was not a state flag at all.
-    pub fn fold_state_flag(
-        &self,
-        slot: &mut Option<&'static str>,
-        arg: &str,
-    ) -> Result<bool, String> {
+    pub fn fold_state_flag(&self, slot: &mut Option<&'static str>, arg: &str) -> Result<bool, String> {
         let Some(state) = self.state_flag(arg) else {
             return Ok(false);
         };
@@ -108,10 +87,7 @@ impl Lane {
             .into_iter()
             .find(|state| value == *state || value.strip_suffix('s') == Some(state))
             .ok_or_else(|| {
-                format!(
-                    "unknown {} state {value:?} — expected \"{}\" or \"{}\"",
-                    self.key, self.latent, self.active
-                )
+                format!("unknown {} state {value:?} — expected \"{}\" or \"{}\"", self.key, self.latent, self.active)
             })
     }
 }

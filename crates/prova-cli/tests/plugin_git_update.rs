@@ -107,10 +107,7 @@ fn ttl_gate_holds_stale_until_forced_update() {
     let a = run_prova(&project, &home, &[]);
     let a_err = String::from_utf8_lossy(&a.stderr);
     assert!(a.status.success(), "first run should pass\n{a_err}");
-    assert!(
-        a_err.contains("fetching package"),
-        "expected a clone message\n{a_err}"
-    );
+    assert!(a_err.contains("fetching package"), "expected a clone message\n{a_err}");
 
     // The remote moves to "two" — but the cache still holds "one".
     move_plugin_remote(&remote, "two");
@@ -119,31 +116,16 @@ fn ttl_gate_holds_stale_until_forced_update() {
     // no fetch, no "updating" message, because the TTL gate short-circuits before any network.
     let b = run_prova(&project, &home, &[]);
     let b_err = String::from_utf8_lossy(&b.stderr);
-    assert!(
-        b.status.success(),
-        "stale run should still pass on cached 'one'\n{b_err}"
-    );
-    assert!(
-        !b_err.contains("updating package"),
-        "TTL-fresh run must be silent\n{b_err}"
-    );
-    assert!(
-        !b_err.contains("fetching package"),
-        "TTL-fresh run must not re-fetch\n{b_err}"
-    );
+    assert!(b.status.success(), "stale run should still pass on cached 'one'\n{b_err}");
+    assert!(!b_err.contains("updating package"), "TTL-fresh run must be silent\n{b_err}");
+    assert!(!b_err.contains("fetching package"), "TTL-fresh run must not re-fetch\n{b_err}");
 
     // Phase C: `--update` skips the gate, fetches "two"; the test now fails (asserts "one") and prova
     // announces the update.
     let c = run_prova(&project, &home, &["--update"]);
     let c_err = String::from_utf8_lossy(&c.stderr);
-    assert!(
-        !c.status.success(),
-        "forced update should surface the changed plugin\n{c_err}"
-    );
-    assert!(
-        c_err.contains("updating package"),
-        "forced update should announce it\n{c_err}"
-    );
+    assert!(!c.status.success(), "forced update should surface the changed plugin\n{c_err}");
+    assert!(c_err.contains("updating package"), "forced update should announce it\n{c_err}");
 
     std::fs::remove_dir_all(&root).ok();
 }
@@ -169,14 +151,8 @@ fn hash_gate_updates_only_when_remote_moved() {
         // fetch, no message.
         let again = run_prova(&project, &home, &[]);
         let err = String::from_utf8_lossy(&again.stderr);
-        assert!(
-            again.status.success(),
-            "unchanged remote should still pass\n{err}"
-        );
-        assert!(
-            !err.contains("updating package"),
-            "a matching remote hash must NOT print an update message\n{err}"
-        );
+        assert!(again.status.success(), "unchanged remote should still pass\n{err}");
+        assert!(!err.contains("updating package"), "a matching remote hash must NOT print an update message\n{err}");
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -196,14 +172,8 @@ fn hash_gate_updates_only_when_remote_moved() {
 
         let moved = run_prova(&project, &home, &[]);
         let err = String::from_utf8_lossy(&moved.stderr);
-        assert!(
-            err.contains("updating package"),
-            "a moved remote should pull + announce\n{err}"
-        );
-        assert!(
-            !moved.status.success(),
-            "the pulled change ('two') should flip the test\n{err}"
-        );
+        assert!(err.contains("updating package"), "a moved remote should pull + announce\n{err}");
+        assert!(!moved.status.success(), "the pulled change ('two') should flip the test\n{err}");
         std::fs::remove_dir_all(&root).ok();
     }
 }
@@ -227,14 +197,8 @@ fn offline_uses_cache_without_network() {
 
     let offline = run_prova(&project, &home, &["--offline"]);
     let err = String::from_utf8_lossy(&offline.stderr);
-    assert!(
-        offline.status.success(),
-        "offline run should resolve from cache\n{err}"
-    );
-    assert!(
-        !err.contains("updating package"),
-        "offline must not fetch\n{err}"
-    );
+    assert!(offline.status.success(), "offline run should resolve from cache\n{err}");
+    assert!(!err.contains("updating package"), "offline must not fetch\n{err}");
 
     std::fs::remove_dir_all(&root).ok();
 }

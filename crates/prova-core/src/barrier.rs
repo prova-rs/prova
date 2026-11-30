@@ -119,11 +119,7 @@ pub struct Arrival {
 /// prova's per-worker concurrency is COOPERATIVE — many Lua coroutines on one current-thread
 /// runtime — so a barrier that blocks the thread starves the very sibling it is waiting for and
 /// deadlocks itself. The Lua binding awaits; a Rust thread blocks. Both drive the same state.
-pub fn join(
-    token: &str,
-    parties: u64,
-    project_dir: Option<&std::path::Path>,
-) -> Result<(PathBuf, u64), String> {
+pub fn join(token: &str, parties: u64, project_dir: Option<&std::path::Path>) -> Result<(PathBuf, u64), String> {
     if parties == 0 {
         return Err("barrier: `parties` must be at least 1".to_string());
     }
@@ -210,12 +206,11 @@ fn bump(path: &std::path::Path, token: &str) -> Result<u64, String> {
         .truncate(false)
         .open(path)
         .map_err(|e| format!("barrier {token:?}: opening {}: {e}", path.display()))?;
-    let _hold = ExclusiveHold::take(&file)
-        .map_err(|e| format!("barrier {token:?}: locking {}: {e}", path.display()))?;
+    let _hold =
+        ExclusiveHold::take(&file).map_err(|e| format!("barrier {token:?}: locking {}: {e}", path.display()))?;
 
     let mut text = String::new();
-    file.read_to_string(&mut text)
-        .map_err(|e| format!("barrier {token:?}: reading: {e}"))?;
+    file.read_to_string(&mut text).map_err(|e| format!("barrier {token:?}: reading: {e}"))?;
     let next = text.trim().parse::<u64>().unwrap_or(0) + 1;
 
     file.seek(SeekFrom::Start(0))
@@ -232,11 +227,9 @@ fn read_count(path: &std::path::Path, token: &str) -> Result<u64, String> {
         .read(true)
         .open(path)
         .map_err(|e| format!("barrier {token:?}: reading {}: {e}", path.display()))?;
-    let _hold = SharedHold::take(&file)
-        .map_err(|e| format!("barrier {token:?}: locking {}: {e}", path.display()))?;
+    let _hold = SharedHold::take(&file).map_err(|e| format!("barrier {token:?}: locking {}: {e}", path.display()))?;
     let mut text = String::new();
-    file.read_to_string(&mut text)
-        .map_err(|e| format!("barrier {token:?}: reading: {e}"))?;
+    file.read_to_string(&mut text).map_err(|e| format!("barrier {token:?}: reading: {e}"))?;
     Ok(text.trim().parse::<u64>().unwrap_or(0))
 }
 
@@ -356,9 +349,8 @@ mod tests {
     fn two_participants_release_each_other() {
         let dir = tmp();
         let d2 = dir.clone();
-        let other = std::thread::spawn(move || {
-            arrive("pair", 2, Duration::from_secs(10), Some(&d2)).map(|a| a.position)
-        });
+        let other =
+            std::thread::spawn(move || arrive("pair", 2, Duration::from_secs(10), Some(&d2)).map(|a| a.position));
         let mine = arrive("pair", 2, Duration::from_secs(10), Some(&dir)).unwrap();
         let theirs = other.join().unwrap().unwrap();
         let mut seen = [mine.position, theirs];
@@ -389,8 +381,6 @@ mod tests {
     #[test]
     fn zero_parties_is_refused_rather_than_hanging() {
         let dir = tmp();
-        assert!(arrive("nobody", 0, Duration::from_millis(50), Some(&dir))
-            .unwrap_err()
-            .contains("at least 1"));
+        assert!(arrive("nobody", 0, Duration::from_millis(50), Some(&dir)).unwrap_err().contains("at least 1"));
     }
 }

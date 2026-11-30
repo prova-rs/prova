@@ -32,11 +32,7 @@ fn code(out: &std::process::Output) -> i32 {
 }
 
 fn said(out: &std::process::Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    )
+    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
 /// A scratch tree, removed on drop even when an assertion fails mid-test.
@@ -98,11 +94,7 @@ fn an_unknown_flag_is_a_config_error() {
 #[test]
 fn an_unavailable_guaranteed_capability_is_the_hosts_and_exits_2() {
     let tmp = Tmp::new("must-run");
-    package(
-        &tmp.0,
-        "[run]\nproofs = [\"tests\"]\nmust_run = [\"prova-no-such-capability\"]\n",
-        PASSING,
-    );
+    package(&tmp.0, "[run]\nproofs = [\"tests\"]\nmust_run = [\"prova-no-such-capability\"]\n", PASSING);
     let out = prova(&tmp.0, &[]);
     assert_eq!(code(&out), 2, "{}", said(&out));
 }
@@ -128,11 +120,7 @@ fn a_passing_proof_is_green_and_exits_0() {
 #[test]
 fn a_package_source_that_names_both_path_and_git_is_a_config_error() {
     let tmp = Tmp::new("dep-both");
-    package(
-        &tmp.0,
-        "[run]\nproofs = [\"tests\"]\n\n[dependencies]\nx = { path = \"a\", git = \"b\" }\n",
-        PASSING,
-    );
+    package(&tmp.0, "[run]\nproofs = [\"tests\"]\n\n[dependencies]\nx = { path = \"a\", git = \"b\" }\n", PASSING);
     let out = prova(&tmp.0, &[]);
     assert_eq!(code(&out), 78, "{}", said(&out));
 }

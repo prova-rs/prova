@@ -105,11 +105,7 @@ pub fn record(store: &Path, key: &str, entry: &Entry) -> std::io::Result<()> {
 /// The selection: of the leaves whose keys this run computed (path → key), those with a filed pass
 /// — path → the run that executed it. Paths already carried another way (`--resume`, the stronger
 /// warrant) are left to that way, so a reused leaf is attributed to exactly one kind.
-pub fn carried(
-    store: &Path,
-    keys: &BTreeMap<String, String>,
-    already: &BTreeSet<String>,
-) -> BTreeMap<String, String> {
+pub fn carried(store: &Path, keys: &BTreeMap<String, String>, already: &BTreeSet<String>) -> BTreeMap<String, String> {
     keys.iter()
         .filter(|(path, _)| !already.contains(*path))
         .filter_map(|(path, key)| lookup(store, key, path).map(|e| (path.clone(), e.run_id)))
@@ -128,11 +124,7 @@ pub fn file_passes(
     let at = humantime::format_rfc3339_seconds(SystemTime::now()).to_string();
     let mut n = 0;
     for (path, key) in keys.iter().filter(|(p, _)| passed.contains(*p)) {
-        record(
-            store,
-            key,
-            &Entry { schema: 1, path: path.clone(), run_id: run_id.to_string(), at: at.clone() },
-        )?;
+        record(store, key, &Entry { schema: 1, path: path.clone(), run_id: run_id.to_string(), at: at.clone() })?;
         n += 1;
     }
     if n > 0 {
@@ -239,11 +231,10 @@ mod tests {
     #[test]
     fn a_pass_is_filed_a_failure_is_not_and_only_filed_passes_are_carried() {
         let store = store_in("select");
-        let keys: BTreeMap<String, String> =
-            [("f › ok", "k-ok"), ("f › red", "k-red"), ("f › res", "k-res")]
-                .into_iter()
-                .map(|(p, k)| (p.to_string(), k.to_string()))
-                .collect();
+        let keys: BTreeMap<String, String> = [("f › ok", "k-ok"), ("f › red", "k-red"), ("f › res", "k-res")]
+            .into_iter()
+            .map(|(p, k)| (p.to_string(), k.to_string()))
+            .collect();
         let passed: BTreeSet<String> = ["f › ok".to_string(), "f › res".to_string()].into();
         assert_eq!(file_passes(&store, &keys, &passed, "run-1").unwrap(), 2);
         assert!(lookup(&store, "k-red", "f › red").is_none(), "a failure is never reusable");

@@ -50,12 +50,7 @@ impl Params {
         if self.0.is_empty() {
             return String::new();
         }
-        let inner = self
-            .0
-            .iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect::<Vec<_>>()
-            .join(",");
+        let inner = self.0.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(",");
         format!("[{inner}]")
     }
 }
@@ -465,14 +460,7 @@ pub struct ConsoleReporter;
 impl Reporter for ConsoleReporter {
     fn event(&mut self, event: &Event) {
         match event {
-            Event::NodeFinished {
-                path,
-                outcome,
-                duration,
-                assertions,
-                message,
-                ..
-            } => {
+            Event::NodeFinished { path, outcome, duration, assertions, message, .. } => {
                 let mark = match outcome {
                     Outcome::Passed => "PASS",
                     Outcome::Failed => "FAIL",
@@ -499,11 +487,7 @@ impl Reporter for ConsoleReporter {
                     summary.skipped,
                     spec_summary_segment(summary),
                     reuse_summary_segment(summary),
-                    if summary.deselected > 0 {
-                        format!(", {} deselected", summary.deselected)
-                    } else {
-                        String::new()
-                    },
+                    if summary.deselected > 0 { format!(", {} deselected", summary.deselected) } else { String::new() },
                     summary.duration
                 );
             }
@@ -554,7 +538,6 @@ impl<W: Write> Reporter for JsonReporter<W> {
     }
 }
 
-
 /// The `, N FLAKY` summary segment — present only when a flake was recorded, and shouted: a flaky
 /// run is never green, and the tally is where the eye lands.
 pub fn flaky_summary_segment(summary: &Summary) -> String {
@@ -598,17 +581,7 @@ pub fn event_to_json(event: &Event) -> serde_json::Value {
         Event::Advised { path, family, was, now } => {
             json!({ "type": "advice", "path": path, "family": family, "was": was, "now": now })
         }
-        Event::NodeFinished {
-            path,
-            outcome,
-            duration,
-            assertions,
-            message,
-            file,
-            line,
-            promise_reason,
-            infra,
-        } => {
+        Event::NodeFinished { path, outcome, duration, assertions, message, file, line, promise_reason, infra } => {
             let cause_line = infra.map(|i| i.line.as_str());
             let infra_kind = infra.and_then(|i| i.kind.as_deref());
             json!({
@@ -683,13 +656,7 @@ pub struct JUnitReporter<W: Write> {
 impl<W: Write> JUnitReporter<W> {
     /// `suite_name` names the `<testsuite>` and is the fallback `classname` for top-level leaves.
     pub fn new(writer: W, suite_name: impl Into<String>) -> Self {
-        Self {
-            writer,
-            suite_name: suite_name.into(),
-            cases: Vec::new(),
-            started: None,
-            properties: Vec::new(),
-        }
+        Self { writer, suite_name: suite_name.into(), cases: Vec::new(), started: None, properties: Vec::new() }
     }
 
     /// Attach `<properties>` entries emitted on the `<testsuite>`.
@@ -707,14 +674,7 @@ fn split_classname(path: &str, fallback: &str) -> (String, String) {
     if segments.is_empty() {
         (fallback.to_string(), name)
     } else {
-        (
-            segments
-                .iter()
-                .map(|s| s.trim())
-                .collect::<Vec<_>>()
-                .join("."),
-            name,
-        )
+        (segments.iter().map(|s| s.trim()).collect::<Vec<_>>().join("."), name)
     }
 }
 
@@ -776,12 +736,7 @@ fn write_junit_case<W: Write>(w: &mut W, c: &JUnitCase) {
         Outcome::Failed => {
             let _ = writeln!(w, "{head}>");
             let msg = c.message.as_deref().unwrap_or("assertion failed");
-            let _ = writeln!(
-                w,
-                "      <failure message=\"{}\">{}</failure>",
-                xml_escape(msg),
-                xml_escape(msg)
-            );
+            let _ = writeln!(w, "      <failure message=\"{}\">{}</failure>", xml_escape(msg), xml_escape(msg));
             let _ = writeln!(w, "    </testcase>");
         }
         Outcome::Promised => {
@@ -835,12 +790,7 @@ impl<W: Write> JUnitReporter<W> {
         if !self.properties.is_empty() {
             let _ = writeln!(w, "    <properties>");
             for (name, value) in &self.properties {
-                let _ = writeln!(
-                    w,
-                    "      <property name=\"{}\" value=\"{}\"/>",
-                    xml_escape(name),
-                    xml_escape(value)
-                );
+                let _ = writeln!(w, "      <property name=\"{}\" value=\"{}\"/>", xml_escape(name), xml_escape(value));
             }
             let _ = writeln!(w, "    </properties>");
         }
@@ -859,15 +809,7 @@ impl<W: Write> Reporter for JUnitReporter<W> {
                 self.started = Some(std::time::SystemTime::now());
             }
             Event::NodeFinished {
-                path,
-                outcome,
-                duration,
-                assertions,
-                message,
-                file,
-                line,
-                promise_reason,
-                ..
+                path, outcome, duration, assertions, message, file, line, promise_reason, ..
             } => {
                 let (classname, name) = split_classname(path, &self.suite_name);
                 self.cases.push(JUnitCase {
@@ -915,15 +857,7 @@ impl<W: Write> Reporter for TapReporter<W> {
             Event::RunStarted => {
                 let _ = writeln!(self.writer, "TAP version 13");
             }
-            Event::NodeFinished {
-                path,
-                outcome,
-                message,
-                file,
-                line,
-                promise_reason,
-                ..
-            } => {
+            Event::NodeFinished { path, outcome, message, file, line, promise_reason, .. } => {
                 self.count += 1;
                 let n = self.count;
                 match outcome {
@@ -975,10 +909,7 @@ impl<W: Write> Reporter for TapReporter<W> {
 /// assertion message stays inside the one `message:` key.
 fn tap_yaml_scalar(s: &str) -> String {
     let flattened = s.replace('\n', " ");
-    format!(
-        "\"{}\"",
-        flattened.replace('\\', "\\\\").replace('"', "\\\"")
-    )
+    format!("\"{}\"", flattened.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 /// Parse a duration micro-format: `"500ms"`, `"30s"`, `"2m"`, or a bare number (seconds).
@@ -1001,7 +932,6 @@ pub fn require_duration(site: &str, key: &str, s: &str) -> Result<Duration, Stri
 }
 
 pub use prova_expect::parse_duration;
-
 
 #[cfg(test)]
 mod tests {
@@ -1089,42 +1019,19 @@ mod tests {
 
         // Document + suite totals. The open promise counts into `skipped` (not-run-to-success,
         // never a failure), so dashboards stay green while the spec surface burns down.
-        assert!(
-            xml.contains(r#"<testsuites tests="4" failures="1" errors="0" skipped="2""#),
-            "{xml}"
-        );
+        assert!(xml.contains(r#"<testsuites tests="4" failures="1" errors="0" skipped="2""#), "{xml}");
         assert!(xml.contains(r#"<testsuite name="prova" tests="4" failures="1" errors="0" skipped="2""#));
         // Path split: ancestors → classname, leaf → name.
-        assert!(
-            xml.contains(r#"classname="orders" name="creates a row""#),
-            "{xml}"
-        );
+        assert!(xml.contains(r#"classname="orders" name="creates a row""#), "{xml}");
         // Top-level leaf (no ancestors) → suite name as classname.
-        assert!(
-            xml.contains(r#"classname="prova" name="top-level check""#),
-            "{xml}"
-        );
+        assert!(xml.contains(r#"classname="prova" name="top-level check""#), "{xml}");
         // Failure element + XML escaping of metacharacters in the name and message.
-        assert!(
-            xml.contains("&lt;bad&gt; &amp; &quot;quoted&quot;"),
-            "name escaped: {xml}"
-        );
-        assert!(
-            xml.contains(
-                r#"<failure message="expected 200 got 500 &lt;tag&gt; &amp; &quot;q&quot;">"#
-            ),
-            "{xml}"
-        );
+        assert!(xml.contains("&lt;bad&gt; &amp; &quot;quoted&quot;"), "name escaped: {xml}");
+        assert!(xml.contains(r#"<failure message="expected 200 got 500 &lt;tag&gt; &amp; &quot;q&quot;">"#), "{xml}");
         // Skipped element carries its reason.
-        assert!(
-            xml.contains(r#"<skipped message="docker unavailable"/>"#),
-            "{xml}"
-        );
+        assert!(xml.contains(r#"<skipped message="docker unavailable"/>"#), "{xml}");
         // An open promise renders as a skip naming the flag's reason and the red detail.
-        assert!(
-            xml.contains(r#"<skipped message="open promise: api-freeze §1 — expected 2, got 1"/>"#),
-            "{xml}"
-        );
+        assert!(xml.contains(r#"<skipped message="open promise: api-freeze §1 — expected 2, got 1"/>"#), "{xml}");
         // Passed case is a self-closing testcase (no children), carrying its assertion count and
         // source location.
         assert!(
@@ -1134,10 +1041,7 @@ mod tests {
             "{xml}"
         );
         // A leaf without file backing omits the location attributes entirely.
-        assert!(
-            xml.contains(r#"name="top-level check" time="0.000" assertions="0">"#),
-            "{xml}"
-        );
+        assert!(xml.contains(r#"name="top-level check" time="0.000" assertions="0">"#), "{xml}");
         // Run metadata: a timestamp captured at RunStarted, and errors="0" for dashboards.
         assert!(xml.contains(r#" timestamp=""#), "{xml}");
         assert!(xml.contains(r#" errors="0""#), "{xml}");
@@ -1155,15 +1059,9 @@ mod tests {
         }
         let xml = String::from_utf8(buf).unwrap();
         assert!(xml.contains("<properties>"), "{xml}");
-        assert!(
-            xml.contains(r#"<property name="prova.version" value="0.4.0"/>"#),
-            "{xml}"
-        );
+        assert!(xml.contains(r#"<property name="prova.version" value="0.4.0"/>"#), "{xml}");
         // Property values are XML-escaped like everything else.
-        assert!(
-            xml.contains(r#"<property name="prova.profile" value="ci &lt;&amp;&gt;"/>"#),
-            "{xml}"
-        );
+        assert!(xml.contains(r#"<property name="prova.profile" value="ci &lt;&amp;&gt;"/>"#), "{xml}");
     }
 
     #[test]
@@ -1181,10 +1079,7 @@ mod tests {
         assert_eq!(lines[2], "not ok 2 - orders › rejects <bad> & \"quoted\"");
         // Failure diagnostic YAML block: message flattened + quoted, plus the source location.
         assert_eq!(lines[3], "  ---");
-        assert_eq!(
-            lines[4],
-            r#"  message: "expected 200 got 500 <tag> & \"q\"""#
-        );
+        assert_eq!(lines[4], r#"  message: "expected 200 got 500 <tag> & \"q\"""#);
         assert_eq!(lines[5], r#"  file: "/proj/proofs/orders_test.lua""#);
         assert_eq!(lines[6], "  line: 31");
         assert_eq!(lines[7], "  ...");
@@ -1192,10 +1087,7 @@ mod tests {
         // An open promise is TAP's `# TODO` directive — an expected failure consumers do not count
         // against the run — with the flag's reason as the directive text and the red detail in
         // the YAML diagnostic block.
-        assert_eq!(
-            lines[9],
-            "not ok 4 - formats › json round-trips # TODO api-freeze §1"
-        );
+        assert_eq!(lines[9], "not ok 4 - formats › json round-trips # TODO api-freeze §1");
         assert_eq!(lines[10], "  ---");
         assert_eq!(lines[11], r#"  message: "expected 2, got 1""#);
         assert_eq!(lines[12], r#"  file: "/proj/proofs/formats_test.lua""#);
@@ -1207,14 +1099,8 @@ mod tests {
 
     #[test]
     fn split_classname_handles_nesting_and_top_level() {
-        assert_eq!(
-            split_classname("a › b › c", "prova"),
-            ("a.b".into(), "c".into())
-        );
-        assert_eq!(
-            split_classname("solo", "prova"),
-            ("prova".into(), "solo".into())
-        );
+        assert_eq!(split_classname("a › b › c", "prova"), ("a.b".into(), "c".into()));
+        assert_eq!(split_classname("solo", "prova"), ("prova".into(), "solo".into()));
     }
 
     /// Every duration spelling a manifest, proof, or wait option accepts — and the ones that must

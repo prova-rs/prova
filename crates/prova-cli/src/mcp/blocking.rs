@@ -30,10 +30,7 @@ fn provision_for_run(home: &crate::home::Home) -> Result<(), String> {
 }
 
 pub(super) fn run_blocking(env: &McpEnv, req: RunRequest) -> Result<(serde_json::Value, bool), String> {
-    let call = env.resolve_call(
-        req.selection.profile.as_deref(),
-        req.selection.package.as_deref(),
-    )?;
+    let call = env.resolve_call(req.selection.profile.as_deref(), req.selection.package.as_deref())?;
     provision_for_run(&call.home)?;
 
     let mut selection = to_selection(&req.selection);
@@ -47,12 +44,7 @@ pub(super) fn run_blocking(env: &McpEnv, req: RunRequest) -> Result<(serde_json:
             Some(paths) if !paths.is_empty() => selection.nodes.extend(paths),
             // Over MCP stderr is invisible — carry the fallback in the result, or the caller
             // cannot tell "re-ran the red set" from "ran everything".
-            _ => {
-                note = Some(
-                    "last_failed: no failure state from a previous run here; ran everything"
-                        .to_string(),
-                )
-            }
+            _ => note = Some("last_failed: no failure state from a previous run here; ran everything".to_string()),
         }
     }
 
@@ -60,7 +52,8 @@ pub(super) fn run_blocking(env: &McpEnv, req: RunRequest) -> Result<(serde_json:
     if suites.is_empty() {
         // The same explanation the CLI gives — an agent hits this exact wall, and a bare "no
         // declaration files found" sends it hunting for a bug that is really a layout question.
-        let base = "no declaration files found (looked for *.prova.lua, plus the accepted *_test.lua / *.test.lua)".to_string();
+        let base = "no declaration files found (looked for *.prova.lua, plus the accepted *_test.lua / *.test.lua)"
+            .to_string();
         return Err(match crate::stray_proof_hint(&call.base_dir, &call.proofs) {
             Some(hint) => format!("{base}\n{hint}"),
             None => base,
@@ -74,12 +67,7 @@ pub(super) fn run_blocking(env: &McpEnv, req: RunRequest) -> Result<(serde_json:
         .with_falsify(req.selection.falsify.unwrap_or(false))
         // Thrown switches: the resolution's ([run] ∪ profile) ∪ the call's own — same union the
         // CLI's `-s` performs (docs/design/manifest.md#switches-not-env-capabilities).
-        .with_switches(
-            call.switches
-                .iter()
-                .cloned()
-                .chain(req.selection.switches.clone().unwrap_or_default()),
-        )
+        .with_switches(call.switches.iter().cloned().chain(req.selection.switches.clone().unwrap_or_default()))
         .with_due(req.due.unwrap_or(false));
     config.selection = selection;
 
@@ -171,11 +159,7 @@ pub(super) fn attest_blocking(env: &McpEnv, req: AttestRequest) -> Result<(serde
     let proofs = crate::collect_obligations(&call.home, &manifest, &call.dependencies)?;
     let bindings: Vec<String> = proofs
         .iter()
-        .filter(|p| {
-            p.covers
-                .iter()
-                .any(|c| crate::claims::split_pin(c).0 == address)
-        })
+        .filter(|p| p.covers.iter().any(|c| crate::claims::split_pin(c).0 == address))
         .map(|p| p.path.clone())
         .collect();
 
@@ -237,13 +221,10 @@ pub(super) fn owed_blocking(env: &McpEnv, req: OwedRequest) -> Result<(serde_jso
     Ok((json!({ "owed": owed_rows(&account.owed) }), false))
 }
 
-
 /// The warm registry's lock, as a tool-call error instead of a server abort: a poisoned mutex
 /// means a holder thread panicked, which is THAT call's failure to report — the server itself
 /// must keep answering (docs/design/mcp-mode.md: stdin EOF is the only clean shutdown).
-fn warm_lock(
-    warm: &WarmRegistry,
-) -> Result<std::sync::MutexGuard<'_, HashMap<String, super::WarmHandle>>, String> {
+fn warm_lock(warm: &WarmRegistry) -> Result<std::sync::MutexGuard<'_, HashMap<String, super::WarmHandle>>, String> {
     warm.lock().map_err(|_| {
         "the warm-topology registry is poisoned (a holder thread panicked) — restart the MCP \
          server; details on its stderr"
@@ -253,9 +234,7 @@ fn warm_lock(
 
 /// One JSON shape for a debt row, shared by `evidence` and `owed` so the two cannot drift.
 fn owed_rows(owed: &[crate::claims::Owed]) -> Vec<serde_json::Value> {
-    owed.iter()
-        .map(|o| json!({ "status": o.status.tag(), "subject": o.subject, "detail": o.detail }))
-        .collect()
+    owed.iter().map(|o| json!({ "status": o.status.tag(), "subject": o.subject, "detail": o.detail })).collect()
 }
 
 pub(super) fn list_blocking(env: &McpEnv, req: SelectionArgs) -> Result<(serde_json::Value, bool), String> {
@@ -276,8 +255,7 @@ pub(super) fn list_blocking(env: &McpEnv, req: SelectionArgs) -> Result<(serde_j
 
     let mut nodes: Vec<serde_json::Value> = Vec::new();
     for file in suites.iter().flat_map(|s| &s.files) {
-        let node_paths =
-            discover_path_with(file, &config).map_err(|e| format!("{}: {e}", file.display()))?;
+        let node_paths = discover_path_with(file, &config).map_err(|e| format!("{}: {e}", file.display()))?;
         nodes.extend(node_paths.into_iter().map(|p| json!({ "path": p })));
     }
     Ok((json!({ "nodes": nodes }), false))
@@ -302,9 +280,7 @@ pub(super) fn eval_blocking(
         }
     };
     let config = crate::engine_config(1, &plugins, home.as_ref(), prova_core::progress::null());
-    eval_snippet(&code, &config)
-        .map(|value| (value, false))
-        .map_err(|e| e.to_string())
+    eval_snippet(&code, &config).map(|value| (value, false)).map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -373,10 +349,7 @@ pub(super) fn up_blocking(
     }
     if !call.topologies.contains_key(&name) {
         let known: Vec<&str> = call.topologies.keys().map(String::as_str).collect();
-        return Err(format!(
-            "up {name:?}: not in [topologies] (registered: {})",
-            known.join(", ")
-        ));
+        return Err(format!("up {name:?}: not in [topologies] (registered: {})", known.join(", ")));
     }
 
     // The OTHER holder's guard, which this verb used to lack: the warm check above only sees this
@@ -392,15 +365,11 @@ pub(super) fn up_blocking(
 
     let mut config = crate::engine_config(1, &call.dependencies, Some(&call.home), prova_core::progress::null())
         .with_capabilities(call.capabilities.clone())
-        .with_ports(if req.fixed.unwrap_or(false) {
-            PortMode::Fixed
-        } else {
-            PortMode::Auto
-        });
+        .with_ports(if req.fixed.unwrap_or(false) { PortMode::Fixed } else { PortMode::Auto });
     let mut requested_requires: Vec<String> = Vec::new();
     for (alias, decl) in &call.topologies {
-        let resolved = packages::resolve_topology(alias, decl, &call.dependencies)
-            .map_err(|e| format!("up {name:?}: {e}"))?;
+        let resolved =
+            packages::resolve_topology(alias, decl, &call.dependencies).map_err(|e| format!("up {name:?}: {e}"))?;
         let options = crate::topology_options_to_lua(&decl.options);
         config = config.with_topology_registration(alias, &decl.package, resolved.factory, options);
         if alias == &name {
@@ -413,14 +382,10 @@ pub(super) fn up_blocking(
         match call.capabilities.expr_status(req_expr) {
             Ok(None) => {}
             Ok(Some(reason)) => {
-                return Err(format!(
-                    "up {name:?}: cannot stand up: it requires {reason}"
-                ));
+                return Err(format!("up {name:?}: cannot stand up: it requires {reason}"));
             }
             Err(e) => {
-                return Err(format!(
-                    "up {name:?}: invalid requires {req_expr:?}: {e}"
-                ));
+                return Err(format!("up {name:?}: invalid requires {req_expr:?}: {e}"));
             }
         }
     }
@@ -440,15 +405,7 @@ pub(super) fn up_blocking(
     match ready_rx.recv() {
         Ok(Ok(endpoints)) => {
             let resources = endpoints_json(&endpoints);
-            warm_lock(warm)?.insert(
-                name.clone(),
-                WarmHandle {
-                    endpoints,
-                    tx: cmd_tx,
-                    join,
-                    home: call.home.clone(),
-                },
-            );
+            warm_lock(warm)?.insert(name.clone(), WarmHandle { endpoints, tx: cmd_tx, join, home: call.home.clone() });
             Ok((json!({ "name": name, "resources": resources }), false))
         }
         Ok(Err(message)) => {
@@ -457,17 +414,14 @@ pub(super) fn up_blocking(
         }
         Err(_) => {
             let _ = join.join();
-            Err(format!(
-                "up {name:?}: the holder thread exited unexpectedly"
-            ))
+            Err(format!("up {name:?}: the holder thread exited unexpectedly"))
         }
     }
 }
 
 pub(super) fn down_blocking(warm: &WarmRegistry, name: &str) -> Result<(serde_json::Value, bool), String> {
-    let handle = warm_lock(warm)?
-        .remove(name)
-        .ok_or_else(|| format!("topology {name:?} is not held (see `status`)"))?;
+    let handle =
+        warm_lock(warm)?.remove(name).ok_or_else(|| format!("topology {name:?} is not held (see `status`)"))?;
 
     let (reply_tx, reply_rx) = std::sync::mpsc::channel();
     let sent = handle.tx.send(WarmCmd::Down { reply: reply_tx }).is_ok();
@@ -476,9 +430,7 @@ pub(super) fn down_blocking(warm: &WarmRegistry, name: &str) -> Result<(serde_js
     let confirmed = sent && reply_rx.recv().is_ok();
     let _ = handle.join.join();
     if !confirmed {
-        return Err(format!(
-            "down {name:?}: the holder thread had already exited; teardown state is unknown"
-        ));
+        return Err(format!("down {name:?}: the holder thread had already exited; teardown state is unknown"));
     }
     Ok((json!({ "name": name, "down": true }), false))
 }
@@ -534,9 +486,7 @@ pub(super) fn status_blocking(
 
     {
         // Recover a poisoned registry: status is a read, and the names are plain data.
-        let registry = warm
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let registry = warm.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut names: Vec<&String> = registry.keys().collect();
         names.sort();
         for name in names {
@@ -557,11 +507,8 @@ pub(super) fn status_blocking(
             if !crate::runstate::is_alive(rec.pid) {
                 continue;
             }
-            let resources: Vec<serde_json::Value> = rec
-                .endpoints
-                .iter()
-                .map(|e| json!({ "name": e.name, "url": e.url }))
-                .collect();
+            let resources: Vec<serde_json::Value> =
+                rec.endpoints.iter().map(|e| json!({ "name": e.name, "url": e.url })).collect();
             // `status` distinguishes a topology that is UP from one still coming up. An agent
             // reading this list decides whether to run against it, and "starting" with an empty
             // `resources` is a different answer from "ready" with an empty one.
@@ -580,10 +527,7 @@ pub(super) fn status_blocking(
     // together — and the warm one, listed first above, stays first.
     held.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
 
-    let packages: Vec<String> = consult
-        .iter()
-        .map(|h| h.dir.display().to_string())
-        .collect();
+    let packages: Vec<String> = consult.iter().map(|h| h.dir.display().to_string()).collect();
     let mut result = json!({ "held": held, "packages": packages });
     if consult.is_empty() {
         result["note"] = json!(
@@ -604,19 +548,15 @@ pub(super) fn warm_run_blocking(
     topology: &str,
     req: RunRequest,
 ) -> Result<(serde_json::Value, bool), String> {
-    let (tx, home) = warm_lock(warm)?
-        .get(topology)
-        .map(|h| (h.tx.clone(), h.home.clone()))
-        .ok_or_else(|| not_held(topology))?;
+    let (tx, home) =
+        warm_lock(warm)?.get(topology).map(|h| (h.tx.clone(), h.home.clone())).ok_or_else(|| not_held(topology))?;
 
     // The warm holder's engine config is fixed at `up`; per-run spec modes would silently not
     // apply. The burndown loop is a cold loop anyway (implement → recompile → re-run).
     if req.selection.promises.unwrap_or(false) || req.due.unwrap_or(false) {
-        return Err(
-            "promises/due are not supported on warm runs — omit `topology` to run the \
+        return Err("promises/due are not supported on warm runs — omit `topology` to run the \
              spec burndown cold"
-                .to_string(),
-        );
+            .to_string());
     }
 
     // The SUBJECT still provisions (the topology never does): the holder's `prova.bin` names the
@@ -631,22 +571,13 @@ pub(super) fn warm_run_blocking(
     if req.selection.last_failed.unwrap_or(false) {
         match crate::load_last_failed(&lf_home) {
             Some(paths) if !paths.is_empty() => selection.nodes.extend(paths),
-            _ => {
-                note = Some(
-                    "last_failed: no failure state from a previous run here; ran everything"
-                        .to_string(),
-                )
-            }
+            _ => note = Some("last_failed: no failure state from a previous run here; ran everything".to_string()),
         }
     }
 
     let had_selection = !selection.is_empty();
     let (reply_tx, reply_rx) = std::sync::mpsc::channel();
-    tx.send(WarmCmd::Run {
-        selection,
-        reply: reply_tx,
-    })
-    .map_err(|_| not_held(topology))?;
+    tx.send(WarmCmd::Run { selection, reply: reply_tx }).map_err(|_| not_held(topology))?;
     let outcome = reply_rx.recv().map_err(|_| not_held(topology))??;
 
     // The CLI's empty-selection contract, mirrored (see `run_blocking`). No spec term here: warm
@@ -687,17 +618,10 @@ pub(super) fn warm_eval_blocking(
     if code.trim().is_empty() {
         return Err("eval: the snippet is empty".into());
     }
-    let tx = warm_lock(warm)?
-        .get(topology)
-        .map(|h| h.tx.clone())
-        .ok_or_else(|| not_held(topology))?;
+    let tx = warm_lock(warm)?.get(topology).map(|h| h.tx.clone()).ok_or_else(|| not_held(topology))?;
 
     let (reply_tx, reply_rx) = std::sync::mpsc::channel();
-    tx.send(WarmCmd::Eval {
-        code,
-        reply: reply_tx,
-    })
-    .map_err(|_| not_held(topology))?;
+    tx.send(WarmCmd::Eval { code, reply: reply_tx }).map_err(|_| not_held(topology))?;
     let value = reply_rx.recv().map_err(|_| not_held(topology))??;
     Ok((value, false))
 }
@@ -739,11 +663,7 @@ pub(super) fn capabilities_blocking(env: &McpEnv) -> Result<(serde_json::Value, 
         .declared_names()
         .into_iter()
         .map(|(name, _)| name)
-        .chain(
-            prova_core::builtin_capability_names()
-                .iter()
-                .map(|n| n.to_string()),
-        )
+        .chain(prova_core::builtin_capability_names().iter().map(|n| n.to_string()))
         .collect();
     let mut seen = std::collections::BTreeSet::new();
     let rows: Vec<serde_json::Value> = names
@@ -826,14 +746,8 @@ pub(super) fn capture_blocking(env: &McpEnv, req: CaptureRequest) -> Result<(ser
     let manifest = std::fs::read_to_string(&call.home.manifest)
         .map_err(|e| e.to_string())
         .and_then(|t| crate::manifest::Manifest::parse(&t))?;
-    let landed = crate::cmd_specs::capture_anchor(
-        &call.home.dir,
-        &manifest,
-        &req.state,
-        &req.id,
-        &req.prose,
-        &req.file,
-    )?;
+    let landed =
+        crate::cmd_specs::capture_anchor(&call.home.dir, &manifest, &req.state, &req.id, &req.prose, &req.file)?;
     Ok((
         json!({ "captured": {
             "state": landed.kind.keyword(),
@@ -877,9 +791,7 @@ pub(super) fn reminders_blocking(env: &McpEnv, req: RemindersRequest) -> Result<
         lane_tag_excludes: Vec::new(),
     };
     let declared = prova_core::collect_reminders(&suites, &config);
-    let recorded = crate::record::load(&call.home)
-        .map(|r| r.reminders)
-        .unwrap_or_default();
+    let recorded = crate::record::load(&call.home).map(|r| r.reminders).unwrap_or_default();
     let states: std::collections::BTreeMap<&str, &crate::record::ReminderEntry> =
         recorded.iter().map(|e| (e.name.as_str(), e)).collect();
     let mut any_due = false;
@@ -920,8 +832,7 @@ pub(super) fn switches_blocking(env: &McpEnv, req: SwitchesRequest) -> Result<(s
     let config = crate::engine_config(1, &call.dependencies, Some(&call.home), prova_core::progress::null())
         .with_capabilities(call.capabilities.clone());
     let census = prova_core::collect_switch_census(&suites, &config);
-    let mut throwers: std::collections::BTreeMap<String, Vec<String>> =
-        std::collections::BTreeMap::new();
+    let mut throwers: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
     if let Ok(text) = std::fs::read_to_string(&call.home.manifest) {
         if let Ok(m) = crate::manifest::Manifest::parse(&text) {
             for s in &m.run.switches {

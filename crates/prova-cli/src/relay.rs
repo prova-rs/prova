@@ -109,9 +109,7 @@ async fn dial(addr: &str) -> Result<Box<dyn Duplex>, String> {
             .map_err(|e| format!("connect: {e}"))?;
         return Ok(Box::new(s));
     }
-    Err(format!(
-        "address must be tcp://host:port or unix:///path, got {addr:?}"
-    ))
+    Err(format!("address must be tcp://host:port or unix:///path, got {addr:?}"))
 }
 
 /// What a dialed endpoint is, once the scheme stops mattering.

@@ -33,61 +33,47 @@ struct Connection {
 impl UserData for Connection {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         // Run a statement (INSERT/UPDATE/DDL); returns rows affected.
-        methods.add_async_method(
-            "execute",
-            |_, this, (sql, params): (String, Option<Vec<Value>>)| {
-                let pool = this.pool.clone();
-                let binds = to_binds(params);
-                async move {
-                    let binds = binds?;
-                    let result = bound(&sql, &binds).execute(&pool).await.map_err(db_err)?;
-                    Ok(result.rows_affected() as i64)
-                }
-            },
-        );
+        methods.add_async_method("execute", |_, this, (sql, params): (String, Option<Vec<Value>>)| {
+            let pool = this.pool.clone();
+            let binds = to_binds(params);
+            async move {
+                let binds = binds?;
+                let result = bound(&sql, &binds).execute(&pool).await.map_err(db_err)?;
+                Ok(result.rows_affected() as i64)
+            }
+        });
 
         // Run a query; returns a list of rows, each a table of column name -> value.
-        methods.add_async_method(
-            "query",
-            |lua, this, (sql, params): (String, Option<Vec<Value>>)| {
-                let pool = this.pool.clone();
-                let binds = to_binds(params);
-                async move {
-                    let binds = binds?;
-                    let rows = bound(&sql, &binds).fetch_all(&pool).await.map_err(db_err)?;
-                    let out = lua.create_table()?;
-                    for (i, row) in rows.iter().enumerate() {
-                        out.set(i + 1, row_to_table(&lua, row)?)?;
-                    }
-                    Ok(out)
+        methods.add_async_method("query", |lua, this, (sql, params): (String, Option<Vec<Value>>)| {
+            let pool = this.pool.clone();
+            let binds = to_binds(params);
+            async move {
+                let binds = binds?;
+                let rows = bound(&sql, &binds).fetch_all(&pool).await.map_err(db_err)?;
+                let out = lua.create_table()?;
+                for (i, row) in rows.iter().enumerate() {
+                    out.set(i + 1, row_to_table(&lua, row)?)?;
                 }
-            },
-        );
+                Ok(out)
+            }
+        });
 
         // Query returning a single scalar (first column of the first row), or nil.
-        methods.add_async_method(
-            "query_value",
-            |lua, this, (sql, params): (String, Option<Vec<Value>>)| {
-                let pool = this.pool.clone();
-                let binds = to_binds(params);
-                async move {
-                    let binds = binds?;
-                    let row = bound(&sql, &binds)
-                        .fetch_optional(&pool)
-                        .await
-                        .map_err(db_err)?;
-                    match row {
-                        Some(row) => match row.columns().first() {
-                            Some(col) => {
-                                extract(&lua, &row, col.ordinal(), col.type_info().kind())
-                            }
-                            None => Ok(Value::Nil),
-                        },
+        methods.add_async_method("query_value", |lua, this, (sql, params): (String, Option<Vec<Value>>)| {
+            let pool = this.pool.clone();
+            let binds = to_binds(params);
+            async move {
+                let binds = binds?;
+                let row = bound(&sql, &binds).fetch_optional(&pool).await.map_err(db_err)?;
+                match row {
+                    Some(row) => match row.columns().first() {
+                        Some(col) => extract(&lua, &row, col.ordinal(), col.type_info().kind()),
                         None => Ok(Value::Nil),
-                    }
+                    },
+                    None => Ok(Value::Nil),
                 }
-            },
-        );
+            }
+        });
 
         methods.add_async_method("close", |_, this, ()| {
             let pool = this.pool.clone();
@@ -144,18 +130,12 @@ fn to_binds(params: Option<Vec<Value>>) -> mlua::Result<Vec<Bind>> {
             Value::Boolean(b) => Ok(Bind::Bool(b)),
             Value::String(s) => Ok(Bind::Str(s.to_str()?.to_string())),
             Value::Nil => Ok(Bind::Null),
-            other => Err(mlua::Error::RuntimeError(format!(
-                "sql: unsupported parameter type {}",
-                other.type_name()
-            ))),
+            other => Err(mlua::Error::RuntimeError(format!("sql: unsupported parameter type {}", other.type_name()))),
         })
         .collect()
 }
 
-fn bound<'q>(
-    sql: &'q str,
-    binds: &'q [Bind],
-) -> sqlx::query::Query<'q, sqlx::Any, sqlx::any::AnyArguments<'q>> {
+fn bound<'q>(sql: &'q str, binds: &'q [Bind]) -> sqlx::query::Query<'q, sqlx::Any, sqlx::any::AnyArguments<'q>> {
     let mut q = sqlx::query(sql);
     for b in binds {
         q = match b {
@@ -189,36 +169,12 @@ fn extract(lua: &Lua, row: &AnyRow, i: usize, kind: AnyTypeInfoKind) -> mlua::Re
     use AnyTypeInfoKind as K;
     let value = match kind {
         K::Null => return extract_untyped(lua, row, i),
-        K::Bool => to_value(
-            row.try_get::<Option<bool>, _>(i)
-                .map_err(db_err)?
-                .map(Value::Boolean),
-        ),
-        K::SmallInt => to_value(
-            row.try_get::<Option<i16>, _>(i)
-                .map_err(db_err)?
-                .map(|n| Value::Integer(n as i64)),
-        ),
-        K::Integer => to_value(
-            row.try_get::<Option<i32>, _>(i)
-                .map_err(db_err)?
-                .map(|n| Value::Integer(n as i64)),
-        ),
-        K::BigInt => to_value(
-            row.try_get::<Option<i64>, _>(i)
-                .map_err(db_err)?
-                .map(Value::Integer),
-        ),
-        K::Real => to_value(
-            row.try_get::<Option<f32>, _>(i)
-                .map_err(db_err)?
-                .map(|n| Value::Number(n as f64)),
-        ),
-        K::Double => to_value(
-            row.try_get::<Option<f64>, _>(i)
-                .map_err(db_err)?
-                .map(Value::Number),
-        ),
+        K::Bool => to_value(row.try_get::<Option<bool>, _>(i).map_err(db_err)?.map(Value::Boolean)),
+        K::SmallInt => to_value(row.try_get::<Option<i16>, _>(i).map_err(db_err)?.map(|n| Value::Integer(n as i64))),
+        K::Integer => to_value(row.try_get::<Option<i32>, _>(i).map_err(db_err)?.map(|n| Value::Integer(n as i64))),
+        K::BigInt => to_value(row.try_get::<Option<i64>, _>(i).map_err(db_err)?.map(Value::Integer)),
+        K::Real => to_value(row.try_get::<Option<f32>, _>(i).map_err(db_err)?.map(|n| Value::Number(n as f64))),
+        K::Double => to_value(row.try_get::<Option<f64>, _>(i).map_err(db_err)?.map(Value::Number)),
         K::Text => match row.try_get::<Option<String>, _>(i).map_err(db_err)? {
             Some(s) => Value::String(lua.create_string(&s)?),
             None => Value::Nil,

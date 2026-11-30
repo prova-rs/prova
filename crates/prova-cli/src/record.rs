@@ -51,8 +51,7 @@ pub const KEPT_RUNS_MAX: usize = 32;
 
 // The canonical run-record types live in the core ledger so embeddings can read the same file.
 pub use prova_core::ledger::{
-    attest, Attested, Counts, DeputedRow, Executed, MeasurementRow, Record, ReminderEntry,
-    ReportRow, Skipped,
+    attest, Attested, Counts, DeputedRow, Executed, MeasurementRow, Record, ReminderEntry, ReportRow, Skipped,
 };
 
 /// Convert the engine's evaluated reminders into record rows.
@@ -123,11 +122,7 @@ pub fn report_rows(reports: &[prova_core::Report]) -> Vec<ReportRow> {
             name: r.name.clone(),
             summary: r.summary.clone(),
             explains: r.explains.clone(),
-            forms: r
-                .forms
-                .iter()
-                .map(|f| (f.kind.clone(), prova_core::emit_path(&f.path)))
-                .collect(),
+            forms: r.forms.iter().map(|f| (f.kind.clone(), prova_core::emit_path(&f.path))).collect(),
         })
         .collect()
 }
@@ -242,8 +237,7 @@ pub fn is_run_id(id: &str) -> bool {
         return false;
     };
     let mut parts = rest.split('-');
-    let digits =
-        |p: Option<&str>| p.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    let digits = |p: Option<&str>| p.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
     digits(parts.next()) && digits(parts.next()) && parts.next().is_none()
 }
 
@@ -256,28 +250,18 @@ pub fn find_run(var: &Path, id: &str) -> Option<PathBuf> {
     }
     let last = var.join(LAST_RUN);
     let text = read_bounded(&last).ok()?;
-    let run_id = serde_json::from_str::<serde_json::Value>(&text)
-        .ok()?
-        .get("run_id")?
-        .as_str()?
-        .to_owned();
+    let run_id = serde_json::from_str::<serde_json::Value>(&text).ok()?.get("run_id")?.as_str()?.to_owned();
     (run_id == id).then_some(last)
 }
 
 /// `path` read whole, refused past [`SHOW_BYTES`].
 fn read_bounded(path: &Path) -> Result<String, String> {
     use std::io::Read;
-    let file =
-        std::fs::File::open(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let file = std::fs::File::open(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let mut text = String::new();
-    file.take(SHOW_BYTES + 1)
-        .read_to_string(&mut text)
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    file.take(SHOW_BYTES + 1).read_to_string(&mut text).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     if text.len() as u64 > SHOW_BYTES {
-        return Err(format!(
-            "{} is larger than {SHOW_BYTES} bytes, so it isn't read as a record",
-            path.display()
-        ));
+        return Err(format!("{} is larger than {SHOW_BYTES} bytes, so it isn't read as a record", path.display()));
     }
     Ok(text)
 }
@@ -378,15 +362,11 @@ pub(crate) fn show_subcommand(args: Vec<String>) -> std::process::ExitCode {
     };
     let dir = var::path(&home);
     let Some(path) = find_run(&dir, &id) else {
-        eprintln!(
-            "prova run show: no run {id} in {}",
-            prova_core::emit_path(&dir)
-        );
+        eprintln!("prova run show: no run {id} in {}", prova_core::emit_path(&dir));
         return crate::exit::config();
     };
     let record = match read_bounded(&path).and_then(|text| {
-        serde_json::from_str::<Record>(&text)
-            .map_err(|e| format!("cannot parse {}: {e}", path.display()))
+        serde_json::from_str::<Record>(&text).map_err(|e| format!("cannot parse {}: {e}", path.display()))
     }) {
         Ok(r) => r,
         Err(why) => {
@@ -405,27 +385,18 @@ mod tests {
 
     /// A kept not-green record, by run id (`runs/<run-id>.json`).
     fn kept(home: &Home, run_id: &str) -> Option<prova_core::ledger::Record> {
-        prova_core::ledger::read_record(
-            &var::path(home)
-                .join(KEPT_RUNS)
-                .join(format!("{run_id}.json")),
-        )
-        .ok()
+        prova_core::ledger::read_record(&var::path(home).join(KEPT_RUNS).join(format!("{run_id}.json"))).ok()
     }
 
     fn tempdir(tag: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("prova-record-ut-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("prova-record-ut-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
 
     fn home_in(dir: &Path) -> Home {
-        Home {
-            dir: dir.to_path_buf(),
-            manifest: dir.join("prova.toml"),
-        }
+        Home { dir: dir.to_path_buf(), manifest: dir.join("prova.toml") }
     }
 
     fn minimal_record() -> Record {
@@ -439,10 +410,7 @@ mod tests {
             reused_inputs: BTreeMap::new(),
             selection: vec!["engine".into()],
             duration_ms: 7,
-            summary: Counts {
-                passed: 2,
-                ..Counts::default()
-            },
+            summary: Counts { passed: 2, ..Counts::default() },
             executed: BTreeMap::from([("f › t".to_string(), Executed::Passed)]),
             failures: BTreeMap::new(),
             skipped: vec![],
@@ -489,15 +457,11 @@ mod tests {
         };
         assert_eq!(spell(ReminderState::Watching), ("watching".into(), None));
         assert_eq!(
-            spell(ReminderState::Due {
-                why: Some("date passed".into())
-            }),
+            spell(ReminderState::Due { why: Some("date passed".into()) }),
             ("due".into(), Some("date passed".into()))
         );
         assert_eq!(
-            spell(ReminderState::Unevaluated {
-                reason: "no clock".into()
-            }),
+            spell(ReminderState::Unevaluated { reason: "no clock".into() }),
             ("unevaluated".into(), Some("no clock".into()))
         );
 
@@ -531,16 +495,10 @@ mod tests {
         };
         let row = deputed_rows(std::slice::from_ref(&red)).remove(0);
         let json = serde_json::to_value(&row).unwrap();
-        assert_eq!(
-            json["output"], "thread 'red' panicked: the node stopped",
-            "E m/21943: the record carries it"
-        );
+        assert_eq!(json["output"], "thread 'red' panicked: the node stopped", "E m/21943: the record carries it");
         red.output = None;
         let json = serde_json::to_value(deputed_rows(&[red]).remove(0)).unwrap();
-        assert!(
-            json.get("output").is_none(),
-            "an older reader's shape when there is none"
-        );
+        assert!(json.get("output").is_none(), "an older reader's shape when there is none");
 
         let measured = measurement_rows(&[prova_core::Measurement {
             name: "rust.coverage.unit".into(),
@@ -593,38 +551,19 @@ mod tests {
         let mut green = minimal_record();
         green.run_id = "run-1000000000002-1".into();
         store(&Some(home.clone()), &green, None);
-        assert_eq!(
-            load(&home).expect("last").run_id,
-            green.run_id,
-            "the rerun is the last run"
-        );
-        assert_eq!(
-            kept(&home, &red.run_id)
-                .expect("the red is kept")
-                .summary
-                .failed,
-            1
-        );
-        assert!(
-            kept(&home, &green.run_id).is_none(),
-            "a green run keeps nothing"
-        );
+        assert_eq!(load(&home).expect("last").run_id, green.run_id, "the rerun is the last run");
+        assert_eq!(kept(&home, &red.run_id).expect("the red is kept").summary.failed, 1);
+        assert!(kept(&home, &green.run_id).is_none(), "a green run keeps nothing");
 
         for n in 0..KEPT_RUNS_MAX + 3 {
             let mut r = red.clone();
             r.run_id = format!("run-{}-1", 2000000000000u64 + n as u64);
             store(&Some(home.clone()), &r, None);
         }
-        let held = std::fs::read_dir(var::path(&home).join(KEPT_RUNS))
-            .expect("runs/")
-            .count();
+        let held = std::fs::read_dir(var::path(&home).join(KEPT_RUNS)).expect("runs/").count();
         assert_eq!(held, KEPT_RUNS_MAX, "pruned to the newest");
         assert!(kept(&home, &red.run_id).is_none(), "the oldest went first");
-        assert!(kept(
-            &home,
-            &format!("run-{}-1", 2000000000000u64 + KEPT_RUNS_MAX as u64 + 2)
-        )
-        .is_some());
+        assert!(kept(&home, &format!("run-{}-1", 2000000000000u64 + KEPT_RUNS_MAX as u64 + 2)).is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -642,18 +581,10 @@ mod tests {
         green.verdict = "green".into();
         store(&Some(home.clone()), &green, None);
         let var = var::path(&home);
-        assert_eq!(
-            find_run(&var, "run-100-1"),
-            Some(var.join(KEPT_RUNS).join("run-100-1.json"))
-        );
+        assert_eq!(find_run(&var, "run-100-1"), Some(var.join(KEPT_RUNS).join("run-100-1.json")));
         assert_eq!(find_run(&var, "run-200-1"), Some(var.join(LAST_RUN)));
         assert_eq!(find_run(&var, "run-300-1"), None);
-        assert!(
-            is_run_id("run-100-1")
-                && !is_run_id("run-1")
-                && !is_run_id("../run-1-1")
-                && !is_run_id("run-1-1-1")
-        );
+        assert!(is_run_id("run-100-1") && !is_run_id("run-1") && !is_run_id("../run-1-1") && !is_run_id("run-1-1-1"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -678,16 +609,9 @@ mod tests {
         });
         let v = shown(&r, Path::new("/v/runs/run-100-1.json"));
         assert_eq!(v["schema"], 1);
-        assert_eq!(
-            (v["id"].as_str(), v["tree"].as_str()),
-            (Some("run-100-1"), Some("git:abc"))
-        );
+        assert_eq!((v["id"].as_str(), v["tree"].as_str()), (Some("run-100-1"), Some("git:abc")));
         let rows = v["rows"].as_array().unwrap();
-        let outcome = |n: &str| {
-            rows.iter()
-                .find(|r| r["name"] == n)
-                .map(|r| r["outcome"].clone())
-        };
+        let outcome = |n: &str| rows.iter().find(|r| r["name"] == n).map(|r| r["outcome"].clone());
         assert_eq!(outcome("w › red"), Some(serde_json::json!("failed")));
         assert_eq!(outcome("mod::case"), Some(serde_json::json!("failed")));
         assert!(v["commit"].is_null());

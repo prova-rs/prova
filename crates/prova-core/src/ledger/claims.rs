@@ -86,13 +86,7 @@ impl Claim {
 /// The prose an anchor labels: the lines under it, to the next blank line. A paragraph is what an
 /// author thinks of as "the claim", and taking more would make every neighbouring edit churn.
 fn claim_text(lines: &[&str], anchor_index: usize) -> String {
-    lines
-        .iter()
-        .skip(anchor_index + 1)
-        .take_while(|l| !l.trim().is_empty())
-        .copied()
-        .collect::<Vec<_>>()
-        .join(" ")
+    lines.iter().skip(anchor_index + 1).take_while(|l| !l.trim().is_empty()).copied().collect::<Vec<_>>().join(" ")
 }
 
 /// Collapse whitespace before hashing.
@@ -187,13 +181,25 @@ pub struct Owed {
 #[derive(Debug)]
 pub enum ClaimError {
     /// Same id twice in one file. Errors, because the address it forms cannot be discharged.
-    Duplicate { id: String, file: PathBuf, first: usize, again: usize },
+    Duplicate {
+        id: String,
+        file: PathBuf,
+        first: usize,
+        again: usize,
+    },
     /// A line that is clearly an anchor attempt — the `claim:` / `backlog:` keyword is there — but
     /// cannot be read (no id, a mistyped date, trailing junk). Errors rather than silently becoming
     /// prose: an author who wrote `<!-- backlog: … -->` expects it to appear, so a mistake must say
     /// why, not vanish into a thing they hunt for and cannot find.
-    Malformed { file: PathBuf, line: usize, reason: String },
-    Io { path: PathBuf, source: std::io::Error },
+    Malformed {
+        file: PathBuf,
+        line: usize,
+        reason: String,
+    },
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
 }
 
 impl std::fmt::Display for ClaimError {
@@ -205,12 +211,9 @@ impl std::fmt::Display for ClaimError {
                  address cannot be discharged by anything; rename one",
                 file.display()
             ),
-            ClaimError::Malformed { file, line, reason } => write!(
-                f,
-                "malformed anchor at {}:{} — {reason}",
-                file.display(),
-                line
-            ),
+            ClaimError::Malformed { file, line, reason } => {
+                write!(f, "malformed anchor at {}:{} — {reason}", file.display(), line)
+            }
             ClaimError::Io { path, source } => {
                 write!(f, "reading {}: {source}", path.display())
             }
@@ -284,10 +287,7 @@ fn collect_dir(
     out: &mut Vec<Claim>,
     problems: &mut Vec<ClaimError>,
 ) -> Result<(), ClaimError> {
-    let entries = std::fs::read_dir(dir).map_err(|source| ClaimError::Io {
-        path: dir.to_path_buf(),
-        source,
-    })?;
+    let entries = std::fs::read_dir(dir).map_err(|source| ClaimError::Io { path: dir.to_path_buf(), source })?;
     let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok()).map(|e| e.path()).collect();
     paths.sort();
     for path in paths {
@@ -306,10 +306,7 @@ fn collect_file(
     out: &mut Vec<Claim>,
     problems: &mut Vec<ClaimError>,
 ) -> Result<(), ClaimError> {
-    let text = std::fs::read_to_string(path).map_err(|source| ClaimError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
+    let text = std::fs::read_to_string(path).map_err(|source| ClaimError::Io { path: path.to_path_buf(), source })?;
     let relative = path.strip_prefix(root).unwrap_or(path).to_path_buf();
 
     let all: Vec<&str> = text.lines().collect();
@@ -337,22 +334,13 @@ fn collect_file(
         let (kind, id, props) = match parse_anchor(line) {
             Anchor::Prose => continue,
             Anchor::Malformed(reason) => {
-                problems.push(ClaimError::Malformed {
-                    file: relative.clone(),
-                    line: line_no,
-                    reason,
-                });
+                problems.push(ClaimError::Malformed { file: relative.clone(), line: line_no, reason });
                 continue;
             }
             Anchor::Found { kind, id, props } => (kind, id, props),
         };
         if let Some(&first) = seen.get(&id) {
-            problems.push(ClaimError::Duplicate {
-                id,
-                file: relative.clone(),
-                first,
-                again: line_no,
-            });
+            problems.push(ClaimError::Duplicate { id, file: relative.clone(), first, again: line_no });
             continue;
         }
         out.push(Claim {
@@ -476,9 +464,7 @@ fn parse_anchor(line: &str) -> Anchor {
             ));
         };
         if key.is_empty() || value.is_empty() {
-            return Anchor::Malformed(format!(
-                "property {tok:?} — both halves of `key=value` are required"
-            ));
+            return Anchor::Malformed(format!("property {tok:?} — both halves of `key=value` are required"));
         }
         if matches!(key, "recorded" | "due") && !valid_iso_date(value) {
             return Anchor::Malformed(format!(
@@ -487,9 +473,7 @@ fn parse_anchor(line: &str) -> Anchor {
             ));
         }
         if props.insert(key.to_string(), value.to_string()).is_some() {
-            return Anchor::Malformed(format!(
-                "property `{key}` appears twice — one value per key"
-            ));
+            return Anchor::Malformed(format!("property `{key}` appears twice — one value per key"));
         }
     }
     Anchor::Found { kind, id: id.to_string(), props }
@@ -569,11 +553,7 @@ pub fn reconcile(claims: &[Claim], proofs: &[crate::ProofObligation]) -> Vec<Owe
             }
         }
         if let Some(reason) = &proof.promises {
-            owed.push(Owed {
-                status: Status::Promised,
-                subject: proof.path.clone(),
-                detail: reason.clone(),
-            });
+            owed.push(Owed { status: Status::Promised, subject: proof.path.clone(), detail: reason.clone() });
         }
     }
 
@@ -581,9 +561,7 @@ pub fn reconcile(claims: &[Claim], proofs: &[crate::ProofObligation]) -> Vec<Owe
     // is the whole point — a bug or half-formed spec can be parked in a doc being actively driven
     // without adding to what that doc owes right now.
     for claim in claims.iter().filter(|c| c.kind == Kind::Claim) {
-        let covered = proofs
-            .iter()
-            .any(|p| p.covers.iter().any(|a| split_pin(a).0 == claim.address));
+        let covered = proofs.iter().any(|p| p.covers.iter().any(|a| split_pin(a).0 == claim.address));
         if !covered {
             owed.push(Owed {
                 status: Status::Unproven,
@@ -597,7 +575,6 @@ pub fn reconcile(claims: &[Claim], proofs: &[crate::ProofObligation]) -> Vec<Owe
     owed
 }
 
-
 /// Write the current digest onto every unpinned binding in `files`, and refresh any pin whose
 /// claim has since been edited.
 ///
@@ -608,10 +585,7 @@ pub fn reconcile(claims: &[Claim], proofs: &[crate::ProofObligation]) -> Vec<Owe
 pub fn pin(files: &[PathBuf], claims: &[Claim]) -> Result<usize, ClaimError> {
     let mut pinned = 0;
     for file in files {
-        let text = std::fs::read_to_string(file).map_err(|source| ClaimError::Io {
-            path: file.clone(),
-            source,
-        })?;
+        let text = std::fs::read_to_string(file).map_err(|source| ClaimError::Io { path: file.clone(), source })?;
         let mut updated = text.clone();
         for claim in claims {
             // Quoted so one address cannot match inside a longer one (`#claim` in `#claim-2`).
@@ -634,10 +608,7 @@ pub fn pin(files: &[PathBuf], claims: &[Claim]) -> Result<usize, ClaimError> {
             }
         }
         if updated != text {
-            std::fs::write(file, &updated).map_err(|source| ClaimError::Io {
-                path: file.clone(),
-                source,
-            })?;
+            std::fs::write(file, &updated).map_err(|source| ClaimError::Io { path: file.clone(), source })?;
             pinned += 1;
         }
     }
@@ -652,10 +623,7 @@ pub fn pin(files: &[PathBuf], claims: &[Claim]) -> Result<usize, ClaimError> {
 /// hand, not to a keyword flip that cannot see them.
 pub fn promote(claim: &Claim, root: &Path) -> Result<(), ClaimError> {
     let path = root.join(&claim.file);
-    let text = std::fs::read_to_string(&path).map_err(|source| ClaimError::Io {
-        path: path.clone(),
-        source,
-    })?;
+    let text = std::fs::read_to_string(&path).map_err(|source| ClaimError::Io { path: path.clone(), source })?;
     // Rewrite by line, preserving every other byte — split_inclusive keeps line endings and any
     // missing trailing newline, so a promotion never reflows or reformats the surrounding document.
     let idx = claim.line.saturating_sub(1);
@@ -731,10 +699,7 @@ mod tests {
         let owed = reconcile(&claims, &proofs);
         assert_eq!(
             statuses(&owed),
-            vec![
-                (Status::Dangling, "docs/a.md#absent"),
-                (Status::Unproven, "docs/a.md#kept"),
-            ]
+            vec![(Status::Dangling, "docs/a.md#absent"), (Status::Unproven, "docs/a.md#kept"),]
         );
         assert!(owed[0].detail.contains("proofs/x.lua"), "the dangling row names the proof");
         assert!(owed[1].detail.contains("no proof covers it"));
@@ -965,12 +930,8 @@ mod tests {
         let (claims, rows) = scan_reporting(&root, &docs).unwrap();
         let ids: Vec<&str> = claims.iter().map(|c| c.address.as_str()).collect();
         assert_eq!(ids, vec!["docs/a.md#before", "docs/a.md#after"]);
-        let subjects: Vec<(Status, &str)> =
-            rows.iter().map(|r| (r.status, r.subject.as_str())).collect();
-        assert_eq!(
-            subjects,
-            vec![(Status::Malformed, "docs/a.md:4"), (Status::Malformed, "docs/a.md:9")]
-        );
+        let subjects: Vec<(Status, &str)> = rows.iter().map(|r| (r.status, r.subject.as_str())).collect();
+        assert_eq!(subjects, vec![(Status::Malformed, "docs/a.md:4"), (Status::Malformed, "docs/a.md:9")]);
         assert!(rows[0].detail.contains("must end its line"), "{}", rows[0].detail);
         assert!(rows[1].detail.contains("duplicate claim id 'before'"), "{}", rows[1].detail);
         // The gate's scan is unchanged: the first problem, in file order, refuses.
@@ -1036,11 +997,7 @@ mod tests {
             "# Doc\n\n<!-- claim: never-preempt -->\nThe broker never preempts.\n\n<!-- backlog: flaky recorded=2026-09-01 -->\nFlaky teardown.\n",
         )
         .unwrap();
-        std::fs::write(
-            root.join("docs/other.md"),
-            "<!-- claim: flaky -->\nA different flaky.\n",
-        )
-        .unwrap();
+        std::fs::write(root.join("docs/other.md"), "<!-- claim: flaky -->\nA different flaky.\n").unwrap();
 
         let claims = scan(&root, &["docs".to_string()]).unwrap();
         assert_eq!(claims.len(), 3);

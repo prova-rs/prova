@@ -57,36 +57,11 @@ impl UserData for ScopeRef {
 /// Build the `Scope` global — the typed scope constants.
 pub(super) fn make_scope_global(lua: &Lua) -> mlua::Result<Table> {
     let t = lua.create_table()?;
-    t.set(
-        "Test",
-        ScopeRef {
-            kind: ScopeKind::Test,
-        },
-    )?;
-    t.set(
-        "Flow",
-        ScopeRef {
-            kind: ScopeKind::Flow,
-        },
-    )?;
-    t.set(
-        "File",
-        ScopeRef {
-            kind: ScopeKind::File,
-        },
-    )?;
-    t.set(
-        "Suite",
-        ScopeRef {
-            kind: ScopeKind::Suite,
-        },
-    )?;
-    t.set(
-        "Run",
-        ScopeRef {
-            kind: ScopeKind::Run,
-        },
-    )?;
+    t.set("Test", ScopeRef { kind: ScopeKind::Test })?;
+    t.set("Flow", ScopeRef { kind: ScopeKind::Flow })?;
+    t.set("File", ScopeRef { kind: ScopeKind::File })?;
+    t.set("Suite", ScopeRef { kind: ScopeKind::Suite })?;
+    t.set("Run", ScopeRef { kind: ScopeKind::Run })?;
     Ok(t)
 }
 
@@ -237,10 +212,7 @@ impl RunState {
     /// The source path for a file index as a display string, or `None` when the index has no
     /// recorded path (an `eval`/topology run) — feeds the reported per-leaf source location.
     pub(super) fn file_path_str(&self, file: usize) -> Option<String> {
-        self.file_paths
-            .get(file)
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(|p| p.to_string_lossy().into_owned())
+        self.file_paths.get(file).filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_string_lossy().into_owned())
     }
 
     pub(super) fn snapshot_dir(&self, file: usize) -> Option<PathBuf> {
@@ -253,11 +225,7 @@ impl RunState {
 
     /// The `Scope.File` instance for file `idx`, created on first use.
     pub(super) fn file_scope(&self, idx: usize) -> Rc<RefCell<ScopeState>> {
-        self.files
-            .borrow_mut()
-            .entry(idx)
-            .or_insert_with(|| Rc::new(RefCell::new(ScopeState::default())))
-            .clone()
+        self.files.borrow_mut().entry(idx).or_insert_with(|| Rc::new(RefCell::new(ScopeState::default()))).clone()
     }
 }
 
@@ -275,10 +243,7 @@ impl RunState {
 pub(super) async fn teardown_scope(scope: &Rc<RefCell<ScopeState>>) -> Vec<String> {
     let (teardowns, tempdirs) = {
         let mut s = scope.borrow_mut();
-        (
-            std::mem::take(&mut s.teardowns),
-            std::mem::take(&mut s.tempdirs),
-        )
+        (std::mem::take(&mut s.teardowns), std::mem::take(&mut s.tempdirs))
     };
     let mut errors = Vec::new();
     // LIFO: last registered runs first, so a fixture's cleanup runs before its dependencies'.
@@ -310,24 +275,12 @@ pub(super) async fn teardown_scope(scope: &Rc<RefCell<ScopeState>>) -> Vec<Strin
 /// accumulating what a green run promised it had reaped.
 pub(super) async fn teardown_all_and_warn(state: &RunState) {
     let mut late = teardown_file_scopes(state).await;
-    late.extend(teardown_results(
-        "suite",
-        teardown_scope(&state.suite).await,
-        None,
-        None,
-    ));
+    late.extend(teardown_results("suite", teardown_scope(&state.suite).await, None, None));
     for r in &late {
-        eprintln!(
-            "prova: {} failed: {}",
-            r.path,
-            r.message.as_deref().unwrap_or("(no message)")
-        );
+        eprintln!("prova: {} failed: {}", r.path, r.message.as_deref().unwrap_or("(no message)"));
     }
     if !late.is_empty() {
-        eprintln!(
-            "prova: {} teardown failure(s) — resources may still be running; check `docker ps`",
-            late.len()
-        );
+        eprintln!("prova: {} teardown failure(s) — resources may still be running; check `docker ps`", late.len());
     }
 }
 
@@ -379,10 +332,7 @@ pub(crate) fn make_tempdir() -> std::io::Result<PathBuf> {
 pub(crate) fn make_labeled_tempdir(label: &str) -> std::io::Result<PathBuf> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let mut safe = String::new();
     for c in label.chars().take(64) {
         if c.is_ascii_alphanumeric() || c == '_' {
@@ -403,11 +353,7 @@ pub(crate) fn make_labeled_tempdir(label: &str) -> std::io::Result<PathBuf> {
     // the sweep below is possible at all.
     let mut path = run_root()?;
     let base = format!("{nanos}-{n}");
-    path.push(if safe.is_empty() {
-        base
-    } else {
-        format!("{base}-{safe}")
-    });
+    path.push(if safe.is_empty() { base } else { format!("{base}-{safe}") });
     std::fs::create_dir_all(&path)?;
     Ok(path)
 }
@@ -470,10 +416,7 @@ mod tempdir_label_tests {
     fn a_label_with_nothing_usable_leaves_the_plain_name() {
         let n = name_of("///");
         assert!(!n.ends_with('-'), "no dangling separator: {n}");
-        assert!(
-            n.chars().next().is_some_and(|c| c.is_ascii_digit()),
-            "degrades to the bare `<nanos>-<n>` name: {n}"
-        );
+        assert!(n.chars().next().is_some_and(|c| c.is_ascii_digit()), "degrades to the bare `<nanos>-<n>` name: {n}");
     }
 
     /// Long labels are bounded, because a path has a length limit and the interesting part is the

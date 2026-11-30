@@ -90,7 +90,8 @@ fn tail(text: &str) -> String {
 /// With `place` (a bare header's `file:line:col:`), the panic AT that place wins when the output holds
 /// it: a spawned thread's panic may come first, and the header names the test's own (D m/12079).
 fn body_label(text: &str, place: Option<&str>) -> Option<String> {
-    panic_label(text, place).or_else(|| text.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| capped(l.to_string())))
+    panic_label(text, place)
+        .or_else(|| text.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| capped(l.to_string())))
 }
 
 /// A Rust panic's label in `text` ([`body_label`]'s first choice), or `None` when it holds no panic.
@@ -125,9 +126,10 @@ fn capped(label: String) -> String {
 /// names its failure and keeps its own first line.
 fn says_nothing(output: &str) -> bool {
     output.lines().map(str::trim).find(|l| !l.is_empty()).is_none_or(|first| {
-        first.strip_prefix("running ").and_then(|r| r.split_once(' ')).is_some_and(|(n, rest)| {
-            n.bytes().all(|b| b.is_ascii_digit()) && matches!(rest, "test" | "tests")
-        })
+        first
+            .strip_prefix("running ")
+            .and_then(|r| r.split_once(' '))
+            .is_some_and(|(n, rest)| n.bytes().all(|b| b.is_ascii_digit()) && matches!(rest, "test" | "tests"))
     })
 }
 
@@ -192,11 +194,7 @@ fn apply_child(case: &mut Case, tag: &[u8], message: Option<String>, kind: Optio
 /// output (a panic wins); a failure of a named kind whose output names nothing is named by its kind.
 fn label(case: &mut Case) {
     if case.message.as_deref().is_none_or(is_bare_panic_header) {
-        let place = case
-            .message
-            .as_deref()
-            .and_then(|m| m.split_once("panicked at"))
-            .map(|(_, p)| p.trim().to_owned());
+        let place = case.message.as_deref().and_then(|m| m.split_once("panicked at")).map(|(_, p)| p.trim().to_owned());
         let kind = case.kind.as_deref().filter(|k| !k.is_empty());
         case.message = match (panic_label(&case.output, place.as_deref()), kind) {
             (Some(panic), _) => Some(panic),
@@ -243,12 +241,8 @@ fn parse_document(xml: &str, file: &str, cases: &mut Vec<Case>) -> Result<(), St
     let start_case = |e: &quick_xml::events::BytesStart, suite_stack: &[String]| -> Case {
         // `classname` is the case's own suite when present (the common dialect); the enclosing
         // <testsuite name> is the fallback.
-        let suite = attr(e, "classname")
-            .or_else(|| suite_stack.last().cloned())
-            .unwrap_or_default();
-        let time_ms = attr(e, "time")
-            .and_then(|t| t.parse::<f64>().ok())
-            .map(|secs| (secs * 1000.0) as u64);
+        let suite = attr(e, "classname").or_else(|| suite_stack.last().cloned()).unwrap_or_default();
+        let time_ms = attr(e, "time").and_then(|t| t.parse::<f64>().ok()).map(|secs| (secs * 1000.0) as u64);
         Case {
             suite,
             name: attr(e, "name").unwrap_or_default(),
@@ -449,11 +443,9 @@ pub(crate) fn make(lua: &Lua, deputed: Option<DeputedRegistry>) -> mlua::Result<
                 .map_err(mlua::Error::RuntimeError)?;
             let mut cases = Vec::new();
             for f in &files {
-                let xml = std::fs::read_to_string(f).map_err(|e| {
-                    mlua::Error::RuntimeError(format!("junit.load: cannot read {}: {e}", f.display()))
-                })?;
-                parse_document(&xml, &f.to_string_lossy(), &mut cases)
-                    .map_err(mlua::Error::RuntimeError)?;
+                let xml = std::fs::read_to_string(f)
+                    .map_err(|e| mlua::Error::RuntimeError(format!("junit.load: cannot read {}: {e}", f.display())))?;
+                parse_document(&xml, &f.to_string_lossy(), &mut cases).map_err(mlua::Error::RuntimeError)?;
             }
             report_table(lua, &files, &cases)
         })?,
@@ -487,10 +479,7 @@ pub(crate) fn make(lua: &Lua, deputed: Option<DeputedRegistry>) -> mlua::Result<
             }
             let n = rows.len();
             // Recover a poisoned lock: the account is a plain Vec, valid at every step.
-            registry
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .extend(rows);
+            registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner).extend(rows);
             Ok(n)
         })?,
     )?;
@@ -505,17 +494,15 @@ pub(crate) fn make(lua: &Lua, deputed: Option<DeputedRegistry>) -> mlua::Result<
         lua.create_function(|_, (prior, rerun, opts): (String, Option<String>, Table)| {
             let reused_from: String = opts.get::<Option<String>>("reused_from")?.ok_or_else(|| {
                 mlua::Error::RuntimeError(
-                    "junit.merge: reused_from = <the run the prior account came from> is required"
-                        .into(),
+                    "junit.merge: reused_from = <the run the prior account came from> is required".into(),
                 )
             })?;
-            let out: String = opts.get::<Option<String>>("out")?.ok_or_else(|| {
-                mlua::Error::RuntimeError("junit.merge: out = <path to write> is required".into())
-            })?;
+            let out: String = opts
+                .get::<Option<String>>("out")?
+                .ok_or_else(|| mlua::Error::RuntimeError("junit.merge: out = <path to write> is required".into()))?;
             let load = |path: &str| -> mlua::Result<Vec<Case>> {
-                let xml = std::fs::read_to_string(path).map_err(|e| {
-                    mlua::Error::RuntimeError(format!("junit.merge: cannot read {path}: {e}"))
-                })?;
+                let xml = std::fs::read_to_string(path)
+                    .map_err(|e| mlua::Error::RuntimeError(format!("junit.merge: cannot read {path}: {e}")))?;
                 let mut cases = Vec::new();
                 parse_document(&xml, path, &mut cases).map_err(mlua::Error::RuntimeError)?;
                 Ok(cases)
@@ -526,9 +513,8 @@ pub(crate) fn make(lua: &Lua, deputed: Option<DeputedRegistry>) -> mlua::Result<
                 None => Vec::new(),
             };
             let xml = merge_accounts(prior_cases, rerun_cases, &reused_from);
-            std::fs::write(&out, xml).map_err(|e| {
-                mlua::Error::RuntimeError(format!("junit.merge: cannot write {out}: {e}"))
-            })?;
+            std::fs::write(&out, xml)
+                .map_err(|e| mlua::Error::RuntimeError(format!("junit.merge: cannot write {out}: {e}")))?;
             Ok(out)
         })?,
     )?;
@@ -551,9 +537,9 @@ fn register_select(lua: &Lua, junit: &Table) -> mlua::Result<()> {
             let suites: Vec<String> = opts.get::<Option<Vec<String>>>("suites")?.ok_or_else(|| {
                 mlua::Error::RuntimeError("junit.select: suites = { <suite or package>, … } is required".into())
             })?;
-            let out: String = opts.get::<Option<String>>("out")?.ok_or_else(|| {
-                mlua::Error::RuntimeError("junit.select: out = <path to write> is required".into())
-            })?;
+            let out: String = opts
+                .get::<Option<String>>("out")?
+                .ok_or_else(|| mlua::Error::RuntimeError("junit.select: out = <path to write> is required".into()))?;
             let xml = std::fs::read_to_string(&path)
                 .map_err(|e| mlua::Error::RuntimeError(format!("junit.select: cannot read {path}: {e}")))?;
             let mut cases = Vec::new();
@@ -577,22 +563,20 @@ fn register_union(lua: &Lua, junit: &Table) -> mlua::Result<()> {
     junit.set(
         "union",
         lua.create_function(|_, (paths, opts): (Vec<String>, Table)| {
-            let out: String = opts.get::<Option<String>>("out")?.ok_or_else(|| {
-                mlua::Error::RuntimeError("junit.union: out = <path to write> is required".into())
-            })?;
+            let out: String = opts
+                .get::<Option<String>>("out")?
+                .ok_or_else(|| mlua::Error::RuntimeError("junit.union: out = <path to write> is required".into()))?;
             let mut slices = Vec::new();
             for path in &paths {
-                let xml = std::fs::read_to_string(path).map_err(|e| {
-                    mlua::Error::RuntimeError(format!("junit.union: cannot read {path}: {e}"))
-                })?;
+                let xml = std::fs::read_to_string(path)
+                    .map_err(|e| mlua::Error::RuntimeError(format!("junit.union: cannot read {path}: {e}")))?;
                 let mut cases = Vec::new();
                 parse_document(&xml, path, &mut cases).map_err(mlua::Error::RuntimeError)?;
                 slices.push(cases);
             }
             let xml = union_accounts(slices).map_err(mlua::Error::RuntimeError)?;
-            std::fs::write(&out, xml).map_err(|e| {
-                mlua::Error::RuntimeError(format!("junit.union: cannot write {out}: {e}"))
-            })?;
+            std::fs::write(&out, xml)
+                .map_err(|e| mlua::Error::RuntimeError(format!("junit.union: cannot write {out}: {e}")))?;
             Ok(out)
         })?,
     )
@@ -601,8 +585,7 @@ fn register_union(lua: &Lua, junit: &Table) -> mlua::Result<()> {
 /// Disjoint accounts made one, in slice order. A (suite, name) in two slices is an error naming
 /// both files: a partition's slices never overlap.
 fn union_accounts(slices: Vec<Vec<Case>>) -> Result<String, String> {
-    let mut seen: std::collections::HashMap<(String, String), String> =
-        std::collections::HashMap::new();
+    let mut seen: std::collections::HashMap<(String, String), String> = std::collections::HashMap::new();
     let mut all = Vec::new();
     for slice in slices {
         for c in slice {
@@ -630,10 +613,8 @@ fn union_accounts(slices: Vec<Vec<Case>>) -> Result<String, String> {
 /// names the run that failed it (`prova.flaky_from`). A merge that greened it would hide a
 /// concurrency defect behind a resume.
 fn merge_accounts(prior: Vec<Case>, rerun: Vec<Case>, reused_from: &str) -> String {
-    let mut fresh: std::collections::HashMap<(String, String), Case> = rerun
-        .into_iter()
-        .map(|c| ((c.suite.clone(), c.name.clone()), c))
-        .collect();
+    let mut fresh: std::collections::HashMap<(String, String), Case> =
+        rerun.into_iter().map(|c| ((c.suite.clone(), c.name.clone()), c)).collect();
     let mut order: Vec<Case> = Vec::new();
     for mut c in prior {
         match fresh.remove(&(c.suite.clone(), c.name.clone())) {
@@ -676,11 +657,7 @@ fn render_account(cases: &[Case]) -> String {
     }
     let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"prova-merged\">\n");
     for (suite, members) in suites {
-        xml.push_str(&format!(
-            "  <testsuite name=\"{}\" tests=\"{}\">\n",
-            escape(suite),
-            members.len()
-        ));
+        xml.push_str(&format!("  <testsuite name=\"{}\" tests=\"{}\">\n", escape(suite), members.len()));
         for c in members {
             let time = c.time_ms.map(|t| format!(" time=\"{:.3}\"", t as f64 / 1000.0)).unwrap_or_default();
             xml.push_str(&format!(
@@ -746,9 +723,15 @@ mod tests {
         let kept = merge_accounts(prior, Vec::new(), "run-0");
         assert_eq!(slice(&kept, "k.xml")[0].outcome, "infra", "{kept}");
         let prior = slice(&kept, "k.xml");
-        let rerun = slice(r#"<testsuites><testsuite name="k"><testcase name="gone" classname="k"/></testsuite></testsuites>"#, "r.xml");
+        let rerun = slice(
+            r#"<testsuites><testsuite name="k"><testcase name="gone" classname="k"/></testsuite></testsuites>"#,
+            "r.xml",
+        );
         let merged = slice(&merge_accounts(prior, rerun, "run-0"), "m.xml");
-        assert_eq!((merged[0].name.as_str(), merged[0].outcome, merged[0].flaky_from.as_deref()), ("gone", "passed", None));
+        assert_eq!(
+            (merged[0].name.as_str(), merged[0].outcome, merged[0].flaky_from.as_deref()),
+            ("gone", "passed", None)
+        );
     }
 
     /// A partitioned conduct's slices are one account to its readers, and a case two slices both
@@ -765,8 +748,7 @@ mod tests {
         let back = slice(&xml, "u.xml");
         let names: Vec<(&str, &str)> = back.iter().map(|c| (c.name.as_str(), c.outcome)).collect();
         assert_eq!(names, vec![("one", "passed"), ("two", "failed"), ("three", "passed")], "{xml}");
-        let err = union_accounts(vec![slice(first, "s1.xml"), slice(first, "s1b.xml")])
-            .expect_err("an overlap");
+        let err = union_accounts(vec![slice(first, "s1.xml"), slice(first, "s1b.xml")]).expect_err("an overlap");
         assert!(err.contains("two slices") && err.contains("s1.xml"), "{err}");
     }
 
@@ -911,7 +893,11 @@ thread 't' (8989) panicked at crates/prova-core/tests/common/mod.rs:49:5:</syste
             cases[0].message.as_deref(),
             Some("panicked at crates/prova-core/tests/common/mod.rs:49:5: docker_failure_reporting.lua reported 1 failure(s):")
         );
-        assert!(tail(&cases[0].output).ends_with("- a container that exits: names the exit code"), "{}", cases[0].output);
+        assert!(
+            tail(&cases[0].output).ends_with("- a container that exits: names the exit code"),
+            "{}",
+            cases[0].output
+        );
         assert!(cases[1].output.is_empty(), "a passing case keeps no output");
         let long = (0..100).map(|i| i.to_string()).collect::<Vec<_>>().join("\n");
         assert_eq!(tail(&long).lines().count(), OUTPUT_TAIL);
@@ -1000,7 +986,11 @@ the test's own words</system-err>
         assert_eq!(back.len(), 4);
         assert_eq!((by("tests::ok").outcome, by("tests::ok").reused_from.as_deref()), ("passed", Some("run-1")));
         assert_eq!(by("tests::ok").time_ms, Some(500), "timing survives the round trip");
-        assert_eq!((by("tests::flaky").outcome, by("tests::flaky").reused_from.as_deref()), ("flaky", None), "re-run: conducted here, not carried — and a pass over a red is FLAKY, never passed");
+        assert_eq!(
+            (by("tests::flaky").outcome, by("tests::flaky").reused_from.as_deref()),
+            ("flaky", None),
+            "re-run: conducted here, not carried — and a pass over a red is FLAKY, never passed"
+        );
         assert_eq!(by("tests::flaky").flaky_from.as_deref(), Some("run-1"), "names the run that failed it");
         assert_eq!(by("tests::flaky").message.as_deref(), Some("timed out & gone"), "keeps the first failure");
         assert!(merged.contains("<flakyFailure message=\"timed out &amp; gone\"/>"), "{merged}");

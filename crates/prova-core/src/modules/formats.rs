@@ -115,15 +115,13 @@ pub(crate) fn lua_value_to_json(lua: &Lua, v: &Value) -> mlua::Result<serde_json
         Value::Nil => J::Null,
         Value::Boolean(b) => J::Bool(*b),
         Value::Integer(i) => J::Number((*i).into()),
-        Value::Number(n) => serde_json::Number::from_f64(*n).map(J::Number).ok_or_else(|| {
-            mlua::Error::RuntimeError(format!("cannot encode non-finite number {n}"))
-        })?,
+        Value::Number(n) => serde_json::Number::from_f64(*n)
+            .map(J::Number)
+            .ok_or_else(|| mlua::Error::RuntimeError(format!("cannot encode non-finite number {n}")))?,
         Value::String(s) => J::String(s.to_str()?.to_string()),
         Value::LightUserData(l) if l.0.is_null() => J::Null,
         Value::Table(t) => {
-            let is_array = t
-                .metatable()
-                .is_some_and(|mt| mt == lua.array_metatable());
+            let is_array = t.metatable().is_some_and(|mt| mt == lua.array_metatable());
             if is_array || t.raw_len() > 0 {
                 let mut out = Vec::with_capacity(t.raw_len());
                 for item in t.clone().sequence_values::<Value>() {
@@ -150,12 +148,7 @@ pub(crate) fn lua_value_to_json(lua: &Lua, v: &Value) -> mlua::Result<serde_json
                 J::Object(out)
             }
         }
-        other => {
-            return Err(mlua::Error::RuntimeError(format!(
-                "cannot encode a {} value",
-                other.type_name()
-            )))
-        }
+        other => return Err(mlua::Error::RuntimeError(format!("cannot encode a {} value", other.type_name()))),
     })
 }
 
@@ -174,8 +167,8 @@ pub(crate) fn make_json(lua: &Lua) -> mlua::Result<Table> {
     json.set(
         "decode",
         lua.create_function(|lua, s: String| {
-            let v: serde_json::Value = serde_json::from_str(&s)
-                .map_err(|e| mlua::Error::RuntimeError(format!("json.decode: {e}")))?;
+            let v: serde_json::Value =
+                serde_json::from_str(&s).map_err(|e| mlua::Error::RuntimeError(format!("json.decode: {e}")))?;
             json_value_to_lua(lua, &v)
         })?,
     )?;
@@ -185,16 +178,8 @@ pub(crate) fn make_json(lua: &Lua) -> mlua::Result<Table> {
         "encode",
         lua.create_function(|lua, (v, opts): (Value, Option<Table>)| {
             let jv = lua_value_to_json(lua, &v)?;
-            let pretty = opts
-                .map(|o| o.get::<Option<bool>>("pretty"))
-                .transpose()?
-                .flatten()
-                .unwrap_or(false);
-            let out = if pretty {
-                serde_json::to_string_pretty(&jv)
-            } else {
-                serde_json::to_string(&jv)
-            };
+            let pretty = opts.map(|o| o.get::<Option<bool>>("pretty")).transpose()?.flatten().unwrap_or(false);
+            let out = if pretty { serde_json::to_string_pretty(&jv) } else { serde_json::to_string(&jv) };
             out.map_err(|e| mlua::Error::RuntimeError(format!("json.encode: {e}")))
         })?,
     )?;
@@ -222,8 +207,8 @@ pub(crate) fn make_toml(lua: &Lua) -> mlua::Result<Table> {
     toml_ns.set(
         super::format_names::DECODE,
         lua.create_function(|lua, s: String| {
-            let v: toml::Value = toml::from_str(&s)
-                .map_err(|e| mlua::Error::RuntimeError(format!("toml.decode: {e}")))?;
+            let v: toml::Value =
+                toml::from_str(&s).map_err(|e| mlua::Error::RuntimeError(format!("toml.decode: {e}")))?;
             lua.to_value(&v)
         })?,
     )?;
@@ -234,8 +219,7 @@ pub(crate) fn make_toml(lua: &Lua) -> mlua::Result<Table> {
         "encode",
         lua.create_function(|lua, v: Value| {
             let jv = lua_value_to_json(lua, &v)?;
-            toml::to_string(&jv)
-                .map_err(|e| mlua::Error::RuntimeError(format!("toml.encode: {e}")))
+            toml::to_string(&jv).map_err(|e| mlua::Error::RuntimeError(format!("toml.encode: {e}")))
         })?,
     )?;
 
@@ -297,9 +281,7 @@ pub(crate) fn make_csv(lua: &Lua) -> mlua::Result<Table> {
                 return Ok(String::new());
             }
             let delimiter = csv_delimiter(&opts, "csv.encode")?;
-            let mut writer = csv::WriterBuilder::new()
-                .delimiter(delimiter)
-                .from_writer(Vec::new());
+            let mut writer = csv::WriterBuilder::new().delimiter(delimiter).from_writer(Vec::new());
             let fail = |e: csv::Error| mlua::Error::RuntimeError(format!("csv.encode: {e}"));
             writer.write_record(&headers).map_err(fail)?;
             for row in rows.sequence_values::<Table>() {
@@ -322,11 +304,8 @@ pub(crate) fn make_csv(lua: &Lua) -> mlua::Result<Table> {
                 }
                 writer.write_record(&record).map_err(fail)?;
             }
-            let bytes = writer
-                .into_inner()
-                .map_err(|e| mlua::Error::RuntimeError(format!("csv.encode: {e}")))?;
-            String::from_utf8(bytes)
-                .map_err(|e| mlua::Error::RuntimeError(format!("csv.encode: {e}")))
+            let bytes = writer.into_inner().map_err(|e| mlua::Error::RuntimeError(format!("csv.encode: {e}")))?;
+            String::from_utf8(bytes).map_err(|e| mlua::Error::RuntimeError(format!("csv.encode: {e}")))
         })?,
     )?;
 
@@ -345,11 +324,7 @@ pub(crate) fn make_csv(lua: &Lua) -> mlua::Result<Table> {
 /// record for that emits a header line declaring one column named the empty string, so the caller
 /// returns early instead.
 fn csv_headers(rows: &Table, opts: &Option<Table>) -> mlua::Result<Vec<String>> {
-    let declared = opts
-        .as_ref()
-        .map(|o| o.get::<Option<Table>>("headers"))
-        .transpose()?
-        .flatten();
+    let declared = opts.as_ref().map(|o| o.get::<Option<Table>>("headers")).transpose()?.flatten();
     let was_declared = declared.is_some();
 
     let mut headers: Vec<String> = Vec::new();
@@ -386,19 +361,12 @@ fn csv_headers(rows: &Table, opts: &Option<Table>) -> mlua::Result<Vec<String>> 
 
 /// The one-byte `delimiter` option shared by `csv.decode` / `csv.encode`.
 fn csv_delimiter(opts: &Option<Table>, who: &str) -> mlua::Result<u8> {
-    let Some(d) = opts
-        .as_ref()
-        .map(|o| o.get::<Option<String>>("delimiter"))
-        .transpose()?
-        .flatten()
-    else {
+    let Some(d) = opts.as_ref().map(|o| o.get::<Option<String>>("delimiter")).transpose()?.flatten() else {
         return Ok(b',');
     };
     match d.as_bytes() {
         [b] => Ok(*b),
-        _ => Err(mlua::Error::RuntimeError(format!(
-            "{who}: delimiter must be a single byte, got {d:?}"
-        ))),
+        _ => Err(mlua::Error::RuntimeError(format!("{who}: delimiter must be a single byte, got {d:?}"))),
     }
 }
 
@@ -412,9 +380,7 @@ pub(crate) fn make_base64(lua: &Lua) -> mlua::Result<Table> {
     let b64 = lua.create_table()?;
     b64.set(
         "encode",
-        lua.create_function(|_, s: mlua::String| {
-            Ok(base64::engine::general_purpose::STANDARD.encode(s.as_bytes()))
-        })?,
+        lua.create_function(|_, s: mlua::String| Ok(base64::engine::general_purpose::STANDARD.encode(s.as_bytes())))?,
     )?;
     b64.set(
         "decode",
@@ -433,12 +399,7 @@ pub(crate) fn make_hash(lua: &Lua) -> mlua::Result<Table> {
     use hmac::Mac as _;
     use sha2::Digest as _;
     let hash = lua.create_table()?;
-    hash.set(
-        "sha256",
-        lua.create_function(|_, s: mlua::String| {
-            Ok(hex_string(&sha2::Sha256::digest(s.as_bytes())))
-        })?,
-    )?;
+    hash.set("sha256", lua.create_function(|_, s: mlua::String| Ok(hex_string(&sha2::Sha256::digest(s.as_bytes()))))?)?;
     hash.set(
         "hmac_sha256",
         lua.create_function(|_, (key, msg): (mlua::String, mlua::String)| {
@@ -462,10 +423,7 @@ fn hex_string(bytes: &[u8]) -> String {
 /// `uuid.v4()` — a random RFC 4122 id, hyphenated lowercase.
 pub(crate) fn make_uuid(lua: &Lua) -> mlua::Result<Table> {
     let uuid_ns = lua.create_table()?;
-    uuid_ns.set(
-        "v4",
-        lua.create_function(|_, ()| Ok(uuid::Uuid::new_v4().to_string()))?,
-    )?;
+    uuid_ns.set("v4", lua.create_function(|_, ()| Ok(uuid::Uuid::new_v4().to_string()))?)?;
     Ok(uuid_ns)
 }
 
@@ -478,8 +436,7 @@ pub(crate) fn make_url(lua: &Lua) -> mlua::Result<Table> {
     url_ns.set(
         "parse",
         lua.create_function(|lua, s: String| {
-            let u = url::Url::parse(&s)
-                .map_err(|e| mlua::Error::RuntimeError(format!("url.parse: {e}")))?;
+            let u = url::Url::parse(&s).map_err(|e| mlua::Error::RuntimeError(format!("url.parse: {e}")))?;
             let t = lua.create_table()?;
             t.set("scheme", u.scheme())?;
             if let Some(host) = u.host_str() {
@@ -502,16 +459,11 @@ pub(crate) fn make_url(lua: &Lua) -> mlua::Result<Table> {
     // url.encode(s) → the string percent-encoded as one component: everything but RFC 3986
     // unreserved characters is escaped (space → %20 — form_urlencoded's `+` is the wrong shape
     // for a path or query component).
-    const COMPONENT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
-        .remove(b'-')
-        .remove(b'_')
-        .remove(b'.')
-        .remove(b'~');
+    const COMPONENT: &percent_encoding::AsciiSet =
+        &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
     url_ns.set(
         "encode",
-        lua.create_function(|_, s: String| {
-            Ok(percent_encoding::utf8_percent_encode(&s, COMPONENT).to_string())
-        })?,
+        lua.create_function(|_, s: String| Ok(percent_encoding::utf8_percent_encode(&s, COMPONENT).to_string()))?,
     )?;
 
     // url.decode(s) → `encode`'s exact inverse. An encoder without one left a proof that RECEIVES
@@ -617,10 +569,7 @@ mod fidelity_tests {
         assert!(f.is_f64() && (f.as_f64().unwrap() - 1.5).abs() < f64::EPSILON);
 
         // And back: a JSON integer arrives as a Lua integer, not a float.
-        assert!(matches!(
-            json_value_to_lua(&l, &json!(7)).unwrap(),
-            Value::Integer(7)
-        ));
+        assert!(matches!(json_value_to_lua(&l, &json!(7)).unwrap(), Value::Integer(7)));
     }
 
     /// JSON has no infinity or NaN. Encoding one must RAISE rather than emit something a parser
@@ -672,12 +621,9 @@ mod fidelity_tests {
     #[test]
     fn an_empty_array_survives_the_round_trip_as_an_array() {
         let l = lua();
-        for original in [
-            json!({ "items": [] }),
-            json!({ "items": [1, 2] }),
-            json!({ "items": {} }),
-            json!([[], {}, [[]]]),
-        ] {
+        for original in
+            [json!({ "items": [] }), json!({ "items": [1, 2] }), json!({ "items": {} }), json!([[], {}, [[]]])]
+        {
             let as_lua = json_value_to_lua(&l, &original).unwrap();
             let back = lua_value_to_json(&l, &as_lua).unwrap();
             assert_eq!(back, original, "shape is preserved across the boundary");

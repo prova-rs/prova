@@ -45,9 +45,7 @@ fn msg_bytes(m: &Message) -> Option<Vec<u8>> {
 
 // ── the driver: websocket.connect ──────────────────────────────────────────────────────────────
 
-type WsClient = tokio_tungstenite::WebSocketStream<
-    tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
->;
+type WsClient = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 struct ClientUd {
     ws: Rc<RefCell<Option<WsClient>>>,
@@ -77,15 +75,10 @@ impl UserData for ClientUd {
                 Some(t) => {
                     crate::opts::reject_unknown(t, RECV_OPTS, "recv")?;
                     let dur = match t.get::<Option<String>>("timeout")? {
-                        Some(s) => {
-                            parse_duration(&s).ok_or_else(|| err(format!("bad timeout {s:?}")))?
-                        }
+                        Some(s) => parse_duration(&s).ok_or_else(|| err(format!("bad timeout {s:?}")))?,
                         None => DEFAULT_RECV_TIMEOUT,
                     };
-                    (
-                        dur,
-                        Selector::parse("recv", this.codec, t.get::<Option<Value>>("where")?)?,
-                    )
+                    (dur, Selector::parse("recv", this.codec, t.get::<Option<Value>>("where")?)?)
                 }
                 None => (DEFAULT_RECV_TIMEOUT, Selector::Any),
             };
@@ -119,10 +112,7 @@ impl UserData for ClientUd {
             .await;
             *this.ws.borrow_mut() = Some(ws);
             match res {
-                Err(_) => Err(err(format!(
-                    "recv: timed out after {dur:?}{}",
-                    super::turn::waited(skipped)
-                ))),
+                Err(_) => Err(err(format!("recv: timed out after {dur:?}{}", super::turn::waited(skipped)))),
                 Ok(Err(e)) => Err(e),
                 Ok(Ok(b)) => this.codec.decode(&lua, &b),
             }
@@ -147,9 +137,7 @@ const CONNECT_OPTS: &[&str] = crate::stub_opts::WEBSOCKET_CONNECT_OPTS;
 /// messages, and the pair is exactly where a scheme rule gets fixed in one place and not the other.
 fn require_ws_scheme(who: &str, url: &str) -> mlua::Result<()> {
     if !url.starts_with("ws://") && !url.starts_with("wss://") {
-        return Err(err(format!(
-            "{who}: url must be ws:// or wss://, got {url:?}"
-        )));
+        return Err(err(format!("{who}: url must be ws:// or wss://, got {url:?}")));
     }
     super::tls::Tls::require_for_url(who, url)
 }
@@ -165,9 +153,7 @@ async fn connect(
     tls: &super::tls::Tls,
 ) -> Result<
     (
-        tokio_tungstenite::WebSocketStream<
-            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-        >,
+        tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
         tokio_tungstenite::tungstenite::handshake::client::Response,
     ),
     tokio_tungstenite::tungstenite::Error,
@@ -180,15 +166,8 @@ async fn connect(
             // rejected the connection".
             tokio_tungstenite::tungstenite::Error::Io(std::io::Error::other(e.to_string()))
         })?;
-        let connector =
-            tokio_tungstenite::Connector::Rustls(std::sync::Arc::new(config));
-        return tokio_tungstenite::connect_async_tls_with_config(
-            url,
-            None,
-            false,
-            Some(connector),
-        )
-        .await;
+        let connector = tokio_tungstenite::Connector::Rustls(std::sync::Arc::new(config));
+        return tokio_tungstenite::connect_async_tls_with_config(url, None, false, Some(connector)).await;
     }
     let _ = tls;
     tokio_tungstenite::connect_async(url).await
@@ -207,9 +186,8 @@ fn connect_fn(lua: &Lua) -> mlua::Result<Function> {
                 url.to_string_lossy()
             )));
         }
-        let opts = opts.ok_or_else(|| {
-            err("websocket.connect(ctx, { url = \"ws://…\" }): the options table is required")
-        })?;
+        let opts =
+            opts.ok_or_else(|| err("websocket.connect(ctx, { url = \"ws://…\" }): the options table is required"))?;
         crate::opts::reject_unknown(&opts, CONNECT_OPTS, "websocket.connect")?;
         let url = opts
             .get::<Option<String>>("url")?
@@ -217,13 +195,8 @@ fn connect_fn(lua: &Lua) -> mlua::Result<Function> {
         let codec = Codec::parse("websocket.connect", opts.get::<Option<Value>>("codec")?)?;
         let tls = super::tls::Tls::from_opts(&opts, "websocket.connect")?;
         require_ws_scheme("websocket.connect", &url)?;
-        let (ws, _resp) = connect(&url, &tls)
-            .await
-            .map_err(|e| err(format!("websocket.connect {url}: {e}")))?;
-        let ud = lua.create_userdata(ClientUd {
-            ws: Rc::new(RefCell::new(Some(ws))),
-            codec,
-        })?;
+        let (ws, _resp) = connect(&url, &tls).await.map_err(|e| err(format!("websocket.connect {url}: {e}")))?;
+        let ud = lua.create_userdata(ClientUd { ws: Rc::new(RefCell::new(Some(ws))), codec })?;
         super::manage("websocket.connect", &ctx, &ud)?;
         Ok(ud)
     })
@@ -260,8 +233,7 @@ impl UserData for WsStub {
 
 /// The server side of one live connection, handed to `on_connect` so the mock can PUSH.
 type WsServer = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
-type SharedSink =
-    Rc<RefCell<Option<futures::stream::SplitSink<WsServer, Message>>>>;
+type SharedSink = Rc<RefCell<Option<futures::stream::SplitSink<WsServer, Message>>>>;
 
 struct ServerConnUd {
     sink: SharedSink,
@@ -293,10 +265,7 @@ impl UserData for MockUd {
                 s.stubs.push((turn.as_bytes().to_vec(), None));
                 s.stubs.len() - 1
             };
-            lua.create_userdata(WsStub {
-                state: this.state.clone(),
-                idx,
-            })
+            lua.create_userdata(WsStub { state: this.state.clone(), idx })
         });
 
         methods.add_method("on_connect", |_, this, f: Function| {
@@ -329,15 +298,10 @@ fn mock_fn(lua: &Lua) -> mlua::Result<Function> {
         if let Some(o) = &opts {
             crate::opts::reject_unknown(o, MOCK_OPTS, "websocket.mock")?;
         }
-        let std_listener = std::net::TcpListener::bind(("127.0.0.1", 0))
-            .map_err(|e| err(format!("websocket.mock: bind: {e}")))?;
-        std_listener
-            .set_nonblocking(true)
-            .map_err(|e| err(format!("websocket.mock: set_nonblocking: {e}")))?;
-        let port = std_listener
-            .local_addr()
-            .map_err(|e| err(format!("websocket.mock: local_addr: {e}")))?
-            .port();
+        let std_listener =
+            std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| err(format!("websocket.mock: bind: {e}")))?;
+        std_listener.set_nonblocking(true).map_err(|e| err(format!("websocket.mock: set_nonblocking: {e}")))?;
+        let port = std_listener.local_addr().map_err(|e| err(format!("websocket.mock: local_addr: {e}")))?.port();
         let listener = tokio::net::TcpListener::from_std(std_listener)
             .map_err(|e| err(format!("websocket.mock: from_std: {e}")))?;
 
@@ -482,10 +446,7 @@ async fn ws_pump(
         if let Some(l) = latency {
             tokio::time::sleep(l).await;
         }
-        state.borrow_mut().transcript.push(super::wiretap::TranscriptRow {
-            dir,
-            data: bytes.clone(),
-        });
+        state.borrow_mut().transcript.push(super::wiretap::TranscriptRow { dir, data: bytes.clone() });
         let Some(mut sk) = sink.borrow_mut().take() else { break };
         let text = String::from_utf8_lossy(&bytes).to_string();
         let sent = sk.send(Message::Text(text)).await;
@@ -507,15 +468,10 @@ fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
         let tls = super::tls::Tls::from_opts(&opts, "websocket.proxy")?;
         require_ws_scheme("websocket.proxy", &upstream)?;
 
-        let std_listener = std::net::TcpListener::bind(("127.0.0.1", 0))
-            .map_err(|e| err(format!("websocket.proxy: bind: {e}")))?;
-        std_listener
-            .set_nonblocking(true)
-            .map_err(|e| err(format!("websocket.proxy: set_nonblocking: {e}")))?;
-        let port = std_listener
-            .local_addr()
-            .map_err(|e| err(format!("websocket.proxy: local_addr: {e}")))?
-            .port();
+        let std_listener =
+            std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| err(format!("websocket.proxy: bind: {e}")))?;
+        std_listener.set_nonblocking(true).map_err(|e| err(format!("websocket.proxy: set_nonblocking: {e}")))?;
+        let port = std_listener.local_addr().map_err(|e| err(format!("websocket.proxy: local_addr: {e}")))?.port();
         let listener = tokio::net::TcpListener::from_std(std_listener)
             .map_err(|e| err(format!("websocket.proxy: from_std: {e}")))?;
 
@@ -568,16 +524,11 @@ mod tests {
     /// (exactly how the engine hosts the module), one Lua with `websocket` installed and the
     /// stub ctx registered.
     fn harness() -> (tokio::runtime::Runtime, tokio::task::LocalSet, Lua) {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let local = tokio::task::LocalSet::new();
         let lua = Lua::new();
         lua.globals().set("websocket", make(&lua).unwrap()).unwrap();
-        lua.globals()
-            .set("ctx", lua.create_userdata(StubCtx).unwrap())
-            .unwrap();
+        lua.globals().set("ctx", lua.create_userdata(StubCtx).unwrap()).unwrap();
         (rt, local, lua)
     }
 
@@ -589,12 +540,7 @@ mod tests {
     fn mock_and_driver_round_trip_message_turns() {
         let (rt, local, lua) = harness();
         local.block_on(&rt, async {
-            let refused = lua
-                .load(r#"websocket.mock(nil)"#)
-                .exec_async()
-                .await
-                .unwrap_err()
-                .to_string();
+            let refused = lua.load(r#"websocket.mock(nil)"#).exec_async().await.unwrap_err().to_string();
             assert!(refused.contains("pass the test or fixture context"), "{refused}");
 
             let outcome: Table = lua
@@ -643,11 +589,7 @@ mod tests {
             // Close is clean, and a recv on the closed driver says so rather than hanging.
             let c: mlua::AnyUserData = outcome.get("c").unwrap();
             c.call_async_method::<()>("close", ()).await.unwrap();
-            let err = c
-                .call_async_method::<mlua::String>("recv", ())
-                .await
-                .unwrap_err()
-                .to_string();
+            let err = c.call_async_method::<mlua::String>("recv", ()).await.unwrap_err().to_string();
             assert!(err.contains("closed"), "{err}");
         });
     }
@@ -659,12 +601,7 @@ mod tests {
     fn proxy_wiretaps_direction_tagged_turns() {
         let (rt, local, lua) = harness();
         local.block_on(&rt, async {
-            let refused = lua
-                .load(r#"websocket.proxy(ctx, {})"#)
-                .exec_async()
-                .await
-                .unwrap_err()
-                .to_string();
+            let refused = lua.load(r#"websocket.proxy(ctx, {})"#).exec_async().await.unwrap_err().to_string();
             assert!(refused.contains("upstream is required"), "{refused}");
 
             let outcome: Table = lua

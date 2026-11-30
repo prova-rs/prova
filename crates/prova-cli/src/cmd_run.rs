@@ -129,9 +129,7 @@ pub(crate) fn lane_line(p: &crate::manifest::Profile) -> String {
     match p.heed.resolve() {
         crate::manifest::Heed::None => {}
         crate::manifest::Heed::All => chips.push("heeds all reminders".to_string()),
-        crate::manifest::Heed::Matching(sels) => {
-            chips.push(format!("heeds: {}", sels.join(", ")))
-        }
+        crate::manifest::Heed::Matching(sels) => chips.push(format!("heeds: {}", sels.join(", "))),
     }
     if !p.env.is_empty() {
         chips.push(format!("env: {} var(s)", p.env.len()));
@@ -198,18 +196,18 @@ fn subject_path_with(home: &Home, bin: &str, cargo_target_dir: Option<&std::ffi:
     let mut suffixed = path.clone().into_os_string();
     suffixed.push(std::env::consts::EXE_SUFFIX);
     let suffixed = std::path::PathBuf::from(suffixed);
-    if suffixed.exists() { suffixed } else { path }
+    if suffixed.exists() {
+        suffixed
+    } else {
+        path
+    }
 }
 
 /// Where a declared `bin` is: under `home`, except that one under `target/` follows a non-empty
 /// `CARGO_TARGET_DIR`, exactly as the cargo build that provisions it does. A gate that points cargo
 /// elsewhere (Herald's per-repository target) otherwise looked for the subject in a `target/` cargo
 /// never wrote, and every nested proof ran a missing binary (exit 127, Herald, 2026-11-09).
-fn declared_under(
-    home: &std::path::Path,
-    bin: &str,
-    cargo_target_dir: Option<&std::ffi::OsStr>,
-) -> std::path::PathBuf {
+fn declared_under(home: &std::path::Path, bin: &str, cargo_target_dir: Option<&std::ffi::OsStr>) -> std::path::PathBuf {
     let declared = std::path::Path::new(bin);
     match (declared.strip_prefix("target"), cargo_target_dir.filter(|d| !d.is_empty())) {
         (Ok(rest), Some(target)) => home.join(target).join(rest),
@@ -221,10 +219,7 @@ fn declared_under(
 /// mtime. A direct `cargo build` of the subject produces exactly the artifact `prova.bin`
 /// injects — it IS a provision, and the stamp not knowing about it once sent an MCP handshake
 /// into a redundant multi-second build (measured live, under the retired re-exec model).
-fn provision_reference(
-    home: &Home,
-    runner: &crate::manifest::RunnerSection,
-) -> Option<std::time::SystemTime> {
+fn provision_reference(home: &Home, runner: &crate::manifest::RunnerSection) -> Option<std::time::SystemTime> {
     let read = |p: std::path::PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let stamp = read(home.dir.join("target").join(".prova-runner-stamp"));
     let bin = read(subject_path(home, &runner.bin));
@@ -234,19 +229,14 @@ fn provision_reference(
     }
 }
 
-fn provision_runner(
-    home: &Home,
-    runner: &crate::manifest::RunnerSection,
-    force: bool,
-) -> Option<ExitCode> {
+fn provision_runner(home: &Home, runner: &crate::manifest::RunnerSection, force: bool) -> Option<ExitCode> {
     let build = runner.build.as_deref()?;
     let stamp = home.dir.join("target").join(".prova-runner-stamp");
     let fresh = !force
         && !runner.sources.is_empty()
         && provision_reference(home, runner)
             .map(|stamped| {
-                let mut roots: Vec<std::path::PathBuf> =
-                    runner.sources.iter().map(|s| home.dir.join(s)).collect();
+                let mut roots: Vec<std::path::PathBuf> = runner.sources.iter().map(|s| home.dir.join(s)).collect();
                 roots.push(home.manifest.clone());
                 !roots.iter().any(|r| newer_than(r, stamped))
             })
@@ -499,10 +489,7 @@ pub(crate) fn locks_subcommand(args: Vec<String>) -> ExitCode {
             // even looking in the same place as the other process?", and a silent skip is how a
             // forked lock directory stays invisible
             // (docs/design/architecture.md#machine-lock-dir-follows-tmpdir).
-            println!(
-                "{label}  ({}) — no tokens",
-                prova_core::locks::lock_dir(is_machine, project_dir).display()
-            );
+            println!("{label}  ({}) — no tokens", prova_core::locks::lock_dir(is_machine, project_dir).display());
             any = true;
             continue;
         }
@@ -519,12 +506,7 @@ pub(crate) fn locks_subcommand(args: Vec<String>) -> ExitCode {
                     prova_core::locks::holder::Entry::Live(h) => {
                         let mode = if h.shared { "reader" } else { "writer" };
                         let held_in = h.package.as_deref().map(|p| format!(" (in {p})"));
-                        println!(
-                            "          {mode} pid {} — {}{}",
-                            h.pid,
-                            h.what,
-                            held_in.unwrap_or_default()
-                        );
+                        println!("          {mode} pid {} — {}{}", h.pid, h.what, held_in.unwrap_or_default());
                     }
                     prova_core::locks::holder::Entry::Unreadable { pid, why } => {
                         println!("          pid {pid} — record unreadable ({why})");
@@ -532,9 +514,7 @@ pub(crate) fn locks_subcommand(args: Vec<String>) -> ExitCode {
                 }
             }
             if row.held && row.holders.is_empty() {
-                println!(
-                    "          held by an unregistered holder (an external tool on the same file)"
-                );
+                println!("          held by an unregistered holder (an external tool on the same file)");
             }
         }
     }
@@ -636,10 +616,9 @@ pub(crate) fn lock_subcommand(args: Vec<String>) -> ExitCode {
         Ok(Some(f)) => Ok(f),
         _ => {
             match prova_core::locks::lock_path(&token, machine, project_dir) {
-                Some(p) => eprintln!(
-                    "prova: waiting for lock {token:?} — {}",
-                    prova_core::locks::holder::describe_holders(&p)
-                ),
+                Some(p) => {
+                    eprintln!("prova: waiting for lock {token:?} — {}", prova_core::locks::holder::describe_holders(&p))
+                }
                 None => eprintln!("prova: waiting for lock {token:?}…"),
             }
             let before = prova_core::locks::stalled();
@@ -715,10 +694,7 @@ mod tests {
             declared_under(home, "target/debug/prova", ctd("/work/prova/target").as_deref()),
             std::path::PathBuf::from("/work/prova/target/debug/prova")
         );
-        assert_eq!(
-            declared_under(home, "target/debug/prova", ctd("out").as_deref()),
-            home.join("out/debug/prova")
-        );
+        assert_eq!(declared_under(home, "target/debug/prova", ctd("out").as_deref()), home.join("out/debug/prova"));
         assert_eq!(declared_under(home, "target/debug/prova", ctd("").as_deref()), home.join("target/debug/prova"));
         assert_eq!(declared_under(home, "bin/prova", ctd("/elsewhere").as_deref()), home.join("bin/prova"));
     }

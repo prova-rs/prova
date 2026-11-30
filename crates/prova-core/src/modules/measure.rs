@@ -111,31 +111,25 @@ pub(crate) fn make(lua: &Lua, measurements: Option<MeasurementRegistry>) -> mlua
     // A no-op when no registry is attached (an `eval`, a bare embedder), so recording never leaks.
     measure.set(
         "record",
-        lua.create_function(
-            move |_, (name, value, opts): (String, f64, Option<Table>)| {
-                let (direction, set) = match &opts {
-                    Some(o) => (
-                        parse_direction(o.get("direction")?),
-                        o.get::<Option<String>>("set")?
-                            .unwrap_or_else(|| "default".to_string()),
-                    ),
-                    None => (Direction::LowerIsBetter, "default".to_string()),
-                };
-                if let Some(registry) = measurements.as_ref() {
-                    // Recover a poisoned lock: the account is a plain Vec, valid at every step.
-                    registry
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push(Measurement {
-                            name,
-                            value,
-                            direction,
-                            set,
-                        });
-                }
-                Ok(value)
-            },
-        )?,
+        lua.create_function(move |_, (name, value, opts): (String, f64, Option<Table>)| {
+            let (direction, set) = match &opts {
+                Some(o) => (
+                    parse_direction(o.get("direction")?),
+                    o.get::<Option<String>>("set")?.unwrap_or_else(|| "default".to_string()),
+                ),
+                None => (Direction::LowerIsBetter, "default".to_string()),
+            };
+            if let Some(registry) = measurements.as_ref() {
+                // Recover a poisoned lock: the account is a plain Vec, valid at every step.
+                registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Measurement {
+                    name,
+                    value,
+                    direction,
+                    set,
+                });
+            }
+            Ok(value)
+        })?,
     )?;
 
     Ok(measure)

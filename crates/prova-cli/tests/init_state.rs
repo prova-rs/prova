@@ -7,9 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
 }
 
 /// A fresh project dir plus an isolated XDG home with a catalog mapping `state` → the echo fixture
@@ -76,11 +74,7 @@ fn outside_a_package_no_state_is_injected() {
 #[test]
 fn inside_a_package_state_reaches_the_archetype() {
     let (project, xdg) = scratch("inside");
-    std::fs::write(
-        project.join("prova.toml"),
-        "[run]\nplugin_root = \".prova/plugins\"\n",
-    )
-    .unwrap();
+    std::fs::write(project.join("prova.toml"), "[run]\nplugin_root = \".prova/plugins\"\n").unwrap();
     let out = init(&project, &xdg, &["state", "--headless"]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let s = state(&project);
@@ -124,11 +118,7 @@ fn a_deny_entry_refuses_an_initialized_package() {
 fn cli_answers_override_injected_state() {
     let (project, xdg) = scratch("precedence");
     std::fs::write(project.join("prova.toml"), "[run]\n").unwrap();
-    let out = init(
-        &project,
-        &xdg,
-        &["state", "--headless", "--answer", "prova_package_root=elsewhere"],
-    );
+    let out = init(&project, &xdg, &["state", "--headless", "--answer", "prova_package_root=elsewhere"]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let s = state(&project);
     assert!(s.contains("package_root=elsewhere"), "{s}");

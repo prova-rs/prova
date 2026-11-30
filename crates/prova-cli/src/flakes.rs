@@ -34,14 +34,15 @@ impl History {
     }
 
     /// The deputed failures a prior record lends — only when it was recorded over `tree` by `binary`.
-    pub(crate) fn deputed_from(record: &prova_core::ledger::Record, tree: &str, binary: &str) -> BTreeMap<CaseKey, (String, Option<String>)> {
+    pub(crate) fn deputed_from(
+        record: &prova_core::ledger::Record,
+        tree: &str,
+        binary: &str,
+    ) -> BTreeMap<CaseKey, (String, Option<String>)> {
         let mut out = BTreeMap::new();
         // A not-now record judged nothing, so it lends no failure (a refused attempt never pairs
         // with a later pass to make a flake).
-        if record.tree.as_deref() != Some(tree)
-            || record.binary != binary
-            || record.verdict == "not-now"
-        {
+        if record.tree.as_deref() != Some(tree) || record.binary != binary || record.verdict == "not-now" {
             return out;
         }
         for d in &record.deputed {
@@ -106,7 +107,15 @@ impl Watch {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn event(&self, test: String, deputed: Option<DeputedRef>, failed_run: String, first_failure: Option<String>, source: &str, node: Option<String>) -> FlakeEvent {
+    fn event(
+        &self,
+        test: String,
+        deputed: Option<DeputedRef>,
+        failed_run: String,
+        first_failure: Option<String>,
+        source: &str,
+        node: Option<String>,
+    ) -> FlakeEvent {
         FlakeEvent {
             schema: FLAKE_SCHEMA,
             kind: "flake".into(),
@@ -127,7 +136,14 @@ impl Watch {
     /// and the (failed run, first failure) returned so the journal keeps the origin.
     pub(crate) fn leaf_passed(&mut self, key: &str, node: &str) -> Option<(String, Option<String>)> {
         let (failed_run, first) = self.history.leaves.get(key)?.clone();
-        let ev = self.event(key.to_string(), None, failed_run.clone(), first.clone(), self.leaf_source, Some(node.to_string()));
+        let ev = self.event(
+            key.to_string(),
+            None,
+            failed_run.clone(),
+            first.clone(),
+            self.leaf_source,
+            Some(node.to_string()),
+        );
         self.events.push(ev);
         Some((failed_run, first))
     }
@@ -208,7 +224,9 @@ pub(crate) fn exit_for(flaky: usize, warn: bool) -> std::process::ExitCode {
     }
     let plural = if flaky == 1 { "" } else { "s" };
     if warn {
-        eprintln!("prova: {flaky} FLAKY test{plural} — reported, not failed (--flakes=warn); see .prova/var/flakes.jsonl");
+        eprintln!(
+            "prova: {flaky} FLAKY test{plural} — reported, not failed (--flakes=warn); see .prova/var/flakes.jsonl"
+        );
         return std::process::ExitCode::SUCCESS;
     }
     eprintln!(
@@ -270,8 +288,12 @@ mod tests {
         let mut w = Watch::new(history, "run-2".into(), None, "bin".into(), false, Some(registry.clone()));
         w.settle_deputed();
         w.settle_deputed();
-        let sources: Vec<_> = w.events.iter().map(|e| (e.test.as_str(), e.source.as_str(), e.failed_run.as_str())).collect();
-        assert_eq!(sources, [("s#retried", "junit-retry", "run-2"), ("s#merged", "resume", "run-0"), ("s#rerun", "rerun", "run-1")]);
+        let sources: Vec<_> =
+            w.events.iter().map(|e| (e.test.as_str(), e.source.as_str(), e.failed_run.as_str())).collect();
+        assert_eq!(
+            sources,
+            [("s#retried", "junit-retry", "run-2"), ("s#merged", "resume", "run-0"), ("s#rerun", "rerun", "run-1")]
+        );
         let cases = registry.lock().unwrap();
         assert_eq!(cases[2].outcome, "flaky", "the record shows the re-marked case as flaky");
         assert_eq!(cases[3].outcome, "passed");

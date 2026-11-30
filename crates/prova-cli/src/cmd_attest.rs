@@ -112,12 +112,7 @@ pub(crate) fn list_reminders(
             }
             Some(e) if e.state == "unevaluated" => {
                 unevaluated += 1;
-                println!(
-                    "  {:<12} {} — {}",
-                    "UNEVALUATED",
-                    d.name,
-                    e.why.as_deref().unwrap_or("could not evaluate")
-                );
+                println!("  {:<12} {} — {}", "UNEVALUATED", d.name, e.why.as_deref().unwrap_or("could not evaluate"));
             }
             Some(_) => {
                 watching += 1;
@@ -133,10 +128,7 @@ pub(crate) fn list_reminders(
     match state {
         Some(want) => println!("  {} {want} of {} declared", due + watching, declared.len()),
         None => {
-            println!(
-                "  {} declared · {due} due, {unevaluated} unevaluated, {watching} watching",
-                declared.len()
-            );
+            println!("  {} declared · {due} due, {unevaluated} unevaluated, {watching} watching", declared.len());
             if pending > 0 {
                 println!("  {pending} not yet evaluated — run `prova` for live status");
             }
@@ -227,11 +219,7 @@ pub(crate) fn attest_subcommand(args: Vec<String>) -> ExitCode {
     // which proof ran, so it plays no part in matching here.
     let bindings: Vec<String> = proofs
         .iter()
-        .filter(|p| {
-            p.covers
-                .iter()
-                .any(|c| claims::split_pin(c).0 == address)
-        })
+        .filter(|p| p.covers.iter().any(|c| claims::split_pin(c).0 == address))
         .map(|p| p.path.clone())
         .collect();
 
@@ -245,16 +233,16 @@ pub(crate) fn attest_subcommand(args: Vec<String>) -> ExitCode {
                 "  ↳ attested — {path} passed in run {origin}, reused because its declared inputs \
                  are unchanged"
             ),
-            Some(origin) => println!(
-                "  ↳ attested — {path} passed in run {origin}, reused over the identical tree"
-            ),
+            Some(origin) => println!("  ↳ attested — {path} passed in run {origin}, reused over the identical tree"),
             None => println!("  ↳ attested — {path} ran and passed"),
         },
         record::Attested::Red { path, outcome } => {
             let what = match outcome {
                 record::Executed::Failed => "failed",
                 record::Executed::Promised => "is an open promise, red by definition",
-                record::Executed::Flaky => "is FLAKY — it failed and passed on the same tree, a defect rather than evidence",
+                record::Executed::Flaky => {
+                    "is FLAKY — it failed and passed on the same tree, a defect rather than evidence"
+                }
                 record::Executed::Passed | record::Executed::Reused => {
                     unreachable!("a passing proof attests, reused or executed")
                 }
@@ -295,10 +283,7 @@ fn attest_deputed(home: &home::Home, address: &str, rest: &str) -> ExitCode {
         return ExitCode::FAILURE;
     };
     println!("prova: attest {address}");
-    let row = recorded
-        .deputed
-        .iter()
-        .find(|d| d.verifier == "junit" && d.suite == suite && d.name == name);
+    let row = recorded.deputed.iter().find(|d| d.verifier == "junit" && d.suite == suite && d.name == name);
     match row {
         Some(d) if d.outcome == "passed" => {
             println!("  ↳ attested — the deputed case ran and passed (from {})", d.file);
@@ -334,11 +319,7 @@ fn attest_deputed(home: &home::Home, address: &str, rest: &str) -> ExitCode {
 /// an agent has it in its buffer — but ids are the memorable half, and a human should not
 /// have to copy/paste a path to ask about one claim. Zero matches falls through untouched:
 /// a ticket address (`covers = "PROJ-123"`) has no `#` and no anchor, and must keep working.
-fn resolve_claim_address(
-    home: &home::Home,
-    manifest: &Manifest,
-    address: String,
-) -> Result<String, ExitCode> {
+fn resolve_claim_address(home: &home::Home, manifest: &Manifest, address: String) -> Result<String, ExitCode> {
     if address.contains('#') {
         return Ok(address);
     }
@@ -383,8 +364,7 @@ pub(crate) fn resolve_for_obligations(
             return Err(crate::exit::host());
         }
     };
-    let mut run =
-        resolve_from_manifest(home, None, None, None, None, &layout, false, false, false, &[])?;
+    let mut run = resolve_from_manifest(home, None, None, None, None, &layout, false, false, false, &[])?;
     // The obligation readers EXECUTE proof files to collect their `covers`, so they must resolve
     // the same package set the run did — `-P name=source` included
     // (docs/design/agent-ergonomics.md#reminder-reconcile-ignores-adhoc-packages). Resolving the
@@ -415,8 +395,8 @@ pub(crate) fn evaluate_run_reminders(
     // One scan feeds both the owed count and the spec items a draw-down condition reads — the
     // anchors are already in hand, so exposing their properties costs nothing extra.
     let reconciled = (|| -> Result<(usize, Vec<prova_core::SpecItem>), String> {
-        let (manifest, packages_resolved) = resolve_for_obligations(home, cli_packages)
-            .map_err(|_| "could not resolve the package".to_string())?;
+        let (manifest, packages_resolved) =
+            resolve_for_obligations(home, cli_packages).map_err(|_| "could not resolve the package".to_string())?;
         let docs = spec_scan_roots(&manifest);
         let claims = claims::scan(&home.dir, &docs).map_err(|e| e.to_string())?;
         let proofs = collect_obligations(home, &manifest, &packages_resolved)?;
@@ -449,10 +429,7 @@ pub(crate) fn evaluate_run_reminders(
         promised: summary.promised,
         owed,
         specs,
-        measurements: measurements
-            .iter()
-            .map(|m| (m.name.clone(), m.value))
-            .collect(),
+        measurements: measurements.iter().map(|m| (m.name.clone(), m.value)).collect(),
         duration_ms: summary.duration.as_millis() as f64,
         baselines: prova_core::baselines::load_all(&home.dir),
     };
@@ -478,11 +455,7 @@ pub(crate) fn print_reminders(entries: &[record::ReminderEntry]) {
         println!("       ↳ {}", e.message);
     }
     for e in &unevaluated {
-        println!(
-            "  UNEVALUATED  {} — {}",
-            e.name,
-            e.why.as_deref().unwrap_or("could not evaluate")
-        );
+        println!("  UNEVALUATED  {} — {}", e.name, e.why.as_deref().unwrap_or("could not evaluate"));
     }
     println!();
     let plural = if due.len() == 1 { "" } else { "s" };
@@ -539,8 +512,7 @@ pub(crate) fn attest_all(
     // The CI gate is a gate on claims. Backlog items are unbound by definition and muted from every
     // other reckoning — gating on them here would turn "I parked a bug in this doc" into a red
     // pipeline, which is the opposite of the point.
-    let claims: Vec<&claims::Claim> =
-        scanned.iter().filter(|c| c.kind == claims::Kind::Claim).collect();
+    let claims: Vec<&claims::Claim> = scanned.iter().filter(|c| c.kind == claims::Kind::Claim).collect();
     if claims.is_empty() {
         println!(
             "prova: attest — no claims declared here (no `[specs]` docs, or no `<!-- claim: id -->` anchors); nothing to gate on"
@@ -631,10 +603,7 @@ fn print_evidence_console(home: &home::Home, account: prova_core::ledger::Accoun
     println!("  BOUND     {:>4}   covered by at least one proof", account.bound);
     println!("  PROMISED  {:>4}   proofs authored ahead of implementation", account.promised);
     match account.attested {
-        Some(n) => println!(
-            "  ATTESTED  {:>4}   covering proof executed and passed in the recorded run",
-            n
-        ),
+        Some(n) => println!("  ATTESTED  {:>4}   covering proof executed and passed in the recorded run", n),
         None => println!("  ATTESTED     —   no run recorded — run the suite first (`prova`)"),
     }
 
@@ -643,10 +612,7 @@ fn print_evidence_console(home: &home::Home, account: prova_core::ledger::Accoun
     // about one. Absent entirely when nothing was ingested.
     let deputed = record::load(home).map(|r| r.deputed).unwrap_or_default();
     if !deputed.is_empty() {
-        let red = deputed
-            .iter()
-            .filter(|d| d.outcome == "failed" || d.outcome == "error")
-            .count();
+        let red = deputed.iter().filter(|d| d.outcome == "failed" || d.outcome == "error").count();
         println!();
         let narrowed = record::load(home).map(|r| r.deputed_narrowed).unwrap_or(false);
         println!(
@@ -766,19 +732,13 @@ pub(crate) fn collect_obligations(
     packages_resolved: &packages::ResolvedPackages,
 ) -> Result<Vec<prova_core::ProofObligation>, String> {
     let resolved = manifest.resolve(None)?;
-    let config = engine_config(
-        1,
-        packages_resolved,
-        Some(home),
-        prova_core::progress::null(),
-    );
+    let config = engine_config(1, packages_resolved, Some(home), prova_core::progress::null());
     let mut out = Vec::new();
     for dir in find_proof_dirs(&home.dir, &resolved.proofs) {
         let suites = discover_suites(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         for suite in suites {
-            let found =
-                prova_core::obligations_for_suite(suite.setup.as_deref(), &suite.files, &config)
-                    .map_err(|e| e.to_string())?;
+            let found = prova_core::obligations_for_suite(suite.setup.as_deref(), &suite.files, &config)
+                .map_err(|e| e.to_string())?;
             out.extend(found);
         }
     }
@@ -911,10 +871,7 @@ end)
             };
             let path = "ledger_test › covers the claim".to_string();
             if skip {
-                record.skipped.push(record::Skipped {
-                    path,
-                    reason: "requires docker (docker: not on PATH)".into(),
-                });
+                record.skipped.push(record::Skipped { path, reason: "requires docker (docker: not on PATH)".into() });
             } else {
                 record.executed.insert(path, executed);
             }
@@ -924,16 +881,10 @@ end)
         // A passing run attests, through the bare id and the full address alike.
         store(record::Executed::Passed, false);
         assert_eq!(code(attest_subcommand(argv(&["never-preempt"]))), code(ExitCode::SUCCESS));
-        assert_eq!(
-            code(attest_subcommand(argv(&["docs/design.md#never-preempt"]))),
-            code(ExitCode::SUCCESS)
-        );
+        assert_eq!(code(attest_subcommand(argv(&["docs/design.md#never-preempt"]))), code(ExitCode::SUCCESS));
         // Unbound addresses fail: an unclaimed anchor, and a ticket spelling (no `#`, no anchor —
         // resolution falls through untouched by design).
-        assert_eq!(
-            code(attest_subcommand(argv(&["docs/design.md#ghost"]))),
-            code(ExitCode::FAILURE)
-        );
+        assert_eq!(code(attest_subcommand(argv(&["docs/design.md#ghost"]))), code(ExitCode::FAILURE));
         assert_eq!(code(attest_subcommand(argv(&["PROJ-123"]))), code(ExitCode::FAILURE));
 
         // Red and no-evidence outcomes attest nothing.
@@ -949,11 +900,8 @@ end)
         assert_eq!(code(attest_subcommand(argv(&["junit:no-hash"]))), code(crate::exit::config()));
 
         // A bare id carried by two anchors is ambiguous — exit 2, candidates listed.
-        std::fs::write(
-            dir.join("docs/other.md"),
-            "<!-- claim: never-preempt -->\nA second anchor with the same id.\n",
-        )
-        .unwrap();
+        std::fs::write(dir.join("docs/other.md"), "<!-- claim: never-preempt -->\nA second anchor with the same id.\n")
+            .unwrap();
         assert_eq!(code(attest_subcommand(argv(&["never-preempt"]))), code(crate::exit::config()));
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -977,8 +925,7 @@ end)
         );
 
         let home = home::find(&dir).unwrap().expect("the tempdir package has a manifest");
-        let (manifest, packages_resolved) =
-            resolve_for_obligations(&home, &[]).map_err(|_| "resolve failed").unwrap();
+        let (manifest, packages_resolved) = resolve_for_obligations(&home, &[]).map_err(|_| "resolve failed").unwrap();
         let account = evidence_account(&home, &manifest, &packages_resolved).unwrap();
 
         assert_eq!(account.claimed, 1);

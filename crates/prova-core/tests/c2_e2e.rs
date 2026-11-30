@@ -25,9 +25,7 @@ fn c2_containerized_sut_reaches_host_bound_mock() {
         );
         return;
     }
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata")
-        .join("c2_e2e.lua");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join("c2_e2e.lua");
     let mut reporter = NullReporter;
     let summary = run_path(&path, &mut reporter).expect("run c2_e2e.lua");
     // `failed == 0` only — NOT a minimum pass count. Both tests are `requires { "docker" }`, and a

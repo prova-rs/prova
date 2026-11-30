@@ -288,12 +288,7 @@ fn upgrade_error(token: &str) -> std::io::Error {
 
 /// Open (creating as needed) and `flock` the token's file. Non-blocking: `Ok(None)` means
 /// another holder has it — the scheduler's contract, where a refused leaf stays queued.
-pub fn try_hold(
-    token: &str,
-    shared: bool,
-    machine: bool,
-    project_dir: Option<&Path>,
-) -> std::io::Result<Option<Hold>> {
+pub fn try_hold(token: &str, shared: bool, machine: bool, project_dir: Option<&Path>) -> std::io::Result<Option<Hold>> {
     let Some(path) = lock_path(token, machine, project_dir) else {
         return Ok(None);
     };
@@ -312,12 +307,7 @@ pub fn try_hold(
 /// an external build wrapper), where waiting is the point.
 ///
 /// The wait narrates itself on the default [`WaitPolicy`]; [`hold_with`] takes an explicit one.
-pub fn hold(
-    token: &str,
-    shared: bool,
-    machine: bool,
-    project_dir: Option<&Path>,
-) -> std::io::Result<Hold> {
+pub fn hold(token: &str, shared: bool, machine: bool, project_dir: Option<&Path>) -> std::io::Result<Hold> {
     hold_with(token, shared, machine, project_dir, &WaitPolicy::default())
 }
 
@@ -394,8 +384,7 @@ fn inherited_hold(path: &Path) -> std::io::Result<Hold> {
 /// and the second is the one that explains why `prova locks` shows one holder where a reader
 /// expected two. Deduped because the scheduler asks per leaf, and a line per leaf would bury it.
 fn announce_inheritance(path: &Path) {
-    static SAID: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
-        std::sync::OnceLock::new();
+    static SAID: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> = std::sync::OnceLock::new();
     let said = SAID.get_or_init(Default::default);
     let Ok(mut set) = said.lock() else { return };
     if set.insert(path.to_path_buf()) {
@@ -406,13 +395,7 @@ fn announce_inheritance(path: &Path) {
     }
 }
 
-fn registered(
-    file: std::fs::File,
-    path: &Path,
-    token: &str,
-    shared: bool,
-    project_dir: Option<&Path>,
-) -> Hold {
+fn registered(file: std::fs::File, path: &Path, token: &str, shared: bool, project_dir: Option<&Path>) -> Hold {
     Hold { record: holder::register(path, token, shared, project_dir), file }
 }
 
@@ -523,12 +506,7 @@ pub fn survey(machine: bool, project_dir: Option<&Path>) -> Vec<LockStatus> {
             // reported as held rather than volunteered as available.
             Err(_) => true,
         };
-        out.push(LockStatus {
-            token: token.to_string(),
-            held,
-            holders: holder::read_all(&path),
-            path,
-        });
+        out.push(LockStatus { token: token.to_string(), held, holders: holder::read_all(&path), path });
     }
     out.sort_by(|a, b| a.token.cmp(&b.token));
     out
@@ -587,10 +565,7 @@ mod tests {
         let weird = lock_path("a b/c", false, Some(Path::new("/repo"))).unwrap();
         assert_eq!(weird.file_name().unwrap(), "a-b-c.lock");
         let machine = lock_path("cargo", true, Some(Path::new("/repo"))).unwrap();
-        assert!(
-            !machine.starts_with("/repo"),
-            "machine scope leaves the package: {machine:?}"
-        );
+        assert!(!machine.starts_with("/repo"), "machine scope leaves the package: {machine:?}");
         // And specifically does NOT live under `$TMPDIR`, which is the whole point of the move
         // (architecture.md#machine-lock-dir-follows-tmpdir): that address is forkable by anything
         // that sets TMPDIR for its children, which splits a machine-wide hold in two. The old

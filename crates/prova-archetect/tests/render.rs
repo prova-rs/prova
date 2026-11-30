@@ -27,10 +27,7 @@ fn render_headless_writes_the_templated_file() {
     assert!(out.exists(), "rendered file exists at {}", out.display());
     let body = std::fs::read_to_string(&out).unwrap();
     assert!(body.contains("Hello, demo!"), "templated body: {body:?}");
-    assert!(
-        body.contains("Port: 8080"),
-        "int default rendered: {body:?}"
-    );
+    assert!(body.contains("Port: 8080"), "int default rendered: {body:?}");
 
     let _ = std::fs::remove_dir_all(&dest);
 }

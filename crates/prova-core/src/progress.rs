@@ -84,16 +84,14 @@ impl Activity {
     /// Finish successfully, reporting how long it took.
     pub fn done(mut self) {
         self.finished = true;
-        self.progress
-            .finish(self.kind, &self.subject, self.started.elapsed(), None);
+        self.progress.finish(self.kind, &self.subject, self.started.elapsed(), None);
     }
 
     /// Finish with a short outcome note (`"cached"`, `"3 layers"`, an error summary).
     pub fn done_with(mut self, note: impl Into<String>) {
         self.finished = true;
         let note = note.into();
-        self.progress
-            .finish(self.kind, &self.subject, self.started.elapsed(), Some(&note));
+        self.progress.finish(self.kind, &self.subject, self.started.elapsed(), Some(&note));
     }
 
     /// Report intermediate detail on a long activity (a pull's layer counts). Renderers are free to
@@ -114,8 +112,7 @@ impl Drop for Activity {
             // An early return (`?`) or a panic unwinding past the bracket. Reporting it as finished
             // keeps the renderer's bookkeeping balanced — an unbalanced start is exactly the "still
             // pulling…" line that never resolves.
-            self.progress
-                .finish(self.kind, &self.subject, self.started.elapsed(), None);
+            self.progress.finish(self.kind, &self.subject, self.started.elapsed(), None);
         }
     }
 }
@@ -161,13 +158,7 @@ pub fn null() -> NullProgressArc {
 pub fn start(progress: &Arc<dyn Progress>, kind: Kind, subject: impl Into<String>) -> Activity {
     let subject = subject.into();
     progress.begin(kind, &subject);
-    Activity {
-        progress: Arc::clone(progress),
-        kind,
-        subject,
-        started: Instant::now(),
-        finished: false,
-    }
+    Activity { progress: Arc::clone(progress), kind, subject, started: Instant::now(), finished: false }
 }
 
 #[cfg(test)]
@@ -182,22 +173,13 @@ mod tests {
 
     impl Progress for Recorder {
         fn begin(&self, kind: Kind, subject: &str) {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(format!("begin {} {subject}", kind.verb()));
+            self.calls.lock().unwrap().push(format!("begin {} {subject}", kind.verb()));
         }
         fn update(&self, _kind: Kind, subject: &str, detail: &str) {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(format!("update {subject} {detail}"));
+            self.calls.lock().unwrap().push(format!("update {subject} {detail}"));
         }
         fn finish(&self, _kind: Kind, subject: &str, _elapsed: Duration, note: Option<&str>) {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(format!("finish {subject} {}", note.unwrap_or("-")));
+            self.calls.lock().unwrap().push(format!("finish {subject} {}", note.unwrap_or("-")));
         }
     }
 

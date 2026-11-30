@@ -142,11 +142,7 @@ pub fn claim(home: &Home, record: &Record) -> std::io::Result<bool> {
     use std::io::Write;
     dir(home)?;
     let text = serde_json::to_string_pretty(record).map_err(std::io::Error::other)?;
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path(home, &record.name))
-    {
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(path(home, &record.name)) {
         Ok(mut f) => {
             f.write_all(text.as_bytes())?;
             Ok(true)
@@ -243,18 +239,12 @@ pub fn list(home: &Home) -> Vec<Entry> {
 /// The parsed records only — for consumers where an unreadable entry has already been handled, or
 /// genuinely does not change the answer.
 pub fn records(home: &Home) -> Vec<Record> {
-    list(home)
-        .into_iter()
-        .filter_map(|e| e.held.record())
-        .collect()
+    list(home).into_iter().filter_map(|e| e.held.record()).collect()
 }
 
 /// Current unix seconds.
 pub fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 /// Is a process alive? Uses `kill -0` (no dependency on libc/nix). On non-unix, best-effort `true`.
@@ -352,11 +342,9 @@ pub fn detach(cmd: &mut Command, log: &Path) -> std::io::Result<()> {
         // The half that actually unwedges a capturing caller. Best-effort by design: a failure means
         // the handle is already non-inheritable or is not a real handle, neither of which is worth
         // refusing to start a topology over.
-        for handle in [
-            std::io::stdout().as_raw_handle(),
-            std::io::stderr().as_raw_handle(),
-            std::io::stdin().as_raw_handle(),
-        ] {
+        for handle in
+            [std::io::stdout().as_raw_handle(), std::io::stderr().as_raw_handle(), std::io::stdin().as_raw_handle()]
+        {
             unsafe { SetHandleInformation(handle as _, HANDLE_FLAG_INHERIT, 0) };
         }
     }
@@ -368,13 +356,9 @@ mod tests {
     use super::*;
 
     fn tmp_home(tag: &str) -> (Home, PathBuf) {
-        let root =
-            std::env::temp_dir().join(format!("prova-runstate-{tag}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("prova-runstate-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
-        let home = Home {
-            dir: root.clone(),
-            manifest: root.join("prova.toml"),
-        };
+        let home = Home { dir: root.clone(), manifest: root.join("prova.toml") };
         (home, root)
     }
 
@@ -386,10 +370,7 @@ mod tests {
             pid: 4242,
             started_at: 100,
             status: Status::Ready,
-            endpoints: vec![Endpoint {
-                name: "db".into(),
-                url: "postgres://x".into(),
-            }],
+            endpoints: vec![Endpoint { name: "db".into(), url: "postgres://x".into() }],
             value: serde_json::json!({ "db": { "url": "postgres://x" } }),
         };
         write(&home, &rec).unwrap();
@@ -397,15 +378,10 @@ mod tests {
         // — covering run-state and every other kind of generated state with one file.
         assert!(root.join(".prova/var/running/orders.json").is_file());
         assert!(
-            std::fs::read_to_string(root.join(".prova/var/.gitignore"))
-                .unwrap()
-                .contains('*'),
+            std::fs::read_to_string(root.join(".prova/var/.gitignore")).unwrap().contains('*'),
             "the state dir must ignore itself"
         );
-        assert!(
-            !root.join("running").exists(),
-            "nothing generated at the package root"
-        );
+        assert!(!root.join("running").exists(), "nothing generated at the package root");
 
         let got = read(&home, "orders").record().expect("record present");
         assert_eq!(got.pid, 4242);
@@ -459,11 +435,8 @@ mod tests {
         let (home, root) = tmp_home("one-location");
         let stray = root.join("running");
         std::fs::create_dir_all(&stray).unwrap();
-        std::fs::write(
-            stray.join("orders.json"),
-            r#"{"name":"orders","pid":7,"started_at":1,"endpoints":[]}"#,
-        )
-        .unwrap();
+        std::fs::write(stray.join("orders.json"), r#"{"name":"orders","pid":7,"started_at":1,"endpoints":[]}"#)
+            .unwrap();
 
         assert!(read(&home, "orders").record().is_none(), "not a record location");
         assert!(list(&home).is_empty(), "ps must not see it");

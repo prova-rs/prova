@@ -115,11 +115,8 @@ pub(super) fn received_from<R>(
     filter: &Option<Value>,
     to_lua: impl Fn(&Lua, &R, usize) -> mlua::Result<Table>,
 ) -> mlua::Result<Table> {
-    let entries: Vec<Table> = rows
-        .iter()
-        .enumerate()
-        .map(|(i, r)| to_lua(lua, r, i + 1))
-        .collect::<mlua::Result<_>>()?;
+    let entries: Vec<Table> =
+        rows.iter().enumerate().map(|(i, r)| to_lua(lua, r, i + 1)).collect::<mlua::Result<_>>()?;
     filtered_journal(lua, entries, filter)
 }
 
@@ -178,11 +175,7 @@ pub(crate) use {impl_journal, impl_shutdown, impl_transcript};
 /// The shared tail of every `received`: keep the entries the §6 filter admits, 1-based.
 /// Entries are materialized BEFORE this runs so a predicate that re-enters the mock can't hit a
 /// live borrow — the caller's borrow ends before the first filter call.
-pub(super) fn filtered_journal(
-    lua: &Lua,
-    entries: Vec<Table>,
-    filter: &Option<Value>,
-) -> mlua::Result<Table> {
+pub(super) fn filtered_journal(lua: &Lua, entries: Vec<Table>, filter: &Option<Value>) -> mlua::Result<Table> {
     let out = lua.create_table()?;
     let mut n = 0;
     for entry in entries {
@@ -197,11 +190,7 @@ pub(super) fn filtered_journal(
 /// The `.network` vantage every host-process mock exposes the same way: present only when
 /// `network` was requested, mirroring a container resource's `.network` but addressed at the
 /// host gateway rather than a DNS alias, because a mock is a host process.
-pub(super) fn network_table(
-    lua: &Lua,
-    network_host: &Option<String>,
-    port: u16,
-) -> mlua::Result<Value> {
+pub(super) fn network_table(lua: &Lua, network_host: &Option<String>, port: u16) -> mlua::Result<Value> {
     let Some(host) = network_host else {
         return Ok(Value::Nil);
     };
@@ -266,10 +255,7 @@ mod tests {
         assert_eq!(only.get::<String>("data").unwrap(), "beta");
         assert_eq!(only.get::<i64>("seq").unwrap(), 2, "the journal seq survives re-indexing");
 
-        let pred = lua
-            .load(r#"function(e) return e.data == "gamma" end"#)
-            .eval::<mlua::Function>()
-            .unwrap();
+        let pred = lua.load(r#"function(e) return e.data == "gamma" end"#).eval::<mlua::Function>().unwrap();
         let picked = filtered_journal(&lua, entries(&lua), &Some(Value::Function(pred))).unwrap();
         assert_eq!(picked.raw_len(), 1);
         let only: Table = picked.get(1).unwrap();

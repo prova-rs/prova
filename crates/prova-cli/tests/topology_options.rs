@@ -24,11 +24,7 @@ fn write(root: &Path, rel: &str, body: &str) {
 }
 
 fn up(cwd: &Path, name: &str) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_prova"))
-        .current_dir(cwd)
-        .args(["up", name])
-        .output()
-        .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_prova")).current_dir(cwd).args(["up", name]).output().unwrap();
     String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr)
 }
 
@@ -43,11 +39,7 @@ fn a_string_option_reaches_the_factory() {
         ".prova/plugins/site/init.lua",
         "return { web = function(ctx, opts) error(\"image=\" .. tostring(opts and opts.image)) end }\n",
     );
-    write(
-        &dir,
-        "proofs/p_test.lua",
-        "prova.test(\"p\", function(t) t:expect(1):equals(1) end)\n",
-    );
+    write(&dir, "proofs/p_test.lua", "prova.test(\"p\", function(t) t:expect(1):equals(1) end)\n");
     write(
         &dir,
         ".prova.toml",
@@ -74,11 +66,7 @@ fn typed_and_nested_options_round_trip() {
          error(\"cpus=\" .. tostring(opts.cpus) .. \" ssh=\" .. tostring(opts.wait.ssh))\n\
          end }\n",
     );
-    write(
-        &dir,
-        "proofs/p_test.lua",
-        "prova.test(\"p\", function(t) t:expect(1):equals(1) end)\n",
-    );
+    write(&dir, "proofs/p_test.lua", "prova.test(\"p\", function(t) t:expect(1):equals(1) end)\n");
     write(
         &dir,
         ".prova.toml",
@@ -87,10 +75,7 @@ fn typed_and_nested_options_round_trip() {
          site = { plugin = \"site\", factory = \"web\", options = { cpus = 2, wait = { ssh = true } } }\n",
     );
     let out = up(&dir, "site");
-    assert!(
-        out.contains("cpus=2 ssh=true"),
-        "integer, bool, and nested-table options survive serialization: {out}"
-    );
+    assert!(out.contains("cpus=2 ssh=true"), "integer, bool, and nested-table options survive serialization: {out}");
 }
 
 /// A string option carrying Lua metacharacters (quotes, backslash) is escaped, not interpolated as
@@ -103,11 +88,7 @@ fn option_strings_are_escaped_not_injected() {
         ".prova/plugins/site/init.lua",
         "return { web = function(ctx, opts) error(\"got:\" .. opts.name) end }\n",
     );
-    write(
-        &dir,
-        "proofs/p_test.lua",
-        "prova.test(\"p\", function(t) t:expect(1):equals(1) end)\n",
-    );
+    write(&dir, "proofs/p_test.lua", "prova.test(\"p\", function(t) t:expect(1):equals(1) end)\n");
     // A value that, spliced raw, would close the string and run code. Escaped, it's just data.
     write(
         &dir,

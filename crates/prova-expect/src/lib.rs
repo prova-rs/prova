@@ -66,7 +66,8 @@ pub fn set_waiter(lua: &Lua, waiter: Arc<dyn Waiter>) {
 /// The waiter set for `lua`, or the real time.
 #[cfg(feature = "eventually")]
 pub(crate) fn waiter_of(lua: &Lua) -> Arc<dyn Waiter> {
-    lua.app_data_ref::<WaiterSlot>().map_or_else(|| Arc::new(SystemWaiter::default()) as Arc<dyn Waiter>, |w| w.0.clone())
+    lua.app_data_ref::<WaiterSlot>()
+        .map_or_else(|| Arc::new(SystemWaiter::default()) as Arc<dyn Waiter>, |w| w.0.clone())
 }
 
 /// What `t:skip(reason)` raises: a host's runner reads the record's `skip`, not the error text.
@@ -75,18 +76,9 @@ pub const SKIP_SENTINEL: &str = "__prova_skip__";
 /// The assertion methods every host's test context (`t`) carries — `t:expect(subject, label?)`,
 /// `t:skip(reason)`, `t:expect_all(fn)` — added to the host's own context type, so prova's engine
 /// and an embedding host give a proof exactly the same `t`. `run_of` reaches the test's record.
-pub fn add_expect_methods<T: UserData + 'static, M: UserDataMethods<T>>(
-    methods: &mut M,
-    run_of: fn(&T) -> &RunHandle,
-) {
+pub fn add_expect_methods<T: UserData + 'static, M: UserDataMethods<T>>(methods: &mut M, run_of: fn(&T) -> &RunHandle) {
     methods.add_method("expect", move |lua, this, (subject, label): (Value, Option<String>)| {
-        lua.create_userdata(Matcher {
-            subject,
-            label,
-            negated: false,
-            run: run_of(this).clone(),
-            probe: None,
-        })
+        lua.create_userdata(Matcher { subject, label, negated: false, run: run_of(this).clone(), probe: None })
     });
 
     // `t:advise{ family = "leg_vocabulary", was = 2798, now = 2807 }`: record an advisory measure. It
@@ -129,11 +121,7 @@ pub fn add_expect_methods<T: UserData + 'static, M: UserDataMethods<T>>(
         if failures.is_empty() {
             return Ok(());
         }
-        let combined = format!(
-            "{} soft assertion(s) failed:\n    - {}",
-            failures.len(),
-            failures.join("\n    - ")
-        );
+        let combined = format!("{} soft assertion(s) failed:\n    - {}", failures.len(), failures.join("\n    - "));
         lock(run).failure = Some(combined.clone());
         Err(mlua::Error::RuntimeError(combined))
     });
@@ -205,22 +193,13 @@ pub type SnapshotRegistry = Arc<Mutex<std::collections::HashSet<PathBuf>>>;
 pub fn parse_duration(s: &str) -> Option<Duration> {
     let s = s.trim();
     if let Some(x) = s.strip_suffix("ms") {
-        return x
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .map(Duration::from_secs_f64)
-            .map(|d| d / 1000);
+        return x.trim().parse::<f64>().ok().map(Duration::from_secs_f64).map(|d| d / 1000);
     }
     if let Some(x) = s.strip_suffix('s') {
         return x.trim().parse::<f64>().ok().map(Duration::from_secs_f64);
     }
     if let Some(x) = s.strip_suffix('m') {
-        return x
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .map(|m| Duration::from_secs_f64(m * 60.0));
+        return x.trim().parse::<f64>().ok().map(|m| Duration::from_secs_f64(m * 60.0));
     }
     s.parse::<f64>().ok().map(Duration::from_secs_f64)
 }
