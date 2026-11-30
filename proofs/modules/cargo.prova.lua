@@ -126,8 +126,12 @@ prova.test("a failed nextest build is said in its own words, never the wrapper's
   t:expect(said, "the error carries nextest's own excerpt:\n" .. r.stdout):never():equals("")
   t:expect(said, "nextest's own cause is in the excerpt:\n" .. r.stdout):contains("mismatched types")
   t:expect(said, "the wrapper's post-check is not"):never():contains("the post-check's rebuild, line 79")
-  local kept = ws .. "/target/prova-cargo/nextest-output.log"
-  t:expect(said, "the error names the whole output"):contains(kept)
+  -- The file the error names, read from the error itself: prova keeps it under the build's own target
+  -- dir, which is the workspace's target/ or a CARGO_TARGET_DIR the run inherits (a Horai sweep sets one),
+  -- so the row asserts what was said and kept, never where the host happens to build.
+  local kept = said:match("the whole run's is (.-)%):")
+  t:expect(kept, "the error names the whole output:\n" .. said):never():is_nil()
+  t:expect(kept, "the named output is nextest's own log"):contains("/prova-cargo/nextest-output.log")
   t:expect(fs.read(kept), "the whole output is kept, the post-check too"):contains("the post-check's rebuild, line 79")
 end)
 
