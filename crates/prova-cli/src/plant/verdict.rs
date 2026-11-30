@@ -64,6 +64,18 @@ fn unbuilt(record: &Record, clean: &Record) -> Vec<String> {
         .collect()
 }
 
+/// The rows that ran on the clean tree and not under the plant, each with why (a skip's reason): a row the
+/// plant made skip was never judged, so the others' red is no proof of it.
+fn vanished(record: &Record, clean: &Record) -> Vec<String> {
+    let why = |path: &str| record.skipped.iter().find(|s| s.path == path).map(|s| format!(" (skipped: {})", s.reason));
+    clean
+        .executed
+        .keys()
+        .filter(|path| !record.executed.contains_key(*path))
+        .map(|path| format!("{path} did not run under the plant{}", why(path).unwrap_or_default()))
+        .collect()
+}
+
 /// Judge one planted run's record, beside the clean tree's, against the `--case` patterns.
 pub(crate) fn judge(record: &Record, clean: &Record, cases: &[String]) -> RunVerdict {
     let mut not_red = Vec::new();
@@ -80,6 +92,7 @@ pub(crate) fn judge(record: &Record, clean: &Record, cases: &[String]) -> RunVer
     if record.executed.is_empty() {
         not_red.push("no row ran under the plant".into());
     }
+    not_red.extend(vanished(record, clean));
     not_red.extend(cases.iter().flat_map(|c| cases_not(record, c, &["failed", "error"], "under the plant")));
     // A case its deputy could not execute (nextest's `execution failure`) judged nothing either way.
     let never_ran = record.deputed.iter().filter(|d| d.outcome == "infra");
@@ -224,6 +237,20 @@ mod tests {
         assert_eq!(v.kind, Kind::Vacuous);
         assert_eq!(v.not_red, vec!["b survived the plant".to_string()]);
         assert_eq!(judge(&record("run-3-1", &[], &[]), &clean(), &[]).kind, Kind::Vacuous, "nothing ran is no proof");
+    }
+
+    /// E m/55684: a row green on the clean tree that skips under the plant was never judged, so the other
+    /// rows' red is no proof of it; it is named, with its skip's reason.
+    #[test]
+    fn a_row_that_vanished_under_the_plant_is_named_never_red() {
+        let clean = record("run-0-1", &[("a", Executed::Passed, None), ("b", Executed::Passed, None)], &[]);
+        let mut planted = record("run-1-1", &[("a", Executed::Passed, None)], &[]);
+        planted.skipped.push(crate::record::Skipped { path: "b".into(), reason: "needs x".into() });
+        let v = judge(&planted, &clean, &[]);
+        assert_eq!(v.kind, Kind::Vacuous);
+        assert_eq!(v.not_red, vec!["b did not run under the plant (skipped: needs x)".to_string()]);
+        let gone = record("run-2-1", &[("a", Executed::Passed, None)], &[]);
+        assert_eq!(judge(&gone, &clean, &[]).not_red, vec!["b did not run under the plant".to_string()]);
     }
 
     #[test]

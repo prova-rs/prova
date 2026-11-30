@@ -537,3 +537,23 @@ fn the_help_and_the_topic_say_a_planted_hang_meets_the_thirty_minute_wall() {
         assert!(text.contains("30-minute wall") && !text.contains("only bound"), "{args:?}: {text}");
     }
 }
+
+/// E m/55684: a row green on the clean tree that skips under the plant was never judged, so another row's red
+/// is no proof of it; the plant is vacuous and names it.
+#[test]
+fn a_row_that_skips_under_the_plant_is_named_and_the_plant_is_vacuous() {
+    let repo = Repo::with(
+        "vanished",
+        &[(
+            "tests/value_test.lua",
+            "prova.test(\"the value is good\", function(t)\n  t:expect(fs.read(prova.root .. \"/value.txt\")):equals(\"good\\n\")\nend)\n\n\
+             prova.test(\"the planted tree has nothing for me\", function(t)\n  if fs.read(prova.root .. \"/value.txt\") ~= \"good\\n\" then t:skip(\"the value moved\") end\n  t:expect(1):equals(1)\nend)\n",
+        )],
+    );
+    let out = repo.falsify(&[]);
+    let line = last_line(&out);
+    assert!(!out.status.success(), "one row's red is no proof of the other: {}", said(&out));
+    assert!(line.contains("the planted tree has nothing for me did not run under the plant"), "{line}");
+    assert!(line.contains("the value moved"), "with the skip's own reason: {line}");
+    assert_eq!(std::fs::read_to_string(repo.dir().join("value.txt")).unwrap(), GOOD, "the tree comes back");
+}
