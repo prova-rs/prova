@@ -22,8 +22,9 @@
 //! hangs up every command channel and joins the holders, each tearing down on its way out) do.
 //!
 //! Every tool returns ONE text content item whose text is compact JSON — the stable machine
-//! contract. The embedded agent skill ships as the connection's `instructions`, so an MCP agent
-//! "just knows" Prova on connect. The stdio transport owns stdout: every diagnostic goes to
+//! contract. The connection's `instructions` are ONE short paragraph ([`INSTRUCTIONS`]) naming the
+//! first move and pointing at `learn`, which serves the embedded agent skill whole
+//! (`learn { topic = "skill" }`). The stdio transport owns stdout: every diagnostic goes to
 //! stderr, and stdin EOF is a clean shutdown (exit 0).
 
 use std::collections::{BTreeMap, HashMap};
@@ -129,8 +130,9 @@ pub fn run(args: Vec<String>) -> ExitCode {
                      \n\
                      the environment (home, manifest, plugins) resolves once at startup from the\n\
                      working directory, exactly like a CLI run; `package` retargets a single call.\n\
-                     `topology` runs WARM against an instance held by a prior `up`. The embedded\n\
-                     agent skill is served as the connection's instructions."
+                     `topology` runs WARM against an instance held by a prior `up`. The connection's\n\
+                     instructions are one paragraph pointing at `learn`; `learn {{ topic = \"skill\" }}`\n\
+                     serves the whole embedded agent skill."
                 );
                 return ExitCode::SUCCESS;
             }
@@ -706,6 +708,19 @@ fn package_test_files(call: &CallEnv) -> Result<Vec<PathBuf>, String> {
     Ok(files)
 }
 
+/// The connection's `instructions`: ONE short paragraph — what prova is, the first move, and
+/// that `learn` holds the rest (docs/design/mcp-mode.md#instructions-one-paragraph). A client
+/// relaying many servers' instructions keeps only a few thousand characters of them all (Claude
+/// Code behind Agora: ~4.2k), so the whole skill here crowded out every other product and arrived
+/// cut mid-sentence. The skill itself is `learn { topic = "skill" }`, `prova skill`, and the
+/// `prova://skill` resource. ASCII on purpose: its byte and char lengths are the same number.
+const INSTRUCTIONS: &str = "Prova is a black-box acceptance-test runner: proofs are Lua files (*.prova.lua) \
+that boot a real system and probe it with shell, HTTP and filesystem assertions. First move: \
+`learn { topic = \"project\" }` names this package's proof directories, profiles and house rules. \
+Then write the proof first (red), implement, and re-run with `run { last_failed = true }` until \
+green. Everything else is in `learn {}`, the topic catalog; `learn { topic = \"skill\" }` is the \
+whole agent skill.";
+
 #[derive(Clone)]
 pub struct ProvaMcpServer {
     env: Arc<McpEnv>,
@@ -728,8 +743,8 @@ impl ServerHandler for ProvaMcpServer {
     fn get_info(&self) -> ServerInfo {
         ServerInfo::new(ServerCapabilities::builder().enable_tools().enable_resources().build())
             .with_server_info(Implementation::new("prova", prova_core::VERSION))
-            // The embedded agent skill — one document, every transport (see `prova skill`).
-            .with_instructions(crate::SKILL)
+            // One paragraph pointing at `learn`; the skill itself is a learn topic (see INSTRUCTIONS).
+            .with_instructions(INSTRUCTIONS)
     }
 
     // The topic catalog, additionally exposed as protocol-native resources for clients that
@@ -883,7 +898,7 @@ impl ProvaMcpServer {
 
     #[tool(
         name = "learn",
-        description = "The progressive-disclosure topic catalog: how Prova works, one screen per topic, rendered for THIS package (dynamic facts — proof locations, declared plugins, topologies, the init catalog — are computed at call time, so they are always current). No `topic` lists the catalog; `topic` returns that topic as markdown (aliases resolve: `mocks` → `doubles`). Start with `learn {}` when you need anything beyond the instructions; `introspect` answers API-shape questions. Pass `package` (a directory or manifest path) to render another package's facts."
+        description = "The progressive-disclosure topic catalog: how Prova works, one screen per topic, rendered for THIS package (dynamic facts — proof locations, declared plugins, topologies, the init catalog — are computed at call time, so they are always current). No `topic` lists the catalog; `topic` returns that topic as markdown (aliases resolve: `mocks` → `doubles`). `learn { topic = \"skill\" }` is the whole agent skill (what `prova skill` prints). Start with `learn {}` when you need anything beyond the instructions; `introspect` answers API-shape questions. Pass `package` (a directory or manifest path) to render another package's facts."
     )]
     async fn learn(&self, Parameters(req): Parameters<LearnRequest>) -> CallToolResult {
         let env = match req.package.as_deref() {
@@ -1123,6 +1138,17 @@ impl Reporter for FailureCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The instructions stay one short ASCII paragraph that names `learn` — the black-box row is
+    /// proofs/mcp/surface_test.lua; this one fails at `cargo test` speed.
+    #[test]
+    fn instructions_are_one_short_paragraph_naming_learn() {
+        assert!(INSTRUCTIONS.is_ascii());
+        assert!(INSTRUCTIONS.len() <= 500, "instructions are {} chars; the bound is 500", INSTRUCTIONS.len());
+        assert!(!INSTRUCTIONS.contains('\n'));
+        assert!(INSTRUCTIONS.contains("learn {}"));
+        assert!(INSTRUCTIONS.contains("learn { topic = \"skill\" }"));
+    }
 
     /// CLI↔MCP alignment, invariant 2 (docs/design/mcp-mode.md#selection-axes-parity,
     /// docs/plans/query-consolidation.md): every core `Selection` axis reaches the MCP selection

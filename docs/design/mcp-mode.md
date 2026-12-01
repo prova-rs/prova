@@ -61,7 +61,7 @@ doors: `up` stands up a `[topologies]` registration on both transports, and noth
 | The topic catalog | `prova learn [<topic>]` | `learn { topic?, package? }` | Markdown, computed for the package at call time |
 | **Warm re-run** | — (CLI runs are cold by design) | `run { …, topology: name }` | **The MCP-only capability**: tests resolve the named topology against the held instance — milliseconds, not provisioning |
 | Failure detail | console/JSONL + `proc:output()` | failures carry attached output tails | Failure bundles ride the structured results |
-| Know Prova | `prova skill` *(new)* | the server's `instructions` field | Same embedded document |
+| Know Prova | `prova skill` / `prova learn skill` | `learn { topic = "skill" }`; `instructions` is one paragraph pointing at `learn` | Same embedded document |
 
 <!-- claim: selection-axes-parity -->
 The table's "Same `Selection` struct" cell is enforced structurally, not by review. Every core
@@ -117,8 +117,17 @@ probe-file ceremony an agent otherwise performs. MCP `eval` is the same executio
 describes, so it can never drift), delivered three ways:
 
 1. `prova skill` — prints to stdout. An agent session ingests it with `! prova skill`.
-2. **MCP `instructions`** — served on connect; MCP agents "just know" without any command.
+2. **`learn { topic = "skill" }`** (CLI `prova learn skill`, resource `prova://skill`) — the
+   catalog's first entry, served verbatim; the MCP `instructions` point here.
 3. `prova skill --install` — writes `.claude/skills/prova/SKILL.md` so repos carry it durably.
+
+<!-- claim: instructions-one-paragraph -->
+**The MCP `instructions` are one short paragraph (at most 500 characters), not the skill.** A
+client relaying many servers keeps only a few thousand characters of their combined
+`initialize` instructions (Claude Code behind Agora kept ~4.2k), so serving the whole skill there
+crowded out every other product and arrived cut mid-sentence. The paragraph says what prova is
+(a black-box acceptance-test runner, proofs in Lua), the first move (`learn { topic = "project" }`),
+and that `learn {}` holds the rest — the skill included, whole, as `learn { topic = "skill" }`.
 
 Structure (universal-first, transport notes last — avoiding duplicated skills):
 

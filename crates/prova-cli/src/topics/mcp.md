@@ -1,8 +1,9 @@
 # mcp — driving prova as an MCP server
 
 `prova mcp` serves stdio MCP; tools mirror the CLI and return one text item of compact JSON
-(exception: `learn`, which returns markdown). The embedded skill arrives as `instructions`, so
-a connected agent starts knowing the loop. The server resolves the package from its working
+(exception: `learn`, which returns markdown). Its `instructions` are one short paragraph — the
+first move and a pointer here — so they survive a client relaying many servers; the embedded
+skill itself is `learn { topic = "skill" }` (`prova learn skill`). The server resolves the package from its working
 directory once, at startup — but any call can retarget with `package` (a directory or manifest
 path), which resolves FRESH, so a package you just scaffolded works without a restart.
 
@@ -42,4 +43,5 @@ Topics are also protocol-native resources: `prova://learn/<topic>` and `prova://
 content as the `learn` tool.
 
 See also: `prova learn running` (the selection axes) · `prova learn project` (what it answers
-about here) · `prova learn evidence` (the account agents read)
+about here) · `prova learn evidence` (the account agents read) · `prova learn skill` (the whole
+agent skill)

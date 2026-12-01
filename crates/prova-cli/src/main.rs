@@ -622,7 +622,7 @@ mod tests {
     /// doc names is real; this one: every verb a user can type is documented).
     ///
     /// A UNIT test on purpose, not a black-box `.prova.lua` proof: the invariant is a correspondence
-    /// between two in-process source tables (`VERBS` ↔ `Topic::resolve`). Recovering the verb list
+    /// between two in-process source tables (`VERBS` ↔ `learn::resolves`). Recovering the verb list
     /// black-box would mean parsing `--help` — fragile and indirect for no gain. Adding a verb with
     /// no learn home fails HERE, so the invariant cannot silently rot (docs/plans/terminology.md).
     #[test]
@@ -634,7 +634,7 @@ mod tests {
                 continue;
             }
             assert!(
-                learn::Topic::resolve(verb.name).is_some(),
+                learn::resolves(verb.name),
                 "`prova {name}` has no learn topic — `prova learn {name}` would dead-end. Give it a \
                  topic key, or a command-keyword alias in learn.rs (docs/plans/terminology.md).",
                 name = verb.name,
