@@ -1,0 +1,92 @@
+--- Two checkouts never share a cargo target (ergon:E/prova-worktree-own-target, C's report). A session launched in
+--- a home exports the home's CARGO_TARGET_DIR and CARGO_BUILD_BUILD_DIR, and a git worktree made inside the home
+--- inherits them: `prova lock cargo -- cargo nextest run` there built on the home's space, and cargo, which names a
+--- path crate's units by workspace-relative path and judges them by mtime, compiled the worktree against the home's
+--- newer crate. Through `prova.bin` (the subject): the home keeps its pair, the nested worktree builds in its own
+--- space beside the home's (same root, claimed for it), said by name, and a pair outside every checkout is kept as given.
+---
+--- The command `prova lock` wraps is a stand-in named `cargo` that prints the two dirs it was handed, so the proof
+--- reads exactly what cargo would build into, without building.
+
+local function sh(t, cmd, cwd)
+  local r = shell.run(cmd, { cwd = cwd, merge_stderr = true, timeout = "60s" })
+  t:expect(r.code, r.stdout):equals(0)
+  return r
+end
+
+--- A committed cargo package with a prova.toml at `dir`, its own git checkout.
+local function checkout(t, dir)
+  fs.mkdir(dir .. "/src")
+  fs.write(dir .. "/Cargo.toml", '[package]\nname = "probe"\nversion = "0.1.0"\nedition = "2021"\n')
+  fs.write(dir .. "/src/lib.rs", "")
+  fs.write(dir .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(dir .. "/.gitignore", "target\nwt\n")
+  sh(t, { "git", "init", "-q", "." }, dir)
+  sh(t, { "git", "add", "-A" }, dir)
+  sh(t, { "git", "-c", "user.name=p", "-c", "user.email=p@p", "commit", "-q", "-m", "probe" }, dir)
+end
+
+--- `prova lock cargo -- <stand-in> build` at `cwd` with the pair `space` exported: what the stand-in was handed.
+local function locked(t, shim, cwd, space)
+  local r = shell.run({ prova.bin, "lock", "cargo", "--", shim, "build" }, {
+    cwd = cwd,
+    merge_stderr = true,
+    timeout = "120s",
+    env = { CARGO_TARGET_DIR = space .. "/target", CARGO_BUILD_BUILD_DIR = space .. "/build" },
+  })
+  t:expect(r.code, r.stdout):equals(0)
+  return r.stdout
+end
+
+prova.test("a worktree nested in a home never builds on the home's target or build dir", {
+  proves = "C's E0533/E0004: a worktree inside substrate--C's home took the home's build-dir lease and built on its warm target, so a gate there is green or red for a tree that isn't the head",
+}, function(t)
+  local d = t:tempdir()
+  local shim = d .. "/bin/cargo"
+  fs.mkdir(d .. "/bin")
+  fs.write(shim, '#!/bin/sh\necho "TARGET=$CARGO_TARGET_DIR"\necho "BUILD=$CARGO_BUILD_BUILD_DIR"\n')
+  sh(t, { "chmod", "+x", shim })
+  local home, space = d .. "/home", d .. "/space"
+  fs.mkdir(home)
+  checkout(t, home)
+  sh(t, { "git", "worktree", "add", "-q", "--detach", "wt" }, home)
+
+  local at_home = locked(t, shim, home, space)
+  t:expect(at_home, "the home keeps its pair"):contains("TARGET=" .. space .. "/target")
+  t:expect(at_home):contains("BUILD=" .. space .. "/build")
+
+  local in_wt = locked(t, shim, home .. "/wt", space)
+  t:expect(in_wt, "said by name"):contains("CARGO_BUILD_BUILD_DIR named")
+  t:expect(in_wt):contains("another checkout's space")
+  -- Beside the home's space, in its root, never under the checkout (a worktree builds tens of GB; off the space root
+  -- it fills the internal drive), and claimed for the worktree there by value.
+  local own = in_wt:match("TARGET=([^\n]*)/target\n")
+  t:expect(own ~= nil, in_wt):is_true()
+  t:expect(own, "the worktree's own space, beside the home's"):matches("/checkout%-%x+$")
+  t:expect(own:find("/home/wt", 1, true), "never under the checkout: " .. own):equals(nil)
+  t:expect(in_wt, "and its own build dir there"):contains("BUILD=" .. own .. "/build\n")
+  t:expect(fs.read(own .. "/.prova-checkout"), "the space is the worktree's, by value"):contains("/home/wt")
+  for _, handed in ipairs({ in_wt:match("TARGET=([^\n]*)"), in_wt:match("BUILD=([^\n]*)") }) do
+    t:expect(handed:find("/space/", 1, true), "cargo is handed nothing of the home's space: " .. handed):equals(nil)
+  end
+
+  local again = locked(t, shim, home, space)
+  t:expect(again, "the home still keeps its own"):contains("BUILD=" .. space .. "/build")
+end)
+
+prova.test("a pair outside every checkout is kept as given", {
+  proves = "the fix replaces only another checkout's dirs: a gate's own CARGO_TARGET_DIR (Herald's work/target) or a user's explicit choice is never moved",
+}, function(t)
+  local d = t:tempdir()
+  local shim = d .. "/bin/cargo"
+  fs.mkdir(d .. "/bin")
+  fs.write(shim, '#!/bin/sh\necho "TARGET=$CARGO_TARGET_DIR"\necho "BUILD=$CARGO_BUILD_BUILD_DIR"\n')
+  sh(t, { "chmod", "+x", shim })
+  local tree, space = d .. "/tree", d .. "/mine"
+  fs.mkdir(tree)
+  checkout(t, tree)
+  local out = locked(t, shim, tree, space)
+  t:expect(out, "kept as given"):contains("TARGET=" .. space .. "/target")
+  t:expect(out):contains("BUILD=" .. space .. "/build")
+  t:expect(out:find("another checkout", 1, true), out):equals(nil)
+end)
