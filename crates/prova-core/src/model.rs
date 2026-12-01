@@ -395,8 +395,9 @@ pub struct Summary {
     /// The build dir whose `.space-lease` this run held, when it held one: the run's own fact (D m/34505), set by
     /// the run that took the lease, never a process-wide value another run in the same process could leave behind.
     pub build_dir: Option<String>,
-    /// Why this run's `cargo:dep-info` passes aren't filed: one of its commands built outside the dir the expansion
-    /// reads (crate::cargo_deps::watched). The run's own fact, kept in its own Lua state, as `build_dir` is.
+    /// Why this run's `cargo:dep-info` passes aren't filed: the first of its commands prova can't read (anything but
+    /// an argv cargo build verb, crate::cargo_deps::unreadable), or one that built outside the dir the expansion reads
+    /// (crate::cargo_deps::watched). The run's own fact, kept in its own Lua state, as `build_dir` is.
     pub dep_info_elsewhere: Option<String>,
 }
 

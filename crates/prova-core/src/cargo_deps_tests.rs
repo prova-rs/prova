@@ -315,9 +315,129 @@ fn each_run_watches_its_own_commands() {
     let (one, two) = (mlua::Lua::new(), mlua::Lua::new());
     watch(&one, Some(Path::new("/r/pkg")));
     watch(&two, Some(Path::new("/r/pkg")));
-    note(&one, &["cargo".into(), "build".into(), "--target-dir".into(), "/elsewhere".into()], &[], None);
-    note(&two, &["cargo".into(), "build".into()], &[], None);
+    let elsewhere: Vec<String> = ["cargo", "build", "--target-dir", "/elsewhere"].map(String::from).into();
+    let plain: Vec<String> = ["cargo", "build"].map(String::from).into();
+    let path = cargo_on_path("each-run");
+    note(&one, &Launched::Argv(&elsewhere), &path, None);
+    note(&two, &Launched::Argv(&plain), &path, None);
     assert!(watched(&one).is_some(), "the first run saw it");
     assert_eq!(watched(&two), None, "the second run is its own");
     assert_eq!(watched(&mlua::Lua::new()), None, "a state not watched says nothing");
+}
+
+/// An env overlay whose PATH holds an executable `cargo`: the spawn resolves argv0 through the command's own PATH.
+fn cargo_on_path(tag: &str) -> Vec<(String, String)> {
+    let bin = tmp(tag);
+    write(&bin.join("cargo"), "#!/bin/sh\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(bin.join("cargo"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    vec![("PATH".to_string(), bin.display().to_string())]
+}
+
+/// What a resolver on a PATH holding `cargo`, `sh`, `bash`, `make`, `env` and `git` would answer.
+fn on_path(p: &str) -> Option<PathBuf> {
+    if p.contains('/') {
+        return Some(PathBuf::from(p));
+    }
+    ["cargo", "sh", "bash", "make", "env", "git"].contains(&p).then(|| Path::new("/usr/bin").join(p))
+}
+
+fn argv(s: &str) -> Vec<String> {
+    s.split_whitespace().map(str::to_owned).collect()
+}
+
+/// E m/62443, L m/62447, D m/62449: an allow-list. Reviewers found seven ways a command runs cargo in another
+/// workspace that no word-parse reads; each is a command prova can't read, refused by name, so the run files nothing.
+#[test]
+fn a_command_prova_cannot_read_is_refused_by_name() {
+    let shell = |s: &str| unreadable(&Launched::Shell(s), &on_path);
+    let run = |s: &str| unreadable(&Launched::Argv(&argv(s)), &on_path);
+    for s in [
+        "cd ../other && cargo build",
+        "../other&&cargo build",
+        "(cd ../other && cargo build)",
+        "pushd ../other && cargo build",
+        "cargo build",
+    ] {
+        let why = shell(s).unwrap_or_else(|| panic!("a shell string files nothing: {s}"));
+        assert!(why.starts_with("a command prova can't read ran: `") && why.ends_with("(a shell string)"), "{why}");
+    }
+    let mut sh_c = argv("sh -c");
+    sh_c.push("cd ../other && cargo build".into());
+    assert_eq!(
+        unreadable(&Launched::Argv(&sh_c), &on_path).as_deref(),
+        Some("a command prova can't read ran: `sh -c cd ../other && cargo build`")
+    );
+    for s in ["./build.sh", "make", "env -C ../other cargo build", "git status", "bash x.sh"] {
+        assert_eq!(run(s), Some(format!("a command prova can't read ran: `{s}`")), "{s}");
+    }
+    assert_eq!(run("cargo run --bin x").as_deref(), Some("`cargo run` runs arbitrary code: `cargo run --bin x`"));
+    assert_eq!(
+        run("cargo xtask install").as_deref(),
+        Some("`cargo xtask` is an alias or external subcommand: `cargo xtask install`")
+    );
+    assert_eq!(
+        run("cargo +nightly xtask").as_deref(),
+        Some("`cargo xtask` is an alias or external subcommand: `cargo +nightly xtask`")
+    );
+    assert_eq!(
+        run("cargo nextest list").as_deref(),
+        Some("`cargo nextest` is an alias or external subcommand: `cargo nextest list`")
+    );
+    assert!(run("cargo -C ../other build").is_some_and(|w| w.contains("`-C` before its subcommand")));
+    assert!(run("cargo").is_some(), "no subcommand");
+    assert!(run("nope build").is_some_and(|w| w.ends_with("(`nope` isn't on PATH)")));
+}
+
+/// The allowed verbs, as argv cargo, still file; `cargo +toolchain` is cargo with its verb after the toolchain; the
+/// program is judged by the file name of the path the spawn would run, not by its spelling.
+#[test]
+fn an_argv_cargo_build_verb_is_read() {
+    let run = |s: &str| unreadable(&Launched::Argv(&argv(s)), &on_path);
+    for s in [
+        "cargo build --offline -q",
+        "cargo check",
+        "cargo clippy -- -D warnings",
+        "cargo test --offline",
+        "cargo doc",
+        "cargo fmt --check",
+        "cargo bench",
+        "cargo nextest run --profile ci",
+        "cargo +nightly clippy",
+        "/home/u/.cargo/bin/cargo build",
+    ] {
+        assert_eq!(run(s), None, "{s}");
+    }
+    let to = |p: &'static str| move |_: &str| Some(PathBuf::from(p));
+    assert_eq!(unreadable(&Launched::Argv(&argv("cargo build")), &to("/opt/rust/bin/cargo")), None);
+    assert!(
+        unreadable(&Launched::Argv(&argv("cargo build")), &to("/opt/shims/wrapper")).is_some(),
+        "resolved, not spelled"
+    );
+    let long = format!("cargo xtask {}", "x".repeat(80));
+    assert!(run(&long).is_some_and(|w| w.ends_with("…`")), "a long command is cut");
+}
+
+/// The run says its refusal once, naming the first command it couldn't read; an allowed command that builds elsewhere
+/// is still judged by [`elsewhere`].
+#[test]
+fn the_first_unreadable_command_is_the_runs_reason() {
+    let path = cargo_on_path("first-unreadable");
+    let lua = mlua::Lua::new();
+    watch(&lua, Some(Path::new("/r/pkg")));
+    let build = argv("cargo build");
+    note(&lua, &Launched::Argv(&build), &path, None);
+    assert_eq!(watched(&lua), None, "an argv cargo build in the package files");
+    note(&lua, &Launched::Shell("make all"), &path, None);
+    let xtask = argv("cargo xtask");
+    note(&lua, &Launched::Argv(&xtask), &path, None);
+    assert_eq!(watched(&lua).as_deref(), Some("a command prova can't read ran: `make all` (a shell string)"));
+
+    let lua = mlua::Lua::new();
+    watch(&lua, Some(Path::new("/r/pkg")));
+    note(&lua, &Launched::Argv(&build), &path, Some("/r/other"));
+    assert!(watched(&lua).is_some_and(|w| w.contains("outside the package")), "elsewhere still judges an allowed verb");
 }

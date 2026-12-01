@@ -152,11 +152,27 @@ any prior green whose key matches is reused, even though the tree around it chan
   m/60705). Dep-info paths are relative to the root that built them, and a build dir is shared
   (another checkout of the repo, an older build), so a dir the leaf's cargo didn't use can hold
   units genuinely fresh for this tree (an identical build script) and still lack what the leaf
-  read. Two guards: (1) where prova launches a command (`shell.run`, `shell.spawn`), one that names
-  its own build dir (a dir variable in its `env` set to another value than prova's own,
-  `--target-dir`, a `--config` naming a dir, or a dir variable assigned in a shell string) keeps
-  every `cargo:dep-info` pass of that run from being filed, said once by name. Judged per run, not
-  per leaf, so it costs reuse, never a verdict. (2) Each unit is judged by cargo's own freshness
+  read. Two guards: (1) where prova launches a command (`shell.run`, `shell.spawn`), the run files
+  `cargo:dep-info` only if EVERY command it launched is one prova can read (an allow-list, E
+  m/62443, L m/62447, D m/62449): an argv command (a table, never a string run through a shell)
+  whose program, resolved through PATH as the spawn would, is named `cargo`, running `build`,
+  `check`, `clippy`, `test`, `doc`, `fmt`, `bench` or `nextest run` (after a rustup `+toolchain`,
+  if any). No parse closes the alternative: reviewers found seven ways a command runs cargo in
+  another workspace that a word-parse misses (`sh -c "cd ../other && cargo build"`,
+  `cd ../other&&cargo` as one string, `./build.sh`, `make`, a subshell, `pushd`, `env -C`). So any
+  shell string, any other program, `cargo run` (it runs arbitrary code), an alias or external
+  subcommand (`cargo xtask`), and a flag before the subcommand (`cargo -C dir build`) files nothing
+  for that run. An allowed command is still judged for naming its own build dir or workspace: a
+  dir variable in its `env` set to another value than prova's own, `--target-dir`, a `--config`
+  naming a dir, a `cwd` or `--manifest-path` outside the package. The run says its refusal once,
+  naming the first command it couldn't read (`Summary::dep_info_elsewhere`). Judged per run, not
+  per leaf, so it costs reuse, never a verdict.
+  **What no parse of prova's own commands closes:** code those verbs run, a test binary or a
+  `build.rs`, can itself launch cargo in another tree. It inherits the `CARGO_TARGET_DIR` and
+  `CARGO_BUILD_BUILD_DIR` prova handed down, so it builds into our dir (Horai's black-box tests
+  spawn cargo in temp worktrees, exactly so). Guard (2) leaves out such a unit when it would
+  rebuild against this tree, but one that reads as fresh here joins the key as ours. The allow-list
+  is not total; no row is owed for this, and it is said here so it isn't read as one. (2) Each unit is judged by cargo's own freshness
   rule against the tree as it stood when the run began: a `.d` naming a missing file, or a file
   newer than itself, or a script report naming a file newer than itself, is a unit cargo would
   rebuild here, so it's another tree's and left out. Every doubt keeps a unit, since a kept unit

@@ -349,6 +349,86 @@ pub fn elsewhere(
     None
 }
 
+/// A command prova launched, as the run's watch reads it: an argv run directly, or one string run
+/// through a shell (`shell.run("…")`), whose words no parse can honestly read.
+pub enum Launched<'a> {
+    Argv(&'a [String]),
+    Shell(&'a str),
+}
+
+/// The cargo subcommands a run may launch and still file its dep-info (E m/62443, L m/62447, D
+/// m/62449), with `nextest run` beside them: each builds this workspace with cargo itself, so its
+/// units land in the dir the expansion reads, and [`elsewhere`] judges the rest of its words.
+const READ_VERBS: [&str; 7] = ["build", "check", "clippy", "test", "doc", "fmt", "bench"];
+
+/// Why a command this run launched is one prova can't read, or `None` when it's an argv cargo
+/// command running a subcommand in [`READ_VERBS`] (or `nextest run`). An allow-list, because no
+/// parse of what a command may do closes it: a shell string (`sh -c "cd ../other && cargo build"`,
+/// a subshell, `pushd`), a script, `make`, `env -C`, each can run cargo in another workspace. So
+/// any shell string, any program that isn't cargo, `cargo run` (it runs arbitrary code), an alias
+/// or external subcommand (`cargo xtask`), and a flag before the subcommand (`cargo -C dir build`)
+/// is refused by name, and the run files no `cargo:dep-info` pass. The program is judged by the
+/// file name of the path the spawn would run (`resolve`: argv0 through PATH), not by its spelling;
+/// rustup's `cargo +toolchain` is cargo, judged by the subcommand after it.
+pub fn unreadable(launched: &Launched<'_>, resolve: &dyn Fn(&str) -> Option<PathBuf>) -> Option<String> {
+    let argv = match launched {
+        Launched::Shell(s) => return Some(format!("a command prova can't read ran: `{}` (a shell string)", shown(s))),
+        Launched::Argv(argv) => *argv,
+    };
+    let whole = shown(&argv.join(" "));
+    let Some(program) = argv.first() else { return Some("an empty command ran".to_string()) };
+    let Some(path) = resolve(program) else {
+        return Some(format!("a command prova can't read ran: `{whole}` (`{program}` isn't on PATH)"));
+    };
+    if path.file_name().is_none_or(|n| n != "cargo") {
+        return Some(format!("a command prova can't read ran: `{whole}`"));
+    }
+    let mut rest = &argv[1..];
+    if rest.first().is_some_and(|w| w.starts_with('+')) {
+        rest = &rest[1..];
+    }
+    match rest {
+        [verb, ..] if READ_VERBS.contains(&verb.as_str()) => None,
+        [nextest, run, ..] if nextest == "nextest" && run == "run" => None,
+        [verb, ..] if verb == "run" => Some(format!("`cargo run` runs arbitrary code: `{whole}`")),
+        [flag, ..] if flag.starts_with('-') => {
+            Some(format!("a cargo command prova can't read ran (`{flag}` before its subcommand): `{whole}`"))
+        }
+        [verb, ..] => Some(format!("`cargo {verb}` is an alias or external subcommand: `{whole}`")),
+        [] => Some(format!("a cargo command with no subcommand ran: `{whole}`")),
+    }
+}
+
+/// A command as a reason names it: on one line, cut at 60 characters.
+fn shown(s: &str) -> String {
+    const MAX: usize = 60;
+    let flat = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= MAX {
+        return flat;
+    }
+    format!("{}…", flat.chars().take(MAX - 1).collect::<String>())
+}
+
+/// The path a spawn of `program` would run: a name with a `/` as it's spelled, any other through
+/// `path` (the command's PATH), the first executable file there.
+pub fn resolve_program(program: &str, path: Option<&str>) -> Option<PathBuf> {
+    if program.contains('/') {
+        return Some(PathBuf::from(program));
+    }
+    std::env::split_paths(path?).map(|d| d.join(program)).find(|p| std::fs::metadata(p).is_ok_and(|m| executable(&m)))
+}
+
+#[cfg(unix)]
+fn executable(m: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    m.is_file() && m.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn executable(m: &std::fs::Metadata) -> bool {
+    m.is_file()
+}
+
 /// What one run's commands said of where they built (ergon:E/dep-info-leafs-own-build-dir): kept in that run's own
 /// Lua state, so a process serving many runs at once (prova's MCP face) never mixes them (L m/61395, D m/61396).
 /// The run's Summary carries it out (`Summary::dep_info_elsewhere`), as `build_dir` is (D m/34505).
@@ -362,14 +442,25 @@ pub fn watch(lua: &mlua::Lua, root: Option<&Path>) {
     lua.set_app_data(Watch { root: root.map(Path::to_path_buf), reason: std::sync::Mutex::new(None) });
 }
 
-/// Judge a command this run is launching ([`elsewhere`]) and keep its first reason. A state not watched notes nothing.
-pub fn note(lua: &mlua::Lua, words: &[String], env: &[(String, String)], cwd: Option<&str>) {
+/// Judge a command this run is launching: first whether prova can read it at all ([`unreadable`]), then whether it
+/// builds elsewhere ([`elsewhere`]). The run keeps its first reason, so the refusal is said once, naming the first
+/// command it couldn't read. A state not watched notes nothing.
+pub fn note(lua: &mlua::Lua, launched: &Launched<'_>, env: &[(String, String)], cwd: Option<&str>) {
     let Some(watch) = lua.app_data_ref::<Watch>() else { return };
-    let here = std::env::current_dir().unwrap_or_default();
-    let own = |k: &str| std::env::var(k).ok();
-    if let Some(why) = elsewhere(words, env, cwd, (watch.root.as_deref(), &here), &own) {
-        watch.reason.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert(why);
+    let mut reason = watch.reason.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if reason.is_some() {
+        return;
     }
+    // The PATH the spawn resolves argv0 through: the command's env overlay's, else prova's own.
+    let path =
+        env.iter().rev().find(|(k, _)| k == "PATH").map(|(_, v)| v.clone()).or_else(|| std::env::var("PATH").ok());
+    let resolve = |p: &str| resolve_program(p, path.as_deref());
+    *reason = unreadable(launched, &resolve).or_else(|| {
+        let Launched::Argv(words) = launched else { return None };
+        let here = std::env::current_dir().unwrap_or_default();
+        let own = |k: &str| std::env::var(k).ok();
+        elsewhere(words, env, cwd, (watch.root.as_deref(), &here), &own)
+    });
 }
 
 /// This run's reason, if any of its commands built elsewhere: no [`DEP_INFO`] pass of the run is filed then. Judged

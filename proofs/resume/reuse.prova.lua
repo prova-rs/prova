@@ -383,6 +383,91 @@ end)
   t:expect(count(sb, "builds"), "nothing was filed from another tree's reads, so the leaf executes again"):equals(2)
 end)
 
+--- The leaf's file: it counts its executions, builds in-tree with argv cargo, then runs `extra` (Lua source).
+local function leaf(sb, extra)
+  fs.write(sb.pkg .. "/proofs/build_test.lua", string.format([[
+prova.test("builds", { inputs = { "cargo:dep-info", "Cargo.toml" } }, function(t)
+  local path = %q .. "/builds"
+  local n = fs.exists(path) and tonumber(fs.read(path)) or 0
+  fs.write(path, tostring(n + 1))
+  local r = shell.run({ "cargo", "build", "--offline", "-q" }, { cwd = prova.root, timeout = "300s" })
+  t:expect(r.code, r.stderr or ""):equals(0)
+  %s
+end)
+]], sb.counts, extra))
+end
+
+--- An allow-list (E m/62443, L m/62447, D m/62449): a run files `cargo:dep-info` only when every
+--- command it launched is argv cargo running a build verb (build, check, clippy, test, doc, fmt,
+--- bench, `nextest run`). Reviewers found seven ways a command runs cargo in another workspace that
+--- no word-parse reads; each, and `cargo run` and an alias, is a command prova can't read. Here the
+--- leaf builds in-tree, then runs cargo in another checkout (sharing the dir prova reads, as the
+--- leaf's env hands down) by one of those doors: the pass isn't filed, said once by name, naming
+--- that command, and the next run executes the leaf again.
+local escapes = {
+  { "sh -c", [[shell.run({ "sh", "-c", "cd ../other && cargo build --offline -q" }, { cwd = prova.root })]],
+    "a command prova can't read ran: `sh -c cd ../other && cargo build --offline -q`" },
+  { "a shell string", [[shell.run("cd ../other&&cargo build --offline -q", { cwd = prova.root })]],
+    "a command prova can't read ran: `cd ../other&&cargo build --offline -q` (a shell string)" },
+  { "a script", [[shell.run({ "./build.sh" }, { cwd = prova.root })]], "a command prova can't read ran: `./build.sh`" },
+  { "make", [[shell.run({ "make", "-s" }, { cwd = prova.root })]], "a command prova can't read ran: `make -s`" },
+  { "a subshell", [[shell.run("(cd ../other && cargo build --offline -q)", { cwd = prova.root })]],
+    "(a shell string)" },
+  { "pushd", [[shell.run("pushd ../other >/dev/null && cargo build --offline -q", { cwd = prova.root })]],
+    "a command prova can't read ran: `pushd ../other" },
+  { "env -C", [[shell.run({ "env", "-C", "../other", "cargo", "build", "--offline", "-q" }, { cwd = prova.root })]],
+    "a command prova can't read ran: `env -C ../other cargo build --offline -q`" },
+  { "cargo run", [[shell.run({ "cargo", "run", "--offline", "-q" }, { cwd = prova.root })]],
+    "`cargo run` runs arbitrary code: `cargo run --offline -q`" },
+  { "cargo xtask", [[shell.run({ "cargo", "xtask" }, { cwd = prova.root })]],
+    "`cargo xtask` is an alias or external subcommand: `cargo xtask`" },
+}
+for _, e in ipairs(escapes) do
+  local name, extra, reason = e[1], e[2], e[3]
+  prova.test("a cargo leaf keyed on its dep-info: a command prova can't read files nothing (" .. name .. ")", {
+    requires = { "git", "cargo", "make" },
+  }, function(t)
+    local sb = t:use(crate)
+    local other = sb.pkg .. "/../other"
+    fs.mkdir(other .. "/src")
+    fs.write(other .. "/Cargo.toml", '[package]\nname = "o"\nversion = "0.1.0"\nedition = "2021"\n[workspace]\n')
+    fs.write(other .. "/src/main.rs", "fn main() {}\n")
+    fs.write(sb.pkg .. "/build.sh", "#!/bin/sh\ncd ../other && cargo build --offline -q\n")
+    shell.run({ "chmod", "+x", sb.pkg .. "/build.sh" }, { check = true })
+    fs.write(sb.pkg .. "/Makefile", "all:\n\tcd ../other && cargo build --offline -q\n")
+    leaf(sb, extra)
+    local first = cargo_run(sb.pkg, "--reuse")
+    t:expect(first.code, first.stdout):equals(0)
+    t:expect(first.stdout, "said by name, naming the command"):contains(reason)
+    t:expect(first.stdout, "said once"):contains("its passes are not filed, so they execute next time")
+    local again = cargo_run(sb.pkg, "--reuse")
+    t:expect(again.stdout, "nothing was filed, so nothing carries"):never():contains("1 reused (inputs unchanged)")
+    t:expect(count(sb, "builds"), "the leaf executes again"):equals(2)
+  end)
+end
+
+--- The allowed verbs, as argv cargo in the tree, still file and carry.
+local allowed = {
+  { "cargo clippy", [[shell.run({ "cargo", "clippy", "--offline", "-q" }, { cwd = prova.root, check = true })]], "cargo" },
+  { "cargo nextest run", [[shell.run({ "cargo", "nextest", "run", "--offline", "--no-tests=pass" }, { cwd = prova.root, check = true })]],
+    "cargo-nextest" },
+}
+for _, a in ipairs(allowed) do
+  local name, extra, tool = a[1], a[2], a[3]
+  prova.test("a cargo leaf keyed on its dep-info: argv " .. name .. " in the tree still files", {
+    requires = { "git", "cargo", tool },
+  }, function(t)
+    local sb = t:use(crate)
+    leaf(sb, extra)
+    local first = cargo_run(sb.pkg, "--reuse")
+    t:expect(first.code, first.stdout):equals(0)
+    t:expect(first.stdout, "nothing refused"):never():contains("its passes are not filed")
+    local again = cargo_run(sb.pkg, "--reuse")
+    t:expect(again.stdout, "its pass was filed, and carries"):contains("1 reused (inputs unchanged)")
+    t:expect(count(sb, "builds")):equals(1)
+  end)
+end
+
 --- A `cargo:dep-info` leaf leaves the toolchain's sysroot out as pinned by tools, so its key always
 --- asks `rustc -vV`, declared or not (D m/60432). Here the leaf declares no tools, and a `rustc` on
 --- PATH answers -vV with a commit hash read from a file, passing every other call to the real one.
