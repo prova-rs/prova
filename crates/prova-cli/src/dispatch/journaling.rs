@@ -195,18 +195,6 @@ pub(super) fn plan_journal(
     }))
 }
 
-/// Where input-keyed passes are filed (docs/plans/resume.md#phase-2). Under `PROVA_VAR_DIR` it is the
-/// override ROOT's `reuse/`, not the package-keyed state dir beneath it: that dir is keyed by the
-/// checkout's PATH, and the store exists so a gate on a fresh checkout (Herald's throwaway trees)
-/// can carry a pass from the checkout that earned it. Sharing is sound because every key already
-/// names the leaf, its declaring file's package-relative path and bytes, and its inputs' bytes.
-pub(crate) fn reuse_store(home: &Home) -> std::path::PathBuf {
-    match crate::var::override_root() {
-        Ok(Some(root)) => root.join("reuse"),
-        _ => crate::var::path(home).join("reuse"),
-    }
-}
-
 /// Where module adapters file all-green accounts: beside the reuse store, at the override root under
 /// `PROVA_VAR_DIR`, so a fresh checkout is served what a lane's run filed.
 pub(crate) fn conduct_store(home: &Home) -> std::path::PathBuf {
@@ -295,11 +283,13 @@ fn plan_input_reuse(
     if cli.update_snapshots && !cli.reuse {
         return Ok(()); // a pass that rewrote its own expectation is not filed
     }
-    let store = reuse_store(h);
-    if cli.reuse && std::fs::create_dir_all(&store).is_err() {
-        eprintln!("prova: --reuse: the store {} cannot be created", store.display());
+    let store = crate::var::store(h);
+    let dir = store.home_of(prova_core::StateKind::Reuse);
+    if cli.reuse && std::fs::create_dir_all(&dir).is_err() {
+        eprintln!("prova: --reuse: the store {} cannot be created", dir.display());
         return Err(crate::exit::host());
     }
+    let store = std::sync::Arc::new(store);
     *config = std::mem::take(config).with_input_reuse(Some(prova_core::reuse::InputReuse { store, carry: cli.reuse }));
     Ok(())
 }
@@ -457,9 +447,10 @@ fn file_input_passes(
     let passed: std::collections::BTreeSet<String> =
         executed.iter().filter(|(_, e)| **e == record::Executed::Passed).map(|(p, _)| p.clone()).collect();
     if let Err(e) =
-        prova_core::reuse::file_passes(&ir.store, config.project_dir(), &summary.input_keys, &passed, run_id)
+        prova_core::reuse::file_passes(ir.store.as_ref(), config.project_dir(), &summary.input_keys, &passed, run_id)
     {
-        eprintln!("prova: --reuse store {} could not be written ({e}); passes not filed", ir.store.display());
+        let at = ir.store.location(prova_core::StateKind::Reuse);
+        eprintln!("prova: --reuse store {at} could not be written ({e}); passes not filed");
     }
 }
 

@@ -627,10 +627,11 @@ mod unix {
         if let Ok(text) = serde_json::to_string_pretty(&summary) {
             let _ = std::fs::write(&summary_path, text);
         }
-        if let Ok(var) = crate::var::dir(home) {
-            let ledger = var.join(prova_core::ledger::FLAKES_LEDGER);
-            if let Err(e) = prova_core::ledger::append_flakes(&ledger, &flakes) {
-                eprintln!("prova stress: the flake ledger {} could not be written ({e})", ledger.display());
+        if crate::var::dir(home).is_ok() {
+            let store = crate::var::store(home);
+            if let Err(e) = prova_core::ledger::append_flakes(&store, &flakes) {
+                let ledger = prova_core::StateStore::location(&store, prova_core::StateKind::Flakes);
+                eprintln!("prova stress: the flake ledger {ledger} could not be written ({e})");
             }
         }
         let failing: Vec<(&String, &Tally)> = tallies.iter().filter(|(_, t)| t.fail > 0).collect();

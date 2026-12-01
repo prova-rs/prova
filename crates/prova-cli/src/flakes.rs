@@ -211,10 +211,11 @@ pub(crate) fn append_ledger(home: Option<&crate::home::Home>, events: &[FlakeEve
     if events.is_empty() {
         return;
     }
-    if let Ok(dir) = crate::var::dir(h) {
-        let ledger = dir.join(prova_core::ledger::FLAKES_LEDGER);
-        if let Err(e) = prova_core::ledger::append_flakes(&ledger, events) {
-            eprintln!("prova: the flake ledger {} could not be written ({e})", ledger.display());
+    if crate::var::dir(h).is_ok() {
+        let store = crate::var::store(h);
+        if let Err(e) = prova_core::ledger::append_flakes(&store, events) {
+            let ledger = prova_core::StateStore::location(&store, prova_core::StateKind::Flakes);
+            eprintln!("prova: the flake ledger {ledger} could not be written ({e})");
         }
     }
 }

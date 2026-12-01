@@ -379,7 +379,7 @@ pub(super) fn plan_input_reuse(
             keys.insert(path, if reads { format!("{key}{}", crate::reuse::READS_SUFFIX) } else { key });
         }
     }
-    let carried = if ir.carry { crate::reuse::carried(&ir.store, root, &keys, &config.reuse) } else { BTreeMap::new() };
+    let carried = if ir.carry { crate::reuse::carried(ir.store.as_ref(), root, &keys, &config.reuse) } else { BTreeMap::new() };
     (keys, carried)
 }
 

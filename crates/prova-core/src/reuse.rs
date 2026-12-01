@@ -13,14 +13,17 @@
 //! declaration is the author's claim that the verdict reads nothing else, and the record says the
 //! verdict was carried on that claim rather than pretending it ran.
 //!
-//! The STORE is one small JSON file per key under the state directory: written to a temp name and
-//! renamed (a killed run leaves no torn entry), only ever for a pass, pruned by age.
+//! The STORE is one small JSON record per key, [`Kind::Reuse`] of a [`StateStore`] (the file store
+//! keeps one file per key, written to a temp name and renamed, so a killed run leaves no torn entry),
+//! only ever for a pass, pruned by age.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
+
+use crate::state_store::{Kind, StateStore};
 
 /// The key's version tag: bump it whenever what a key covers changes, so no old entry can match.
 /// v3: a leaf's declared `tools` (their stdout) join the key.
@@ -40,12 +43,12 @@ pub const TOOL_WITHIN: Duration = Duration::from_secs(30);
 /// and a pass this old is a poor warrant anyway.
 pub const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
-/// What a run hands the engine for input-keyed reuse: where the store lives and whether this run
-/// may CARRY from it (`--reuse`). Keys are computed whenever a store exists, so a plain run seeds
-/// what a later `--reuse` may carry.
+/// What a run hands the engine for input-keyed reuse: the store its passes are filed in and whether
+/// this run may CARRY from it (`--reuse`). Keys are computed whenever a store exists, so a plain run
+/// seeds what a later `--reuse` may carry.
 #[derive(Debug, Clone)]
 pub struct InputReuse {
-    pub store: PathBuf,
+    pub store: std::sync::Arc<dyn StateStore>,
     pub carry: bool,
 }
 
@@ -217,26 +220,19 @@ pub fn file_digest(path: &Path) -> String {
     }
 }
 
-fn entry_path(store: &Path, key: &str) -> PathBuf {
-    store.join(format!("{key}.json"))
-}
-
 /// The pass filed under `key` for `path`, if any. An entry for another path (a collision, a
-/// hand-edit) or one that does not parse is no pass.
-pub fn lookup(store: &Path, key: &str, path: &str) -> Option<Entry> {
-    let text = std::fs::read_to_string(entry_path(store, key)).ok()?;
-    let entry: Entry = serde_json::from_str(&text).ok()?;
+/// hand-edit), one that does not parse, or one the store cannot read is no pass.
+pub fn lookup(store: &dyn StateStore, key: &str, path: &str) -> Option<Entry> {
+    let bytes = store.get(Kind::Reuse, key).ok()??;
+    let entry: Entry = serde_json::from_str(std::str::from_utf8(&bytes).ok()?).ok()?;
     (entry.path == path && entry.schema == 1).then_some(entry)
 }
 
-/// File a PASS under `key`. Written whole to a temp name and renamed, so a reader never sees half
-/// an entry. Overwrites: a later execution of the same question is the fresher witness.
-pub fn record(store: &Path, key: &str, entry: &Entry) -> std::io::Result<()> {
-    std::fs::create_dir_all(store)?;
+/// File a PASS under `key`, whole (the store never shows a reader half an entry). Overwrites: a
+/// later execution of the same question is the fresher witness.
+pub fn record(store: &dyn StateStore, key: &str, entry: &Entry) -> std::io::Result<()> {
     let text = serde_json::to_string(entry).map_err(std::io::Error::other)?;
-    let tmp = store.join(format!(".{key}.{}.tmp", std::process::id()));
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, entry_path(store, key))
+    store.put(Kind::Reuse, key, text.as_bytes())
 }
 
 /// The selection: of the leaves whose keys this run computed (path → key), those with a filed pass
@@ -246,7 +242,7 @@ pub fn record(store: &Path, key: &str, entry: &Entry) -> std::io::Result<()> {
 /// A [`READS_SUFFIX`] key carries only when its entry holds the reads its run left and they digest
 /// now as they did then: an entry without reads, or with reads that moved, executes.
 pub fn carried(
-    store: &Path,
+    store: &dyn StateStore,
     root: &Path,
     keys: &BTreeMap<String, String>,
     already: &BTreeSet<String>,
@@ -273,7 +269,7 @@ pub fn carried(
 /// expansion of `cargo:dep-info` from `root`), read once for every such leaf. When it can't be read,
 /// those leaves are not filed, said once by name: they execute next time, never carried blind.
 pub fn file_passes(
-    store: &Path,
+    store: &dyn StateStore,
     root: Option<&Path>,
     keys: &BTreeMap<String, String>,
     passed: &BTreeSet<String>,
@@ -316,30 +312,25 @@ pub fn file_passes(
 
 /// Drop entries (and stray temp files) older than `max_age`. Best-effort: a prune that fails costs
 /// disk, never a verdict.
-pub fn prune(store: &Path, max_age: Duration) {
-    let Ok(dir) = std::fs::read_dir(store) else { return };
-    let now = SystemTime::now();
-    for e in dir.flatten() {
-        let old = e
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| now.duration_since(t).ok())
-            .is_some_and(|age| age > max_age);
-        if old {
-            let _ = std::fs::remove_file(e.path());
-        }
-    }
+pub fn prune(store: &dyn StateStore, max_age: Duration) {
+    store.prune(Kind::Reuse, max_age);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state_store::FileStore;
+    use std::path::PathBuf;
 
     fn store_in(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("prova-reuse-ut-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    /// The file store whose reuse directory is `dir`.
+    fn files(dir: &Path) -> FileStore {
+        FileStore::new(dir.join("var"), dir)
     }
 
     fn entry(path: &str, run: &str) -> Entry {
@@ -427,15 +418,15 @@ mod tests {
     #[test]
     fn a_recorded_pass_is_found_only_under_its_key_and_path() {
         let store = store_in("roundtrip");
-        assert!(lookup(&store, "k1", "f › a").is_none(), "an empty store lends nothing");
-        record(&store, "k1", &entry("f › a", "run-1")).unwrap();
-        assert_eq!(lookup(&store, "k1", "f › a").unwrap().run_id, "run-1");
-        assert!(lookup(&store, "k2", "f › a").is_none(), "another key is another question");
-        assert!(lookup(&store, "k1", "f › b").is_none(), "a key names one leaf");
-        record(&store, "k1", &entry("f › a", "run-2")).unwrap();
-        assert_eq!(lookup(&store, "k1", "f › a").unwrap().run_id, "run-2", "the fresher witness");
-        std::fs::write(entry_path(&store, "k3"), "{\"schema\":1,\"pa").unwrap();
-        assert!(lookup(&store, "k3", "f › a").is_none(), "a torn entry is no pass");
+        assert!(lookup(&files(&store), "k1", "f › a").is_none(), "an empty store lends nothing");
+        record(&files(&store), "k1", &entry("f › a", "run-1")).unwrap();
+        assert_eq!(lookup(&files(&store), "k1", "f › a").unwrap().run_id, "run-1");
+        assert!(lookup(&files(&store), "k2", "f › a").is_none(), "another key is another question");
+        assert!(lookup(&files(&store), "k1", "f › b").is_none(), "a key names one leaf");
+        record(&files(&store), "k1", &entry("f › a", "run-2")).unwrap();
+        assert_eq!(lookup(&files(&store), "k1", "f › a").unwrap().run_id, "run-2", "the fresher witness");
+        std::fs::write(files(&store).path_of(Kind::Reuse, "k3"), "{\"schema\":1,\"pa").unwrap();
+        assert!(lookup(&files(&store), "k3", "f › a").is_none(), "a torn entry is no pass");
         let _ = std::fs::remove_dir_all(&store);
     }
 
@@ -449,17 +440,17 @@ mod tests {
             .map(|(p, k)| (p.to_string(), k.to_string()))
             .collect();
         let passed: BTreeSet<String> = ["f › ok".to_string(), "f › res".to_string()].into();
-        assert_eq!(file_passes(&store, None, &keys, &passed, "run-1").unwrap(), 2);
-        assert!(lookup(&store, "k-red", "f › red").is_none(), "a failure is never reusable");
+        assert_eq!(file_passes(&files(&store), None, &keys, &passed, "run-1").unwrap(), 2);
+        assert!(lookup(&files(&store), "k-red", "f › red").is_none(), "a failure is never reusable");
 
         let resumed: BTreeSet<String> = ["f › res".to_string()].into();
-        let got = carried(&store, &store, &keys, &resumed);
+        let got = carried(&files(&store), &store, &keys, &resumed);
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(got["f › ok"], "run-1", "carried, naming the run that executed it");
 
         let mut moved = keys.clone();
         moved.insert("f › ok".into(), "k-ok-after-an-input-edit".into());
-        let after = carried(&store, &store, &moved, &BTreeSet::new());
+        let after = carried(&files(&store), &store, &moved, &BTreeSet::new());
         assert!(!after.contains_key("f › ok"), "a new key carries nothing");
         let _ = std::fs::remove_dir_all(&store);
     }
@@ -477,17 +468,17 @@ mod tests {
         let key = format!("k{READS_SUFFIX}");
         let keys: BTreeMap<String, String> = [("f › t".to_string(), key.clone())].into();
 
-        record(&store, &key, &entry("f › t", "run-0")).unwrap();
-        assert!(carried(&store, &root, &keys, &BTreeSet::new()).is_empty(), "no stored reads: never carried");
+        record(&files(&store), &key, &entry("f › t", "run-0")).unwrap();
+        assert!(carried(&files(&store), &root, &keys, &BTreeSet::new()).is_empty(), "no stored reads: never carried");
 
         let digest = reads_digest(&paths, &[], &root, &none);
         let mut e = entry("f › t", "run-1");
         e.reads = Some(Reads { paths: paths.clone(), env: vec![], digest });
-        record(&store, &key, &e).unwrap();
-        assert_eq!(carried(&store, &root, &keys, &BTreeSet::new())["f › t"], "run-1", "unchanged: carried");
+        record(&files(&store), &key, &e).unwrap();
+        assert_eq!(carried(&files(&store), &root, &keys, &BTreeSet::new())["f › t"], "run-1", "unchanged: carried");
 
         std::fs::write(root.join("tests/x.rs"), "fn a() { panic!() }\n").unwrap();
-        assert!(carried(&store, &root, &keys, &BTreeSet::new()).is_empty(), "a stored read edited: executes");
+        assert!(carried(&files(&store), &root, &keys, &BTreeSet::new()).is_empty(), "a stored read edited: executes");
         let _ = std::fs::remove_dir_all(&store);
     }
 
@@ -495,13 +486,13 @@ mod tests {
     #[test]
     fn prune_drops_only_old_entries() {
         let store = store_in("prune");
-        record(&store, "fresh", &entry("f › a", "run-1")).unwrap();
-        prune(&store, MAX_AGE);
-        assert!(lookup(&store, "fresh", "f › a").is_some(), "a fresh entry survives");
-        prune(&store, Duration::ZERO);
+        record(&files(&store), "fresh", &entry("f › a", "run-1")).unwrap();
+        prune(&files(&store), MAX_AGE);
+        assert!(lookup(&files(&store), "fresh", "f › a").is_some(), "a fresh entry survives");
+        prune(&files(&store), Duration::ZERO);
         std::thread::sleep(Duration::from_millis(5));
-        prune(&store, Duration::ZERO);
-        assert!(lookup(&store, "fresh", "f › a").is_none(), "an expired one goes");
+        prune(&files(&store), Duration::ZERO);
+        assert!(lookup(&files(&store), "fresh", "f › a").is_none(), "an expired one goes");
         let _ = std::fs::remove_dir_all(&store);
     }
 }

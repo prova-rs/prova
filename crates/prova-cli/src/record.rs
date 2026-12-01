@@ -23,27 +23,34 @@
 //! emits it wherever asked for, for CI to keep as an artifact or a bot to post; the var/ copy is for the
 //! next command, the emitted one is for a human.
 //!
+//! Both are read and written through the package's state store (`var::store`, a
+//! [`prova_core::StateStore`]): the last run as [`StateKind::Last`] [`LAST_RUN_KEY`], the kept runs as
+//! [`StateKind::Runs`] by run id. The file store keeps them at exactly these paths.
+//!
 //! ## Types
 //!
 //! The canonical record types live in `prova_core::ledger`; the CLI is one renderer over that
 //! ledger, not its owner. This module keeps the CLI-side policy: where the record lives, how to read
 //! and write it, and the conversions from engine types into record rows.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use prova_core::state_store::LAST_RUN_KEY;
+use prova_core::{StateKind, StateStore};
 use sha2::{Digest, Sha256};
 
 use crate::home::Home;
 use crate::var;
 
-/// The record's basename in `var/`. No leading dot: it already sits in a hidden, self-ignoring
-/// directory, and a second layer of hiding only makes it harder to read while debugging.
+/// The record's basename in `var/` (the file store's `last-` + [`LAST_RUN_KEY`]). No leading dot: it
+/// already sits in a hidden, self-ignoring directory, and a second layer of hiding only makes it
+/// harder to read while debugging.
 pub const LAST_RUN: &str = "last-run.json";
 
 /// Where a run that was not green keeps its own record, by run id (`runs/<run-id>.json`): the
 /// rerun that follows a red overwrites `last-run.json`, and with it the only copy of which case
 /// failed and what it said. A flake row names its `failed_run`; this is where that run is read.
-pub const KEPT_RUNS: &str = "runs";
+pub const KEPT_RUNS: &str = prova_core::state_store::RUNS_DIR;
 
 /// How many not-green records `runs/` keeps, newest first: a count, never an age, so a quiet
 /// package keeps its last reds however long ago they were.
@@ -161,15 +168,14 @@ pub fn qualified(path: &str, file: Option<&str>) -> String {
     prova_core::qualify_leaf_path(path, file.map(Path::new))
 }
 
-/// The record path for a package. Resolves without creating anything, so a read on a package that
-/// has never run leaves no directory behind.
-pub fn path(home: &Home) -> PathBuf {
-    var::path(home).join(LAST_RUN)
-}
-
 /// Read the last run's record, if one exists and parses.
 pub fn load(home: &Home) -> Option<prova_core::ledger::Record> {
-    prova_core::ledger::read_record(&path(home)).ok()
+    parse(&var::store(home).get(StateKind::Last, LAST_RUN_KEY).ok()??)
+}
+
+/// A record's bytes as a record: `None` for bytes that are not UTF-8 or do not parse.
+fn parse(bytes: &[u8]) -> Option<Record> {
+    serde_json::from_str(std::str::from_utf8(bytes).ok()?).ok()
 }
 
 /// The kept runs whose tree is exactly `tree`, by run id: how `prova tests falsify --patch` finds each
@@ -180,8 +186,9 @@ pub fn kept_on_tree(home: &Home, tree: &str) -> std::collections::BTreeMap<Strin
 
 /// Every record kept by id.
 pub fn kept(home: &Home) -> impl Iterator<Item = prova_core::ledger::Record> {
-    let entries = std::fs::read_dir(var::path(home).join(KEPT_RUNS)).into_iter().flatten().flatten();
-    entries.filter_map(|e| prova_core::ledger::read_record(&e.path()).ok())
+    let store = var::store(home);
+    let keys = store.keys(StateKind::Runs).unwrap_or_default();
+    keys.into_iter().filter_map(move |id| parse(&store.get(StateKind::Runs, &id).ok()??))
 }
 
 /// Write the record into `var/` (materializing it), and to `also` when `--record` asked for a copy.
@@ -194,17 +201,18 @@ pub fn store(home: &Option<Home>, record: &Record, also: Option<&Path>) {
         return;
     };
     if let Some(home) = home.as_ref() {
-        if let Ok(dir) = var::dir(home) {
+        if var::dir(home).is_ok() {
+            let state = var::store(home);
             // A planted run is kept by id whatever its verdict (its green is a killed plant, and
             // `prova tests falsify --patch` names each of its runs for `run show` to read), and never
             // becomes `last-run.json`: its vacuous rows are the plant's, never the clean tree's, so a
             // later `--last-failed` or `run show` of the last run reads the clean tree's own.
             let planted = record.tree.as_deref().is_some_and(crate::plant::is_planted_tree);
             if !planted {
-                let _ = std::fs::write(dir.join(LAST_RUN), &text);
+                let _ = state.put(StateKind::Last, LAST_RUN_KEY, text.as_bytes());
             }
             if record.verdict != "green" || planted {
-                keep(&dir.join(KEPT_RUNS), &record.run_id, &text);
+                keep(&state, &record.run_id, &text);
             }
         }
     }
@@ -220,24 +228,21 @@ pub fn store(home: &Option<Home>, record: &Record, also: Option<&Path>) {
     }
 }
 
-/// Keep a not-green record as `<runs>/<run_id>.json`, then prune to the newest [`KEPT_RUNS_MAX`].
-/// Run ids lead with their start in epoch milliseconds (`run-<ms>-<pid>`), so name order is age
-/// order. Best effort, as `store` is.
-fn keep(runs: &Path, run_id: &str, text: &str) {
-    if run_id.is_empty() || run_id.contains(['/', '\\']) || std::fs::create_dir_all(runs).is_err() {
+/// Keep a not-green record by its run id, then prune to the newest [`KEPT_RUNS_MAX`]. Run ids lead
+/// with their start in epoch milliseconds (`run-<ms>-<pid>`), so key order is age order. Best
+/// effort, as `store` is.
+fn keep(state: &dyn StateStore, run_id: &str, text: &str) {
+    if run_id.is_empty() || run_id.contains(['/', '\\']) {
         return;
     }
-    let _ = std::fs::write(runs.join(format!("{run_id}.json")), text);
-    let Ok(entries) = std::fs::read_dir(runs) else {
+    let _ = state.put(StateKind::Runs, run_id, text.as_bytes());
+    let Ok(mut ids) = state.keys(StateKind::Runs) else {
         return;
     };
-    let mut names: Vec<String> = entries
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.starts_with("run-") && n.ends_with(".json"))
-        .collect();
-    names.sort_by(|a, b| b.cmp(a));
-    for stale in names.iter().skip(KEPT_RUNS_MAX) {
-        let _ = std::fs::remove_file(runs.join(stale));
+    ids.retain(|id| id.starts_with("run-"));
+    ids.sort_by(|a, b| b.cmp(a));
+    for stale in ids.iter().skip(KEPT_RUNS_MAX) {
+        let _ = state.remove(StateKind::Runs, stale);
     }
 }
 
@@ -260,29 +265,28 @@ pub fn is_run_id(id: &str) -> bool {
     digits(parts.next()) && digits(parts.next()) && parts.next().is_none()
 }
 
-/// Where `id`'s record is, under `var` (this package's resolved state directory): kept by id when the
-/// run wasn't green, else `last-run.json` while it is still that run's. `None` when neither holds it.
-pub fn find_run(var: &Path, id: &str) -> Option<PathBuf> {
-    let kept = var.join(KEPT_RUNS).join(format!("{id}.json"));
-    if kept.is_file() {
-        return Some(kept);
+/// Where `id`'s record is held in `state` (this package's state, as prova resolves it): kept by id when
+/// the run wasn't green, else the last run's while it is still that run's. `None` when neither holds it.
+pub fn find_run(state: &dyn StateStore, id: &str) -> Option<(StateKind, String)> {
+    // Held but unreadable is still held: `run show` then says why it can't be read, never "no run".
+    match state.get(StateKind::Runs, id) {
+        Ok(None) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => return None,
+        Ok(Some(_)) | Err(_) => return Some((StateKind::Runs, id.to_owned())),
     }
-    let last = var.join(LAST_RUN);
-    let text = read_bounded(&last).ok()?;
+    let text = read_bounded(state, StateKind::Last, LAST_RUN_KEY, Path::new(LAST_RUN)).ok()?;
     let run_id = serde_json::from_str::<serde_json::Value>(&text).ok()?.get("run_id")?.as_str()?.to_owned();
-    (run_id == id).then_some(last)
+    (run_id == id).then(|| (StateKind::Last, LAST_RUN_KEY.to_owned()))
 }
 
-/// `path` read whole, refused past [`SHOW_BYTES`].
-fn read_bounded(path: &Path) -> Result<String, String> {
-    use std::io::Read;
-    let file = std::fs::File::open(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let mut text = String::new();
-    file.take(SHOW_BYTES + 1).read_to_string(&mut text).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    if text.len() as u64 > SHOW_BYTES {
+/// Record `key` of `kind` read whole, refused past [`SHOW_BYTES`]; `path` is where it is said to be.
+fn read_bounded(state: &dyn StateStore, kind: StateKind, key: &str, path: &Path) -> Result<String, String> {
+    let cannot = |e: std::io::Error| format!("cannot read {}: {e}", path.display());
+    let bytes = state.get(kind, key).map_err(cannot)?.ok_or_else(|| cannot(std::io::ErrorKind::NotFound.into()))?;
+    if bytes.len() as u64 > SHOW_BYTES {
         return Err(format!("{} is larger than {SHOW_BYTES} bytes, so it isn't read as a record", path.display()));
     }
-    Ok(text)
+    String::from_utf8(bytes).map_err(|_| format!("cannot read {}: stream did not contain valid UTF-8", path.display()))
 }
 
 /// A record as `run show` prints it: its id, verdict, the tree it ran on (prova's fingerprint, the one
@@ -388,11 +392,13 @@ pub(crate) fn show_subcommand(args: Vec<String>) -> std::process::ExitCode {
         Err(code) => return code,
     };
     let dir = var::path(&home);
-    let Some(path) = find_run(&dir, &id) else {
+    let state = var::store(&home);
+    let Some((kind, key)) = find_run(&state, &id) else {
         eprintln!("prova run show: no run {id} in {}", prova_core::emit_path(&dir));
         return crate::exit::config();
     };
-    let record = match read_bounded(&path).and_then(|text| {
+    let path = state.path_of(kind, &key);
+    let record = match read_bounded(&state, kind, &key, &path).and_then(|text| {
         serde_json::from_str::<Record>(&text).map_err(|e| format!("cannot parse {}: {e}", path.display()))
     }) {
         Ok(r) => r,
@@ -409,6 +415,7 @@ pub(crate) fn show_subcommand(args: Vec<String>) -> std::process::ExitCode {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+    use std::path::PathBuf;
 
     /// A kept not-green record, by run id (`runs/<run-id>.json`).
     fn kept(home: &Home, run_id: &str) -> Option<prova_core::ledger::Record> {
@@ -555,7 +562,7 @@ mod tests {
         assert_eq!(back.deselected, vec!["f › other".to_string()]);
         assert!(matches!(back.executed["f › t"], Executed::Passed));
 
-        std::fs::write(path(&home), "{ not json").unwrap();
+        std::fs::write(var::store(&home).path_of(StateKind::Last, LAST_RUN_KEY), "{ not json").unwrap();
         assert!(load(&home).is_none(), "a corrupt record loads as None");
 
         let also = dir.join("artifacts").join("run.json");
@@ -626,9 +633,11 @@ mod tests {
         green.verdict = "green".into();
         store(&Some(home.clone()), &green, None);
         let var = var::path(&home);
-        assert_eq!(find_run(&var, "run-100-1"), Some(var.join(KEPT_RUNS).join("run-100-1.json")));
-        assert_eq!(find_run(&var, "run-200-1"), Some(var.join(LAST_RUN)));
-        assert_eq!(find_run(&var, "run-300-1"), None);
+        let state = var::store(&home);
+        let found = |id: &str| find_run(&state, id).map(|(kind, key)| state.path_of(kind, &key));
+        assert_eq!(found("run-100-1"), Some(var.join(KEPT_RUNS).join("run-100-1.json")));
+        assert_eq!(found("run-200-1"), Some(var.join(LAST_RUN)));
+        assert_eq!(found("run-300-1"), None);
         assert!(is_run_id("run-100-1") && !is_run_id("run-1") && !is_run_id("../run-1-1") && !is_run_id("run-1-1-1"));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -660,5 +669,180 @@ mod tests {
         assert_eq!(outcome("w › red"), Some(serde_json::json!("failed")));
         assert_eq!(outcome("mod::case"), Some(serde_json::json!("failed")));
         assert!(v["commit"].is_null());
+    }
+
+    /// Every file under `dir`, by path relative to it, with its bytes.
+    fn tree_of(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+        fn walk(root: &Path, at: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+            for e in std::fs::read_dir(at).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(root, &p, out);
+                } else {
+                    let rel = p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+                    out.insert(rel, std::fs::read(&p).unwrap());
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(dir, dir, &mut out);
+        out
+    }
+
+    /// The pre-refactor writers, verbatim but for their names (b848c67 and before): what step 1 of
+    /// INIT-DISTRIBUTED must still write, byte for byte, through the state store.
+    mod before {
+        use super::*;
+
+        pub(super) fn reuse_record(store: &Path, key: &str, entry: &prova_core::reuse::Entry) -> std::io::Result<()> {
+            std::fs::create_dir_all(store)?;
+            let text = serde_json::to_string(entry).map_err(std::io::Error::other)?;
+            let tmp = store.join(format!(".{key}.{}.tmp", std::process::id()));
+            std::fs::write(&tmp, text)?;
+            std::fs::rename(&tmp, store.join(format!("{key}.json")))
+        }
+
+        pub(super) fn append_flakes(path: &Path, events: &[prova_core::ledger::FlakeEvent]) -> std::io::Result<()> {
+            use std::io::Write;
+            if events.is_empty() {
+                return Ok(());
+            }
+            let mut text = String::new();
+            for e in events {
+                text.push_str(&serde_json::to_string(e).map_err(std::io::Error::other)?);
+                text.push('\n');
+            }
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+            f.write_all(text.as_bytes())
+        }
+
+        pub(super) fn store(home: &Home, record: &Record) {
+            let Ok(text) = serde_json::to_string_pretty(record) else {
+                return;
+            };
+            if let Ok(dir) = var::dir(home) {
+                let planted = record.tree.as_deref().is_some_and(crate::plant::is_planted_tree);
+                if !planted {
+                    let _ = std::fs::write(dir.join("last-run.json"), &text);
+                }
+                if record.verdict != "green" || planted {
+                    keep(&dir.join("runs"), &record.run_id, &text);
+                }
+            }
+        }
+
+        fn keep(runs: &Path, run_id: &str, text: &str) {
+            if run_id.is_empty() || run_id.contains(['/', '\\']) || std::fs::create_dir_all(runs).is_err() {
+                return;
+            }
+            let _ = std::fs::write(runs.join(format!("{run_id}.json")), text);
+            let Ok(entries) = std::fs::read_dir(runs) else {
+                return;
+            };
+            let mut names: Vec<String> = entries
+                .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .filter(|n| n.starts_with("run-") && n.ends_with(".json"))
+                .collect();
+            names.sort_by(|a, b| b.cmp(a));
+            for stale in names.iter().skip(KEPT_RUNS_MAX) {
+                let _ = std::fs::remove_file(runs.join(stale));
+            }
+        }
+    }
+
+    /// INIT-DISTRIBUTED step 1's row: a reuse pass, two flake appends and three run records (a red, a
+    /// green, a planted) written through the state store land at the same paths with the same bytes as
+    /// the pre-refactor writers left, and read back through the store as the readers always read them.
+    #[test]
+    fn the_state_store_writes_what_the_old_writers_wrote_byte_for_byte() {
+        use prova_core::ledger::{FlakeEvent, FLAKE_SCHEMA};
+        use prova_core::reuse::{Entry, Reads};
+
+        let (old_dir, new_dir) = (tempdir("row-old"), tempdir("row-new"));
+        let (old_home, new_home) = (home_in(&old_dir), home_in(&new_dir));
+
+        // The reuse store: a `+reads` entry, so the optional field is in the bytes too.
+        let key = format!("0123abcd{}", prova_core::reuse::READS_SUFFIX);
+        let entry = Entry {
+            schema: 1,
+            path: "f › a".into(),
+            run_id: "run-1000000000001-1".into(),
+            at: "2026-12-01T00:00:00Z".into(),
+            reads: Some(Reads { paths: vec!["src/a.rs".into()], env: vec!["CARGO".into()], digest: "d".into() }),
+        };
+        before::reuse_record(&old_dir.join("reuse"), &key, &entry).unwrap();
+        let reuse = prova_core::FileStore::new(new_dir.join("unused-var"), new_dir.join("reuse"));
+        prova_core::reuse::record(&reuse, &key, &entry).unwrap();
+        assert_eq!(tree_of(&new_dir.join("reuse")), tree_of(&old_dir.join("reuse")), "the reuse store");
+        assert_eq!(prova_core::reuse::lookup(&reuse, &key, "f › a"), Some(entry), "read back the reader's way");
+
+        // The flake ledger, through the CLI's own appender: two runs' events, appended in order.
+        let ev = |test: &str, deputed: bool| FlakeEvent {
+            schema: FLAKE_SCHEMA,
+            kind: "flake".into(),
+            test: test.into(),
+            deputed: deputed.then(|| prova_core::ledger::DeputedRef {
+                verifier: "junit".into(),
+                suite: "s".into(),
+                name: test.into(),
+            }),
+            tree: Some("jj:abc".into()),
+            binary: "b".into(),
+            failed_run: "run-1".into(),
+            passed_run: "run-2".into(),
+            first_failure: Some("boom › \"quoted\"".into()),
+            source: "rerun".into(),
+            at: "2026-12-01T00:00:00Z".into(),
+            node: Some("never written".into()),
+        };
+        let (first, second) = ([ev("f › a", false), ev("s#case", true)], [ev("f › b", false)]);
+        let old_ledger = var::dir(&old_home).unwrap().join("flakes.jsonl");
+        before::append_flakes(&old_ledger, &first).unwrap();
+        before::append_flakes(&old_ledger, &second).unwrap();
+        crate::flakes::append_ledger(Some(&new_home), &first);
+        crate::flakes::append_ledger(Some(&new_home), &second);
+
+        // The run records: a red (last run and kept), a green (last run only), a planted (kept only).
+        let mut red = minimal_record();
+        red.run_id = "run-1000000000001-1".into();
+        red.verdict = "red".into();
+        red.summary.failed = 1;
+        let mut green = minimal_record();
+        green.run_id = "run-1000000000002-1".into();
+        let mut planted = minimal_record();
+        planted.run_id = "run-1000000000003-1".into();
+        planted.tree = Some("git:abc123+plant:00ff".into());
+        for r in [&red, &green, &planted] {
+            before::store(&old_home, r);
+            store(&Some(new_home.clone()), r, None);
+        }
+
+        let (old_tree, new_tree) = (tree_of(&var::path(&old_home)), tree_of(&var::path(&new_home)));
+        let names: Vec<&str> = new_tree.keys().map(String::as_str).collect();
+        assert_eq!(
+            names,
+            [
+                ".gitignore",
+                "flakes.jsonl",
+                "last-run.json",
+                "runs/run-1000000000001-1.json",
+                "runs/run-1000000000003-1.json"
+            ]
+        );
+        assert_eq!(new_tree, old_tree, "every state file at the same path with the same bytes");
+
+        // And the readers read it back through the store.
+        let state = var::store(&new_home);
+        let log = String::from_utf8(state.read_log(StateKind::Flakes).unwrap()).unwrap();
+        let tests: Vec<String> = log.lines().map(|l| serde_json::from_str::<FlakeEvent>(l).unwrap().test).collect();
+        assert_eq!(tests, ["f › a", "s#case", "f › b"], "the ledger in append order");
+        assert_eq!(load(&new_home).unwrap().run_id, green.run_id);
+        let kept_ids: Vec<String> = super::kept(&new_home).map(|r| r.run_id).collect();
+        assert_eq!(kept_ids, [red.run_id.clone(), planted.run_id.clone()]);
+        let _ = std::fs::remove_dir_all(&old_dir);
+        let _ = std::fs::remove_dir_all(&new_dir);
     }
 }

@@ -122,6 +122,25 @@ pub fn path(home: &Home) -> PathBuf {
     }
 }
 
+/// Where input-keyed passes are filed (docs/plans/resume.md#phase-2). Under `PROVA_VAR_DIR` it is the
+/// override ROOT's `reuse/`, not the package-keyed state dir beneath it: that dir is keyed by the
+/// checkout's PATH, and the store exists so a gate on a fresh checkout (Herald's throwaway trees)
+/// can carry a pass from the checkout that earned it. Sharing is sound because every key already
+/// names the leaf, its declaring file's package-relative path and bytes, and its inputs' bytes.
+pub fn reuse_path(home: &Home) -> PathBuf {
+    match override_root() {
+        Ok(Some(root)) => root.join("reuse"),
+        _ => path(home).join("reuse"),
+    }
+}
+
+/// This package's shared state (reuse store, flake ledger, run records) as Prova's file store over
+/// [`path`] and [`reuse_path`], resolved but not created: write paths still call [`dir`] first, so
+/// the state directory ignores itself before anything lands in it.
+pub fn store(home: &Home) -> prova_core::FileStore {
+    prova_core::FileStore::new(path(home), reuse_path(home))
+}
+
 /// This package's state directory, created on demand with its self-ignoring `.gitignore`.
 ///
 /// Call this from WRITE paths only. Read paths use [`path`], so an enumeration (`prova promises`,

@@ -273,13 +273,13 @@ pub struct FlakeEvent {
 /// The current `FlakeEvent::schema`.
 pub const FLAKE_SCHEMA: u32 = 1;
 
-/// The ledger's basename under `var/`.
+/// The ledger's basename under `var/` (the file store's [`crate::state_store::Kind::Flakes`] log).
 pub const FLAKES_LEDGER: &str = "flakes.jsonl";
 
-/// Append flake events to the ledger at `path` — append-only, never truncated: the ledger is the
-/// history that lets "red in run A, green in run B" outlive both runs' records.
-pub fn append_flakes(path: &Path, events: &[FlakeEvent]) -> std::io::Result<()> {
-    use std::io::Write;
+/// Append flake events to the store's flake ledger — append-only, never truncated: the ledger is the
+/// history that lets "red in run A, green in run B" outlive both runs' records. All of `events` go
+/// in one append, so concurrent appenders (a stress run beside a gate) never interleave inside a line.
+pub fn append_flakes(store: &dyn crate::state_store::StateStore, events: &[FlakeEvent]) -> std::io::Result<()> {
     if events.is_empty() {
         return Ok(());
     }
@@ -288,12 +288,7 @@ pub fn append_flakes(path: &Path, events: &[FlakeEvent]) -> std::io::Result<()> 
         text.push_str(&serde_json::to_string(e).map_err(std::io::Error::other)?);
         text.push('\n');
     }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
-    // One write: concurrent appenders (a stress run beside a gate) never interleave inside a line.
-    f.write_all(text.as_bytes())
+    store.append(crate::state_store::Kind::Flakes, text.as_bytes())
 }
 
 /// The run's verdict, as `last-run.json` spells it: `"red"` when anything failed, else `"flaky"`
@@ -735,6 +730,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("prova-flakes-ut-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join(FLAKES_LEDGER);
+        let store = crate::state_store::FileStore::new(&dir, dir.join("reuse"));
         let ev = |test: &str| FlakeEvent {
             schema: FLAKE_SCHEMA,
             kind: "flake".into(),
@@ -749,8 +745,8 @@ mod tests {
             at: "2026-10-30T00:00:00Z".into(),
             node: None,
         };
-        append_flakes(&path, &[ev("a")]).unwrap();
-        append_flakes(&path, &[ev("b")]).unwrap();
+        append_flakes(&store, &[ev("a")]).unwrap();
+        append_flakes(&store, &[ev("b")]).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let lines: Vec<FlakeEvent> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(lines.iter().map(|e| e.test.as_str()).collect::<Vec<_>>(), ["a", "b"]);

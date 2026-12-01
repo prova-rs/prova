@@ -33,6 +33,7 @@ pub mod progress;
 pub mod reuse;
 pub mod scratch;
 pub mod state;
+pub mod state_store;
 pub mod suggest;
 mod suite;
 
@@ -211,6 +212,7 @@ pub use model::{
     ReportRegistry, Reporter, SpecItem, Summary, TapReporter,
 };
 pub use progress::{Activity, Kind as ActivityKind, NullProgress, Progress};
+pub use state_store::{FileStore, Kind as StateKind, StateStore};
 pub use suite::{discover_files, discover_suite, discover_suites, is_test_file, run_suite, run_suites, Suite};
 
 /// The one separator convention for every path prova emits — `/`-normalized on Windows,
