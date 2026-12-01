@@ -41,6 +41,11 @@ fn fixture(tag: &str, script_output: &str) -> (PathBuf, Metadata) {
     (root, meta)
 }
 
+/// A run that began after the fixture was written: every file's time is judged against its record.
+fn later() -> std::time::SystemTime {
+    std::time::SystemTime::now() + std::time::Duration::from_secs(3600)
+}
+
 fn no_env(_: &str) -> Option<String> {
     None
 }
@@ -70,7 +75,7 @@ fn a_build_scripts_output_says_its_reads_in_either_spelling() {
 #[test]
 fn the_expansion_is_what_cargo_read_under_the_root() {
     let (root, meta) = fixture("expand", "cargo:rerun-if-changed=../../proto\ncargo:rerun-if-env-changed=PROTOC\n");
-    let e = expand(&root, &meta).unwrap();
+    let e = expand(&root, &meta, later()).unwrap();
     assert_eq!(e.paths, vec!["crates/k/src/a.rs", "crates/k/src/lib.rs", "proto", "proto/x.proto"]);
     assert!(e.env.contains(&"PROTOC".to_string()) && e.env.contains(&"RUSTFLAGS".to_string()), "{:?}", e.env);
     assert!(!e.paths.iter().any(|p| p.contains("docs") || p.contains("registry")));
@@ -82,7 +87,7 @@ fn the_expansion_is_what_cargo_read_under_the_root() {
 #[test]
 fn a_script_naming_nothing_makes_its_package_the_input() {
     let (root, meta) = fixture("silent", "cargo:rustc-env=X=1\n");
-    let e = expand(&root, &meta).unwrap();
+    let e = expand(&root, &meta, later()).unwrap();
     assert!(e.paths.contains(&"crates/k".to_string()), "{:?}", e.paths);
     let before = digest(&root, &e, &no_env);
     write(&root.join("crates/k/src/deep/new.rs"), "// a file the package now holds\n");
@@ -96,7 +101,7 @@ fn a_root_package_naming_nothing_keys_every_file_under_the_root() {
     meta.packages[0].dir = root.clone();
     let run = meta.build_dir.join("debug/build/k-fedcba9876543210");
     assert!(run.join("output").exists());
-    let e = expand(&root, &meta).unwrap();
+    let e = expand(&root, &meta, later()).unwrap();
     assert!(e.paths.contains(&"**".to_string()), "{:?}", e.paths);
     let before = digest(&root, &e, &no_env);
     write(&root.join("docs/readme.md"), "prose, edited\n");
@@ -107,7 +112,7 @@ fn a_root_package_naming_nothing_keys_every_file_under_the_root() {
 #[test]
 fn a_declared_variable_moves_the_digest_when_it_is_set() {
     let (root, meta) = fixture("unset", "cargo:rerun-if-changed=build.rs\ncargo:rerun-if-env-changed=PROTOC\n");
-    let e = expand(&root, &meta).unwrap();
+    let e = expand(&root, &meta, later()).unwrap();
     let set = |v: &str| (v == "PROTOC").then(|| "/usr/bin/protoc".to_string());
     assert_ne!(digest(&root, &e, &no_env), digest(&root, &e, &set));
 }
@@ -127,7 +132,7 @@ fn a_cargo_config_appearing_moves_the_config_digest() {
 fn no_dep_info_yet_is_refused_by_name() {
     let base = tmp("fresh");
     let meta = Metadata { build_dir: base.join("build"), packages: vec![], pinned: vec![] };
-    let why = expand(&base.join("pkg"), &meta).unwrap_err();
+    let why = expand(&base.join("pkg"), &meta, later()).unwrap_err();
     assert!(why.contains("no dep-info"), "{why}");
 }
 
@@ -157,7 +162,7 @@ fn an_outside_read_no_lock_pins_joins_the_key_by_its_absolute_path() {
         &meta.build_dir.join("debug/deps/k-sibling.d"),
         &format!("x.rlib: {} {} /Users/x/.cargo/registry/src/serde/lib.rs\n", sibling.display(), out_dir.display()),
     );
-    let e = expand(&root, &meta).unwrap();
+    let e = expand(&root, &meta, later()).unwrap();
     assert!(e.paths.contains(&sibling.display().to_string()), "{:?}", e.paths);
     assert!(!e.paths.iter().any(|p| p.contains("registry") || p.contains("/out/")), "{:?}", e.paths);
 }
@@ -184,7 +189,95 @@ fn the_newer_build_dir_layout_is_read_too() {
         packages: vec![Package { name: "k".into(), dir: root.join("crates/k") }],
         pinned: vec![],
     };
-    let e = expand(&root, &meta).unwrap();
+    let e = expand(&root, &meta, later()).unwrap();
     assert_eq!(e.paths, vec!["crates/k/src/lib.rs", "proto", "proto/x.proto"], "{:?}", e.paths);
     assert!(e.env.contains(&"PROTOC".to_string()), "{:?}", e.env);
+}
+
+/// Set `p`'s mtime `secs` from now (negative: in the past).
+fn touch(p: &Path, secs: i64) {
+    let now = std::time::SystemTime::now();
+    let d = std::time::Duration::from_secs(secs.unsigned_abs());
+    let at = if secs >= 0 { now + d } else { now - d };
+    std::fs::File::options().write(true).open(p).unwrap().set_modified(at).unwrap();
+}
+
+/// ergon:E/dep-info-leafs-own-build-dir (L m/60705): a build dir shared with another checkout, or
+/// left by an older build, holds units this tree's cargo would rebuild. Their dep-info names another
+/// tree's read set (relative paths resolve against ours), so it isn't ours: a unit naming a file this
+/// tree lacks, or one newer than the unit's own dep-info, is left out, by cargo's own freshness rule.
+#[test]
+fn a_unit_cargo_would_rebuild_here_is_not_this_trees() {
+    let (root, meta) = fixture("stale", "cargo:rerun-if-changed=../../proto\n");
+    let deps = meta.build_dir.join("debug/deps");
+    // Another checkout's unit: it read a file this tree doesn't have.
+    write(&deps.join("k-1111111111111111.d"), "x.rlib: crates/k/src/lib.rs crates/k/src/gone.rs\n");
+    // An older build's unit: a file it read has changed since, so cargo would rebuild it.
+    write(&deps.join("k-2222222222222222.d"), "x.rlib: crates/k/src/lib.rs docs/readme.md\n");
+    touch(&deps.join("k-2222222222222222.d"), -60);
+    // A script report from an older run, declaring a file changed since.
+    let old_run = meta.build_dir.join("debug/build/k-3333333333333333");
+    write(&old_run.join("output"), "cargo:rerun-if-changed=../../docs/readme.md\ncargo:rerun-if-env-changed=OLD_VAR\n");
+    write(&old_run.join("root-output"), "/somewhere/out");
+    touch(&old_run.join("output"), -60);
+    let e = expand(&root, &meta, later()).unwrap();
+    assert_eq!(e.paths, vec!["crates/k/src/a.rs", "crates/k/src/lib.rs", "proto", "proto/x.proto"], "{:?}", e.paths);
+    assert!(!e.env.contains(&"OLD_VAR".to_string()), "a stale report's variables aren't ours: {:?}", e.env);
+}
+
+/// When every unit in the dir would rebuild here (a leaf that built in another dir, over a dir an
+/// older build left), nothing is this tree's: refused by name, never filed as an older read set.
+#[test]
+fn a_dir_holding_only_units_that_would_rebuild_is_refused() {
+    let (root, meta) = fixture("all-stale", "cargo:rerun-if-changed=../../proto\n");
+    touch(&meta.build_dir.join("debug/deps/k-0123456789abcdef.d"), -60);
+    let why = expand(&root, &meta, later()).unwrap_err();
+    assert!(why.contains("would rebuild") && why.contains("1 unit"), "{why}");
+}
+
+/// A warm dir where the leaf's cargo built nothing (every unit fresh) still files: freshness is
+/// read against the tree, never against when this run started.
+#[test]
+fn a_warm_dir_with_every_unit_fresh_still_files() {
+    let (root, meta) = fixture("warm", "cargo:rerun-if-changed=../../proto\n");
+    for f in ["crates/k/src/lib.rs", "crates/k/src/a.rs", "proto/x.proto"] {
+        touch(&root.join(f), -3600);
+    }
+    touch(&meta.build_dir.join("debug/deps/k-0123456789abcdef.d"), -1800);
+    let e = expand(&root, &meta, later()).unwrap();
+    assert_eq!(e.paths, vec!["crates/k/src/a.rs", "crates/k/src/lib.rs", "proto", "proto/x.proto"], "{:?}", e.paths);
+}
+
+/// A unit this run used, whose source another leaf touched after the run began, is still this run's:
+/// its time says nothing against it, so it stays (a dropped unit would key less than the leaf read).
+#[test]
+fn a_file_touched_after_the_run_began_keeps_its_unit() {
+    let (root, meta) = fixture("touched", "cargo:rerun-if-changed=../../proto\n");
+    touch(&meta.build_dir.join("debug/deps/k-0123456789abcdef.d"), -60);
+    let began = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
+    let e = expand(&root, &meta, began).unwrap();
+    assert!(e.paths.contains(&"crates/k/src/a.rs".to_string()), "{:?}", e.paths);
+}
+
+/// ergon:E/dep-info-leafs-own-build-dir: a command that builds in its own dir is seen where prova
+/// launches it, by env overlay, flag, config or a shell assignment; one in prova's own dir, or no
+/// dir at all, is not.
+#[test]
+fn a_command_naming_its_own_build_dir_is_seen() {
+    let own = |k: &str| (k == "CARGO_TARGET_DIR").then(|| "/b/target".to_string());
+    let w = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    let env = |k: &str, v: &str| vec![(k.to_string(), v.to_string())];
+    assert_eq!(elsewhere(&w("cargo build"), &[], &own), None);
+    assert_eq!(elsewhere(&w("cargo build"), &env("CARGO_TARGET_DIR", "/b/target"), &own), None, "prova's own dir");
+    assert_eq!(elsewhere(&w("cargo build"), &env("RUSTFLAGS", "-Dwarnings"), &own), None);
+    for (words, e) in [
+        ("cargo build", env("CARGO_TARGET_DIR", "/elsewhere")),
+        ("cargo build", env("CARGO_BUILD_BUILD_DIR", "/elsewhere")),
+        ("cargo build --target-dir /elsewhere", vec![]),
+        ("cargo build --target-dir=/elsewhere", vec![]),
+        ("cargo --config build.build-dir=\"/x\" build", vec![]),
+        ("CARGO_TARGET_DIR=/x cargo build", vec![]),
+    ] {
+        assert!(elsewhere(&w(words), &e, &own).is_some(), "{words} {e:?}");
+    }
 }

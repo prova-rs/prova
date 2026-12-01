@@ -268,12 +268,15 @@ pub fn carried(
 /// A [`READS_SUFFIX`] key is filed with what cargo recorded after this run (`reads`, the run's own
 /// expansion of `cargo:dep-info` from `root`), read once for every such leaf. When it can't be read,
 /// those leaves are not filed, said once by name: they execute next time, never carried blind.
+/// `run_began` is when the run started: the expansion judges each unit against the tree as it stood
+/// then (crate::cargo_deps::expand).
 pub fn file_passes(
     store: &dyn StateStore,
     root: Option<&Path>,
     keys: &BTreeMap<String, String>,
     passed: &BTreeSet<String>,
     run_id: &str,
+    run_began: SystemTime,
 ) -> StateResult<usize> {
     let now = SystemTime::now();
     let at = humantime::format_rfc3339_seconds(now).to_string();
@@ -286,8 +289,11 @@ pub fn file_passes(
         if key.ends_with(READS_SUFFIX) {
             let r = reads.get_or_insert_with(|| {
                 let root = root.ok_or_else(|| "no package root".to_string())?;
+                if let Some(why) = crate::cargo_deps::built_elsewhere() {
+                    return Err(format!("{why}, so its cargo may have built outside the dir prova reads"));
+                }
                 let m = crate::cargo_deps::metadata(root)?;
-                let e = crate::cargo_deps::expand(root, &m)?;
+                let e = crate::cargo_deps::expand(root, &m, run_began)?;
                 let digest = reads_digest(&e.paths, &e.env, root, &env);
                 Ok(Reads { paths: e.paths, env: e.env, digest })
             });
@@ -441,7 +447,7 @@ mod tests {
             .map(|(p, k)| (p.to_string(), k.to_string()))
             .collect();
         let passed: BTreeSet<String> = ["f › ok".to_string(), "f › res".to_string()].into();
-        assert_eq!(file_passes(&files(&store), None, &keys, &passed, "run-1").unwrap(), 2);
+        assert_eq!(file_passes(&files(&store), None, &keys, &passed, "run-1", SystemTime::now()).unwrap(), 2);
         assert!(lookup(&files(&store), "k-red", "f › red").is_none(), "a failure is never reusable");
 
         let resumed: BTreeSet<String> = ["f › res".to_string()].into();

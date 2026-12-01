@@ -32,12 +32,17 @@
 //! (`../artichoke`), which `Cargo.lock` records with no hash, so a lock-only key would carry it
 //! stale (D m/60136).
 //!
-//! The dep-info is the last build's, in a build dir this tree may share with another checkout.
-//! That's sound because the key holds the read set's paths as well as their contents: a different
-//! read set is a different key, never the same key with other bytes.
+//! The dep-info is the last build's, in a build dir this tree may share with another checkout, or
+//! one an older build left (a leaf whose cargo built elsewhere this run). Dep-info paths are
+//! relative to the root that built them, so another tree's units would read as ours. Each unit is
+//! judged by cargo's own freshness rule against THIS tree ([`fresh_here`]): one naming a file this
+//! tree lacks, or a file newer than its record, is a unit cargo would rebuild here, and is left
+//! out. What's left is what cargo would use as it is, so a warm dir where the leaf built nothing
+//! still files. A dir holding nothing fresh is refused by name, never filed as an older read set.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// The reserved `inputs` entry this module expands.
 pub const DEP_INFO: &str = "cargo:dep-info";
@@ -133,7 +138,11 @@ pub fn parse_metadata(json: &str) -> Result<Metadata, String> {
 /// Expand [`DEP_INFO`] for the package at `root`: every dep-info file under the build directory,
 /// every build script's declared reads, cargo's config files, and the variables cargo's builds
 /// read. Refused when there's nothing to read: no dep-info names any file under `root`.
-pub fn expand(root: &Path, meta: &Metadata) -> Result<Expanded, String> {
+///
+/// `run_began` is when this run started, handed in (rule 3): a unit is judged fresh against the
+/// tree as it stood then, so a file another leaf touched later never makes a unit this run used
+/// read as another tree's ([`fresh_here`]).
+pub fn expand(root: &Path, meta: &Metadata, run_began: SystemTime) -> Result<Expanded, String> {
     let root_canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut pinned: Vec<PathBuf> = meta.pinned.iter().map(|p| normalize(p)).collect();
     pinned.push(normalize(&meta.build_dir));
@@ -141,11 +150,17 @@ pub fn expand(root: &Path, meta: &Metadata) -> Result<Expanded, String> {
     let mut paths: BTreeSet<String> = BTreeSet::new();
     let mut vars: BTreeSet<String> = BTreeSet::new();
     let mut saw_dep_info = false;
+    let mut would_rebuild = 0usize;
     for file in walk_files(&meta.build_dir) {
         let name = file.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         if name.ends_with(".d") {
             let Ok(text) = std::fs::read_to_string(&file) else { continue };
-            for dep in parse_dep_info(&text) {
+            let deps = parse_dep_info(&text);
+            if !fresh_here(&file, deps.iter().map(PathBuf::from), root, &place, run_began, Missing::Stale) {
+                would_rebuild += 1;
+                continue;
+            }
+            for dep in deps {
                 match place(Path::new(&dep)) {
                     Placed::Root(rel) => {
                         saw_dep_info = true;
@@ -161,6 +176,11 @@ pub fn expand(root: &Path, meta: &Metadata) -> Result<Expanded, String> {
             let Ok(text) = std::fs::read_to_string(&file) else { continue };
             let package = package_of_output(&file, &meta.packages);
             let declared = parse_build_output(&text);
+            let script_reads = package.map(|pkg| declared.changed.iter().map(|p| pkg.dir.join(p)).collect::<Vec<_>>());
+            if !fresh_here(&file, script_reads.unwrap_or_default(), root, &place, run_began, Missing::Reruns) {
+                would_rebuild += 1;
+                continue;
+            }
             match package {
                 Some(pkg) if declared.changed.is_empty() => {
                     // A script that names nothing reruns on any change to its package: so do we.
@@ -192,8 +212,13 @@ pub fn expand(root: &Path, meta: &Metadata) -> Result<Expanded, String> {
         }
     }
     if !saw_dep_info {
+        let stale = match would_rebuild {
+            0 => String::new(),
+            1 => "; 1 unit there would rebuild against this tree, so its reads aren't this tree's".to_string(),
+            n => format!("; {n} units there would rebuild against this tree, so their reads aren't this tree's"),
+        };
         return Err(format!(
-            "no dep-info under {} names a file in this package (the leaf built nothing here)",
+            "no dep-info under {} names a file in this package (the leaf built nothing here, or built in another dir){stale}",
             meta.build_dir.display()
         ));
     }
@@ -201,6 +226,101 @@ pub fn expand(root: &Path, meta: &Metadata) -> Result<Expanded, String> {
     // its flag variables here, and its config files in [`config_digest`], read from the root it's asked at.
     vars.extend(CARGO_FLAG_VARS.iter().map(|v| (*v).to_string()));
     Ok(Expanded { paths: paths.into_iter().collect(), env: vars.into_iter().collect() })
+}
+
+/// What a read path that isn't there says of its unit, by cargo's own rule.
+#[derive(Clone, Copy)]
+enum Missing {
+    /// rustc's dep-info: a source gone means cargo rebuilds, and the new dep-info won't name it.
+    Stale,
+    /// A script's `rerun-if-changed` path: cargo reruns such a script on every build, so its report
+    /// is always this build's, and the path being absent says nothing against it.
+    Reruns,
+}
+
+/// Whether cargo would call the unit whose dep-info or script report is `record` fresh against the
+/// tree at `root` as it stood when the run began: every file it names that nothing pins is there
+/// (for dep-info), and none is newer than the record, unless it changed after `run_began` (cargo's
+/// own rule, by mtime). A unit that would rebuild here was built from another tree: another
+/// checkout sharing the build dir, an older build, or a dir the leaf's cargo didn't use this run.
+/// Its relative paths resolve against ours, so its read set isn't ours, and it is left out
+/// (ergon:E/dep-info-leafs-own-build-dir, L m/60705).
+///
+/// Leaving a unit out is only sound for a unit this run's cargo didn't use, so every doubt keeps
+/// it, since a kept unit only keys more: a file changed after the run began (another leaf touched
+/// it, after this unit was built), and a directory a script names (its files join the key through
+/// it whatever their times).
+fn fresh_here(
+    record: &Path,
+    reads: impl IntoIterator<Item = PathBuf>,
+    root: &Path,
+    place: &dyn Fn(&Path) -> Placed,
+    run_began: SystemTime,
+    missing: Missing,
+) -> bool {
+    let Some(at) = mtime(record) else { return false };
+    reads.into_iter().all(|p| {
+        if place(&p) == Placed::Pinned {
+            return true;
+        }
+        let abs = if p.is_absolute() { p } else { root.join(p) };
+        match std::fs::metadata(&abs) {
+            Ok(m) if m.is_dir() => true,
+            Ok(m) => m.modified().is_ok_and(|t| t <= at || t >= run_began),
+            Err(_) => matches!(missing, Missing::Reruns),
+        }
+    })
+}
+
+fn mtime(p: &Path) -> Option<SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
+/// The variables that name where cargo builds.
+const DIR_VARS: [&str; 3] = ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR", "CARGO_BUILD_TARGET_DIR"];
+
+/// Why a command this run launched may build in a dir other than the one the expansion reads, or
+/// `None`. The expansion reads the dir `cargo metadata` names in prova's own environment; a leaf
+/// whose cargo built elsewhere leaves that dir holding another build's units, some genuinely fresh
+/// for this tree (an identical build script), so the set it files would lack what the leaf read
+/// (ergon:E/dep-info-leafs-own-build-dir). Judged where prova launches it, by its words and its
+/// `env` overlay: a dir variable set to another value than prova's own (`own`), `--target-dir`, a
+/// `--config` naming a dir, or a dir variable assigned inside a shell string. Pure.
+pub fn elsewhere(words: &[String], env: &[(String, String)], own: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    for (k, v) in env {
+        if DIR_VARS.contains(&k.as_str()) && own(k).as_deref() != Some(v.as_str()) {
+            return Some(format!("a command's env sets {k}={v}"));
+        }
+    }
+    for w in words {
+        if w == "--target-dir" || w.starts_with("--target-dir=") {
+            return Some("a command passes --target-dir".to_string());
+        }
+        if w.contains("build.target-dir") || w.contains("build.build-dir") {
+            return Some(format!("a command's config names its dir ({w})"));
+        }
+        if let Some(var) = DIR_VARS.iter().find(|v| w.contains(&format!("{v}="))) {
+            return Some(format!("a shell command assigns {var}"));
+        }
+    }
+    None
+}
+
+/// The first reason this run saw (process-wide: a run is one process), kept for filing.
+static ELSEWHERE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Judge a command prova is launching ([`elsewhere`]) and keep the first reason.
+pub fn note_command(words: &[String], env: &[(String, String)]) {
+    let Some(why) = elsewhere(words, env, &|k| std::env::var(k).ok()) else { return };
+    let mut seen = ELSEWHERE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    seen.get_or_insert(why);
+}
+
+/// Why this run's dep-info can't be read as its leaves' own: a command built in another dir. The
+/// run is judged whole, never per leaf, so one such command keeps every [`DEP_INFO`] pass of the
+/// run from being filed. That costs reuse, never a verdict.
+pub fn built_elsewhere() -> Option<String> {
+    ELSEWHERE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
 }
 
 /// The variables that change what cargo builds and appear in no dep-info.
