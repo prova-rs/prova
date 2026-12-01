@@ -146,6 +146,43 @@ pub struct Manifest {
     /// `[isolation]` (docs/design/manifest.md#isolation, [`prova_core::isolation::Isolation`]).
     #[serde(default)]
     pub isolation: Option<prova_core::isolation::Isolation>,
+    /// `[state]` — where this package's shared state also goes (docs/plans/INIT-DISTRIBUTED.md step 3).
+    /// A package property. Absent, Prova keeps its state in its files exactly as it always has.
+    // State writes read the section on their own ([`StateSection::of_manifest_text`]); the field makes
+    // `[state]` part of the strict schema, so a typo'd key is a parse error.
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub state: StateSection,
+}
+
+/// `[state]` — `service` is the address of a `prova.state.v1` service (`http://host:port`). With
+/// it set, the flake ledger and run records are written to this package's files first, as always,
+/// and then sent to the service; a service that does not answer is said once by name and the files
+/// serve (the run never fails on it). Prova needs no service to work (rule 12), so there is no
+/// discovery here: an address is the whole configuration.
+#[derive(Debug, Deserialize, Default, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StateSection {
+    #[serde(default)]
+    pub service: Option<String>,
+}
+
+impl StateSection {
+    /// The `[state]` section of a manifest's text, read on its own (every other key ignored), so a
+    /// state write never re-parses, or re-warns about, the rest of the manifest. Absent or unreadable
+    /// is no section: the files serve.
+    pub fn of_manifest_text(text: &str) -> StateSection {
+        #[derive(Deserialize)]
+        struct Only {
+            #[serde(default)]
+            state: Option<toml::Value>,
+        }
+        toml::from_str::<Only>(text)
+            .ok()
+            .and_then(|o| o.state)
+            .and_then(|v| v.try_into::<StateSection>().ok())
+            .unwrap_or_default()
+    }
 }
 
 /// `[modules]` — `from` names the adapters (a bundled `prova.<name>` or a `[dependencies]` package;
@@ -1168,6 +1205,17 @@ proofs = ["tests/smoke"]
                 resume_roots: Vec::new(),
             }
         );
+    }
+
+    /// `[state] service` is the address of a state service, read on its own by state writes; absent is
+    /// no service (the files, as always), and a typo'd key is a parse error, never a silent no-service.
+    #[test]
+    fn parses_the_state_section() {
+        let text = "[run]\nproofs = [\"proofs\"]\n[state]\nservice = \"http://127.0.0.1:7171\"\n";
+        assert_eq!(Manifest::parse(text).unwrap().state.service.as_deref(), Some("http://127.0.0.1:7171"));
+        assert_eq!(StateSection::of_manifest_text(text).service.as_deref(), Some("http://127.0.0.1:7171"));
+        assert_eq!(StateSection::of_manifest_text("[run]\nproofs = [\"proofs\"]\n"), StateSection::default());
+        assert!(Manifest::parse("[state]\nservise = \"x\"\n").unwrap_err().contains("servise"));
     }
 
     /// Top-level `context` — the project-provided agent docs `prova learn` serves as

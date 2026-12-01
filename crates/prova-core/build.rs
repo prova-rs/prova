@@ -28,6 +28,30 @@ fn main() {
     println!("cargo:rustc-env=PROVA_VERSION={}", stamp(&base));
 
     stub_opts();
+    #[cfg(feature = "grpc")]
+    state_wire();
+}
+
+/// Generate the `prova.state.v1` client (and, for the test build's in-process fake, the server) from
+/// `proto/prova/state/v1/state.proto` (src/state_wire.rs). `protoc` is vendored, as archetect-core's
+/// build does, so no build needs one on PATH; an explicit `PROTOC` still wins.
+#[cfg(feature = "grpc")]
+#[allow(clippy::expect_used)]
+fn state_wire() {
+    const PROTO: &str = "proto/prova/state/v1/state.proto";
+    println!("cargo:rerun-if-changed={PROTO}");
+    if std::env::var_os("PROTOC").is_none() {
+        let protoc = protoc_bin_vendored::protoc_bin_path().expect("the vendored protoc is present");
+        std::env::set_var("PROTOC", protoc);
+    }
+    tonic_prost_build::configure()
+        .build_client(true)
+        .build_server(true)
+        .build_transport(false)
+        // The server half is the rows' fake only; the library never links a server.
+        .server_mod_attribute("prova.state.v1", "#[cfg(test)]")
+        .compile_protos(&[PROTO], &["proto"])
+        .expect("proto/prova/state/v1/state.proto compiles");
 }
 
 #[path = "src/stub_classes.rs"]

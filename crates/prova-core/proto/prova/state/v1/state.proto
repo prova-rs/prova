@@ -1,0 +1,92 @@
+// prova.state.v1: the open wire for Prova's shared state (docs/plans/INIT-DISTRIBUTED.md §3, step 3).
+//
+// Prova keeps its state in its own files first. A service that speaks this wire lets those records be
+// read from any host; any backend may serve it. Prova's client (prova-core src/state_wire.rs) is used
+// only when a package sets `[state] service = "<address>"`.
+//
+// Every write carries a key the writer chose, so an unanswered write is settled by reading it back by
+// value (rule 5): Get(kind, key) answering the writer's own bytes means it landed, no record means
+// send it again, and different bytes under that key mean another writer's record holds it (the write
+// is lost, by name).
+syntax = "proto3";
+
+package prova.state.v1;
+
+// Which state a record belongs to. Mirrors prova-core's `state_store::Kind`.
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  // Input-keyed passes, one record per reuse key. Never read from a service by Prova in v1 (D's
+  // ruling: cross-host reuse is a trust decision, off by default).
+  KIND_REUSE = 1;
+  // The flake ledger: a log, appended in order, one record per append.
+  KIND_FLAKES = 2;
+  // Run records, kept by run id.
+  KIND_RUNS = 3;
+  // The latest record of a subject, by the subject's name.
+  KIND_LAST = 4;
+}
+
+service State {
+  // Append one record to a log kind under the writer's own key. Idempotent by key: the same key with
+  // the same bytes answers the position it already holds; the same key with different bytes is
+  // ALREADY_EXISTS (another writer's record holds it).
+  rpc Append(AppendRequest) returns (AppendReply);
+  // The record under a key: a keyed kind's record, or the log record appended under that key.
+  rpc Get(GetRequest) returns (GetReply);
+  // Write a keyed kind's whole record, replacing any record under that key.
+  rpc Put(PutRequest) returns (PutReply);
+  // The keys a kind holds, sorted.
+  rpc List(ListRequest) returns (ListReply);
+  // A log kind's records from a position on, in append order, then each new one as it lands.
+  rpc Follow(FollowRequest) returns (stream Record);
+}
+
+message AppendRequest {
+  Kind kind = 1;
+  // The writer's own key for this record (unique per record): what a read back asks by.
+  string key = 2;
+  bytes bytes = 3;
+}
+
+message AppendReply {
+  // The record's position in the kind's log, from 0.
+  uint64 position = 1;
+}
+
+message GetRequest {
+  Kind kind = 1;
+  string key = 2;
+}
+
+message GetReply {
+  // Absent when the kind holds no record under the key.
+  optional bytes bytes = 1;
+}
+
+message PutRequest {
+  Kind kind = 1;
+  string key = 2;
+  bytes bytes = 3;
+}
+
+message PutReply {}
+
+message ListRequest {
+  Kind kind = 1;
+}
+
+message ListReply {
+  repeated string keys = 1;
+}
+
+message FollowRequest {
+  Kind kind = 1;
+  // The first position to send (0 for the whole log).
+  uint64 from_position = 2;
+}
+
+message Record {
+  uint64 position = 1;
+  string key = 2;
+  bytes bytes = 3;
+}

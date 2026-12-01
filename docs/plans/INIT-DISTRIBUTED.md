@@ -50,7 +50,7 @@ Each step has its owner. Its state is read from its owner's record, never assume
 |---|---|---|---|
 | 1 | `StateStore` trait in prova-core, the file store behind it, with no behaviour change (row: every existing proof unchanged, byte for byte on disk) | E | in review (ergon:E/prova-state-store-trait) |
 | 2 | The reuse key carries the platform (OS, arch, the toolchain's target) beside `tools` | E | ergon:E/prova-identity-carries-platform |
-| 3 | `prova.state.v1` proto, and Prova's client of it, used only when configured | E | open |
+| 3 | `prova.state.v1` proto, and Prova's client of it, used only when configured | E | in review (review/e-state-wire-client): `[state] service = "<address>"` in this step; the product-name lookup comes with step 4 |
 | 4 | `prova-state`, the host service: the wire over `hydramq-log`, an anemnez-product-archetype render, placed on all three hosts | E builds, A reviews the log use, D the design | open |
 | 5 | Herald's and Horai's runs set `[state] service`, readers first: the service placed everywhere and in its rollback slots before any run writes to it (rule 8) | R (Herald), L (Horai) | waits on 4 |
 | 6 | The flake ledger read swarm-wide: `prova flakes --swarm` and the MCP's flakes tool read every host's records through the service | E | waits on 5 |
