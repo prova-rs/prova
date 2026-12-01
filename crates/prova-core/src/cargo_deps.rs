@@ -42,6 +42,10 @@ use std::path::{Path, PathBuf};
 /// The reserved `inputs` entry this module expands.
 pub const DEP_INFO: &str = "cargo:dep-info";
 
+/// The tool a [`DEP_INFO`] leaf's key always asks, declared or not: the expansion leaves the
+/// toolchain's sysroot out as pinned, and this answer is that pin (D m/60432).
+pub const TOOLCHAIN: &str = "rustc -vV";
+
 /// What the expansion found: root-relative paths (files, and package dirs for scripts that name
 /// nothing), absolute paths outside the root that nothing pins, and the names of the variables the
 /// builds read (their values are digested by crate::reuse::reads_digest).

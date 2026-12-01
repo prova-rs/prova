@@ -342,7 +342,7 @@ pub(super) fn plan_input_reuse(
     // Each declared tool is asked once per run, whichever leaves name it.
     let mut answers: BTreeMap<String, crate::reuse::ToolAnswer> = BTreeMap::new();
     for leaf in plan.leaves.iter().filter(|l| !l.inputs.is_empty()) {
-        for tool in &leaf.tools {
+        for tool in &leaf_tools(leaf) {
             answers
                 .entry(tool.clone())
                 .or_insert_with(|| crate::reuse::ask_tool(tool, root, crate::reuse::TOOL_WITHIN));
@@ -352,7 +352,7 @@ pub(super) fn plan_input_reuse(
     for leaf in plan.leaves.iter().filter(|l| !l.inputs.is_empty()) {
         // A tool that gave no answer leaves the leaf unkeyed: it executes, never carried on a
         // version nobody read (said once per reason, on the run's own stderr).
-        let tools = match crate::reuse::tools_digest(&leaf.tools, &answers) {
+        let tools = match crate::reuse::tools_digest(&leaf_tools(leaf), &answers) {
             Ok(d) => d,
             Err(why) => {
                 if said.insert(why.clone()) {
@@ -381,6 +381,18 @@ pub(super) fn plan_input_reuse(
     }
     let carried = if ir.carry { crate::reuse::carried(&ir.store, root, &keys, &config.reuse) } else { BTreeMap::new() };
     (keys, carried)
+}
+
+/// A leaf's tools as its key reads them: what it declares, plus, for a `cargo:dep-info` leaf,
+/// [`crate::cargo_deps::TOOLCHAIN`] when it doesn't name it. Its expansion leaves the toolchain's
+/// sysroot out as pinned by tools, so that pin is always in its key (D m/60432).
+fn leaf_tools(leaf: &Leaf) -> Vec<String> {
+    let mut tools = leaf.tools.clone();
+    let reads = leaf.inputs.iter().any(|i| i == crate::cargo_deps::DEP_INFO);
+    if reads && !tools.iter().any(|t| t == crate::cargo_deps::TOOLCHAIN) {
+        tools.push(crate::cargo_deps::TOOLCHAIN.to_string());
+    }
+    tools
 }
 
 /// `file` relative to `root`, `/`-separated — trying the canonical spellings too (a symlinked temp

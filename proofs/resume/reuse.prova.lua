@@ -335,3 +335,43 @@ end)
   t:expect(count(sb, "builds"), "a test file its own run read executes again"):equals(2)
   t:expect(edited.code ~= 0, "and its red is seen, never a stale pass: " .. edited.stdout):is_true()
 end)
+
+--- A `cargo:dep-info` leaf leaves the toolchain's sysroot out as pinned by tools, so its key always
+--- asks `rustc -vV`, declared or not (D m/60432). Here the leaf declares no tools, and a `rustc` on
+--- PATH answers -vV with a commit hash read from a file, passing every other call to the real one.
+--- Moving only that answer executes the leaf again.
+prova.test("a cargo leaf keyed on its dep-info: another toolchain executes it, with no tools declared", {
+  requires = { "git", "cargo", "rustc" },
+}, function(t)
+  local sb = t:use(crate)
+  local bin, hash = sb.pkg .. "/../bin", sb.pkg .. "/../hash"
+  fs.mkdir(bin)
+  fs.write(hash, "aaaa\n")
+  local real = shell.run({ "sh", "-c", "command -v rustc" }, { check = true }).stdout:gsub("%s+$", "")
+  fs.write(bin .. "/rustc", string.format([[#!/bin/sh
+if [ "$1" = "-vV" ]; then
+  %s -vV | sed "s/^commit-hash: .*/commit-hash: $(cat %s)/"
+else
+  exec %s "$@"
+fi
+]], real, hash, real))
+  shell.run({ "chmod", "+x", bin .. "/rustc" }, { check = true })
+  local path = bin .. ":" .. (os.getenv("PATH") or "")
+  local function go()
+    return shell.run(prova.bin .. " --reuse", {
+      cwd = sb.pkg,
+      env = { PROVA_VAR_DIR = "", CARGO_TARGET_DIR = sb.pkg .. "/target", CARGO_BUILD_BUILD_DIR = sb.pkg .. "/target",
+              PATH = path },
+      merge_stderr = true,
+    })
+  end
+  t:expect(go().code):equals(0)
+  local same = go()
+  t:expect(same.stdout, "the same toolchain carries it"):contains("1 reused (inputs unchanged)")
+  t:expect(count(sb, "builds")):equals(1)
+
+  fs.write(hash, "bbbb\n")
+  local moved = go()
+  t:expect(moved.code, moved.stdout):equals(0)
+  t:expect(count(sb, "builds"), "another rustc -vV executes it, though the leaf declared no tools"):equals(2)
+end)
