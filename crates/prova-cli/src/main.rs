@@ -25,6 +25,7 @@ mod broker;
 use prova_core::ledger::claims;
 mod capabilities;
 mod catalog;
+mod cliffs;
 mod dep_override;
 mod deprecations;
 /// The flake ledger's detection half: a pass after a failure on the same tree is FLAKY.
@@ -150,7 +151,8 @@ const VERBS: &[Verb] = &[
     Verb {
         name: "owed",
         help: "  prova owed                what this package still owes: open promises, unproven claims,\n\
-               \x20                           covers pointing at prose that is not there, and due reminders",
+               \x20                           covers pointing at prose that is not there, due reminders, and\n\
+               \x20                           proofs skipped in every run past [cliffs] skipped_after",
         run: owed_subcommand,
     },
     Verb {

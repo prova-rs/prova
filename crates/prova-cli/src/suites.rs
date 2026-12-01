@@ -86,6 +86,8 @@ pub(crate) struct ManifestRun {
     pub(crate) resume_roots: Vec<String>,
     /// `[modules]` — the module adapters and their test-only reads (docs/plans/module-proofs.md).
     pub(crate) modules: crate::manifest::ModulesSection,
+    /// `[cliffs] skipped_after` — how long a proof may skip in every run before it is said by name.
+    pub(crate) skipped_after: std::time::Duration,
 }
 
 /// If a linted plugin ships no LuaCATS stub (`library/<canonical>.lua`), return an advisory message.
@@ -788,6 +790,10 @@ pub(crate) fn resolve_from_manifest(
         eprintln!("prova: {e}");
         crate::exit::config()
     })?;
+    let skipped_after = manifest.cliffs.skipped_after().map_err(|e| {
+        eprintln!("prova: {e}");
+        crate::exit::config()
+    })?;
 
     // Apply the run environment before tests execute.
     for (key, value) in &resolved.env {
@@ -845,6 +851,7 @@ pub(crate) fn resolve_from_manifest(
         switches: resolved.switches,
         resume_roots: resolved.resume_roots,
         modules: manifest.modules.clone(),
+        skipped_after,
         dependency_overrides: applied.iter().map(crate::dep_override::Applied::line).collect(),
     })
 }
