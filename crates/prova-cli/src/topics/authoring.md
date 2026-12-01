@@ -19,7 +19,9 @@ end)
 ## The vocabulary
 
 - `prova.test(name, [opts], fn)` · `prova.test_each(name_template, cases, fn)` ·
-  `prova.describe(label, body)` (labels only).
+  `prova.describe(label, body)` (labels only). A test's full name (`file › describe › title`)
+  is its address, so two tests with one full name in a collection are refused at collection —
+  retitle one; a `test_each` template needs a `{key}` that differs per case.
 - `prova.group(name, [opts], body)` — independent, parallel, isolated.
   `prova.flow(name, [opts], body)` — ordered steps sharing state; a failed step
   cascade-skips the rest. **Both bodies receive a BUILDER** — declare children on it

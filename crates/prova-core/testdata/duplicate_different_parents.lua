@@ -1,0 +1,11 @@
+-- One name under DIFFERENT parents is not a duplicate: each full name is distinct.
+prova.test("totals the cart", function(t) t:expect(1):equals(1) end)
+prova.describe("checkout", function()
+  prova.test("totals the cart", function(t) t:expect(1):equals(1) end)
+end)
+prova.group("refunds", function(g)
+  g:test("totals the cart", function(t) t:expect(1):equals(1) end)
+  g:describe("partial", function(d)
+    d:test("totals the cart", function(t) t:expect(1):equals(1) end)
+  end)
+end)

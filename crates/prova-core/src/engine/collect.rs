@@ -83,6 +83,13 @@ pub(super) struct Collector {
     /// Source path per file index (`file_paths[i]` is the file loaded as index `i`), so a snapshot
     /// assertion can colocate its `.snap` beside the test file it ran from. Grown as files load.
     pub(super) file_paths: Vec<PathBuf>,
+    /// The parent of each node (`parents[ix]`; the root is its own), so a registration can name the
+    /// path it lands under without the plan walk.
+    pub(super) parents: Vec<NodeIx>,
+    /// Every test full name registered in THIS collection → its declaration site (file index,
+    /// line). Lives in the collection being built, so a warm re-run, a re-collection, or the same
+    /// file in another collection starts empty and is never refused (`check_unique_test`).
+    pub(super) test_names: HashMap<String, (usize, Option<u32>)>,
 }
 
 impl Collector {
@@ -108,6 +115,8 @@ impl Collector {
             current_file: 0,
             singleton_suite: false,
             file_paths: Vec::new(),
+            parents: vec![0],
+            test_names: HashMap::new(),
         }
     }
 
@@ -124,8 +133,79 @@ impl Collector {
         node.file = self.current_file; // stamp every node with the file being loaded
         let ix = self.nodes.len();
         self.nodes.push(node);
+        self.parents.push(parent);
         self.nodes[parent].children.push(ix);
         ix
+    }
+
+    /// The path segments of `ix` as the plan spells them (`collect_leaves`): every named group and
+    /// every flow from the collection root down, the root itself and unnamed groups excluded.
+    pub(super) fn path_segments(&self, mut ix: NodeIx) -> Vec<String> {
+        let mut segs = Vec::new();
+        while ix != 0 {
+            let node = &self.nodes[ix];
+            let named = match node.kind {
+                NodeKind::Group => !node.name.is_empty(),
+                NodeKind::Flow | NodeKind::Test => true,
+            };
+            if named {
+                segs.push(format!("{}{}", node.name, node.params.suffix()));
+            }
+            ix = self.parents.get(ix).copied().unwrap_or(0);
+        }
+        segs.reverse();
+        segs
+    }
+
+    /// Claim a test's full name in this collection, or refuse a second claim
+    /// (ergon:E/prova-duplicate-test-name).
+    ///
+    /// The full name is the leaf path every surface keys on — `--node`, `-k`, reuse, the flake
+    /// ledger, junit: the parent's path (named groups/describes/flows) joined with ` › `, plus the
+    /// test's own title, file-qualified the way prova prints it (`stem › describe › test`). Two
+    /// tests sharing one are not two proofs but one ambiguous address: selecting it runs both, a
+    /// reuse or a flake record for one is read for the other. So the second is refused at
+    /// registration, by name, naming both sites. The same title under different parents is a
+    /// different full name, and fine.
+    pub(super) fn check_unique_test(&mut self, parent: NodeIx, name: &str, line: Option<u32>) -> mlua::Result<()> {
+        let parent_segs = self.path_segments(parent);
+        let mut segs = parent_segs.clone();
+        segs.push(name.to_string());
+        let key = segs.join(" › ");
+        let file = self.current_file;
+        if let Some(&(first_file, first_line)) = self.test_names.get(&key) {
+            let stem_path = self.file_paths.get(file).map(PathBuf::as_path);
+            let full = qualify_leaf_path(&key, stem_path);
+            let under = if parent_segs.is_empty() {
+                stem_path
+                    .and_then(Path::file_stem)
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| self.nodes[0].name.clone())
+            } else {
+                qualify_leaf_path(&parent_segs.join(" › "), stem_path)
+            };
+            return Err(mlua::Error::RuntimeError(format!(
+                "test {full:?} is already registered under {under:?} (first at {}; again at {}): give it a \
+                 distinct title — a full name is the one address `--node`, reuse and the flake ledger \
+                 read, so two tests cannot share it (test_each names each case from its template's \
+                 `{{key}}` placeholders: name one whose value differs per case)",
+                self.site(first_file, first_line),
+                self.site(file, line),
+            )));
+        }
+        self.test_names.insert(key, (file, line));
+        Ok(())
+    }
+
+    /// A declaration site for a message: `path:line` where both are known.
+    fn site(&self, file: usize, line: Option<u32>) -> String {
+        let path = self.file_paths.get(file).filter(|p| !p.as_os_str().is_empty()).map(|p| p.display().to_string());
+        match (path, line) {
+            (Some(p), Some(l)) => format!("{p}:{l}"),
+            (Some(p), None) => p,
+            (None, Some(l)) => format!("line {l}"),
+            (None, None) => "an unknown site".to_string(),
+        }
     }
 
     /// The current ambient parent for a bare top-level declaration.

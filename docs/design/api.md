@@ -48,6 +48,11 @@ end)
 | `prova.fixture(name, [scope,] factory)` | a named, scoped, lazy, cached resource (default `Scope.Test`) |
 | `prova.topology(name, [scope,] factory)` | a fixture that is also **name-addressable** by `prova up <name>` / MCP `up` (default `Scope.File`) |
 
+A test's **full name** (the printed path: file stem › each named describe/group/flow › title) is
+its identity, so a second test with the same full name in one collection is refused at
+registration, naming both sites — the same title under a different parent is fine; a `test_each`
+must name each case distinctly (agent-ergonomics.md#duplicate-test-name-refused).
+
 Inside a `group`/`flow` body, a *bare* `prova.test` is an error (it would register at the file
 root, outside the unit being built) — children go on the builder. `depends_on` takes **handles**,
 not strings; an upstream that failed or skipped **skips** the dependent (never fails it, never

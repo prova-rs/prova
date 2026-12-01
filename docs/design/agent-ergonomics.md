@@ -1871,6 +1871,29 @@ name, streams the holder's output, and stops at the ready block. Pointing a seco
 child handle — so "join as spectator" is a small increment on shipped machinery, not a new
 subsystem.
 
+## 39. Two tests with one full name are one ambiguous address
+
+<!-- claim: duplicate-test-name-refused recorded=2026-12-01 -->
+A second test with the same **full name** in one collection is **refused at registration**
+(`prova.test`, `g:test`, `test_each`), by name, naming its parent and both declaration sites:
+
+```
+test "cart_test › checkout › totals the cart" is already registered under "cart_test › checkout"
+(first at proofs/cart_test.lua:2; again at proofs/cart_test.lua:3): give it a distinct title …
+(test_each names each case from its template's `{key}` placeholders: name one whose value differs
+per case)
+```
+
+The full name is the leaf path prova prints and every surface keys on — `--node`, `-k`, reuse,
+the flake ledger, junit: the file stem, then each named `describe`/`group`/`flow`, then the
+test's title, joined with ` › `. Two tests sharing it are not two proofs: `--node` runs both, and
+a reuse or flake record written for one is read for the other. The same title under a different
+parent is a different full name and is fine; so is the same title in two files of one suite (each
+file is its own group). The registry lives in the collection being built, so a warm re-run, a
+re-collection, or the same file in another collection starts empty and is never refused. A
+`test_each` whose placeholder repeats across cases is the commonest way to mint one, which is why
+the message says where a case's name comes from.
+
 ## Backlog — per-case liveness for pure-Lua proofs
 
 <!-- backlog: pure-lua-case-liveness -->

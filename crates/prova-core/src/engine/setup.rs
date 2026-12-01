@@ -1003,6 +1003,7 @@ pub(super) fn register_test(
     line: Option<u32>,
 ) -> mlua::Result<NodeIx> {
     let (opts, body, falsifier) = split_opts_body(a, b, "test", &name)?;
+    col.borrow_mut().check_unique_test(parent, &name, line)?;
     Ok(col.borrow_mut().add(
         parent,
         Node {
