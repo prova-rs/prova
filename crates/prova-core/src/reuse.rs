@@ -23,7 +23,7 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use crate::state_store::{Kind, StateStore};
+use crate::state_store::{Kind, StateResult, StateStore};
 
 /// The key's version tag: bump it whenever what a key covers changes, so no old entry can match.
 /// v3: a leaf's declared `tools` (their stdout) join the key.
@@ -230,7 +230,7 @@ pub fn lookup(store: &dyn StateStore, key: &str, path: &str) -> Option<Entry> {
 
 /// File a PASS under `key`, whole (the store never shows a reader half an entry). Overwrites: a
 /// later execution of the same question is the fresher witness.
-pub fn record(store: &dyn StateStore, key: &str, entry: &Entry) -> std::io::Result<()> {
+pub fn record(store: &dyn StateStore, key: &str, entry: &Entry) -> StateResult<()> {
     let text = serde_json::to_string(entry).map_err(std::io::Error::other)?;
     store.put(Kind::Reuse, key, text.as_bytes())
 }
@@ -274,8 +274,9 @@ pub fn file_passes(
     keys: &BTreeMap<String, String>,
     passed: &BTreeSet<String>,
     run_id: &str,
-) -> std::io::Result<usize> {
-    let at = humantime::format_rfc3339_seconds(SystemTime::now()).to_string();
+) -> StateResult<usize> {
+    let now = SystemTime::now();
+    let at = humantime::format_rfc3339_seconds(now).to_string();
     let env = |v: &str| std::env::var(v).ok();
     let mut reads: Option<Result<Reads, String>> = None;
     let mut n = 0;
@@ -305,15 +306,15 @@ pub fn file_passes(
         );
     }
     if n > 0 {
-        prune(store, MAX_AGE);
+        prune(store, MAX_AGE, now);
     }
     Ok(n)
 }
 
-/// Drop entries (and stray temp files) older than `max_age`. Best-effort: a prune that fails costs
-/// disk, never a verdict.
-pub fn prune(store: &dyn StateStore, max_age: Duration) {
-    store.prune(Kind::Reuse, max_age);
+/// Drop entries (and stray temp files) older than `max_age` as of `now` (the caller's clock, never
+/// the store's). Best-effort: a prune that fails costs disk, never a verdict.
+pub fn prune(store: &dyn StateStore, max_age: Duration, now: SystemTime) {
+    store.prune(Kind::Reuse, max_age, now);
 }
 
 #[cfg(test)]
@@ -487,11 +488,10 @@ mod tests {
     fn prune_drops_only_old_entries() {
         let store = store_in("prune");
         record(&files(&store), "fresh", &entry("f › a", "run-1")).unwrap();
-        prune(&files(&store), MAX_AGE);
+        let now = SystemTime::now();
+        prune(&files(&store), MAX_AGE, now);
         assert!(lookup(&files(&store), "fresh", "f › a").is_some(), "a fresh entry survives");
-        prune(&files(&store), Duration::ZERO);
-        std::thread::sleep(Duration::from_millis(5));
-        prune(&files(&store), Duration::ZERO);
+        prune(&files(&store), Duration::ZERO, now + Duration::from_secs(60));
         assert!(lookup(&files(&store), "fresh", "f › a").is_none(), "an expired one goes");
         let _ = std::fs::remove_dir_all(&store);
     }

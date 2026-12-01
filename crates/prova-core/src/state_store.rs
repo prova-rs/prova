@@ -14,7 +14,59 @@
 
 use std::io::Write as _;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
+
+/// Why a [`StateStore`] call did not do what it was asked.
+///
+/// The three answers a caller must tell apart: the store said no ([`StateError::Refused`]), the store
+/// may or may not have done it ([`StateError::Unclear`]), or the I/O under it failed
+/// ([`StateError::Io`]).
+///
+/// `Unclear` is reserved for a backend whose write went unanswered (a remote store whose reply never
+/// came): the write may have landed, so the caller reads back by value rather than assuming either
+/// way (INIT-DISTRIBUTED, rule 5). The file store never produces it; it answers `Io`, and `Refused`
+/// for a malformed key.
+#[derive(Debug)]
+pub enum StateError {
+    /// The store refused the request by name (a malformed key); nothing was read or written.
+    Refused(String),
+    /// The write went unanswered, so whether it landed is unknown: read back by value to find out.
+    Unclear(String),
+    /// The I/O under the store failed.
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for StateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StateError::Refused(why) => write!(f, "the state store refused: {why}"),
+            StateError::Unclear(why) => {
+                write!(f, "the state store did not answer, so the write may or may not have landed: {why}")
+            }
+            // An I/O failure reads exactly as it always has: callers print it in their own messages.
+            StateError::Io(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for StateError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            StateError::Io(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<std::io::Error> for StateError {
+    fn from(e: std::io::Error) -> StateError {
+        StateError::Io(e)
+    }
+}
+
+/// A [`StateStore`] call's result.
+pub type StateResult<T> = Result<T, StateError>;
 
 /// Which state a record or log belongs to. A kind is either keyed (whole records by key) or a log
 /// (lines appended in order); [`Kind::is_log`] says which.
@@ -62,37 +114,38 @@ pub const RUNS_DIR: &str = "runs";
 ///
 /// An absent record reads as `Ok(None)` and an absent log as empty, never as an error: a package
 /// that has never run has nothing yet, and that is not a failure. A key is a single path-free name
-/// (no separator, no leading dot); a store refuses any other with `InvalidInput`. Asking a keyed
-/// operation of a log kind, or a log operation of a keyed kind, is `Unsupported`.
+/// (no separator, no leading dot); a store refuses any other ([`StateError::Refused`]). Asking a
+/// keyed operation of a log kind, or a log operation of a keyed kind, is an `Unsupported` I/O error.
 pub trait StateStore: std::fmt::Debug + Send + Sync {
     /// Write `bytes` as the whole record `key` of `kind`, replacing any record already there, with
     /// the durability the kind has always had in this store.
-    fn put(&self, kind: Kind, key: &str, bytes: &[u8]) -> std::io::Result<()>;
+    fn put(&self, kind: Kind, key: &str, bytes: &[u8]) -> StateResult<()>;
 
     /// The record `key` of `kind`, or `Ok(None)` when there is none.
-    fn get(&self, kind: Kind, key: &str) -> std::io::Result<Option<Vec<u8>>>;
+    fn get(&self, kind: Kind, key: &str) -> StateResult<Option<Vec<u8>>>;
 
     /// [`StateStore::get`], reading at most `limit` bytes: a record longer than that comes back
     /// cut at `limit`, so a caller that bounds what it reads (`run show`'s 16 MiB) never holds more
     /// than its bound, however large the record is. Absent is `Ok(None)`.
-    fn get_at_most(&self, kind: Kind, key: &str, limit: u64) -> std::io::Result<Option<Vec<u8>>>;
+    fn get_at_most(&self, kind: Kind, key: &str, limit: u64) -> StateResult<Option<Vec<u8>>>;
 
     /// Append `lines` (whole, newline-terminated lines) to `kind`'s log in one write, so concurrent
     /// appenders never interleave inside a line.
-    fn append(&self, kind: Kind, lines: &[u8]) -> std::io::Result<()>;
+    fn append(&self, kind: Kind, lines: &[u8]) -> StateResult<()>;
 
     /// `kind`'s log as written, in append order; empty when nothing was appended.
-    fn read_log(&self, kind: Kind) -> std::io::Result<Vec<u8>>;
+    fn read_log(&self, kind: Kind) -> StateResult<Vec<u8>>;
 
     /// The keys `kind` holds, sorted. A kind nothing was written to holds none.
-    fn keys(&self, kind: Kind) -> std::io::Result<Vec<String>>;
+    fn keys(&self, kind: Kind) -> StateResult<Vec<String>>;
 
     /// Drop the record `key` of `kind`. Dropping one that is not there is not an error.
-    fn remove(&self, kind: Kind, key: &str) -> std::io::Result<()>;
+    fn remove(&self, kind: Kind, key: &str) -> StateResult<()>;
 
-    /// Drop `kind`'s records older than `max_age`, and whatever half-written leftovers the store
-    /// keeps beside them. Best-effort: a prune that fails costs space, never a verdict.
-    fn prune(&self, kind: Kind, max_age: Duration);
+    /// Drop `kind`'s records older than `max_age` as of `now`, and whatever half-written leftovers
+    /// the store keeps beside them. `now` is the caller's (the host reads the clock; the store never
+    /// does). Best-effort: a prune that fails costs space, never a verdict.
+    fn prune(&self, kind: Kind, max_age: Duration, now: SystemTime);
 
     /// Where this store keeps `kind`, spelled for a person reading a message.
     fn location(&self, kind: Kind) -> String;
@@ -103,7 +156,7 @@ pub trait StateStore: std::fmt::Debug + Send + Sync {
 ///
 /// | kind | file |
 /// |---|---|
-/// | `Reuse` | `<reuse>/<key>.json`, written to `<reuse>/.<key>.<pid>.tmp` and renamed |
+/// | `Reuse` | `<reuse>/<key>.json`, written to `<reuse>/.<key>.<pid>.<n>.tmp` and renamed |
 /// | `Flakes` | `<var>/flakes.jsonl`, appended |
 /// | `Runs` | `<var>/runs/<key>.json`, written in place |
 /// | `Last` | `<var>/last-<key>.json`, written in place (`last-run.json`) |
@@ -137,9 +190,9 @@ impl FileStore {
         self.home_of(kind).join(format!("{prefix}{key}.json"))
     }
 
-    fn keyed(&self, kind: Kind, key: &str) -> std::io::Result<PathBuf> {
+    fn keyed(&self, kind: Kind, key: &str) -> StateResult<PathBuf> {
         if kind.is_log() {
-            return Err(unsupported(kind, "keyed records"));
+            return Err(unsupported(kind, "keyed records").into());
         }
         check_key(key)?;
         Ok(self.path_of(kind, key))
@@ -165,12 +218,16 @@ fn unsupported(kind: Kind, what: &str) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::Unsupported, format!("the {} state is not {what}", kind.name()))
 }
 
-fn check_key(key: &str) -> std::io::Result<()> {
+fn check_key(key: &str) -> StateResult<()> {
     if key.is_empty() || key.starts_with('.') || key.contains(['/', '\\', '\0']) {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{key:?} is not a state key")));
+        return Err(StateError::Refused(format!("{key:?} is not a state key")));
     }
     Ok(())
 }
+
+/// Each reuse put's own temp name within this process: two puts of one key at once (the MCP face runs
+/// runs concurrently in-process) never write, or rename, each other's half-written file.
+static PUT_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn absent_is_none<T>(r: std::io::Result<T>) -> std::io::Result<Option<T>> {
     match r {
@@ -181,56 +238,58 @@ fn absent_is_none<T>(r: std::io::Result<T>) -> std::io::Result<Option<T>> {
 }
 
 impl StateStore for FileStore {
-    fn put(&self, kind: Kind, key: &str, bytes: &[u8]) -> std::io::Result<()> {
+    fn put(&self, kind: Kind, key: &str, bytes: &[u8]) -> StateResult<()> {
         let at = self.keyed(kind, key)?;
         let dir = self.home_of(kind);
         std::fs::create_dir_all(&dir)?;
         match kind {
-            // Whole to a temp name, then renamed: a reader never sees half an entry, and a killed run
-            // leaves no torn one (crate::reuse, unchanged).
+            // Whole to a temp name of this put's own, then renamed: a reader never sees half an entry,
+            // a killed run leaves no torn one, and a concurrent put of the same key never renames this
+            // one's half-written bytes into place.
             Kind::Reuse => {
-                let tmp = dir.join(format!(".{key}.{}.tmp", std::process::id()));
+                let n = PUT_SEQ.fetch_add(1, Ordering::Relaxed);
+                let tmp = dir.join(format!(".{key}.{}.{n}.tmp", std::process::id()));
                 std::fs::write(&tmp, bytes)?;
-                std::fs::rename(&tmp, at)
+                Ok(std::fs::rename(&tmp, at)?)
             }
             // A run record is written in place, as the CLI always has.
-            _ => std::fs::write(at, bytes),
+            _ => Ok(std::fs::write(at, bytes)?),
         }
     }
 
-    fn get(&self, kind: Kind, key: &str) -> std::io::Result<Option<Vec<u8>>> {
-        absent_is_none(std::fs::read(self.keyed(kind, key)?))
+    fn get(&self, kind: Kind, key: &str) -> StateResult<Option<Vec<u8>>> {
+        Ok(absent_is_none(std::fs::read(self.keyed(kind, key)?))?)
     }
 
-    fn get_at_most(&self, kind: Kind, key: &str, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
+    fn get_at_most(&self, kind: Kind, key: &str, limit: u64) -> StateResult<Option<Vec<u8>>> {
         use std::io::Read as _;
         let file = match std::fs::File::open(self.keyed(kind, key)?) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
+            Err(e) => return Err(e.into()),
         };
         let mut bytes = Vec::new();
         file.take(limit).read_to_end(&mut bytes)?;
         Ok(Some(bytes))
     }
 
-    fn append(&self, kind: Kind, lines: &[u8]) -> std::io::Result<()> {
+    fn append(&self, kind: Kind, lines: &[u8]) -> StateResult<()> {
         let at = self.log(kind)?;
         if let Some(parent) = at.parent() {
             std::fs::create_dir_all(parent)?;
         }
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(at)?;
         // One write: concurrent appenders (a stress run beside a gate) never interleave inside a line.
-        f.write_all(lines)
+        Ok(f.write_all(lines)?)
     }
 
-    fn read_log(&self, kind: Kind) -> std::io::Result<Vec<u8>> {
+    fn read_log(&self, kind: Kind) -> StateResult<Vec<u8>> {
         Ok(absent_is_none(std::fs::read(self.log(kind)?))?.unwrap_or_default())
     }
 
-    fn keys(&self, kind: Kind) -> std::io::Result<Vec<String>> {
+    fn keys(&self, kind: Kind) -> StateResult<Vec<String>> {
         if kind.is_log() {
-            return Err(unsupported(kind, "keyed records"));
+            return Err(unsupported(kind, "keyed records").into());
         }
         let (prefix, suffix) = affixes(kind);
         let Some(dir) = absent_is_none(std::fs::read_dir(self.home_of(kind)))? else { return Ok(Vec::new()) };
@@ -243,18 +302,18 @@ impl StateStore for FileStore {
         Ok(keys)
     }
 
-    fn remove(&self, kind: Kind, key: &str) -> std::io::Result<()> {
-        absent_is_none(std::fs::remove_file(self.keyed(kind, key)?)).map(|_| ())
+    fn remove(&self, kind: Kind, key: &str) -> StateResult<()> {
+        Ok(absent_is_none(std::fs::remove_file(self.keyed(kind, key)?)).map(|_| ())?)
     }
 
-    fn prune(&self, kind: Kind, max_age: Duration) {
-        // Only a kind with a directory of its own is swept whole (stray temp files included); the
-        // latest records share the state directory with everything else, and a log is never aged.
+    fn prune(&self, kind: Kind, max_age: Duration, now: SystemTime) {
+        // Only a kind with a directory of its own is swept whole: every file in it ages, so a stray
+        // temp of any spelling (`.<key>.<pid>.tmp` or `.<key>.<pid>.<n>.tmp`) goes with the records.
+        // The latest records share the state directory with everything else, and a log is never aged.
         if !matches!(kind, Kind::Reuse | Kind::Runs) {
             return;
         }
         let Ok(dir) = std::fs::read_dir(self.home_of(kind)) else { return };
-        let now = SystemTime::now();
         for e in dir.flatten() {
             let old = e
                 .metadata()
@@ -365,12 +424,77 @@ mod tests {
         let (dir, store) = store_in("refuse");
         for bad in ["", "../x", "a/b", "a\\b", ".hidden"] {
             let e = store.put(Kind::Runs, bad, b"{}").unwrap_err();
-            assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{bad:?}");
+            assert!(matches!(e, StateError::Refused(_)), "{bad:?}: {e:?}");
         }
-        assert_eq!(store.put(Kind::Flakes, "k", b"{}").unwrap_err().kind(), std::io::ErrorKind::Unsupported);
-        assert_eq!(store.append(Kind::Runs, b"{}\n").unwrap_err().kind(), std::io::ErrorKind::Unsupported);
-        assert_eq!(store.keys(Kind::Flakes).unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+        let unsupported = |e: StateError| matches!(e, StateError::Io(e) if e.kind() == std::io::ErrorKind::Unsupported);
+        assert!(unsupported(store.put(Kind::Flakes, "k", b"{}").unwrap_err()));
+        assert!(unsupported(store.append(Kind::Runs, b"{}\n").unwrap_err()));
+        assert!(unsupported(store.keys(Kind::Flakes).unwrap_err()));
         assert!(!dir.exists(), "a refusal writes nothing");
+    }
+
+    /// The seam's error says which kind of failure it is: a malformed key is refused by name, and an
+    /// I/O failure reads exactly as the io::Error under it, so no caller's message changed.
+    #[test]
+    fn a_malformed_key_is_refused_and_io_reads_as_io() {
+        let (dir, store) = store_in("typed");
+        for bad in ["", "../x", ".hidden"] {
+            for e in [store.put(Kind::Reuse, bad, b"{}").unwrap_err(), store.get(Kind::Runs, bad).unwrap_err()] {
+                assert!(matches!(e, StateError::Refused(_)), "{bad:?}: {e:?}");
+            }
+        }
+        let inner = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "the disk said no");
+        let said = inner.to_string();
+        assert_eq!(StateError::from(inner).to_string(), said, "Io displays as the io::Error");
+        let unclear = StateError::Unclear("no answer from the leader".into()).to_string();
+        assert!(unclear.contains("no answer from the leader") && unclear != "no answer from the leader", "{unclear}");
+        assert!(!dir.exists(), "a refusal writes nothing");
+    }
+
+    /// A prune ages records on the time it is handed, never on a clock of its own: the same files are
+    /// kept a second before their age passes the bound and dropped a second after (no sleeping).
+    #[test]
+    fn prune_ages_on_the_time_it_is_handed() {
+        let (dir, store) = store_in("handed-now");
+        store.put(Kind::Reuse, "k", b"{}").unwrap();
+        std::fs::write(dir.join("reuse/.k.1.tmp"), "{").unwrap();
+        std::fs::write(dir.join("reuse/.k.1.7.tmp"), "{").unwrap();
+        let written = std::fs::metadata(dir.join("reuse/k.json")).unwrap().modified().unwrap();
+        let max_age = Duration::from_secs(3600);
+        store.prune(Kind::Reuse, max_age, written + max_age - Duration::from_secs(1));
+        assert!(store.get(Kind::Reuse, "k").unwrap().is_some(), "a second short of its age: kept");
+        assert!(dir.join("reuse/.k.1.7.tmp").exists(), "a fresh temp is kept too");
+        store.prune(Kind::Reuse, max_age, written + max_age + Duration::from_secs(1));
+        assert_eq!(store.get(Kind::Reuse, "k").unwrap(), None, "a second past its age: dropped");
+        assert!(!dir.join("reuse/.k.1.tmp").exists(), "an old-named stray temp goes");
+        assert!(!dir.join("reuse/.k.1.7.tmp").exists(), "a per-call stray temp goes");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two puts of one reuse key at once in one process (the MCP face runs runs concurrently) each
+    /// write their own temp file: the record is always one whole put, never one put's bytes renamed
+    /// into place while the other is still writing them.
+    #[test]
+    fn concurrent_puts_of_one_key_never_mix() {
+        let (dir, store) = store_in("concurrent");
+        let a = format!("{{\"p\":\"{}\"}}", "a".repeat(1 << 20));
+        let b = format!("{{\"p\":\"{}\"}}", "b".repeat(600 << 10));
+        let whole = |bytes: &[u8]| bytes == a.as_bytes() || bytes == b.as_bytes();
+        std::thread::scope(|s| {
+            for payload in [&a, &b] {
+                let (store, whole) = (&store, &whole);
+                s.spawn(move || {
+                    for i in 0..20 {
+                        store.put(Kind::Reuse, "same", payload.as_bytes()).unwrap_or_else(|e| panic!("put {i}: {e}"));
+                        let seen = store.get(Kind::Reuse, "same").unwrap().unwrap_or_default();
+                        assert!(whole(&seen), "put {i}: read {} bytes, not one whole put", seen.len());
+                    }
+                });
+            }
+        });
+        let last = store.get(Kind::Reuse, "same").unwrap().unwrap();
+        assert!(whole(&last), "the record is one whole put ({} bytes)", last.len());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A prune drops the aged records of its kind and the temp files beside them, and leaves the
@@ -382,12 +506,13 @@ mod tests {
         std::fs::write(dir.join("reuse/.k.1.tmp"), "{").unwrap();
         store.put(Kind::Last, LAST_RUN_KEY, b"{}").unwrap();
         store.append(Kind::Flakes, b"{}\n").unwrap();
-        store.prune(Kind::Reuse, Duration::from_secs(3600));
+        let now = SystemTime::now();
+        store.prune(Kind::Reuse, Duration::from_secs(3600), now);
         assert!(store.get(Kind::Reuse, "k").unwrap().is_some(), "fresh survives");
-        std::thread::sleep(Duration::from_millis(5));
+        let later = now + Duration::from_secs(60);
         for kind in Kind::ALL {
             if kind != Kind::Runs {
-                store.prune(kind, Duration::ZERO);
+                store.prune(kind, Duration::ZERO, later);
             }
         }
         assert_eq!(store.get(Kind::Reuse, "k").unwrap(), None, "aged out");

@@ -271,7 +271,7 @@ pub fn find_run(state: &dyn StateStore, id: &str) -> Option<(StateKind, String)>
     // Held but unreadable is still held: `run show` then says why it can't be read, never "no run".
     match state.get(StateKind::Runs, id) {
         Ok(None) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => return None,
+        Err(prova_core::StateError::Refused(_)) => return None,
         Ok(Some(_)) | Err(_) => return Some((StateKind::Runs, id.to_owned())),
     }
     let text = read_bounded(state, StateKind::Last, LAST_RUN_KEY, Path::new(LAST_RUN)).ok()?;
@@ -282,11 +282,11 @@ pub fn find_run(state: &dyn StateStore, id: &str) -> Option<(StateKind, String)>
 /// Record `key` of `kind`, never read past [`SHOW_BYTES`] + 1 (so a record one byte over is refused
 /// without holding more than the bound); `path` is where it is said to be.
 fn read_bounded(state: &dyn StateStore, kind: StateKind, key: &str, path: &Path) -> Result<String, String> {
-    let cannot = |e: std::io::Error| format!("cannot read {}: {e}", path.display());
+    let cannot = |e: prova_core::StateError| format!("cannot read {}: {e}", path.display());
     let bytes = state
         .get_at_most(kind, key, SHOW_BYTES + 1)
         .map_err(cannot)?
-        .ok_or_else(|| cannot(std::io::ErrorKind::NotFound.into()))?;
+        .ok_or_else(|| cannot(std::io::Error::from(std::io::ErrorKind::NotFound).into()))?;
     if bytes.len() as u64 > SHOW_BYTES {
         return Err(format!("{} is larger than {SHOW_BYTES} bytes, so it isn't read as a record", path.display()));
     }

@@ -279,7 +279,10 @@ pub const FLAKES_LEDGER: &str = "flakes.jsonl";
 /// Append flake events to the store's flake ledger — append-only, never truncated: the ledger is the
 /// history that lets "red in run A, green in run B" outlive both runs' records. All of `events` go
 /// in one append, so concurrent appenders (a stress run beside a gate) never interleave inside a line.
-pub fn append_flakes(store: &dyn crate::state_store::StateStore, events: &[FlakeEvent]) -> std::io::Result<()> {
+pub fn append_flakes(
+    store: &dyn crate::state_store::StateStore,
+    events: &[FlakeEvent],
+) -> crate::state_store::StateResult<()> {
     if events.is_empty() {
         return Ok(());
     }
