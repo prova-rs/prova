@@ -3,7 +3,8 @@
 --- inherits them: `prova lock cargo -- cargo nextest run` there built on the home's space, and cargo, which names a
 --- path crate's units by workspace-relative path and judges them by mtime, compiled the worktree against the home's
 --- newer crate. Through `prova.bin` (the subject): the home keeps its pair, the nested worktree builds in its own
---- space beside the home's (same root, claimed for it), said by name, and a pair outside every checkout is kept as given.
+--- space in the space root's catch-all class (`<root>/unregistered/checkout-<hash>`, claimed for it), said by name, and
+--- a pair outside every checkout is kept as given.
 ---
 --- The command `prova lock` wraps is a stand-in named `cargo` that prints the two dirs it was handed, so the proof
 --- reads exactly what cargo would build into, without building.
@@ -46,7 +47,11 @@ prova.test("a worktree nested in a home never builds on the home's target or bui
   fs.mkdir(d .. "/bin")
   fs.write(shim, '#!/bin/sh\necho "TARGET=$CARGO_TARGET_DIR"\necho "BUILD=$CARGO_BUILD_BUILD_DIR"\n')
   sh(t, { "chmod", "+x", shim })
-  local home, space = d .. "/home", d .. "/space"
+  -- A space root as on the build volume: class dirs warm/ and unregistered/, the home's space in warm/.
+  local home, root = d .. "/home", d .. "/build"
+  local space = root .. "/warm/space"
+  fs.mkdir(root .. "/warm")
+  fs.mkdir(root .. "/unregistered")
   fs.mkdir(home)
   checkout(t, home)
   sh(t, { "git", "worktree", "add", "-q", "--detach", "wt" }, home)
@@ -58,11 +63,13 @@ prova.test("a worktree nested in a home never builds on the home's target or bui
   local in_wt = locked(t, shim, home .. "/wt", space)
   t:expect(in_wt, "said by name"):contains("CARGO_BUILD_BUILD_DIR named")
   t:expect(in_wt):contains("another checkout's space")
-  -- Beside the home's space, in its root, never under the checkout (a worktree builds tens of GB; off the space root
-  -- it fills the internal drive), and claimed for the worktree there by value.
+  -- In the space root's unregistered/, the only class Horai's scan finds unopened builds in (beside warm/space it is
+  -- never measured, aged or reclaimed), never under the checkout (a worktree builds tens of GB; off the space root it
+  -- fills the internal drive), and claimed for the worktree there by value.
   local own = in_wt:match("TARGET=([^\n]*)/target\n")
   t:expect(own ~= nil, in_wt):is_true()
-  t:expect(own, "the worktree's own space, beside the home's"):matches("/checkout%-%x+$")
+  t:expect(own, "the worktree's own space, in the root's unregistered/"):matches("/build/unregistered/checkout%-%x+$")
+  t:expect(own:find("/warm/", 1, true), "never beside the home's warm space: " .. own):equals(nil)
   t:expect(own:find("/home/wt", 1, true), "never under the checkout: " .. own):equals(nil)
   t:expect(in_wt, "and its own build dir there"):contains("BUILD=" .. own .. "/build\n")
   t:expect(fs.read(own .. "/.prova-checkout"), "the space is the worktree's, by value"):contains("/home/wt")
