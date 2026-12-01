@@ -1,0 +1,597 @@
+//! Prova's client of the open `prova.state.v1` wire (proto/prova/state/v1/state.proto,
+//! docs/plans/INIT-DISTRIBUTED.md step 3): the thin host around the sans-IO [`crate::state_client`]
+//! machine, and [`ServiceStore`], the [`StateStore`] a package gets when it sets
+//! `[state] service = "<address>"`.
+//!
+//! The file store is always written first, so a host whose service never answers behaves exactly as
+//! one with no service: the run never fails on the service, it says so once by name and its files
+//! serve. Each write the service is owed also leaves an envelope in the outbox ([`Kind::Outbox`],
+//! `<var>/state-outbox/`) until it is confirmed there, so an outage never gaps the swarm-wide record.
+//!
+//! What reaches the service in this step: the flake ledger's appends ([`Kind::Flakes`], `Append`) and
+//! run records by run id ([`Kind::Runs`], `Put`). The reuse store never does, and is never read from
+//! it (D's ruling 2: cross-host reuse is a trust decision, off by default); the latest-run record and
+//! the outbox are this host's own.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant, SystemTime};
+
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+
+use crate::state_client::{Action, Bounds, Event, Found, Id, Machine, Millis};
+use crate::state_store::{FileStore, Kind, StateError, StateResult, StateStore};
+
+/// The generated `prova.state.v1` messages and client (the server half exists for the rows' fake).
+#[allow(clippy::all, missing_docs)]
+pub mod proto {
+    tonic::include_proto!("prova.state.v1");
+}
+
+use proto::state_client::StateClient;
+
+/// The wire's kind for a store kind; `None` for the outbox, which never leaves this host.
+pub fn wire_kind(kind: Kind) -> Option<proto::Kind> {
+    match kind {
+        Kind::Reuse => Some(proto::Kind::Reuse),
+        Kind::Flakes => Some(proto::Kind::Flakes),
+        Kind::Runs => Some(proto::Kind::Runs),
+        Kind::Last => Some(proto::Kind::Last),
+        Kind::Outbox => None,
+    }
+}
+
+/// Whether writes of `kind` go to the service in this step (flakes and run records only).
+pub fn sent_to_service(kind: Kind) -> bool {
+    matches!(kind, Kind::Flakes | Kind::Runs)
+}
+
+/// One owed write, as its outbox envelope holds it (`<var>/state-outbox/<id>.json`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Envelope {
+    /// The store kind's name (`flakes`, `runs`).
+    pub kind: String,
+    /// The record's key on the wire: the run id, or a flake append's own uuid.
+    pub key: String,
+    /// True once the service was found not answering while this write was owed.
+    pub unsent: bool,
+    /// The record's bytes, base64.
+    pub bytes: String,
+}
+
+impl Envelope {
+    fn store_kind(&self) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|k| k.name() == self.kind && sent_to_service(*k))
+    }
+
+    fn raw(&self) -> Vec<u8> {
+        base64::engine::general_purpose::STANDARD.decode(&self.bytes).unwrap_or_default()
+    }
+}
+
+/// The async wire, typed: one connected channel to a `prova.state.v1` service.
+#[derive(Debug, Clone)]
+pub struct Wire {
+    client: StateClient<tonic::transport::Channel>,
+}
+
+/// Whether a status means the service did not answer (as opposed to answering no).
+fn unanswered(status: &tonic::Status) -> bool {
+    use tonic::Code;
+    matches!(status.code(), Code::Unavailable | Code::DeadlineExceeded | Code::Cancelled | Code::Unknown)
+}
+
+impl Wire {
+    /// Dial `address` (`http://host:port`, or `host:port`), bounded by `bound`.
+    pub async fn dial(address: &str, bound: Duration) -> Result<Wire, String> {
+        let uri = if address.contains("://") { address.to_string() } else { format!("http://{address}") };
+        let endpoint = tonic::transport::Endpoint::from_shared(uri).map_err(|e| e.to_string())?;
+        let channel = tokio::time::timeout(bound, endpoint.connect_timeout(bound).connect())
+            .await
+            .map_err(|_| "the dial was not answered".to_string())?
+            .map_err(|e| e.to_string())?;
+        Ok(Wire { client: StateClient::new(channel) })
+    }
+
+    /// Append `bytes` to `kind`'s log under the writer's own `key`; its position.
+    pub async fn append(&self, kind: proto::Kind, key: &str, bytes: &[u8]) -> Result<u64, tonic::Status> {
+        let req = proto::AppendRequest { kind: kind.into(), key: key.into(), bytes: bytes.to_vec() };
+        Ok(self.client.clone().append(req).await?.into_inner().position)
+    }
+
+    /// The record under `key`, or `None`.
+    pub async fn get(&self, kind: proto::Kind, key: &str) -> Result<Option<Vec<u8>>, tonic::Status> {
+        let req = proto::GetRequest { kind: kind.into(), key: key.into() };
+        Ok(self.client.clone().get(req).await?.into_inner().bytes)
+    }
+
+    /// Write the whole record `key`.
+    pub async fn put(&self, kind: proto::Kind, key: &str, bytes: &[u8]) -> Result<(), tonic::Status> {
+        let req = proto::PutRequest { kind: kind.into(), key: key.into(), bytes: bytes.to_vec() };
+        self.client.clone().put(req).await.map(|_| ())
+    }
+
+    /// The keys `kind` holds.
+    pub async fn list(&self, kind: proto::Kind) -> Result<Vec<String>, tonic::Status> {
+        Ok(self.client.clone().list(proto::ListRequest { kind: kind.into() }).await?.into_inner().keys)
+    }
+
+    /// Up to `max` of `kind`'s log records from `from` on, in order (fewer when the stream ends).
+    pub async fn follow(&self, kind: proto::Kind, from: u64, max: usize) -> Result<Vec<proto::Record>, tonic::Status> {
+        let req = proto::FollowRequest { kind: kind.into(), from_position: from };
+        let mut stream = self.client.clone().follow(req).await?.into_inner();
+        let mut out = Vec::new();
+        while out.len() < max {
+            match stream.message().await? {
+                Some(r) => out.push(r),
+                None => break,
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Said once per process: the state service does not answer, so the files serve.
+static SAID_LOCAL: AtomicBool = AtomicBool::new(false);
+
+/// The host: does the I/O the machine asks for, on its own current-thread runtime.
+struct Host {
+    machine: Machine,
+    files: FileStore,
+    address: String,
+    bounds: Bounds,
+    wire: Option<Wire>,
+    owed: HashMap<Id, Envelope>,
+    rt: tokio::runtime::Runtime,
+    start: Instant,
+    /// How far a flush moved the machine's clock past the real one (to ask a quiet service now
+    /// rather than wait out the backoff), so the clock the machine sees never runs backwards.
+    skew: Millis,
+    /// Every id ever queued here: a write recovered from the outbox and then handed in again by
+    /// this same store is queued once.
+    seen: std::collections::HashSet<Id>,
+}
+
+/// What an awaited call came to: its value, or the machine's deadline passing first.
+enum Within<T> {
+    Done(T),
+    Late,
+}
+
+impl Host {
+    fn now(&self) -> Millis {
+        u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX).saturating_add(self.skew)
+    }
+
+    /// Run `fut` until it ends or the machine's deadline passes.
+    fn within<T>(&self, fut: impl std::future::Future<Output = T>) -> Within<T> {
+        let left = self.machine.deadline().map(|d| d.saturating_sub(self.now())).unwrap_or(self.bounds.reply);
+        match self.rt.block_on(async { tokio::time::timeout(Duration::from_millis(left), fut).await }) {
+            Ok(v) => Within::Done(v),
+            Err(_) => Within::Late,
+        }
+    }
+
+    /// Feed one event, then do every action it (and what follows from it) asks for.
+    fn drive(&mut self, event: Event) {
+        let mut events = std::collections::VecDeque::from([event]);
+        while let Some(e) = events.pop_front() {
+            if let Event::Queued { id, .. } = &e {
+                if !self.seen.insert(id.clone()) {
+                    continue;
+                }
+            }
+            for action in self.machine.handle(self.now(), e) {
+                if let Some(next) = self.act(action) {
+                    events.push_back(next);
+                }
+            }
+        }
+    }
+
+    fn act(&mut self, action: Action) -> Option<Event> {
+        match action {
+            Action::Send(id) | Action::Resend(id) => Some(self.send(&id)),
+            Action::ReadBack(id) => Some(self.read_back(&id)),
+            Action::Probe => Some(self.probe()),
+            Action::MarkSent(id) => {
+                self.settle(&id);
+                None
+            }
+            Action::MarkUnsent(id) => {
+                self.mark_unsent(&id);
+                None
+            }
+            Action::Lost(id) => {
+                self.say_dropped(&id, "holds another record under its key, so this write is lost there");
+                None
+            }
+            Action::Refused(id) => {
+                self.say_dropped(&id, "refused this write");
+                None
+            }
+            Action::SayLocal => {
+                if !SAID_LOCAL.swap(true, Ordering::Relaxed) {
+                    eprintln!(
+                        "prova: the state service {} does not answer: this run keeps its state in its files ({}) \
+                         and sends what it owes when the service answers",
+                        self.address,
+                        self.files.location(Kind::Outbox)
+                    );
+                }
+                None
+            }
+        }
+    }
+
+    fn dial(&mut self) -> Event {
+        let (address, bound) = (self.address.clone(), Duration::from_millis(self.bounds.reply));
+        match self.within(Wire::dial(&address, bound)) {
+            Within::Done(Ok(wire)) => {
+                self.wire = Some(wire);
+                Event::Opened
+            }
+            _ => Event::ServiceDown,
+        }
+    }
+
+    fn send(&mut self, id: &str) -> Event {
+        let (Some(wire), Some(env)) = (self.wire.clone(), self.owed.get(id).cloned()) else {
+            return Event::AppendUnanswered;
+        };
+        let Some(kind) = env.store_kind().and_then(wire_kind) else { return Event::Appended { ok: false } };
+        let bytes = env.raw();
+        let sent = if kind == proto::Kind::Flakes {
+            self.within(async { wire.append(kind, &env.key, &bytes).await.map(|_| ()) })
+        } else {
+            self.within(wire.put(kind, &env.key, &bytes))
+        };
+        match sent {
+            Within::Done(Ok(())) => Event::Appended { ok: true },
+            Within::Done(Err(s)) if !unanswered(&s) => Event::Appended { ok: false },
+            Within::Done(Err(_)) => Event::AppendUnanswered,
+            Within::Late => Event::Due,
+        }
+    }
+
+    fn read_back(&mut self, id: &str) -> Event {
+        let (Some(wire), Some(env)) = (self.wire.clone(), self.owed.get(id).cloned()) else {
+            return Event::ServiceDown;
+        };
+        let Some(kind) = env.store_kind().and_then(wire_kind) else { return Event::ReadBack(Found::Other) };
+        match self.within(wire.get(kind, &env.key)) {
+            Within::Done(Ok(Some(there))) if there == env.raw() => Event::ReadBack(Found::Own),
+            Within::Done(Ok(Some(_))) => Event::ReadBack(Found::Other),
+            Within::Done(Ok(None)) => Event::ReadBack(Found::Absent),
+            Within::Done(Err(_)) | Within::Late => Event::ServiceDown,
+        }
+    }
+
+    /// Whether the service answers: any answer to a read (even "no such record") is an answer.
+    fn probe(&mut self) -> Event {
+        if self.wire.is_none() && self.dial() != Event::Opened {
+            return Event::ServiceDown;
+        }
+        let Some(wire) = self.wire.clone() else { return Event::ServiceDown };
+        match self.within(wire.get(proto::Kind::Runs, "probe")) {
+            Within::Done(Ok(_)) => Event::ServiceUp,
+            Within::Done(Err(s)) if !unanswered(&s) => Event::ServiceUp,
+            _ => Event::ServiceDown,
+        }
+    }
+
+    fn settle(&mut self, id: &str) {
+        self.owed.remove(id);
+        let _ = self.files.remove(Kind::Outbox, id);
+    }
+
+    fn mark_unsent(&mut self, id: &str) {
+        if let Some(env) = self.owed.get_mut(id) {
+            env.unsent = true;
+            if let Ok(json) = serde_json::to_vec(env) {
+                let _ = self.files.put(Kind::Outbox, id, &json);
+            }
+        }
+    }
+
+    fn say_dropped(&mut self, id: &str, what: &str) {
+        if let Some(env) = self.owed.get(id) {
+            eprintln!(
+                "prova: the state service {} {what} ({} {}); this host's files keep it",
+                self.address, env.kind, env.key
+            );
+        }
+        self.settle(id);
+    }
+
+    /// Queue every envelope an earlier store left owed (`earlier`, listed before this store wrote
+    /// any): each may have landed, so each is marked unsent and read back before it is sent.
+    fn recover(&mut self, earlier: Vec<Id>) {
+        for id in earlier {
+            let Some(env) =
+                self.files.get(Kind::Outbox, &id).ok().flatten().and_then(|b| serde_json::from_slice(&b).ok())
+            else {
+                continue;
+            };
+            self.owed.insert(id.clone(), env);
+            self.mark_unsent(&id);
+            self.drive(Event::Queued { id, unsent: true });
+        }
+    }
+
+    fn get(&mut self, kind: Kind, key: &str) -> Option<Vec<u8>> {
+        let (Some(wire), Some(kind)) = (self.wire.clone(), wire_kind(kind)) else { return None };
+        if self.machine.is_local() {
+            return None;
+        }
+        match self.within(wire.get(kind, key)) {
+            Within::Done(Ok(found)) => found,
+            Within::Done(Err(s)) if !unanswered(&s) => None,
+            _ => {
+                self.drive(Event::ServiceDown);
+                None
+            }
+        }
+    }
+
+    /// Drive until nothing is owed or `bound` passes; a flush asks a quiet service now rather than
+    /// waiting out the probe backoff.
+    fn flush(&mut self, bound: Duration) -> StateResult<()> {
+        let end = Instant::now() + bound;
+        loop {
+            let owed = self.machine.owed();
+            if owed.is_empty() {
+                return Ok(());
+            }
+            if Instant::now() >= end {
+                return Err(StateError::Unclear(format!(
+                    "{} write(s) still owed to the state service {} (kept in {})",
+                    owed.len(),
+                    self.address,
+                    self.files.location(Kind::Outbox)
+                )));
+            }
+            // Ask now: move the clock to the machine's deadline rather than sleep until it.
+            if let Some(d) = self.machine.deadline() {
+                self.skew += d.saturating_sub(self.now());
+            }
+            self.drive(Event::Due);
+        }
+    }
+}
+
+/// What a [`ServiceStore`] asks its worker.
+enum Cmd {
+    Queue(Id, Envelope),
+    Get(Kind, String, mpsc::Sender<Option<Vec<u8>>>),
+    Flush(Duration, mpsc::Sender<StateResult<()>>),
+}
+
+/// The worker thread: the host on its own runtime, so a store called from inside another runtime
+/// (the engine's) never nests one.
+#[derive(Debug)]
+struct Worker {
+    tx: mpsc::Sender<Cmd>,
+    done: mpsc::Receiver<()>,
+}
+
+fn work(mut host: Host, earlier: Vec<Id>, rx: mpsc::Receiver<Cmd>, done: mpsc::Sender<()>) {
+    let dialled = host.dial();
+    host.drive(dialled);
+    host.recover(earlier);
+    loop {
+        let wait = host.machine.deadline().map(|d| Duration::from_millis(d.saturating_sub(host.now())));
+        let cmd = match wait {
+            Some(w) => match rx.recv_timeout(w) {
+                Ok(c) => c,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    host.drive(Event::Due);
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            },
+            None => match rx.recv() {
+                Ok(c) => c,
+                Err(_) => break,
+            },
+        };
+        match cmd {
+            Cmd::Queue(id, env) => {
+                host.owed.insert(id.clone(), env);
+                host.drive(Event::Queued { id, unsent: false });
+            }
+            Cmd::Get(kind, key, reply) => {
+                let _ = reply.send(host.get(kind, &key));
+            }
+            Cmd::Flush(bound, reply) => {
+                let _ = reply.send(host.flush(bound));
+            }
+        }
+    }
+    let _ = done.send(());
+}
+
+/// Each outbox key's sequence within this process, after its write-order millisecond prefix.
+static OUTBOX_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// The [`StateStore`] of a package that sets `[state] service`: the file store, always written
+/// first and preferred for reads, with the flake ledger and run records also sent to the service
+/// through the [`crate::state_client`] machine.
+#[derive(Debug)]
+pub struct ServiceStore {
+    files: FileStore,
+    address: String,
+    bounds: Bounds,
+    worker: std::sync::OnceLock<Option<std::sync::Mutex<Worker>>>,
+}
+
+impl ServiceStore {
+    /// A store over `files` that also sends to the service at `address`. Nothing is dialled until
+    /// the first write (or read) that needs the service.
+    pub fn new(files: FileStore, address: impl Into<String>) -> ServiceStore {
+        ServiceStore::with_bounds(files, address, Bounds::default())
+    }
+
+    /// [`ServiceStore::new`] with the machine's bounds named.
+    pub fn with_bounds(files: FileStore, address: impl Into<String>, bounds: Bounds) -> ServiceStore {
+        ServiceStore { files, address: address.into(), bounds, worker: std::sync::OnceLock::new() }
+    }
+
+    /// The file store under it.
+    pub fn files(&self) -> &FileStore {
+        &self.files
+    }
+
+    fn worker(&self) -> Option<std::sync::MutexGuard<'_, Worker>> {
+        let slot = self.worker.get_or_init(|| {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+            let host = Host {
+                machine: Machine::new(0, self.bounds),
+                files: self.files.clone(),
+                address: self.address.clone(),
+                bounds: self.bounds,
+                wire: None,
+                owed: HashMap::new(),
+                rt,
+                start: Instant::now(),
+                skew: 0,
+                seen: std::collections::HashSet::new(),
+            };
+            let earlier = self.files.keys(Kind::Outbox).unwrap_or_default();
+            let (tx, rx) = mpsc::channel();
+            let (done_tx, done) = mpsc::channel();
+            std::thread::Builder::new()
+                .name("prova-state-wire".into())
+                .spawn(move || work(host, earlier, rx, done_tx))
+                .ok()?;
+            Some(std::sync::Mutex::new(Worker { tx, done }))
+        });
+        slot.as_ref()?.lock().ok()
+    }
+
+    /// The longest a call waits on the worker: a dial, a send and a read back, each bounded.
+    fn patience(&self) -> Duration {
+        Duration::from_millis(self.bounds.reply.saturating_mul(4))
+    }
+
+    /// Leave a durable envelope for a write the service is owed, then hand it to the worker.
+    fn owe(&self, kind: Kind, key: String, bytes: &[u8]) {
+        // The worker first: it lists what earlier stores left owed before this write joins them.
+        let worker = self.worker();
+        let env = Envelope {
+            kind: kind.name().into(),
+            key,
+            unsent: false,
+            bytes: base64::engine::general_purpose::STANDARD.encode(bytes),
+        };
+        let ms = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        let id = format!("{ms:013}-{}-{}", std::process::id(), OUTBOX_SEQ.fetch_add(1, Ordering::Relaxed));
+        let Ok(json) = serde_json::to_vec(&env) else { return };
+        // The file store's own copy is already written; an outbox that cannot be written costs the
+        // service this record, never the run.
+        if self.files.put(Kind::Outbox, &id, &json).is_err() {
+            return;
+        }
+        if let Some(w) = worker {
+            let _ = w.tx.send(Cmd::Queue(id, env));
+        }
+    }
+
+    /// Wait (up to `bound`) until every write owed to the service is confirmed there. `Unclear` when
+    /// some are still owed at the bound: they stay in the outbox and are sent when the service answers.
+    pub fn flush(&self, bound: Duration) -> StateResult<()> {
+        let Some(w) = self.worker() else { return Ok(()) };
+        let (tx, rx) = mpsc::channel();
+        if w.tx.send(Cmd::Flush(bound, tx)).is_err() {
+            return Ok(());
+        }
+        rx.recv_timeout(bound + self.patience())
+            .unwrap_or_else(|_| Err(StateError::Unclear(format!("the state service {} did not settle", self.address))))
+    }
+
+    fn remote_get(&self, kind: Kind, key: &str) -> Option<Vec<u8>> {
+        // Reuse is never read from the service (D's ruling 2), and the latest run is this host's own.
+        if kind != Kind::Runs {
+            return None;
+        }
+        let w = self.worker()?;
+        let (tx, rx) = mpsc::channel();
+        w.tx.send(Cmd::Get(kind, key.into(), tx)).ok()?;
+        rx.recv_timeout(self.patience()).ok()?
+    }
+}
+
+impl Drop for ServiceStore {
+    fn drop(&mut self) {
+        // Close the worker's queue and give it its bound to finish what it is doing; whatever it has
+        // not confirmed is in the outbox already.
+        if let Some(Some(w)) = self.worker.take() {
+            if let Ok(w) = w.into_inner() {
+                let Worker { tx, done } = w;
+                drop(tx);
+                let _ = done.recv_timeout(self.patience());
+            }
+        }
+    }
+}
+
+impl StateStore for ServiceStore {
+    fn put(&self, kind: Kind, key: &str, bytes: &[u8]) -> StateResult<()> {
+        self.files.put(kind, key, bytes)?;
+        if kind == Kind::Runs {
+            self.owe(kind, key.into(), bytes);
+        }
+        Ok(())
+    }
+
+    fn get(&self, kind: Kind, key: &str) -> StateResult<Option<Vec<u8>>> {
+        match self.files.get(kind, key)? {
+            Some(bytes) => Ok(Some(bytes)),
+            None => Ok(self.remote_get(kind, key)),
+        }
+    }
+
+    fn get_at_most(&self, kind: Kind, key: &str, limit: u64) -> StateResult<Option<Vec<u8>>> {
+        match self.files.get_at_most(kind, key, limit)? {
+            Some(bytes) => Ok(Some(bytes)),
+            None => Ok(self.remote_get(kind, key).map(|mut b| {
+                b.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+                b
+            })),
+        }
+    }
+
+    fn append(&self, kind: Kind, lines: &[u8]) -> StateResult<()> {
+        self.files.append(kind, lines)?;
+        if kind == Kind::Flakes {
+            self.owe(kind, uuid::Uuid::new_v4().to_string(), lines);
+        }
+        Ok(())
+    }
+
+    fn read_log(&self, kind: Kind) -> StateResult<Vec<u8>> {
+        self.files.read_log(kind)
+    }
+
+    fn keys(&self, kind: Kind) -> StateResult<Vec<String>> {
+        self.files.keys(kind)
+    }
+
+    fn remove(&self, kind: Kind, key: &str) -> StateResult<()> {
+        self.files.remove(kind, key)
+    }
+
+    fn prune(&self, kind: Kind, max_age: Duration, now: SystemTime) {
+        self.files.prune(kind, max_age, now)
+    }
+
+    fn location(&self, kind: Kind) -> String {
+        self.files.location(kind)
+    }
+}
+
+#[cfg(test)]
+#[path = "state_wire_tests.rs"]
+mod tests;

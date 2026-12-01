@@ -184,8 +184,23 @@ rustls-pki-types = { version = "1", optional = true }
 # breaks the other with a handshake error rather than a missing feature.
 webpki-roots = { version = "1", optional = true }
 rustls-native-certs = { version = "0.8", optional = true }
+# The `prova.state.v1` client (src/state_wire.rs, docs/plans/INIT-DISTRIBUTED.md step 3): the prost
+# codec tonic's generated client speaks. Already compiled into this binary (archetect-core and
+# tonic-reflection pull it), so a declaration, not new weight. Part of the `grpc` feature.
+tonic-prost = { version = "0.14", optional = true }
+
+[build-dependencies]
+# The `prova.state.v1` wire's codegen (proto/prova/state/v1/state.proto), with a vendored `protoc` so
+# no build needs one on PATH. Both are archetect-core's own build-dependencies already, so the
+# lockfile gains nothing; optional, behind the `grpc` feature that compiles the client.
+tonic-prost-build = { version = "0.14", optional = true }
+protoc-bin-vendored = { version = "3.2", optional = true }
 
 [dev-dependencies]
+# The in-process fake `prova.state.v1` server the wire's rows serve on a localhost port
+# (src/state_wire.rs tests). tonic's `transport`/`router` are archetect-core's defaults, already
+# compiled; declared for the test build only, so the library never links a server.
+tonic = { version = "0.14", default-features = false, features = ["transport", "router", "codegen"] }
 # A cross-process file lock, for serializing the docker-heavy integration tests (tests/common/mod.rs).
 # `cargo test` runs each test BINARY as its own process, in parallel, and `--test-threads` bounds only
 # the threads WITHIN a binary — so all eight docker binaries pile onto one daemon at once and
@@ -262,6 +277,10 @@ graphql = ["dep:reqwest"]
 sqlite = ["dep:sqlx", "sqlx/sqlite"]
 docker = ["dep:bollard", "dep:tar"]
 grpc = [
+    "dep:tonic-prost",
+    "dep:tonic-prost-build",
+    "dep:protoc-bin-vendored",
+    "tonic/codegen",
     "dep:tonic",
     "dep:tonic-reflection",
     "dep:prost",

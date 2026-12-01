@@ -1,0 +1,325 @@
+//! Rows for the wire's host: a fake `prova.state.v1` server in-process on a localhost port, and the
+//! [`ServiceStore`] driven against it (round trips, rule 5's read back, the outage outbox, reuse kept
+//! off the service), plus the unconfigured store being the file store byte for byte.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use super::proto::state_server::{State, StateServer};
+use super::proto::{
+    self, AppendReply, AppendRequest, FollowRequest, GetReply, GetRequest, ListReply, ListRequest, PutReply,
+    PutRequest, Record,
+};
+use super::*;
+
+/// The fake's records and switches.
+#[derive(Default)]
+struct Data {
+    logs: BTreeMap<i32, Vec<(String, Vec<u8>)>>,
+    keyed: BTreeMap<(i32, String), Vec<u8>>,
+    /// Answer every call `UNAVAILABLE` without doing it: the service is down.
+    down: bool,
+    /// Do appends and puts, then answer `UNAVAILABLE`: the write landed and its answer was lost.
+    lose_replies: bool,
+    /// Every call, in order (`append flakes <key>`, `get runs <key>`, …).
+    calls: Vec<String>,
+}
+
+#[derive(Clone, Default)]
+struct Fake(Arc<Mutex<Data>>);
+
+impl Fake {
+    fn with<T>(&self, f: impl FnOnce(&mut Data) -> T) -> T {
+        f(&mut self.0.lock().unwrap())
+    }
+
+    fn call(&self, what: String) -> Result<(), tonic::Status> {
+        self.with(|d| {
+            d.calls.push(what);
+            if d.down {
+                Err(tonic::Status::unavailable("down"))
+            } else {
+                Ok(())
+            }
+        })
+    }
+
+    fn reply<T>(&self, v: T) -> Result<tonic::Response<T>, tonic::Status> {
+        if self.with(|d| d.lose_replies) {
+            return Err(tonic::Status::unavailable("the reply was lost"));
+        }
+        Ok(tonic::Response::new(v))
+    }
+}
+
+fn kind_name(k: i32) -> &'static str {
+    proto::Kind::try_from(k).map(|k| k.as_str_name()).unwrap_or("KIND_?")
+}
+
+#[tonic::async_trait]
+impl State for Fake {
+    async fn append(&self, r: tonic::Request<AppendRequest>) -> Result<tonic::Response<AppendReply>, tonic::Status> {
+        let r = r.into_inner();
+        self.call(format!("append {} {}", kind_name(r.kind), r.key))?;
+        let pos = self.with(|d| {
+            let log = d.logs.entry(r.kind).or_default();
+            match log.iter().position(|(k, _)| *k == r.key) {
+                Some(i) if log[i].1 == r.bytes => Ok(i),
+                Some(_) => Err(tonic::Status::already_exists("another record holds this key")),
+                None => {
+                    log.push((r.key.clone(), r.bytes.clone()));
+                    Ok(log.len() - 1)
+                }
+            }
+        })?;
+        self.reply(AppendReply { position: pos as u64 })
+    }
+
+    async fn get(&self, r: tonic::Request<GetRequest>) -> Result<tonic::Response<GetReply>, tonic::Status> {
+        let r = r.into_inner();
+        self.call(format!("get {} {}", kind_name(r.kind), r.key))?;
+        let bytes = self.with(|d| {
+            let logged = d.logs.get(&r.kind).and_then(|l| l.iter().find(|(k, _)| *k == r.key)).map(|(_, b)| b.clone());
+            logged.or_else(|| d.keyed.get(&(r.kind, r.key.clone())).cloned())
+        });
+        Ok(tonic::Response::new(GetReply { bytes }))
+    }
+
+    async fn put(&self, r: tonic::Request<PutRequest>) -> Result<tonic::Response<PutReply>, tonic::Status> {
+        let r = r.into_inner();
+        self.call(format!("put {} {}", kind_name(r.kind), r.key))?;
+        self.with(|d| d.keyed.insert((r.kind, r.key), r.bytes));
+        self.reply(PutReply {})
+    }
+
+    async fn list(&self, r: tonic::Request<ListRequest>) -> Result<tonic::Response<ListReply>, tonic::Status> {
+        let r = r.into_inner();
+        self.call(format!("list {}", kind_name(r.kind)))?;
+        let keys = self.with(|d| d.keyed.keys().filter(|(k, _)| *k == r.kind).map(|(_, key)| key.clone()).collect());
+        Ok(tonic::Response::new(ListReply { keys }))
+    }
+
+    type FollowStream = std::pin::Pin<Box<dyn futures::Stream<Item = Result<Record, tonic::Status>> + Send>>;
+
+    async fn follow(
+        &self,
+        r: tonic::Request<FollowRequest>,
+    ) -> Result<tonic::Response<Self::FollowStream>, tonic::Status> {
+        let r = r.into_inner();
+        self.call(format!("follow {} {}", kind_name(r.kind), r.from_position))?;
+        let records: Vec<Result<Record, tonic::Status>> = self.with(|d| {
+            let log = d.logs.get(&r.kind).cloned().unwrap_or_default();
+            log.into_iter()
+                .enumerate()
+                .skip(r.from_position as usize)
+                .map(|(i, (key, bytes))| Ok(Record { position: i as u64, key, bytes }))
+                .collect()
+        });
+        Ok(tonic::Response::new(Box::pin(futures::stream::iter(records))))
+    }
+}
+
+/// Serve the fake on a localhost port, on its own runtime thread, for the life of the test process.
+fn serve() -> (Fake, String) {
+    let fake = Fake::default();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let svc = fake.clone();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async move {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            tx.send(listener.local_addr().unwrap()).unwrap();
+            let incoming = tonic::transport::server::TcpIncoming::from(listener);
+            tonic::transport::Server::builder().add_service(StateServer::new(svc)).serve_with_incoming(incoming).await
+        })
+    });
+    (fake, format!("http://{}", rx.recv().unwrap()))
+}
+
+const FAST: Bounds = Bounds { reply: 2_000, probe: 50, probe_max: 200 };
+
+fn temp(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("prova-state-wire-ut-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+fn files_in(dir: &Path) -> FileStore {
+    FileStore::new(dir.join("var"), dir.join("reuse"))
+}
+
+fn outbox(dir: &Path) -> Vec<Envelope> {
+    let store = files_in(dir);
+    let keys = store.keys(Kind::Outbox).unwrap();
+    keys.iter().map(|k| serde_json::from_slice(&store.get(Kind::Outbox, k).unwrap().unwrap()).unwrap()).collect()
+}
+
+/// Append, Get, Put, List and Follow each round-trip through the typed wire against the fake.
+#[test]
+fn the_wire_round_trips_through_a_fake_server() {
+    let (_fake, address) = serve();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let wire = Wire::dial(&address, Duration::from_secs(5)).await.unwrap();
+        assert_eq!(wire.append(proto::Kind::Flakes, "a", b"one\n").await.unwrap(), 0);
+        assert_eq!(wire.append(proto::Kind::Flakes, "b", b"two\n").await.unwrap(), 1);
+        assert_eq!(wire.append(proto::Kind::Flakes, "a", b"one\n").await.unwrap(), 0, "idempotent by key");
+        assert_eq!(wire.get(proto::Kind::Flakes, "b").await.unwrap().as_deref(), Some(&b"two\n"[..]));
+        assert_eq!(wire.get(proto::Kind::Flakes, "nope").await.unwrap(), None);
+        wire.put(proto::Kind::Runs, "run-2-1", b"{}").await.unwrap();
+        wire.put(proto::Kind::Runs, "run-1-1", b"{}").await.unwrap();
+        assert_eq!(wire.list(proto::Kind::Runs).await.unwrap(), ["run-1-1", "run-2-1"]);
+        let followed = wire.follow(proto::Kind::Flakes, 1, 10).await.unwrap();
+        assert_eq!(followed.iter().map(|r| (r.position, r.key.as_str())).collect::<Vec<_>>(), [(1, "b")]);
+    });
+}
+
+/// A configured store writes its files first, then sends the flake append and the run record; once
+/// confirmed, the outbox is empty and the service holds the same bytes.
+#[test]
+fn a_configured_store_writes_its_files_and_sends_flakes_and_runs() {
+    let (fake, address) = serve();
+    let dir = temp("sends");
+    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+    store.append(Kind::Flakes, b"{\"n\":1}\n").unwrap();
+    store.put(Kind::Runs, "run-1-1", b"{\"run\":1}").unwrap();
+    store.put(Kind::Last, "run", b"{\"last\":1}").unwrap();
+    store.flush(Duration::from_secs(10)).unwrap();
+    assert_eq!(std::fs::read(dir.join("var/flakes.jsonl")).unwrap(), b"{\"n\":1}\n", "the file store's own copy");
+    assert!(outbox(&dir).is_empty(), "nothing owed");
+    fake.with(|d| {
+        assert_eq!(d.logs[&(proto::Kind::Flakes as i32)].len(), 1);
+        assert_eq!(d.logs[&(proto::Kind::Flakes as i32)][0].1, b"{\"n\":1}\n");
+        assert_eq!(d.keyed[&(proto::Kind::Runs as i32, "run-1-1".into())], b"{\"run\":1}");
+        assert!(!d.calls.iter().any(|c| c.contains("KIND_LAST")), "the last run stays local: {:?}", d.calls);
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Rule 5 through the host: an append that landed but whose answer was lost is read back by value,
+/// found as its own bytes, and never sent twice.
+#[test]
+fn a_landed_append_whose_answer_was_lost_reads_back_as_landed() {
+    let (fake, address) = serve();
+    fake.with(|d| d.lose_replies = true);
+    let dir = temp("lost-reply");
+    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+    store.append(Kind::Flakes, b"{\"n\":1}\n").unwrap();
+    store.flush(Duration::from_secs(10)).unwrap();
+    assert!(outbox(&dir).is_empty());
+    fake.with(|d| {
+        let appends = d.calls.iter().filter(|c| c.starts_with("append")).count();
+        assert_eq!(appends, 1, "sent once, then read back: {:?}", d.calls);
+        assert!(d.calls.last().unwrap().starts_with("get KIND_FLAKES"), "{:?}", d.calls);
+        assert_eq!(d.logs[&(proto::Kind::Flakes as i32)].len(), 1);
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// D's must: appends made while the service does not answer stay in the outbox marked unsent, and
+/// are sent and read back when it answers again, so the service's ledger has no gap.
+#[test]
+fn appends_during_an_outage_are_kept_unsent_then_sent_and_read_back() {
+    let (fake, address) = serve();
+    fake.with(|d| d.down = true);
+    let dir = temp("outage");
+    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+    store.append(Kind::Flakes, b"{\"n\":1}\n").unwrap();
+    store.append(Kind::Flakes, b"{\"n\":2}\n").unwrap();
+    assert!(matches!(store.flush(Duration::from_millis(300)), Err(StateError::Unclear(_))), "owed while down");
+    let owed = outbox(&dir);
+    assert_eq!(owed.len(), 2, "both owed: {owed:?}");
+    assert!(owed.iter().all(|e| e.unsent && e.kind == "flakes"), "marked unsent: {owed:?}");
+    assert_eq!(std::fs::read(dir.join("var/flakes.jsonl")).unwrap(), b"{\"n\":1}\n{\"n\":2}\n", "the files served");
+
+    fake.with(|d| {
+        d.down = false;
+        d.calls.clear();
+    });
+    store.flush(Duration::from_secs(10)).unwrap();
+    assert!(outbox(&dir).is_empty(), "nothing owed once the service answers");
+    fake.with(|d| {
+        let log: Vec<&[u8]> = d.logs[&(proto::Kind::Flakes as i32)].iter().map(|(_, b)| b.as_slice()).collect();
+        assert_eq!(log, [&b"{\"n\":1}\n"[..], &b"{\"n\":2}\n"[..]], "in order, no gap");
+        for key in owed.iter().map(|e| &e.key) {
+            let sent = d.calls.iter().position(|c| *c == format!("append KIND_FLAKES {key}"));
+            let read = d.calls.iter().rposition(|c| *c == format!("get KIND_FLAKES {key}"));
+            assert!(matches!((sent, read), (Some(s), Some(r)) if r > s), "{key} sent then read back: {:?}", d.calls);
+        }
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Cross-host reuse stays off (D's ruling 2): a reuse record the service holds is never read, and a
+/// reuse put never goes to it.
+#[test]
+fn reuse_is_never_read_from_or_sent_to_the_service() {
+    let (fake, address) = serve();
+    fake.with(|d| d.keyed.insert((proto::Kind::Reuse as i32, "k".into()), b"{\"carried\":true}".to_vec()));
+    let dir = temp("reuse-off");
+    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+    assert_eq!(store.get(Kind::Reuse, "k").unwrap(), None);
+    store.put(Kind::Reuse, "mine", b"{}").unwrap();
+    store.put(Kind::Runs, "run-1-1", b"{}").unwrap(); // something to flush, so the worker ran
+    store.flush(Duration::from_secs(10)).unwrap();
+    fake.with(|d| assert!(!d.calls.iter().any(|c| c.contains("KIND_REUSE")), "{:?}", d.calls));
+    // A run record this host does not hold is read from the service by id.
+    fake.with(|d| d.keyed.insert((proto::Kind::Runs as i32, "run-9-9".into()), b"{\"there\":1}".to_vec()));
+    assert_eq!(store.get(Kind::Runs, "run-9-9").unwrap().as_deref(), Some(&b"{\"there\":1}"[..]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Every file under `dir`, by relative path, with its bytes.
+fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                out.insert(p.strip_prefix(dir).unwrap().display().to_string(), std::fs::read(&p).unwrap());
+            }
+        }
+    }
+    out
+}
+
+fn exercise(store: &dyn StateStore) {
+    store.put(Kind::Reuse, "k", b"{\"r\":1}").unwrap();
+    store.put(Kind::Runs, "run-1-1", b"{\"run\":1}").unwrap();
+    store.put(Kind::Last, "run", b"{\"last\":1}").unwrap();
+    store.append(Kind::Flakes, b"{\"n\":1}\n").unwrap();
+    store.append(Kind::Flakes, b"{\"n\":2}\n").unwrap();
+    store.remove(Kind::Runs, "absent").unwrap();
+}
+
+/// No `[state]` service: the store is the file store, and what it leaves on disk is byte for byte
+/// what the file store leaves. With a service configured, everything but the outbox is too.
+#[test]
+fn no_state_service_is_the_file_store_byte_for_byte() {
+    let (plain, unconfigured, configured) = (temp("plain"), temp("unconfigured"), temp("configured"));
+    exercise(&files_in(&plain));
+    exercise(open_store(&unconfigured, None).as_ref());
+    assert_eq!(tree(&unconfigured), tree(&plain), "no service: identical files");
+    assert!(!unconfigured.join("var").join(crate::state_store::OUTBOX_DIR).exists(), "no outbox");
+
+    let (_fake, address) = serve();
+    {
+        let store = ServiceStore::with_bounds(files_in(&configured), &address, FAST);
+        exercise(&store);
+        store.flush(Duration::from_secs(10)).unwrap();
+    }
+    let mut seen = tree(&configured);
+    seen.retain(|path, _| !path.contains(crate::state_store::OUTBOX_DIR));
+    assert_eq!(seen, tree(&plain), "a service changes no file the file store writes");
+    for d in [plain, unconfigured, configured] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+fn open_store(dir: &Path, service: Option<&str>) -> Box<dyn StateStore> {
+    crate::state_store::open(files_in(dir), service)
+}
