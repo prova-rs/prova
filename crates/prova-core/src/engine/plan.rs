@@ -379,7 +379,8 @@ pub(super) fn plan_input_reuse(
             keys.insert(path, if reads { format!("{key}{}", crate::reuse::READS_SUFFIX) } else { key });
         }
     }
-    let carried = if ir.carry { crate::reuse::carried(ir.store.as_ref(), root, &keys, &config.reuse) } else { BTreeMap::new() };
+    let carried =
+        if ir.carry { crate::reuse::carried(ir.store.as_ref(), root, &keys, &config.reuse) } else { BTreeMap::new() };
     (keys, carried)
 }
 
@@ -464,11 +465,7 @@ pub fn qualify_leaf_path(path: &str, file: Option<&Path>) -> String {
     let Some(stem) = file.and_then(Path::file_stem).and_then(|s| s.to_str()) else {
         return path.to_string();
     };
-    if path.split(" › ").next() == Some(stem) {
-        path.to_string()
-    } else {
-        format!("{stem} › {path}")
-    }
+    if path.split(" › ").next() == Some(stem) { path.to_string() } else { format!("{stem} › {path}") }
 }
 
 /// Qualify a batch of `(path, file index)` pairs against the collector's file table.
