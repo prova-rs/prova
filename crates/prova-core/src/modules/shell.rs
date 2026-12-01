@@ -809,7 +809,7 @@ pub(crate) fn make_shell(lua: &Lua, progress: &Arc<dyn Progress>) -> mlua::Resul
                 // table runs the program directly — no shell, no quoting.
                 let cmd = CommandSpec::parse(cmd)?;
                 let o = parse_run_opts(&opts)?;
-                crate::cargo_deps::note(&lua, &cmd.words(), &o.env, o.cwd.as_deref());
+                crate::cargo_deps::note(&lua, &cmd.launched(), &o.env, o.cwd.as_deref());
                 let result = run_command(&cmd, &o, &progress).await?;
                 if o.check && result.code != 0 {
                     // Builds put failure detail on either stream (msbuild/pnpm favor stdout),
@@ -837,7 +837,7 @@ pub(crate) fn make_shell(lua: &Lua, progress: &Arc<dyn Progress>) -> mlua::Resul
             reject_shell_opts(&opts, SPAWN_OPTS, "shell.spawn")?;
             let cwd = opt_string(&opts, "cwd")?;
             let env = opt_env(&opts)?;
-            crate::cargo_deps::note(lua, &cmd.words(), &env, cwd.as_deref());
+            crate::cargo_deps::note(lua, &cmd.launched(), &env, cwd.as_deref());
             let mut command = cmd.build();
             if let Some(dir) = &cwd {
                 command.current_dir(dir);
@@ -902,12 +902,13 @@ impl CommandSpec {
         format!("{head}…")
     }
 
-    /// The command's words: its argv, or a shell string split on whitespace (what
-    /// crate::cargo_deps::elsewhere reads).
-    pub(super) fn words(&self) -> Vec<String> {
+    /// The command as the run's dep-info watch reads it (crate::cargo_deps::note): a string is a
+    /// shell string, never split into words (what it runs is the shell's to say), and an argv is
+    /// its words as given.
+    pub(super) fn launched(&self) -> crate::cargo_deps::Launched<'_> {
         match self {
-            Self::Shell(s) => s.split_whitespace().map(str::to_owned).collect(),
-            Self::Argv(argv) => argv.clone(),
+            Self::Shell(s) => crate::cargo_deps::Launched::Shell(s),
+            Self::Argv(argv) => crate::cargo_deps::Launched::Argv(argv),
         }
     }
 
