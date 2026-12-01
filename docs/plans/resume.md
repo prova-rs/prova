@@ -148,6 +148,22 @@ any prior green whose key matches is reused, even though the tree around it chan
   after the run (no dep-info names the package, `cargo metadata` unanswered), the pass isn't filed,
   said once by name, and the leaf executes next time. Test-time reads no compilation sees (a test
   reading `docs/` at run time) are still the author's to declare as globs.
+  **The leaf's cargo builds in the dir prova reads** (ergon:E/dep-info-leafs-own-build-dir, L
+  m/60705). Dep-info paths are relative to the root that built them, and a build dir is shared
+  (another checkout of the repo, an older build), so a dir the leaf's cargo didn't use can hold
+  units genuinely fresh for this tree (an identical build script) and still lack what the leaf
+  read. Two guards: (1) where prova launches a command (`shell.run`, `shell.spawn`), one that names
+  its own build dir (a dir variable in its `env` set to another value than prova's own,
+  `--target-dir`, a `--config` naming a dir, or a dir variable assigned in a shell string) keeps
+  every `cargo:dep-info` pass of that run from being filed, said once by name. Judged per run, not
+  per leaf, so it costs reuse, never a verdict. (2) Each unit is judged by cargo's own freshness
+  rule against the tree as it stood when the run began: a `.d` naming a missing file, or a file
+  newer than itself, or a script report naming a file newer than itself, is a unit cargo would
+  rebuild here, so it's another tree's and left out. Every doubt keeps a unit, since a kept unit
+  only keys more: a file changed after the run began, a directory a script names, a script's
+  missing path (cargo reruns that script every build). A fresh build writes nothing to the dir, so
+  freshness, not "written this run", is the test, and a warm dir where cargo built nothing still
+  files. A dir holding nothing fresh is refused by name.
 - **Store.** One JSON file per key (`{schema, path, run_id, at}`), written to a temp name and
   renamed, under `.prova/var/reuse/` — or, with `PROVA_VAR_DIR` set, `$PROVA_VAR_DIR/reuse/` at the
   override ROOT rather than the package-keyed dir beneath it, because that dir is keyed by the

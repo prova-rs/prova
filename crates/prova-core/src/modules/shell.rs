@@ -680,6 +680,7 @@ pub(super) async fn run_supervised(
 /// One `shell.run` conduct: build the command, bracket the blocking region with progress, drive
 /// it under the stdin/timeout policy, and fold the streams per `merge_stderr`.
 async fn run_command(cmd: &CommandSpec, o: &RunOpts, progress: &Arc<dyn Progress>) -> mlua::Result<ShellResult> {
+    crate::cargo_deps::note_command(&cmd.words(), &o.env);
     let mut command = cmd.build();
     if let Some(dir) = &o.cwd {
         command.current_dir(dir);
@@ -836,6 +837,7 @@ pub(crate) fn make_shell(lua: &Lua, progress: &Arc<dyn Progress>) -> mlua::Resul
             reject_shell_opts(&opts, SPAWN_OPTS, "shell.spawn")?;
             let cwd = opt_string(&opts, "cwd")?;
             let env = opt_env(&opts)?;
+            crate::cargo_deps::note_command(&cmd.words(), &env);
             let mut command = cmd.build();
             if let Some(dir) = &cwd {
                 command.current_dir(dir);
@@ -898,6 +900,15 @@ impl CommandSpec {
         }
         let head: String = flat.chars().take(MAX - 1).collect();
         format!("{head}…")
+    }
+
+    /// The command's words: its argv, or a shell string split on whitespace (what
+    /// crate::cargo_deps::elsewhere reads).
+    pub(super) fn words(&self) -> Vec<String> {
+        match self {
+            Self::Shell(s) => s.split_whitespace().map(str::to_owned).collect(),
+            Self::Argv(argv) => argv.clone(),
+        }
     }
 
     pub(super) fn parse(v: mlua::Value) -> mlua::Result<Self> {

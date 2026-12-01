@@ -336,6 +336,51 @@ end)
   t:expect(edited.code ~= 0, "and its red is seen, never a stale pass: " .. edited.stdout):is_true()
 end)
 
+--- The build dir prova reads may hold another tree's units (ergon:E/dep-info-leafs-own-build-dir,
+--- L m/60705). Here another checkout of the crate, whose lib reads src/old.rs, built into the dir
+--- prova reads, and the leaf's own cargo builds elsewhere (its own CARGO_TARGET_DIR). Dep-info paths
+--- are relative, so that checkout's units would read as this tree's, and its build-script unit is
+--- genuinely fresh here (build.rs is the same). Prova sees the leaf's command name its own dir, so
+--- the pass isn't filed, said by name, and an edit to src/new.rs, which only the leaf's build read,
+--- executes the leaf again.
+prova.test("a cargo leaf keyed on its dep-info: a build dir another checkout left is never read as this tree's", {
+  requires = { "git", "cargo" },
+}, function(t)
+  local sb = t:use(crate)
+  local other = sb.pkg .. "/../other"
+  fs.mkdir(other .. "/src")
+  fs.mkdir(other .. "/proto")
+  fs.write(other .. "/Cargo.toml", fs.read(sb.pkg .. "/Cargo.toml"))
+  fs.write(other .. "/build.rs", fs.read(sb.pkg .. "/build.rs"))
+  fs.write(other .. "/proto/x.proto", "message X {}\n")
+  fs.write(other .. "/src/lib.rs", 'mod old;\npub const X: &str = include_str!("../proto/x.proto");\n')
+  fs.write(other .. "/src/old.rs", "pub fn old() {}\n")
+  local env = { CARGO_TARGET_DIR = sb.pkg .. "/target", CARGO_BUILD_BUILD_DIR = sb.pkg .. "/target" }
+  shell.run({ "cargo", "build", "--offline", "-q" }, { cwd = other, env = env, check = true })
+
+  fs.write(sb.pkg .. "/src/lib.rs", 'mod new;\npub const X: &str = include_str!("../proto/x.proto");\n')
+  fs.write(sb.pkg .. "/src/new.rs", "pub fn new() {}\n")
+  fs.write(sb.pkg .. "/proofs/build_test.lua", string.format([[
+prova.test("builds", { inputs = { "cargo:dep-info", "Cargo.toml" } }, function(t)
+  local path = %q .. "/builds"
+  local n = fs.exists(path) and tonumber(fs.read(path)) or 0
+  fs.write(path, tostring(n + 1))
+  local own = prova.root .. "/leaf-target"
+  local r = shell.run({ "cargo", "build", "--offline", "-q" },
+    { cwd = prova.root, timeout = "300s", env = { CARGO_TARGET_DIR = own, CARGO_BUILD_BUILD_DIR = own } })
+  t:expect(r.code, r.stderr or ""):equals(0)
+end)
+]], sb.counts))
+  local first = cargo_run(sb.pkg, "--reuse")
+  t:expect(first.code, first.stdout):equals(0)
+  t:expect(first.stdout, "the leaf's own build dir is seen, and its pass isn't filed"):contains("env sets CARGO_TARGET_DIR=")
+
+  fs.write(sb.pkg .. "/src/new.rs", "pub fn new() -> u8 { 1 }\n")
+  local edited = cargo_run(sb.pkg, "--reuse")
+  t:expect(edited.code, edited.stdout):equals(0)
+  t:expect(count(sb, "builds"), "nothing was filed from another tree's reads, so the leaf executes again"):equals(2)
+end)
+
 --- A `cargo:dep-info` leaf leaves the toolchain's sysroot out as pinned by tools, so its key always
 --- asks `rustc -vV`, declared or not (D m/60432). Here the leaf declares no tools, and a `rustc` on
 --- PATH answers -vV with a commit hash read from a file, passing every other call to the real one.
