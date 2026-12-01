@@ -1188,6 +1188,8 @@ fn execute_collected(
     reporter: &mut dyn Reporter,
     config: &RunConfig,
 ) -> mlua::Result<Summary> {
+    // Where this run's commands build, watched in its own Lua state: never another run's in the same process.
+    crate::cargo_deps::watch(lua, config.project_dir());
     let (plan, deselected, dropped, reused, switched_off, state) = {
         let col = col.borrow();
         let plan = build_plan(&col, &config.capabilities)?;
@@ -1282,6 +1284,7 @@ fn execute_collected(
         late.extend(teardown_results("suite", teardown_scope(&state.suite).await, None, None));
         emit_finished(reporter, &mut summary, &late);
         summary.duration = started.elapsed();
+        summary.dep_info_elsewhere = crate::cargo_deps::watched(lua);
     });
     Ok(summary)
 }

@@ -267,9 +267,13 @@ fn a_command_naming_its_own_build_dir_is_seen() {
     let own = |k: &str| (k == "CARGO_TARGET_DIR").then(|| "/b/target".to_string());
     let w = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
     let env = |k: &str, v: &str| vec![(k.to_string(), v.to_string())];
-    assert_eq!(elsewhere(&w("cargo build"), &[], &own), None);
-    assert_eq!(elsewhere(&w("cargo build"), &env("CARGO_TARGET_DIR", "/b/target"), &own), None, "prova's own dir");
-    assert_eq!(elsewhere(&w("cargo build"), &env("RUSTFLAGS", "-Dwarnings"), &own), None);
+    assert_eq!(elsewhere(&w("cargo build"), &[], None, (None, Path::new("/")), &own), None);
+    assert_eq!(
+        elsewhere(&w("cargo build"), &env("CARGO_TARGET_DIR", "/b/target"), None, (None, Path::new("/")), &own),
+        None,
+        "prova's own dir"
+    );
+    assert_eq!(elsewhere(&w("cargo build"), &env("RUSTFLAGS", "-Dwarnings"), None, (None, Path::new("/")), &own), None);
     for (words, e) in [
         ("cargo build", env("CARGO_TARGET_DIR", "/elsewhere")),
         ("cargo build", env("CARGO_BUILD_BUILD_DIR", "/elsewhere")),
@@ -278,6 +282,42 @@ fn a_command_naming_its_own_build_dir_is_seen() {
         ("cargo --config build.build-dir=\"/x\" build", vec![]),
         ("CARGO_TARGET_DIR=/x cargo build", vec![]),
     ] {
-        assert!(elsewhere(&w(words), &e, &own).is_some(), "{words} {e:?}");
+        assert!(elsewhere(&w(words), &e, None, (None, Path::new("/")), &own).is_some(), "{words} {e:?}");
     }
+}
+
+/// D m/61396: cargo built in another workspace uses that workspace's dir, the same hole by another door: a cwd
+/// outside the package, a --manifest-path outside it, or a `cd` out of it in a shell string. Cargo commands only, so a
+/// `cd` into a tempdir for anything else costs nothing; inside the package, all three stay quiet.
+#[test]
+fn a_cargo_command_in_another_workspace_is_seen() {
+    let own = |_: &str| None;
+    let w = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    let at = (Some(Path::new("/r/pkg")), Path::new("/r/pkg"));
+    let judge = |words: &str, cwd: Option<&str>| elsewhere(&w(words), &[], cwd, at, &own);
+    assert!(judge("cargo build", Some("/r/other")).is_some(), "a cwd outside");
+    assert!(judge("cargo build", Some("../other")).is_some(), "a relative cwd outside");
+    assert!(judge("cargo build --manifest-path /r/other/Cargo.toml", None).is_some(), "a manifest outside");
+    assert!(judge("cargo build --manifest-path=../other/Cargo.toml", None).is_some(), "a manifest outside, = form");
+    assert!(judge("cd /r/other && cargo build", None).is_some(), "a cd out of the package");
+    assert!(judge("cd $HOME/x && cargo build", None).is_some(), "a cd that doesn't read as inside");
+    assert_eq!(judge("cargo build", Some("crates/k")), None, "a cwd inside");
+    assert_eq!(judge("cd crates/k && cargo build", None), None, "a cd inside");
+    assert_eq!(judge("cargo build --manifest-path crates/k/Cargo.toml", None), None, "a manifest inside");
+    assert_eq!(judge("cd /tmp && ls", None), None, "no cargo, no judgment");
+    assert_eq!(elsewhere(&w("cargo build"), &[], Some("/elsewhere"), (None, Path::new("/")), &own), None, "no root");
+}
+
+/// L m/61395, D m/61396: a process may serve many runs, even at once (prova's MCP face). Each run's reason is its own
+/// Lua state's: one run's command naming its own dir never reaches another run's filing.
+#[test]
+fn each_run_watches_its_own_commands() {
+    let (one, two) = (mlua::Lua::new(), mlua::Lua::new());
+    watch(&one, Some(Path::new("/r/pkg")));
+    watch(&two, Some(Path::new("/r/pkg")));
+    note(&one, &["cargo".into(), "build".into(), "--target-dir".into(), "/elsewhere".into()], &[], None);
+    note(&two, &["cargo".into(), "build".into()], &[], None);
+    assert!(watched(&one).is_some(), "the first run saw it");
+    assert_eq!(watched(&two), None, "the second run is its own");
+    assert_eq!(watched(&mlua::Lua::new()), None, "a state not watched says nothing");
 }

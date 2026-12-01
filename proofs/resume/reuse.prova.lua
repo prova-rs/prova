@@ -373,7 +373,9 @@ end)
 ]], sb.counts))
   local first = cargo_run(sb.pkg, "--reuse")
   t:expect(first.code, first.stdout):equals(0)
-  t:expect(first.stdout, "the leaf's own build dir is seen, and its pass isn't filed"):contains("env sets CARGO_TARGET_DIR=")
+  -- The leaf's env sets two dir variables, and a Lua table has no order, so match the words every reason ends with.
+  t:expect(first.stdout, "the leaf's own build dir is seen, and its pass isn't filed")
+    :contains("so its cargo may have built outside the dir prova reads")
 
   fs.write(sb.pkg .. "/src/new.rs", "pub fn new() -> u8 { 1 }\n")
   local edited = cargo_run(sb.pkg, "--reuse")

@@ -280,13 +280,25 @@ fn mtime(p: &Path) -> Option<SystemTime> {
 const DIR_VARS: [&str; 3] = ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR", "CARGO_BUILD_TARGET_DIR"];
 
 /// Why a command this run launched may build in a dir other than the one the expansion reads, or
-/// `None`. The expansion reads the dir `cargo metadata` names in prova's own environment; a leaf
-/// whose cargo built elsewhere leaves that dir holding another build's units, some genuinely fresh
-/// for this tree (an identical build script), so the set it files would lack what the leaf read
-/// (ergon:E/dep-info-leafs-own-build-dir). Judged where prova launches it, by its words and its
-/// `env` overlay: a dir variable set to another value than prova's own (`own`), `--target-dir`, a
-/// `--config` naming a dir, or a dir variable assigned inside a shell string. Pure.
-pub fn elsewhere(words: &[String], env: &[(String, String)], own: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+/// `None`. The expansion reads the dir `cargo metadata` names in prova's own environment, at the
+/// package root; a leaf whose cargo built elsewhere leaves that dir holding another build's units,
+/// some genuinely fresh for this tree (an identical build script), so the set it files would lack
+/// what the leaf read (ergon:E/dep-info-leafs-own-build-dir). Judged where prova launches it, by its
+/// words, its `env` overlay and its `cwd`:
+/// - a dir variable set to another value than prova's own (`own`), `--target-dir`, a `--config`
+///   naming a dir, or a dir variable assigned inside a shell string;
+/// - a cargo command that builds in another workspace, whose cargo then uses that workspace's dir
+///   (D m/61396): its `cwd` outside `root`, a `--manifest-path` outside it, or a `cd` in a shell
+///   string to a target that doesn't read as inside it. Judged for cargo commands only, so a `cd`
+///   into a tempdir costs no repo its reuse. With no `root`, nothing is judged by place (the run
+///   files no dep-info then anyway). Pure but for normalising a relative `cwd` against `here`.
+pub fn elsewhere(
+    words: &[String],
+    env: &[(String, String)],
+    cwd: Option<&str>,
+    (root, here): (Option<&Path>, &Path),
+    own: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
     for (k, v) in env {
         if DIR_VARS.contains(&k.as_str()) && own(k).as_deref() != Some(v.as_str()) {
             return Some(format!("a command's env sets {k}={v}"));
@@ -303,24 +315,67 @@ pub fn elsewhere(words: &[String], env: &[(String, String)], own: &dyn Fn(&str) 
             return Some(format!("a shell command assigns {var}"));
         }
     }
+    let cargo = words.iter().any(|w| Path::new(w).file_name().is_some_and(|n| n == "cargo"));
+    let root = root.filter(|_| cargo)?;
+    let root = normalize(root);
+    let outside = |p: &str| {
+        let p = Path::new(p);
+        !normalize(&if p.is_absolute() { p.to_path_buf() } else { here.join(p) }).starts_with(&root)
+    };
+    if let Some(dir) = cwd.filter(|d| outside(d)) {
+        return Some(format!("a cargo command runs in {dir}, outside the package"));
+    }
+    for (i, w) in words.iter().enumerate() {
+        let manifest = w
+            .strip_prefix("--manifest-path=")
+            .or_else(|| (w == "--manifest-path").then(|| words.get(i + 1).map(String::as_str)).flatten());
+        if let Some(m) = manifest.filter(|m| outside(m)) {
+            return Some(format!("a cargo command names --manifest-path {m}, outside the package"));
+        }
+        // A `cd` in a shell string: inside only when it reads as inside, relative to where the command starts.
+        if w == "cd" {
+            let start = cwd.map_or_else(|| here.to_path_buf(), |c| here.join(c));
+            let target = words.get(i + 1).map(|t| t.trim_end_matches([';', '&']).to_string()).unwrap_or_default();
+            let to = if Path::new(&target).is_absolute() { PathBuf::from(&target) } else { start.join(&target) };
+            if target.is_empty()
+                || target.starts_with('$')
+                || target.starts_with('~')
+                || !normalize(&to).starts_with(&root)
+            {
+                return Some(format!("a shell command runs cargo after `cd {target}`, outside the package"));
+            }
+        }
+    }
     None
 }
 
-/// The first reason this run saw (process-wide: a run is one process), kept for filing.
-static ELSEWHERE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-
-/// Judge a command prova is launching ([`elsewhere`]) and keep the first reason.
-pub fn note_command(words: &[String], env: &[(String, String)]) {
-    let Some(why) = elsewhere(words, env, &|k| std::env::var(k).ok()) else { return };
-    let mut seen = ELSEWHERE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    seen.get_or_insert(why);
+/// What one run's commands said of where they built (ergon:E/dep-info-leafs-own-build-dir): kept in that run's own
+/// Lua state, so a process serving many runs at once (prova's MCP face) never mixes them (L m/61395, D m/61396).
+/// The run's Summary carries it out (`Summary::dep_info_elsewhere`), as `build_dir` is (D m/34505).
+pub struct Watch {
+    root: Option<PathBuf>,
+    reason: std::sync::Mutex<Option<String>>,
 }
 
-/// Why this run's dep-info can't be read as its leaves' own: a command built in another dir. The
-/// run is judged whole, never per leaf, so one such command keeps every [`DEP_INFO`] pass of the
-/// run from being filed. That costs reuse, never a verdict.
-pub fn built_elsewhere() -> Option<String> {
-    ELSEWHERE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+/// Start watching for this run's Lua state, judging places against `root`.
+pub fn watch(lua: &mlua::Lua, root: Option<&Path>) {
+    lua.set_app_data(Watch { root: root.map(Path::to_path_buf), reason: std::sync::Mutex::new(None) });
+}
+
+/// Judge a command this run is launching ([`elsewhere`]) and keep its first reason. A state not watched notes nothing.
+pub fn note(lua: &mlua::Lua, words: &[String], env: &[(String, String)], cwd: Option<&str>) {
+    let Some(watch) = lua.app_data_ref::<Watch>() else { return };
+    let here = std::env::current_dir().unwrap_or_default();
+    let own = |k: &str| std::env::var(k).ok();
+    if let Some(why) = elsewhere(words, env, cwd, (watch.root.as_deref(), &here), &own) {
+        watch.reason.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert(why);
+    }
+}
+
+/// This run's reason, if any of its commands built elsewhere: no [`DEP_INFO`] pass of the run is filed then. Judged
+/// per run, never per leaf: it costs reuse, never a verdict.
+pub fn watched(lua: &mlua::Lua) -> Option<String> {
+    lua.app_data_ref::<Watch>().and_then(|w| w.reason.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone())
 }
 
 /// The variables that change what cargo builds and appear in no dep-info.
