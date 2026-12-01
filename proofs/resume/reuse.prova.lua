@@ -211,3 +211,127 @@ prova.test("a misdeclared `tools` is refused, never silently ignored", function(
   t:expect(r.code ~= 0, r.stdout):is_true()
   t:expect(r.stdout, "teaches the shape"):contains("tools lists the command lines")
 end)
+
+--- `inputs = { "cargo:dep-info" }`: a cargo leaf keyed on what cargo itself recorded reading
+--- (ergon:E/prova-inputs-from-dep-info). The sandbox is a real one-crate workspace: its lib
+--- `include_str!`s a proto at the package root, and its build script names that proto dir with
+--- rerun-if-changed. A docs edit is carried; a proto edit, read through both holes a glob would miss,
+--- executes again.
+local crate = prova.fixture("reuse-crate", Scope.Test, function(ctx)
+  local root = ctx:tempdir()
+  local pkg, counts = root .. "/pkg", root .. "/counts"
+  fs.mkdir(pkg .. "/proofs")
+  fs.mkdir(pkg .. "/src")
+  fs.mkdir(pkg .. "/proto")
+  fs.mkdir(pkg .. "/docs")
+  fs.mkdir(counts)
+  fs.write(pkg .. "/Cargo.toml", '[package]\nname = "k"\nversion = "0.1.0"\nedition = "2021"\n[workspace]\n')
+  fs.write(pkg .. "/build.rs", 'fn main() { println!("cargo:rerun-if-changed=proto"); }\n')
+  fs.write(pkg .. "/src/lib.rs", 'pub const X: &str = include_str!("../proto/x.proto");\n')
+  fs.write(pkg .. "/proto/x.proto", "message X {}\n")
+  fs.write(pkg .. "/docs/readme.md", "prose\n")
+  fs.write(pkg .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(pkg .. "/proofs/build_test.lua", string.format([[
+prova.test("builds", { inputs = { "cargo:dep-info", "Cargo.toml" } }, function(t)
+  local path = %q .. "/builds"
+  local n = fs.exists(path) and tonumber(fs.read(path)) or 0
+  fs.write(path, tostring(n + 1))
+  local r = shell.run({ "cargo", "build", "--offline", "-q" }, { cwd = prova.root, timeout = "300s" })
+  t:expect(r.code, r.stderr or ""):equals(0)
+end)
+]], counts))
+  fs.write(pkg .. "/.gitignore", "target/\n")
+  shell.run({ "git", "init", "-q" }, { cwd = pkg, check = true })
+  shell.run({ "git", "add", "-A" }, { cwd = pkg, check = true })
+  return { pkg = pkg, counts = counts }
+end)
+
+--- The sandbox builds into its own target dir: the host's CARGO_TARGET_DIR and build-dir would
+--- point every sandbox's dep-info at one shared place.
+local function cargo_run(pkg, args)
+  return shell.run(prova.bin .. " " .. (args or ""), {
+    cwd = pkg,
+    env = { PROVA_VAR_DIR = "", CARGO_TARGET_DIR = pkg .. "/target", CARGO_BUILD_BUILD_DIR = pkg .. "/target" },
+    merge_stderr = true,
+  })
+end
+
+prova.test("a cargo leaf keyed on its dep-info: docs carried, an include_str!'d proto re-executes", {
+  requires = { "git", "cargo" },
+}, function(t)
+  local sb = t:use(crate)
+  local first = cargo_run(sb.pkg, "--reuse")
+  t:expect(first.code, first.stdout):equals(0)
+  t:expect(count(sb, "builds"), "the first run executes"):equals(1)
+  local second = cargo_run(sb.pkg, "--reuse")
+  t:expect(second.stdout, "its pass was filed with what its own build read, and carries"):contains("1 reused (inputs unchanged)")
+  t:expect(count(sb, "builds")):equals(1)
+
+  fs.write(sb.pkg .. "/docs/readme.md", "prose, edited\n")
+  local docs = cargo_run(sb.pkg, "--reuse")
+  t:expect(docs.stdout, "a doc no build read is carried"):contains("1 reused (inputs unchanged)")
+  t:expect(count(sb, "builds")):equals(1)
+
+  fs.write(sb.pkg .. "/proto/x.proto", "message X { int32 a = 1; }\n")
+  local proto = cargo_run(sb.pkg, "--reuse")
+  t:expect(proto.code, proto.stdout):equals(0)
+  t:expect(count(sb, "builds"), "a file rustc and the build script read executes again"):equals(2)
+end)
+
+--- A path dependency in a sibling checkout (D m/60136): Cargo.lock records it with no hash, so an
+--- edit there moves nothing the lock or tools key. Its sources are read outside the root, so they
+--- join the read set by absolute path and contents, and the edit executes the leaf again.
+prova.test("a cargo leaf keyed on its dep-info: an edit in a path dependency outside the root re-executes", {
+  requires = { "git", "cargo" },
+}, function(t)
+  local sb = t:use(crate)
+  local sibling = sb.pkg .. "/../sibling"
+  fs.mkdir(sibling .. "/src")
+  fs.write(sibling .. "/Cargo.toml", '[package]\nname = "s"\nversion = "0.1.0"\nedition = "2021"\n')
+  fs.write(sibling .. "/src/lib.rs", "pub fn s() {}\n")
+  fs.write(sb.pkg .. "/Cargo.toml",
+    '[package]\nname = "k"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\ns = { path = "../sibling" }\n[workspace]\n')
+  t:expect(cargo_run(sb.pkg, "--reuse").code):equals(0)
+  local carried = cargo_run(sb.pkg, "--reuse")
+  t:expect(carried.stdout, "unchanged, it is carried"):contains("1 reused (inputs unchanged)")
+  t:expect(count(sb, "builds")):equals(1)
+
+  fs.write(sibling .. "/src/lib.rs", "pub fn s() -> u8 { 1 }\n")
+  local edited = cargo_run(sb.pkg, "--reuse")
+  t:expect(edited.code, edited.stdout):equals(0)
+  t:expect(count(sb, "builds"), "an edit no lock pins executes again"):equals(2)
+end)
+
+--- The build dir is not this leaf's alone (L m/60180 must 2). The leaf runs the crate's tests, and
+--- then another command's build leaves the dir without its test units (here, a clean and a plain
+--- build). A test file is edited to fail. The stored reads are what the leaf's own run read, tests/
+--- included, so the edit executes it and its red is seen, never a stale pass carried.
+prova.test("a cargo leaf keyed on its dep-info: its own reads hold after another command leaves the build dir", {
+  requires = { "git", "cargo" },
+}, function(t)
+  local sb = t:use(crate)
+  fs.mkdir(sb.pkg .. "/tests")
+  fs.write(sb.pkg .. "/tests/x.rs", "#[test]\nfn x() {}\n")
+  fs.write(sb.pkg .. "/proofs/build_test.lua", string.format([[
+prova.test("builds", { inputs = { "cargo:dep-info", "Cargo.toml" } }, function(t)
+  local path = %q .. "/builds"
+  local n = fs.exists(path) and tonumber(fs.read(path)) or 0
+  fs.write(path, tostring(n + 1))
+  local r = shell.run({ "cargo", "test", "--offline", "-q" }, { cwd = prova.root, timeout = "300s" })
+  t:expect(r.code, r.stderr or ""):equals(0)
+end)
+]], sb.counts))
+  t:expect(cargo_run(sb.pkg, "--reuse").code):equals(0)
+  local carried = cargo_run(sb.pkg, "--reuse")
+  t:expect(carried.stdout, "its pass was filed with its own reads, and carries"):contains("1 reused (inputs unchanged)")
+  t:expect(count(sb, "builds")):equals(1)
+
+  local env = { CARGO_TARGET_DIR = sb.pkg .. "/target", CARGO_BUILD_BUILD_DIR = sb.pkg .. "/target" }
+  shell.run({ "cargo", "clean", "-q" }, { cwd = sb.pkg, env = env, check = true })
+  shell.run({ "cargo", "build", "--offline", "-q" }, { cwd = sb.pkg, env = env, check = true })
+  fs.write(sb.pkg .. "/tests/x.rs", "#[test]\nfn x() { panic!(\"edited to fail\") }\n")
+
+  local edited = cargo_run(sb.pkg, "--reuse")
+  t:expect(count(sb, "builds"), "a test file its own run read executes again"):equals(2)
+  t:expect(edited.code ~= 0, "and its red is seen, never a stale pass: " .. edited.stdout):is_true()
+end)

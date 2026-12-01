@@ -24,7 +24,13 @@ use serde::{Deserialize, Serialize};
 
 /// The key's version tag: bump it whenever what a key covers changes, so no old entry can match.
 /// v3: a leaf's declared `tools` (their stdout) join the key.
-pub const KEY_VERSION: &str = "inputs-v3";
+/// v4: a `cargo:dep-info` leaf's reads are the ones its own run left, stored with its pass and
+/// re-digested at lookup, never the build dir's at plan time (L m/60180, D m/60195).
+pub const KEY_VERSION: &str = "inputs-v4";
+
+/// Ends the key of a leaf whose reads are stored with its pass (`cargo:dep-info`): its entry
+/// carries only while those stored reads still digest as they did when it passed.
+pub const READS_SUFFIX: &str = "+reads";
 
 /// How long one declared tool may take to answer: a version query, never work. Past it the tool is
 /// unanswered, and the leaf that declared it is not keyed (it executes), said once by name.
@@ -53,6 +59,37 @@ pub struct Entry {
     pub run_id: String,
     /// RFC 3339, for the person reading the store.
     pub at: String,
+    /// For a [`READS_SUFFIX`] key: what the leaf's own run read, as cargo recorded it after the run.
+    /// A lookup re-digests it, and an entry without it never carries such a key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reads: Option<Reads>,
+}
+
+/// What one passing execution read: the paths (root-relative, or absolute outside the root), the
+/// environment variables its builds declared, and their digest when it passed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reads {
+    pub paths: Vec<String>,
+    pub env: Vec<String>,
+    pub digest: String,
+}
+
+/// The digest of a read set now: its paths' names and bytes, each variable's current value
+/// (`<unset>` when unset), and cargo's config as read from `root` (crate::cargo_deps::config_digest).
+/// The path list itself is in the digest, so another read set is another answer.
+pub fn reads_digest(
+    paths: &[String],
+    env_names: &[String],
+    root: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> String {
+    let files = inputs_digest(paths, root);
+    let config = crate::cargo_deps::config_digest(root);
+    let lines: Vec<String> =
+        env_names.iter().map(|v| format!("{v}={}", env(v).unwrap_or_else(|| "<unset>".to_string()))).collect();
+    let mut parts = vec![files.as_str(), config.as_str()];
+    parts.extend(lines.iter().map(String::as_str));
+    crate::modules::digest_of_parts(&parts)
 }
 
 /// A leaf's reuse key: length-prefixed parts, so no two different questions share one byte stream.
@@ -205,27 +242,71 @@ pub fn record(store: &Path, key: &str, entry: &Entry) -> std::io::Result<()> {
 /// The selection: of the leaves whose keys this run computed (path → key), those with a filed pass
 /// — path → the run that executed it. Paths already carried another way (`--resume`, the stronger
 /// warrant) are left to that way, so a reused leaf is attributed to exactly one kind.
-pub fn carried(store: &Path, keys: &BTreeMap<String, String>, already: &BTreeSet<String>) -> BTreeMap<String, String> {
+///
+/// A [`READS_SUFFIX`] key carries only when its entry holds the reads its run left and they digest
+/// now as they did then: an entry without reads, or with reads that moved, executes.
+pub fn carried(
+    store: &Path,
+    root: &Path,
+    keys: &BTreeMap<String, String>,
+    already: &BTreeSet<String>,
+) -> BTreeMap<String, String> {
+    let env = |v: &str| std::env::var(v).ok();
     keys.iter()
         .filter(|(path, _)| !already.contains(*path))
-        .filter_map(|(path, key)| lookup(store, key, path).map(|e| (path.clone(), e.run_id)))
+        .filter_map(|(path, key)| {
+            let e = lookup(store, key, path)?;
+            if key.ends_with(READS_SUFFIX) {
+                let r = e.reads.as_ref()?;
+                (reads_digest(&r.paths, &r.env, root, &env) == r.digest).then_some(())?;
+            }
+            Some((path.clone(), e.run_id))
+        })
         .collect()
 }
 
 /// File every leaf of this run that EXECUTED and PASSED (`passed`), under its key. A failure, a
 /// skip, a promise, or a leaf carried rather than executed is never filed: reuse only ever carries
 /// a pass forward, and only from the run that earned it. Returns how many were filed.
+///
+/// A [`READS_SUFFIX`] key is filed with what cargo recorded after this run (`reads`, the run's own
+/// expansion of `cargo:dep-info` from `root`), read once for every such leaf. When it can't be read,
+/// those leaves are not filed, said once by name: they execute next time, never carried blind.
 pub fn file_passes(
     store: &Path,
+    root: Option<&Path>,
     keys: &BTreeMap<String, String>,
     passed: &BTreeSet<String>,
     run_id: &str,
 ) -> std::io::Result<usize> {
     let at = humantime::format_rfc3339_seconds(SystemTime::now()).to_string();
+    let env = |v: &str| std::env::var(v).ok();
+    let mut reads: Option<Result<Reads, String>> = None;
     let mut n = 0;
     for (path, key) in keys.iter().filter(|(p, _)| passed.contains(*p)) {
-        record(store, key, &Entry { schema: 1, path: path.clone(), run_id: run_id.to_string(), at: at.clone() })?;
+        let mut entry =
+            Entry { schema: 1, path: path.clone(), run_id: run_id.to_string(), at: at.clone(), reads: None };
+        if key.ends_with(READS_SUFFIX) {
+            let r = reads.get_or_insert_with(|| {
+                let root = root.ok_or_else(|| "no package root".to_string())?;
+                let m = crate::cargo_deps::metadata(root)?;
+                let e = crate::cargo_deps::expand(root, &m)?;
+                let digest = reads_digest(&e.paths, &e.env, root, &env);
+                Ok(Reads { paths: e.paths, env: e.env, digest })
+            });
+            match r {
+                Ok(r) => entry.reads = Some(r.clone()),
+                Err(_) => continue,
+            }
+        }
+        record(store, key, &entry)?;
         n += 1;
+    }
+    if let Some(Err(why)) = &reads {
+        eprintln!(
+            "prova: --reuse: {}: {why}: its passes are not filed, so they execute next time",
+            crate::cargo_deps::DEP_INFO
+        );
     }
     if n > 0 {
         prune(store, MAX_AGE);
@@ -262,7 +343,7 @@ mod tests {
     }
 
     fn entry(path: &str, run: &str) -> Entry {
-        Entry { schema: 1, path: path.into(), run_id: run.into(), at: "2026-10-29T00:00:00Z".into() }
+        Entry { schema: 1, path: path.into(), run_id: run.into(), at: "2026-10-29T00:00:00Z".into(), reads: None }
     }
 
     /// Every part of the key is part of the question: change any one and no stored pass matches.
@@ -368,18 +449,45 @@ mod tests {
             .map(|(p, k)| (p.to_string(), k.to_string()))
             .collect();
         let passed: BTreeSet<String> = ["f › ok".to_string(), "f › res".to_string()].into();
-        assert_eq!(file_passes(&store, &keys, &passed, "run-1").unwrap(), 2);
+        assert_eq!(file_passes(&store, None, &keys, &passed, "run-1").unwrap(), 2);
         assert!(lookup(&store, "k-red", "f › red").is_none(), "a failure is never reusable");
 
         let resumed: BTreeSet<String> = ["f › res".to_string()].into();
-        let got = carried(&store, &keys, &resumed);
+        let got = carried(&store, &store, &keys, &resumed);
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(got["f › ok"], "run-1", "carried, naming the run that executed it");
 
         let mut moved = keys.clone();
         moved.insert("f › ok".into(), "k-ok-after-an-input-edit".into());
-        let after = carried(&store, &moved, &BTreeSet::new());
+        let after = carried(&store, &store, &moved, &BTreeSet::new());
         assert!(!after.contains_key("f › ok"), "a new key carries nothing");
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    /// A `+reads` key carries only on the reads its run stored, re-digested now: none stored, or a
+    /// stored file edited since, executes (L m/60180 must 2: never the build dir's reads at lookup).
+    #[test]
+    fn a_reads_key_carries_only_while_its_stored_reads_hold() {
+        let store = store_in("reads");
+        let root = store.join("tree");
+        std::fs::create_dir_all(root.join("tests")).unwrap();
+        std::fs::write(root.join("tests/x.rs"), "fn a() {}\n").unwrap();
+        let none = |_: &str| None;
+        let paths = vec!["tests/x.rs".to_string()];
+        let key = format!("k{READS_SUFFIX}");
+        let keys: BTreeMap<String, String> = [("f › t".to_string(), key.clone())].into();
+
+        record(&store, &key, &entry("f › t", "run-0")).unwrap();
+        assert!(carried(&store, &root, &keys, &BTreeSet::new()).is_empty(), "no stored reads: never carried");
+
+        let digest = reads_digest(&paths, &[], &root, &none);
+        let mut e = entry("f › t", "run-1");
+        e.reads = Some(Reads { paths: paths.clone(), env: vec![], digest });
+        record(&store, &key, &e).unwrap();
+        assert_eq!(carried(&store, &root, &keys, &BTreeSet::new())["f › t"], "run-1", "unchanged: carried");
+
+        std::fs::write(root.join("tests/x.rs"), "fn a() { panic!() }\n").unwrap();
+        assert!(carried(&store, &root, &keys, &BTreeSet::new()).is_empty(), "a stored read edited: executes");
         let _ = std::fs::remove_dir_all(&store);
     }
 

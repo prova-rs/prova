@@ -669,6 +669,12 @@ impl RunConfig {
         self
     }
 
+    /// The package root [`with_project`](Self::with_project) set: where a filed pass's reads are
+    /// expanded from (crate::reuse::file_passes).
+    pub fn project_dir(&self) -> Option<&std::path::Path> {
+        self.project_dir.as_deref()
+    }
+
     /// The prova executable driving this run, surfaced to authors as `prova.bin`.
     ///
     /// A suite that drives prova itself — prova's own proofs, an archetype proving what it renders,

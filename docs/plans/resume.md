@@ -123,6 +123,31 @@ any prior green whose key matches is reused, even though the tree around it chan
   killed past it. A tool that fails to start, exits non-zero or doesn't answer keys nothing: its
   leaves execute, and the run says `--reuse: tool "<cmd>" <why>: its leaves execute, never
   carried` once per reason. Never an empty answer keyed as if it were a version.
+- **`cargo:dep-info`** (2026-12-01; ergon:E/prova-inputs-from-dep-info, `crate::cargo_deps`). A
+  reserved `inputs` entry for a leaf that runs cargo. Its pass is filed with what its OWN run read,
+  as cargo recorded it right after the run: every path in every dep-info `.d` file under the build
+  directory (`cargo metadata`'s `build_directory`, else `target_directory`; classic and newer
+  layouts both), each build script's `rerun-if-changed` paths resolved against its own package, the
+  variables those scripts declared and the ones that change what cargo builds (`RUSTFLAGS` and kin).
+  A later lookup re-digests that stored set, never the build dir as it is then (L m/60180, D
+  m/60195): the dir holds whatever the last builds there compiled, which may be another command's,
+  or pruned, so reading it at lookup could miss a file this leaf's command reads. The leaf's key
+  covers what it declares beside the entry (`Cargo.toml`, `Cargo.lock`, `tools`) and ends `+reads`,
+  so an entry without stored reads never carries it.
+  A script that names no reads makes its whole package the input, as cargo itself does (the root
+  package as `**`). A path outside the root is judged by value (D m/60136). Under a root something
+  else pins, it's left out: `$CARGO_HOME/registry` and `/git` (the lock's checksum and rev), the
+  toolchain's sysroot (`tools`), and the build dir (derived). Any other outside path joins by its
+  absolute path and contents, such as a path dependency in a sibling checkout, which `Cargo.lock`
+  records with no hash. Cargo's config files (`.cargo/config(.toml)` in the root and each ancestor,
+  and `$CARGO_HOME`'s) are digested fresh from the root asked at, at filing and lookup alike. Sound
+  because a file the next run of this command would newly read can only arrive through a change to
+  one this run read, or to the manifests and lock. The stored set holds this command's reads (it
+  is read after its own build) and may hold more, which only keys more. The key carries the paths
+  as well as their bytes, so another read set is another answer. When the reads can't be taken
+  after the run (no dep-info names the package, `cargo metadata` unanswered), the pass isn't filed,
+  said once by name, and the leaf executes next time. Test-time reads no compilation sees (a test
+  reading `docs/` at run time) are still the author's to declare as globs.
 - **Store.** One JSON file per key (`{schema, path, run_id, at}`), written to a temp name and
   renamed, under `.prova/var/reuse/` — or, with `PROVA_VAR_DIR` set, `$PROVA_VAR_DIR/reuse/` at the
   override ROOT rather than the package-keyed dir beneath it, because that dir is keyed by the

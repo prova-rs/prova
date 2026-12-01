@@ -17,6 +17,7 @@ pub(crate) mod stub_opts {
     #![allow(dead_code)]
     include!(concat!(env!("OUT_DIR"), "/stub_opts.rs"));
 }
+pub mod cargo_deps;
 /// Where machine-scoped transient state lives, and who reaps it.
 pub mod isolation;
 pub mod lanes;

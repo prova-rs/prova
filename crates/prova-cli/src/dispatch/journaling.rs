@@ -456,7 +456,9 @@ fn file_input_passes(
     }
     let passed: std::collections::BTreeSet<String> =
         executed.iter().filter(|(_, e)| **e == record::Executed::Passed).map(|(p, _)| p.clone()).collect();
-    if let Err(e) = prova_core::reuse::file_passes(&ir.store, &summary.input_keys, &passed, run_id) {
+    if let Err(e) =
+        prova_core::reuse::file_passes(&ir.store, config.project_dir(), &summary.input_keys, &passed, run_id)
+    {
         eprintln!("prova: --reuse store {} could not be written ({e}); passes not filed", ir.store.display());
     }
 }
