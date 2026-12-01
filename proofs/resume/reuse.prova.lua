@@ -143,3 +143,71 @@ prova.test("a misdeclared `inputs` is refused, never silently ignored", function
   t:expect(r.code ~= 0, r.stdout):is_true()
   t:expect(r.stdout, "teaches the shape"):contains("inputs lists the package-relative paths/globs")
 end)
+
+--- `tools` (inputs-v3): a declared tool's answer is part of the key, because a toolchain lives
+--- outside the tree. The tool here is `cat` of a file OUTSIDE the package, which stands in for a
+--- compiler upgraded under an unchanged tree: same answer, carried; another answer, executes.
+local tooled = prova.fixture("reuse-tooled", Scope.Test, function(ctx)
+  local root = ctx:tempdir()
+  local pkg, counts, version = root .. "/pkg", root .. "/counts", root .. "/toolchain-version"
+  fs.mkdir(pkg .. "/proofs")
+  fs.mkdir(pkg .. "/src")
+  fs.mkdir(counts)
+  fs.write(version, "rustc 1.100.0-nightly (34baba539 2026-08-16)\n")
+  fs.write(pkg .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(pkg .. "/src/a.txt", "alpha\n")
+  fs.write(pkg .. "/proofs/widget_test.lua", string.format([[
+local function bump(name)
+  local path = %q .. "/" .. name
+  local n = fs.exists(path) and tonumber(fs.read(path)) or 0
+  fs.write(path, tostring(n + 1))
+end
+prova.test("compiled", { inputs = { "src/a.txt" }, tools = { "cat %s" } }, function(t)
+  bump("compiled")
+  t:expect(1):equals(1)
+end)
+prova.test("broken-tool", { inputs = { "src/a.txt" }, tools = { "false" } }, function(t)
+  bump("broken-tool")
+  t:expect(1):equals(1)
+end)
+]], counts, version))
+  shell.run({ "git", "init", "-q" }, { cwd = pkg, check = true })
+  shell.run({ "git", "add", "-A" }, { cwd = pkg, check = true })
+  return { pkg = pkg, counts = counts, version = version }
+end)
+
+prova.test("a declared tool's answer keys the reuse: another toolchain executes again", {
+  requires = { "git" },
+}, function(t)
+  local sb = t:use(tooled)
+  run(sb.pkg)
+  local same = run(sb.pkg, "--reuse")
+  t:expect(same.code, same.stdout):equals(0)
+  t:expect(count(sb, "compiled"), "the same toolchain carries the pass"):equals(1)
+
+  -- Nothing in the tree moves; only the tool's answer does.
+  fs.write(sb.version, "rustc 1.100.0-nightly (67854e511 2026-08-15)\n")
+  local upgraded = run(sb.pkg, "--reuse")
+  t:expect(upgraded.code, upgraded.stdout):equals(0)
+  t:expect(count(sb, "compiled"), "another toolchain is another question: it executes"):equals(2)
+end)
+
+prova.test("a tool that gives no answer is said by name, and its leaf executes", {
+  requires = { "git" },
+}, function(t)
+  local sb = t:use(tooled)
+  run(sb.pkg)
+  local r = run(sb.pkg, "--reuse")
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout, "the refusal names the tool"):contains('--reuse: tool "false" exited')
+  t:expect(count(sb, "broken-tool"), "never carried on a version nobody read"):equals(2)
+end)
+
+prova.test("a misdeclared `tools` is refused, never silently ignored", function(t)
+  local dir = t:tempdir()
+  fs.write(dir .. "/prova.toml", '[run]\nproofs = ["."]\n')
+  fs.write(dir .. "/bad_test.lua", 'prova.test("x", { inputs = { "a" }, tools = "rustc -vV" }, function(t) end)\n')
+  local r = run(dir)
+  t:expect(r.code ~= 0, r.stdout):is_true()
+  t:expect(r.stdout, "teaches the shape"):contains("tools lists the command lines")
+end)

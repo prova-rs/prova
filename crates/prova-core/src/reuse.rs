@@ -23,7 +23,12 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 /// The key's version tag: bump it whenever what a key covers changes, so no old entry can match.
-pub const KEY_VERSION: &str = "inputs-v2";
+/// v3: a leaf's declared `tools` (their stdout) join the key.
+pub const KEY_VERSION: &str = "inputs-v3";
+
+/// How long one declared tool may take to answer: a version query, never work. Past it the tool is
+/// unanswered, and the leaf that declared it is not keyed (it executes), said once by name.
+pub const TOOL_WITHIN: Duration = Duration::from_secs(30);
 
 /// Entries older than this are pruned when a run records: a store that only grows is a disk leak,
 /// and a pass this old is a poor warrant anyway.
@@ -54,7 +59,13 @@ pub struct Entry {
 ///
 /// The prova VERSION, not the binary fingerprint: the fingerprint carries the executable's path and
 /// mtime, so it would never match across machines or checkouts — which is the whole point here.
-pub fn leaf_key(qualified_path: &str, file_rel: &str, file_digest: &str, inputs_digest: &str) -> String {
+pub fn leaf_key(
+    qualified_path: &str,
+    file_rel: &str,
+    file_digest: &str,
+    inputs_digest: &str,
+    tools_digest: &str,
+) -> String {
     crate::modules::digest_of_parts(&[
         KEY_VERSION,
         qualified_path,
@@ -62,7 +73,96 @@ pub fn leaf_key(qualified_path: &str, file_rel: &str, file_digest: &str, inputs_
         file_digest,
         env!("CARGO_PKG_VERSION"),
         inputs_digest,
+        tools_digest,
     ])
+}
+
+/// What one declared tool answered: its stdout, or why it gave none (it failed to start, exited
+/// non-zero, or did not answer within its bound). Only an answer keys a leaf; anything else is the
+/// leaf's reason to execute, never an empty string keyed as if it were the tool's version.
+pub type ToolAnswer = Result<String, String>;
+
+/// Run `command` (split on whitespace, no shell) from `root`, bounded by `within`, and return its
+/// stdout. The child leads its own process group, which is killed whole if it outlives the bound,
+/// so a version query that hangs never holds the run.
+pub fn ask_tool(command: &str, root: &Path, within: Duration) -> ToolAnswer {
+    use std::io::Read as _;
+    let mut argv = command.split_whitespace();
+    let Some(program) = argv.next() else { return Err(format!("tool {command:?} names no program")) };
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(argv)
+        .current_dir(root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("tool {command:?} did not start: {e}"))?;
+    let mut stdout = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        if let Some(s) = stdout.as_mut() {
+            let _ = s.read_to_end(&mut out);
+        }
+        out
+    });
+    let deadline = std::time::Instant::now() + within;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if std::time::Instant::now() >= deadline => {
+                kill_group(&mut child);
+                let _ = child.wait();
+                return Err(format!("tool {command:?} did not answer within {}s", within.as_secs()));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Err(e) => return Err(format!("tool {command:?} could not be waited on: {e}")),
+        }
+    };
+    let out = reader.join().unwrap_or_default();
+    if !status.success() {
+        return Err(format!("tool {command:?} exited {status}"));
+    }
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+fn kill_group(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        if let Ok(pid) = libc::pid_t::try_from(child.id()) {
+            // SAFETY: killpg on the group this function created with process_group(0); an
+            // already-gone group answers ESRCH, which is fine.
+            unsafe {
+                libc::killpg(pid, libc::SIGKILL);
+            }
+            return;
+        }
+    }
+    let _ = child.kill();
+}
+
+/// The digest of a leaf's declared tools' answers, in declared order, or the first tool's reason
+/// it gave none. No tools digests as a fixed empty marker, so a leaf without them keys as before.
+pub fn tools_digest(tools: &[String], answers: &BTreeMap<String, ToolAnswer>) -> Result<String, String> {
+    if tools.is_empty() {
+        return Ok("no-tools".to_string());
+    }
+    let mut parts: Vec<String> = Vec::with_capacity(tools.len() * 2);
+    for tool in tools {
+        match answers.get(tool) {
+            Some(Ok(out)) => {
+                parts.push(tool.clone());
+                parts.push(out.clone());
+            }
+            Some(Err(why)) => return Err(why.clone()),
+            None => return Err(format!("tool {tool:?} was not asked")),
+        }
+    }
+    let refs: Vec<&str> = parts.iter().map(String::as_str).collect();
+    Ok(crate::modules::digest_of_parts(&refs))
 }
 
 /// The root-relative digest of a leaf's declared inputs (see `modules::digest_paths_relative`).
@@ -168,16 +268,47 @@ mod tests {
     /// Every part of the key is part of the question: change any one and no stored pass matches.
     #[test]
     fn every_part_of_the_key_changes_it() {
-        let base = leaf_key("f › a", "proofs/f.prova.lua", "fd", "id");
-        assert_eq!(base, leaf_key("f › a", "proofs/f.prova.lua", "fd", "id"), "deterministic");
+        let base = leaf_key("f › a", "proofs/f.prova.lua", "fd", "id", "td");
+        assert_eq!(base, leaf_key("f › a", "proofs/f.prova.lua", "fd", "id", "td"), "deterministic");
         for other in [
-            leaf_key("f › b", "proofs/f.prova.lua", "fd", "id"),
-            leaf_key("f › a", "proofs/g.prova.lua", "fd", "id"),
-            leaf_key("f › a", "proofs/f.prova.lua", "fd2", "id"),
-            leaf_key("f › a", "proofs/f.prova.lua", "fd", "id2"),
+            leaf_key("f › b", "proofs/f.prova.lua", "fd", "id", "td"),
+            leaf_key("f › a", "proofs/g.prova.lua", "fd", "id", "td"),
+            leaf_key("f › a", "proofs/f.prova.lua", "fd2", "id", "td"),
+            leaf_key("f › a", "proofs/f.prova.lua", "fd", "id2", "td"),
+            leaf_key("f › a", "proofs/f.prova.lua", "fd", "id", "td2"),
         ] {
             assert_ne!(base, other);
         }
+    }
+
+    /// A tool's answer is part of the question: another compiler's version is another key, the
+    /// same answer is the same key, and a tool that gives none keys nothing (its leaf executes).
+    #[test]
+    fn a_tools_answer_keys_the_leaf_and_a_missing_one_refuses() {
+        let tools = vec!["rustc -vV".to_string()];
+        let answer = |out: &str| BTreeMap::from([("rustc -vV".to_string(), Ok(out.to_string()))]);
+        let one = tools_digest(&tools, &answer("rustc 1.100.0-nightly (34baba539 2026-08-16)")).unwrap();
+        let same = tools_digest(&tools, &answer("rustc 1.100.0-nightly (34baba539 2026-08-16)")).unwrap();
+        let other = tools_digest(&tools, &answer("rustc 1.100.0-nightly (67854e511 2026-08-15)")).unwrap();
+        assert_eq!(one, same, "the same toolchain is the same question");
+        assert_ne!(one, other, "another nightly is another question");
+        assert_eq!(tools_digest(&[], &BTreeMap::new()).unwrap(), "no-tools", "no tools keys as before");
+        let failed = BTreeMap::from([("rustc -vV".to_string(), Err("tool \"rustc -vV\" exited 1".to_string()))]);
+        assert_eq!(tools_digest(&tools, &failed).unwrap_err(), "tool \"rustc -vV\" exited 1");
+        assert!(tools_digest(&tools, &BTreeMap::new()).is_err(), "an unasked tool is no answer");
+    }
+
+    /// A tool is run bounded, without a shell: its stdout answers, a non-zero exit or a missing
+    /// program is a named refusal, and one that outlives its bound is killed and said so.
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_is_asked_bounded_and_its_failures_are_named() {
+        let root = std::env::temp_dir();
+        assert_eq!(ask_tool("echo v1", &root, TOOL_WITHIN).unwrap(), "v1\n");
+        assert!(ask_tool("false", &root, TOOL_WITHIN).unwrap_err().contains("exited"));
+        assert!(ask_tool("no-such-prova-tool-xyz", &root, TOOL_WITHIN).unwrap_err().contains("did not start"));
+        let slow = ask_tool("sleep 5", &root, Duration::from_millis(200)).unwrap_err();
+        assert!(slow.contains("did not answer within"), "{slow}");
     }
 
     /// Two checkouts of the same bytes at different places compute the same key — the property
@@ -198,6 +329,7 @@ mod tests {
                 "f.prova.lua",
                 &file_digest(&d.join("f.prova.lua")),
                 &inputs_digest(&["src/a.txt".to_string()], d),
+                "no-tools",
             )
         };
         assert_eq!(key(&one), key(&two));

@@ -322,6 +322,7 @@ pub(super) fn parse_opts(t: &mlua::Table) -> mlua::Result<UnitOpts> {
     };
     let covers = parse_covers_opt(&t.get::<Value>("covers")?)?;
     let inputs = parse_inputs_opt(&t.get::<Value>("inputs")?)?;
+    let tools = parse_tools_opt(&t.get::<Value>("tools")?)?;
     let promises = parse_promises_opt(&t.get::<Value>("promises")?)?;
     let proves = parse_proves_opt(&t.get::<Value>("proves")?)?;
     if promises.is_some() && proves.is_some() {
@@ -342,6 +343,7 @@ pub(super) fn parse_opts(t: &mlua::Table) -> mlua::Result<UnitOpts> {
         proves,
         covers,
         inputs,
+        tools,
     })
 }
 
@@ -350,13 +352,28 @@ pub(super) fn parse_opts(t: &mlua::Table) -> mlua::Result<UnitOpts> {
 /// quietly ignored is a unit that silently never reuses, and one half-read is a key that misses an
 /// input — a green carried across bytes that changed.
 pub(super) fn parse_inputs_opt(v: &Value) -> mlua::Result<Vec<String>> {
-    let teach = || {
-        mlua::Error::RuntimeError(
-            "inputs lists the package-relative paths/globs this verdict reads — \
-             `inputs = { \"src/**\", \"Cargo.lock\" }` (a list of non-empty strings)"
-                .into(),
-        )
-    };
+    parse_string_list_opt(
+        v,
+        "inputs lists the package-relative paths/globs this verdict reads — \
+         `inputs = { \"src/**\", \"Cargo.lock\" }` (a list of non-empty strings)",
+    )
+}
+
+/// The `tools` opt: a LIST of command lines whose stdout joins the reuse key — the inputs that live
+/// outside the tree (a toolchain's `rustc -vV`). Refused when misdeclared, as `inputs` is: a tool
+/// quietly dropped is a key that misses a compiler change, a green carried across another verdict.
+pub(super) fn parse_tools_opt(v: &Value) -> mlua::Result<Vec<String>> {
+    parse_string_list_opt(
+        v,
+        "tools lists the command lines whose output changes the answer — \
+         `tools = { \"rustc -vV\", \"cargo clippy --version\" }` (a list of non-empty strings)",
+    )
+}
+
+/// One list-of-non-empty-strings option, read whole or refused with `teach`: nil is the empty list,
+/// and anything else (a bare string, a hole, a key, an empty string) is the author's to fix.
+fn parse_string_list_opt(v: &Value, teach: &str) -> mlua::Result<Vec<String>> {
+    let refuse = || mlua::Error::RuntimeError(teach.to_string());
     match v {
         Value::Nil => Ok(Vec::new()),
         Value::Table(t) => {
@@ -364,17 +381,17 @@ pub(super) fn parse_inputs_opt(v: &Value) -> mlua::Result<Vec<String>> {
             for v in t.clone().sequence_values::<Value>() {
                 match v? {
                     Value::String(s) if !s.to_string_lossy().trim().is_empty() => {
-                        out.push(s.to_string_lossy().to_string())
+                        out.push(s.to_string_lossy().trim().to_string())
                     }
-                    _ => return Err(teach()),
+                    _ => return Err(refuse()),
                 }
             }
             if out.is_empty() || t.pairs::<Value, Value>().count() != out.len() {
-                return Err(teach());
+                return Err(refuse());
             }
             Ok(out)
         }
-        _ => Err(teach()),
+        _ => Err(refuse()),
     }
 }
 

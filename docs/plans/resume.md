@@ -115,6 +115,14 @@ any prior green whose key matches is reused, even though the tree around it chan
   matched file's relative path, length and bytes, sorted; a pattern matching nothing contributes
   its text behind an absence marker). Two checkouts of the same bytes compute the same key;
   `fs.digest`'s absolute digest is untouched.
+- **Tools** (2026-12-01, `inputs-v3`; ergon:E/prova-leaf-tools). `tools = { "rustc -vV", … }` is a
+  test/flow/group option beside `inputs`, inherited as `inputs` is: command lines whose stdout
+  joins the key, because a toolchain lives outside the tree (the 11-30 gates ran two nightlies
+  across hosts, so a pass carried on `inputs` alone could be another compiler's). Each distinct
+  tool is asked once per run, without a shell, bounded by `TOOL_WITHIN` (30 s), its process group
+  killed past it. A tool that fails to start, exits non-zero or doesn't answer keys nothing: its
+  leaves execute, and the run says `--reuse: tool "<cmd>" <why>: its leaves execute, never
+  carried` once per reason. Never an empty answer keyed as if it were a version.
 - **Store.** One JSON file per key (`{schema, path, run_id, at}`), written to a temp name and
   renamed, under `.prova/var/reuse/` — or, with `PROVA_VAR_DIR` set, `$PROVA_VAR_DIR/reuse/` at the
   override ROOT rather than the package-keyed dir beneath it, because that dir is keyed by the

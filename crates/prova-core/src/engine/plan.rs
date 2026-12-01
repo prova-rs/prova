@@ -101,6 +101,8 @@ pub(super) struct Leaf {
     /// Effective `inputs` (own + every enclosing group's): what the verdict reads, and so the
     /// opt-in to input-keyed reuse (docs/plans/resume.md#phase-2). Empty: never reused by inputs.
     pub(super) inputs: Vec<String>,
+    /// Effective `tools` (own + every enclosing group's): command lines whose stdout joins the key.
+    pub(super) tools: Vec<String>,
 }
 
 /// Group-level options that flow down to every contained leaf: `depends_on`, `locks`, `serial`,
@@ -117,6 +119,8 @@ pub(super) struct Inherited {
     pub(super) switches: Vec<String>,
     /// `inputs` declared on enclosing groups: a group's declared reads are read by every leaf in it.
     pub(super) inputs: Vec<String>,
+    /// `tools` declared on enclosing groups, inherited as `inputs` are.
+    pub(super) tools: Vec<String>,
 }
 
 /// The executable plan: a flat list of leaves plus the leaf-level dependency DAG.
@@ -151,6 +155,7 @@ pub(super) fn collect_leaves(
             child_inherited.tags.extend(node.opts.tags.iter().cloned());
             child_inherited.switches.extend(node.opts.switch.iter().cloned());
             child_inherited.inputs.extend(node.opts.inputs.iter().cloned());
+            child_inherited.tools.extend(node.opts.tools.iter().cloned());
             let mut ids = Vec::new();
             for &child in &node.children {
                 ids.extend(collect_leaves(col, child, ancestors, &child_inherited, leaves, node_leaves));
@@ -189,6 +194,8 @@ pub(super) fn push_leaf(leaves: &mut Vec<Leaf>, unit: PlanUnit, node: &Node, inh
     switches.extend(node.opts.switch.iter().cloned());
     let mut inputs = inherited.inputs.clone();
     inputs.extend(node.opts.inputs.iter().cloned());
+    let mut tools = inherited.tools.clone();
+    tools.extend(node.opts.tools.iter().cloned());
     let id = leaves.len();
     leaves.push(Leaf {
         unit,
@@ -205,6 +212,7 @@ pub(super) fn push_leaf(leaves: &mut Vec<Leaf>, unit: PlanUnit, node: &Node, inh
         covers: node.opts.covers.clone(),
         promises: node.opts.promises.clone(),
         inputs,
+        tools,
     });
     id
 }
@@ -331,7 +339,28 @@ pub(super) fn plan_input_reuse(
         return (keys, BTreeMap::new());
     };
     let mut files: HashMap<usize, (String, String)> = HashMap::new();
+    // Each declared tool is asked once per run, whichever leaves name it.
+    let mut answers: BTreeMap<String, crate::reuse::ToolAnswer> = BTreeMap::new();
     for leaf in plan.leaves.iter().filter(|l| !l.inputs.is_empty()) {
+        for tool in &leaf.tools {
+            answers
+                .entry(tool.clone())
+                .or_insert_with(|| crate::reuse::ask_tool(tool, root, crate::reuse::TOOL_WITHIN));
+        }
+    }
+    let mut said: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for leaf in plan.leaves.iter().filter(|l| !l.inputs.is_empty()) {
+        // A tool that gave no answer leaves the leaf unkeyed: it executes, never carried on a
+        // version nobody read (said once per reason, on the run's own stderr).
+        let tools = match crate::reuse::tools_digest(&leaf.tools, &answers) {
+            Ok(d) => d,
+            Err(why) => {
+                if said.insert(why.clone()) {
+                    eprintln!("prova: --reuse: {why}: its leaves execute, never carried");
+                }
+                continue;
+            }
+        };
         let inputs = crate::reuse::inputs_digest(&leaf.inputs, root);
         for item in leaf.unit.items() {
             let file = file_paths.get(item.file).map(PathBuf::as_path);
@@ -340,7 +369,7 @@ pub(super) fn plan_input_reuse(
                 None => (String::new(), "unreadable".into()),
             });
             let path = qualify_leaf_path(&item.path, file);
-            let key = crate::reuse::leaf_key(&path, rel, digest, &inputs);
+            let key = crate::reuse::leaf_key(&path, rel, digest, &inputs, &tools);
             keys.insert(path, key);
         }
     }

@@ -124,6 +124,10 @@ pub struct UnitOpts {
     /// byte-identical is carried forward even though the tree around it changed. Inherits down from
     /// groups. Empty means the default, sound behavior: always execute.
     pub inputs: Vec<String>,
+    /// `tools` — command lines whose stdout joins the reuse key: inputs that live outside the tree
+    /// (a toolchain's version: `rustc -vV`). Without them, a pass carried by `inputs` could be
+    /// another compiler's verdict. Inherits down from groups; meaningful only beside `inputs`.
+    pub tools: Vec<String>,
 }
 
 /// One reminder's evaluated state — the attention account's vocabulary (docs/design/reminders.md).
