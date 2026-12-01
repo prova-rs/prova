@@ -107,6 +107,46 @@ fn an_outage_is_said_once_and_probes_back_off() {
     assert!(!acts.contains(&Action::SayLocal), "said once: {acts:?}");
 }
 
+/// Asking now probes a quiet service at once, once, and keeps the backoff: a failed ask waits it
+/// out. Anywhere else, asking now does only what the deadline would, and only once it is due.
+#[test]
+fn asking_now_probes_once_and_keeps_the_backoff() {
+    let mut m = local();
+    let probe_at = m.deadline().unwrap();
+    assert_eq!(m.handle(2, Event::AskNow), [Action::Probe]);
+    assert!(m.handle(3, Event::AskNow).is_empty(), "once: a probe is already out");
+    m.handle(4, Event::ServiceDown);
+    assert_eq!(m.deadline(), Some(4 + 2 * B.probe), "the backoff doubled from where it was");
+    assert!(probe_at < m.deadline().unwrap());
+    let mut m = following();
+    m.handle(1, Event::Queued { id: id("a"), unsent: false });
+    assert!(m.handle(2, Event::AskNow).is_empty(), "not due: nothing");
+    assert_eq!(m.handle(1 + B.reply, Event::AskNow), [Action::ReadBack(id("a"))], "due: as Due");
+}
+
+/// Sends that go unanswered and read back absent are resent once, then the machine goes local and
+/// the write waits out a backoff, owed: an outage never burns its resends into a refusal.
+#[test]
+fn unanswered_sends_go_local_never_refused() {
+    let mut m = following();
+    m.handle(1, Event::Queued { id: id("a"), unsent: false });
+    for round in 0..10u64 {
+        let t = 10 + round * 1_000;
+        let acts = m.handle(t, Event::AppendUnanswered);
+        assert_eq!(acts, [Action::ReadBack(id("a"))], "round {round}");
+        let acts = m.handle(t + 1, Event::ReadBack(Found::Absent));
+        assert!(!acts.iter().any(|a| matches!(a, Action::Refused(_))), "round {round}: {acts:?}");
+        if m.is_local() {
+            m.handle(t + 2, Event::AskNow);
+            let back = m.handle(t + 3, Event::ServiceUp);
+            assert_eq!(back, [Action::ReadBack(id("a"))], "read back before any resend");
+            m.handle(t + 4, Event::ReadBack(Found::Absent));
+        }
+        m.check().unwrap();
+    }
+    assert_eq!(m.owed(), [id("a")], "still owed");
+}
+
 /// With no service configured the machine is `Local` for good: it holds nothing and waits on nothing.
 #[test]
 fn an_unconfigured_machine_holds_nothing() {
@@ -135,6 +175,7 @@ fn alphabet(next: usize) -> Vec<Event> {
         Event::ServiceDown,
         Event::ServiceUp,
         Event::Due,
+        Event::AskNow,
     ]
 }
 

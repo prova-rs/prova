@@ -42,7 +42,16 @@
 //! 6. `Local` unconfigured holds nothing and has no deadline (it never leaves `Local`).
 //! 7. `Local` configured has a deadline (its next probe), and every write it holds is marked unsent.
 //! 8. Every state holding work has a deadline, so nothing waits on an answer forever.
-//! 9. A write is resent at most [`MAX_RESENDS`] times; past that it is refused by name.
+//! 9. A write is resent at most [`MAX_RESENDS`] times after the service answered "taken"; past
+//!    that it is refused by name.
+//! 10. A write is sent unanswered at most [`UNANSWERED_TO_LOCAL`] times before the machine goes
+//!     `Local` and waits out a backoff: an outage never burns a write's resends, and never loops hot.
+//!
+//! ## Asking now
+//!
+//! A flush hands [`Event::AskNow`]: `Local` probes at once (once, and keeps its backoff, so a failed
+//! ask waits the backoff out); any other state does what [`Event::Due`] would, only if due. The host
+//! then waits on real (handed-in) time for the machine's deadline: the machine never moves a clock.
 
 use std::collections::VecDeque;
 
@@ -52,9 +61,16 @@ pub type Id = String;
 /// Milliseconds on the host's clock (the machine never reads one).
 pub type Millis = u64;
 
-/// How often a read back may find a sent write absent before the write is refused by name: a
-/// service that answers "taken" and then never holds it is broken, and resending forever hides that.
+/// How often a read back may find a write absent after the service answered "taken" before the write
+/// is refused by name: a service that says it took a write and never holds it is broken, and
+/// resending forever hides that. Absent after an UNANSWERED send is not counted here: that is an
+/// outage, and the write stays owed ([`UNANSWERED_TO_LOCAL`]).
 pub const MAX_RESENDS: u8 = 3;
+
+/// How many unanswered sends of one write, each read back absent, mean the service is not taking
+/// writes: the machine goes `Local` and the write waits, marked unsent, for the next probe's
+/// backoff, rather than resending in a hot loop.
+pub const UNANSWERED_TO_LOCAL: u8 = 2;
 
 /// The machine's bounds, in milliseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +120,9 @@ pub enum Event {
     ServiceUp,
     /// The time passed the machine's deadline.
     Due,
+    /// Ask now (a flush): in `Local` probe at once, once, keeping the backoff; in any other state,
+    /// what [`Event::Due`] would do if the deadline has passed, else nothing.
+    AskNow,
 }
 
 /// What the host must do.
@@ -137,7 +156,12 @@ struct Entry {
     unsent: bool,
     /// A send of it went unanswered (or its history is unknown): read back before any resend.
     maybe_landed: bool,
+    /// Read backs found it absent after the service answered "taken".
     resends: u8,
+    /// Its sends that went unanswered since the machine last went `Local` over them.
+    unanswered: u8,
+    /// Whether its last send was answered (the read back then confirms an unsent write).
+    answered: bool,
 }
 
 /// The machine's state, named as D ruled (INIT-DISTRIBUTED §6).
@@ -216,6 +240,16 @@ impl Machine {
             return out;
         }
         let due = self.deadline().is_some_and(|d| now >= d);
+        let event = match (&self.state, event) {
+            (State::Local { probe_at: Some(_), probing: false, backoff }, Event::AskNow) => {
+                // Probe at once; the backoff stays what it was, so a failed ask waits it out.
+                self.state = State::Local { probe_at: Some(now + self.bounds.reply), probing: true, backoff: *backoff };
+                out.push(Action::Probe);
+                return out;
+            }
+            (_, Event::AskNow) => Event::Due,
+            (_, e) => e,
+        };
         match (self.state.clone(), event) {
             (State::Unopened { .. }, Event::Opened) => self.pump(now, &mut out),
             (State::Unopened { .. }, Event::ServiceDown) => self.go_local(now, &mut out),
@@ -251,7 +285,7 @@ impl Machine {
             State::Local { .. } => true,
             _ => false,
         };
-        let mut entry = Entry { id, unsent, maybe_landed: unsent, resends: 0 };
+        let mut entry = Entry { id, unsent, maybe_landed: unsent, resends: 0, unanswered: 0, answered: false };
         if local && !entry.unsent {
             entry.unsent = true;
             out.push(Action::MarkUnsent(entry.id.clone()));
@@ -280,6 +314,7 @@ impl Machine {
 
     fn appended(&mut self, now: Millis, ok: bool, out: &mut Vec<Action>) {
         let Some(head) = self.queue.front_mut() else { return };
+        head.answered = true;
         if head.unsent {
             // An unsent write is settled by a read back, whatever the send answered.
             head.maybe_landed = true;
@@ -296,6 +331,8 @@ impl Machine {
     fn unanswered(&mut self, now: Millis, out: &mut Vec<Action>) {
         let Some(head) = self.queue.front_mut() else { return };
         head.maybe_landed = true;
+        head.answered = false;
+        head.unanswered = head.unanswered.saturating_add(1);
         out.push(Action::ReadBack(head.id.clone()));
         self.state = State::Unclear { due: now + self.bounds.reply };
     }
@@ -312,12 +349,20 @@ impl Machine {
                 self.queue.pop_front();
                 out.push(Action::Lost(id));
             }
-            Found::Absent if head.resends >= MAX_RESENDS => {
+            Found::Absent if head.answered && head.resends >= MAX_RESENDS => {
                 self.queue.pop_front();
                 out.push(Action::Refused(id));
             }
+            Found::Absent if !head.answered && head.unanswered >= UNANSWERED_TO_LOCAL => {
+                // The service reads but does not take writes: wait out a backoff, the write owed.
+                head.unanswered = UNANSWERED_TO_LOCAL - 1;
+                self.go_local(now, out);
+                return;
+            }
             Found::Absent => {
-                head.resends += 1;
+                if head.answered {
+                    head.resends += 1;
+                }
                 head.maybe_landed = false;
                 out.push(Action::Resend(id));
                 self.state = State::Following { in_flight: Some(now + self.bounds.reply) };
@@ -383,6 +428,9 @@ impl Machine {
         }
         if self.queue.iter().any(|e| e.resends > MAX_RESENDS) {
             return Err("9: a write resent past the bound".into());
+        }
+        if self.queue.iter().any(|e| e.unanswered > UNANSWERED_TO_LOCAL) {
+            return Err("10: a write sent unanswered past the bound without going local".into());
         }
         Ok(())
     }
