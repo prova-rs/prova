@@ -15,12 +15,14 @@
 //!   names still stands. An unclaimed dir seen from a checkout nested inside another is presumed the enclosing one's
 //!   (the pair it inherited); seen from any other checkout it is claimed for it, and kept.
 //! - A dir that is another checkout's is replaced, and said by name. Target and build dir are kept together or
-//!   replaced together, never one of each. The replacement lands BESIDE the space it displaces, on the same volume in
-//!   the same root: an inherited `<root>/<space>/{target,build}` gives `<root>/checkout-<hash>/{target,build}`, keyed
-//!   by the checkout's canonical path and claimed for it by value, so an owner's orphan reclaim (its checkout gone)
-//!   finds it. A worktree builds tens of GB; build output off the space root, on the internal drive, is how MB16's
-//!   disk filled (2026-11-29). Only an inherited dir with no space parent to read falls back to `<checkout>/target`,
-//!   said.
+//!   replaced together, never one of each. The replacement lands in the displaced space's ROOT, on the same volume,
+//!   under its catch-all class: `<root>/unregistered/checkout-<hash>/{target,build}`, keyed by the checkout's
+//!   canonical path and claimed for it by value. The root is found by value: the nearest ancestor of the displaced dir
+//!   holding an `unregistered/` dir. Horai's space scan reads each top-level dir of the root as a class and finds
+//!   unopened builds only under `unregistered/`, so a pair anywhere else in the root (beside `warm/<space>`, say) is
+//!   never measured, aged or reclaimed: unbounded growth (L, m/62730). A worktree builds tens of GB; build output off
+//!   the space root, on the internal drive, is how MB16's disk filled (2026-11-29). Only an inherited dir with no
+//!   space root above it falls back to `<checkout>/target`, said.
 //!
 //! Outside a checkout nothing is judged, and a run resolves as before.
 
@@ -61,24 +63,33 @@ pub(crate) struct Own {
     pub(crate) space: Option<PathBuf>,
 }
 
-/// The space name a checkout's own dirs take beside a displaced one: `checkout-<12 hex of sha256(canonical path)>`.
+/// The space name a checkout's own dirs take in a space root: `checkout-<12 hex of sha256(canonical path)>`.
 pub(crate) fn space_name(checkout: &Path) -> String {
     use sha2::Digest as _;
     let digest = sha2::Sha256::digest(checkout.display().to_string().as_bytes());
     format!("checkout-{}", &hex::encode(digest)[..12])
 }
 
-/// Where `checkout`'s own dirs go, given the inherited dir `displaced` it may not use. Beside it when `displaced` reads
-/// as `<root>/<space>/{target,build}` and `<space>` is no checkout (`is_checkout`); else `<checkout>/target`. Pure.
-pub(crate) fn own_dirs(checkout: &Path, displaced: &Path, is_checkout: &dyn Fn(&Path) -> bool) -> Own {
-    let named = displaced.file_name().and_then(|n| n.to_str()).is_some_and(|n| n == "target" || n == "build");
-    let root = displaced.parent().filter(|space| !is_checkout(space)).and_then(Path::parent);
+/// A space root's catch-all class dir: where Horai's scan finds the builds no class registered.
+pub(crate) const UNREGISTERED: &str = "unregistered";
+
+/// Where `checkout`'s own dirs go, given the inherited dir `displaced` it may not use:
+/// `<root>/unregistered/checkout-<hash>/{target,build}`, where `<root>` is the nearest ancestor of `displaced` that
+/// `has_unregistered`, never climbing through a checkout (`is_checkout`: a checkout's dirs are no space's); else
+/// `<checkout>/target`. Pure.
+pub(crate) fn own_dirs(
+    checkout: &Path,
+    displaced: &Path,
+    is_checkout: &dyn Fn(&Path) -> bool,
+    has_unregistered: &dyn Fn(&Path) -> bool,
+) -> Own {
+    let root = displaced.ancestors().skip(1).take_while(|d| !is_checkout(d)).find(|d| has_unregistered(d));
     match root {
-        Some(root) if named => {
-            let space = root.join(space_name(checkout));
+        Some(root) => {
+            let space = root.join(UNREGISTERED).join(space_name(checkout));
             Own { target: space.join("target"), build: space.join("build"), space: Some(space) }
         }
-        _ => Own { target: checkout.join("target"), build: checkout.join("target"), space: None },
+        None => Own { target: checkout.join("target"), build: checkout.join("target"), space: None },
     }
 }
 
@@ -107,13 +118,14 @@ pub(crate) fn owner(
 
 /// What `checkout` does with its resolved `target` and `build` dirs (one dir when they are the same), given whose each
 /// is. `enclosing` is the checkout `checkout` is nested in, if any: an unclaimed dir is presumed its. A replacement
-/// lands beside the first displaced dir ([`own_dirs`]). Pure.
+/// lands in the first displaced dir's space root ([`own_dirs`]). Pure.
 pub(crate) fn decide(
     checkout: &Path,
     enclosing: Option<&Path>,
     target: (&Path, &Owner),
     build: (&Path, &Owner),
     is_checkout: &dyn Fn(&Path) -> bool,
+    has_unregistered: &dyn Fn(&Path) -> bool,
 ) -> Settled {
     let dirs: Vec<(&Path, &Owner)> = if target.0 == build.0 { vec![target] } else { vec![target, build] };
     let whose = |owner: &Owner| match (owner, enclosing) {
@@ -124,7 +136,7 @@ pub(crate) fn decide(
     let foreign: Vec<(PathBuf, PathBuf)> =
         dirs.iter().filter_map(|(dir, owner)| whose(owner).map(|o| (dir.to_path_buf(), o))).collect();
     if let Some((displaced, _)) = foreign.first() {
-        return Settled::Replace { own: own_dirs(checkout, displaced, is_checkout), foreign };
+        return Settled::Replace { own: own_dirs(checkout, displaced, is_checkout, has_unregistered), foreign };
     }
     let claim = dirs.iter().filter(|(_, o)| **o == Owner::Unclaimed).map(|(d, _)| d.to_path_buf()).collect();
     Settled::Keep { claim }
@@ -179,7 +191,9 @@ pub(crate) fn settle(here: &Path, target: PathBuf, build: PathBuf) -> PathBuf {
     let stands = |p: &Path| p.join(".git").exists();
     let seen = |dir: &Path| owner(&checkout, checkout_of(dir).as_deref(), record_of(dir).as_deref(), &stands);
     let (target_owner, build_owner) = (seen(&target), seen(&build));
-    match decide(&checkout, enclosing.as_deref(), (&target, &target_owner), (&build, &build_owner), &stands) {
+    let has_unregistered = |d: &Path| d.join(UNREGISTERED).is_dir();
+    let (t, b) = ((target.as_path(), &target_owner), (build.as_path(), &build_owner));
+    match decide(&checkout, enclosing.as_deref(), t, b, &stands, &has_unregistered) {
         Settled::Keep { claim: unclaimed } => {
             for dir in unclaimed {
                 claim(&dir, &checkout);
@@ -210,8 +224,8 @@ pub(crate) fn settle(here: &Path, target: PathBuf, build: PathBuf) -> PathBuf {
                     }
                 }
                 None => eprintln!(
-                    "prova: no space beside the displaced dir to put {}'s own in; using {} (the checkout's own \
-                     drive, off the build volume)",
+                    "prova: no space root (an ancestor holding {UNREGISTERED}/) above the displaced dir to put {}'s \
+                     own in; using {} (the checkout's own drive, off the build volume)",
                     checkout.display(),
                     own.target.display()
                 ),

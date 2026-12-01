@@ -14,9 +14,17 @@ fn all_stand(_: &Path) -> bool {
     true
 }
 
-/// The home's warm space, as `horai home` exports it to the session launched there.
+/// The home's warm space, as `horai home` exports it to the session launched there, in the space root
+/// `/Volumes/AIML/build` (holding `warm/`, `unregistered/`, `release/` …).
 const SPACE_TARGET: &str = "/Volumes/AIML/build/warm/home-substrate--C/target";
 const SPACE_BUILD: &str = "/Volumes/AIML/build/warm/home-substrate--C/build";
+/// That root's catch-all class, where a replacement lands.
+const UNREGISTERED_DIR: &str = "/Volumes/AIML/build/unregistered";
+
+/// The one dir in these rows holding `unregistered/`: the space root.
+fn in_root(d: &Path) -> bool {
+    d == Path::new("/Volumes/AIML/build")
+}
 
 /// Row (a), C's report: a worktree nested inside the home inherited the home's pair and built on it. Seen from the
 /// worktree the pair is the home's (claimed by the home, or unclaimed and presumed the enclosing checkout's), so both
@@ -28,14 +36,14 @@ fn a_worktree_nested_in_another_checkout_never_shares_its_target_or_build_dir() 
     let (target, build) = (p(SPACE_TARGET), p(SPACE_BUILD));
     for record in [None, Some(home.as_path())] {
         let seen = owner(&wt, None, record, &all_stand);
-        let got = decide(&wt, Some(&home), (&target, &seen), (&build, &seen), &no_checkout);
+        let got = decide(&wt, Some(&home), (&target, &seen), (&build, &seen), &no_checkout, &in_root);
         let Settled::Replace { own, foreign } = got else { panic!("the worktree kept the home's pair: {got:?}") };
-        let space = p("/Volumes/AIML/build/warm").join(space_name(&wt));
-        assert_eq!(own.space, Some(space.clone()), "beside the home's space, in its root");
+        let space = p(UNREGISTERED_DIR).join(space_name(&wt));
+        assert_eq!(own.space, Some(space.clone()), "in the home space's root, under unregistered/");
         assert_eq!((own.target, own.build), (space.join("target"), space.join("build")), "the worktree's own pair");
         assert_eq!(foreign, vec![(target.clone(), home.clone()), (build.clone(), home.clone())], "both, by name");
         let home_seen = owner(&home, None, record, &all_stand);
-        let home_got = decide(&home, None, (&target, &home_seen), (&build, &home_seen), &no_checkout);
+        let home_got = decide(&home, None, (&target, &home_seen), (&build, &home_seen), &no_checkout, &in_root);
         assert!(matches!(home_got, Settled::Keep { .. }), "the home keeps its own pair: {home_got:?}");
     }
 }
@@ -49,7 +57,10 @@ fn a_pair_claimed_by_another_standing_checkout_is_replaced_and_a_gone_claim_is_n
     let (target, build) = (p(SPACE_TARGET), p(SPACE_BUILD));
     let seen = owner(&wt, None, Some(&home), &all_stand);
     assert_eq!(seen, Owner::Other(home.clone()));
-    assert!(matches!(decide(&wt, None, (&target, &seen), (&build, &seen), &no_checkout), Settled::Replace { .. }));
+    assert!(matches!(
+        decide(&wt, None, (&target, &seen), (&build, &seen), &no_checkout, &in_root),
+        Settled::Replace { .. }
+    ));
     let gone = owner(&wt, None, Some(&home), &|_| false);
     assert_eq!(gone, Owner::Unclaimed, "a claim whose checkout is gone");
 }
@@ -60,29 +71,44 @@ fn a_pair_claimed_by_another_standing_checkout_is_replaced_and_a_gone_claim_is_n
 fn target_and_build_dir_are_replaced_together_never_one_of_each() {
     let (home, wt) = (p("/homes/h"), p("/tmp/wt"));
     let (target, build) = (p("/tmp/wt/target"), p(SPACE_BUILD));
-    let got = decide(&wt, None, (&target, &Owner::Here), (&build, &Owner::Other(home.clone())), &no_checkout);
-    let space = p("/Volumes/AIML/build/warm").join(space_name(&wt));
+    let got = decide(&wt, None, (&target, &Owner::Here), (&build, &Owner::Other(home.clone())), &no_checkout, &in_root);
+    let space = p(UNREGISTERED_DIR).join(space_name(&wt));
     let own = Own { target: space.join("target"), build: space.join("build"), space: Some(space) };
     assert_eq!(got, Settled::Replace { own, foreign: vec![(build, home)] });
 }
 
-/// The coordinator's placement rule: a replacement lands beside the space it displaced, in the same root, never under
-/// the checkout (a scratchpad worktree builds ~50 GB; off the space root it fills the internal drive, MB16 11-29). The
-/// space is keyed by the checkout's path, so two checkouts get two. Only a displaced dir with no space parent to read
-/// (not named target or build, or whose parent is a checkout) falls back to `<checkout>/target`. Red with the old
-/// `<checkout>/target` replacement.
+/// The coordinator's placement rule, by L's must (m/62730): a replacement lands in the displaced space's ROOT, under its
+/// catch-all class (`<root>/unregistered/checkout-<hash>`), never under the checkout (a scratchpad worktree builds
+/// ~50 GB; off the space root it fills the internal drive, MB16 11-29) and never beside `warm/<space>`, where Horai's
+/// scan reads `checkout-<hash>` as no class's build and never measures, ages or reclaims it. The root is the nearest
+/// ancestor holding `unregistered/`, found by value; the space is keyed by the checkout's path, so two checkouts get
+/// two. Red with the old `<checkout>/target` replacement, and with the old `<displaced's grandparent>/checkout-<hash>`.
 #[test]
-fn a_replacement_lands_beside_the_displaced_space_never_under_the_checkout() {
+fn a_replacement_lands_in_the_space_roots_unregistered_class_never_under_the_checkout() {
     let (wt, other) = (p("/tmp/scratchpad/wt-pr"), p("/tmp/scratchpad/wt-other"));
-    let own = own_dirs(&wt, &p(SPACE_BUILD), &no_checkout);
-    assert_eq!(own.target.parent(), Some(p("/Volumes/AIML/build/warm").join(space_name(&wt)).as_path()), "{own:?}");
+    let own = own_dirs(&wt, &p(SPACE_BUILD), &no_checkout, &in_root);
+    let space = p(UNREGISTERED_DIR).join(space_name(&wt));
+    assert_eq!(own, Own { target: space.join("target"), build: space.join("build"), space: Some(space) });
     assert!(space_name(&wt).starts_with("checkout-") && space_name(&wt).len() == "checkout-".len() + 12);
     assert!(!own.target.starts_with(&wt) && !own.build.starts_with(&wt), "never under the checkout: {own:?}");
-    assert_ne!(own.space, own_dirs(&other, &p(SPACE_BUILD), &no_checkout).space, "two checkouts, two spaces");
-    assert_eq!(own, own_dirs(&wt, &p(SPACE_TARGET), &no_checkout), "the same from either displaced dir");
+    assert!(!own.target.starts_with("/Volumes/AIML/build/warm"), "never beside the warm space: {own:?}");
+    assert_ne!(own.space, own_dirs(&other, &p(SPACE_BUILD), &no_checkout, &in_root).space, "two checkouts, two spaces");
+    assert_eq!(own, own_dirs(&wt, &p(SPACE_TARGET), &no_checkout, &in_root), "the same from either displaced dir");
+    let deeper = own_dirs(&wt, &p("/Volumes/AIML/build/warm/a/b/target"), &no_checkout, &in_root);
+    assert_eq!(deeper, own, "the nearest root, however deep the displaced dir");
+}
+
+/// A displaced dir with no space root above it (no ancestor holds `unregistered/`), or only above a checkout it sits
+/// in (a checkout's dirs are no space's), falls back to `<checkout>/target`, said by `settle`. Red if the root were
+/// taken without reading for `unregistered/`.
+#[test]
+fn a_displaced_dir_with_no_unregistered_ancestor_falls_back_to_the_checkout() {
+    let wt = p("/tmp/scratchpad/wt-pr");
     let fallback = Own { target: wt.join("target"), build: wt.join("target"), space: None };
-    assert_eq!(own_dirs(&wt, &p("/cache/my-dir"), &no_checkout), fallback, "no space layout to read");
-    assert_eq!(own_dirs(&wt, &p("/homes/h/target"), &|d| d == Path::new("/homes/h")), fallback, "a checkout's own");
+    assert_eq!(own_dirs(&wt, &p(SPACE_BUILD), &no_checkout, &|_| false), fallback, "no unregistered/ anywhere above");
+    assert_eq!(own_dirs(&wt, &p("/cache/my-dir"), &no_checkout, &in_root), fallback, "no space root above");
+    let is_home = |d: &Path| d == Path::new("/homes/h");
+    assert_eq!(own_dirs(&wt, &p("/homes/h/target"), &is_home, &|_| true), fallback, "never through a checkout");
 }
 
 /// Row (b): a pair outside every checkout and unclaimed, at a checkout not nested in another (a user's own choice, a
@@ -94,7 +120,7 @@ fn an_unclaimed_pair_outside_any_checkout_is_kept_as_given_and_claimed() {
     let (target, build) = (p("/herald/work/target"), p("/herald/work/build"));
     let seen = owner(&gate, None, None, &all_stand);
     assert_eq!(seen, Owner::Unclaimed);
-    let got = decide(&gate, None, (&target, &seen), (&build, &seen), &no_checkout);
+    let got = decide(&gate, None, (&target, &seen), (&build, &seen), &no_checkout, &in_root);
     assert_eq!(got, Settled::Keep { claim: vec![target, build] });
     let mine = owner(&gate, None, Some(&gate), &all_stand);
     assert_eq!(mine, Owner::Here, "once claimed, it is the gate's own");
@@ -109,13 +135,13 @@ fn a_checkout_at_its_own_root_resolves_as_before() {
     let seen = owner(&home, Some(&home), None, &all_stand);
     assert_eq!(seen, Owner::Here);
     assert_eq!(
-        decide(&home, None, (&default, &seen), (&default, &seen), &no_checkout),
+        decide(&home, None, (&default, &seen), (&default, &seen), &no_checkout, &in_root),
         Settled::Keep { claim: vec![] }
     );
     let (target, build) = (p(SPACE_TARGET), p(SPACE_BUILD));
     let claimed = owner(&home, None, Some(&home), &all_stand);
     assert_eq!(
-        decide(&home, None, (&target, &claimed), (&build, &claimed), &no_checkout),
+        decide(&home, None, (&target, &claimed), (&build, &claimed), &no_checkout, &in_root),
         Settled::Keep { claim: vec![] }
     );
 }
@@ -139,16 +165,18 @@ fn the_checkout_is_the_nearest_git_dir_or_file() {
     assert_eq!(enclosing, Some(home), "and the home is the checkout it's nested in");
 }
 
-/// End to end through the filesystem, in this process: the home claims its space first; the nested worktree then
-/// settles on its own pair, in the inherited space's root (never under the checkout) and claimed for it there by value,
-/// set in the env for cargo and the children; the home, settling again, keeps its own.
+/// End to end through the filesystem, in this process, in a space root holding `warm/` and `unregistered/`: the home
+/// claims its warm space first; the nested worktree then settles on its own pair, in the root's `unregistered/` (never
+/// under the checkout, never beside the warm space) and claimed for it there by value, set in the env for cargo and the
+/// children; the home, settling again, keeps its own. Red with the old `<root>/warm/checkout-<hash>` placement.
 #[test]
-fn settle_gives_a_nested_worktree_its_own_claimed_space_beside_the_homes() {
+fn settle_gives_a_nested_worktree_its_own_claimed_space_in_the_roots_unregistered_class() {
     let _cwd = crate::CwdGuard::hold();
     let root = canonical(&std::env::temp_dir()).join(format!("prova-settle-{}", std::process::id()));
     drop(std::fs::remove_dir_all(&root));
-    let (home, wt, space) = (root.join("home"), root.join("home/wt"), root.join("warm/space"));
+    let (home, wt, space) = (root.join("home"), root.join("home/wt"), root.join("build/warm/space"));
     std::fs::create_dir_all(home.join(".git")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(root.join("build").join(UNREGISTERED)).unwrap_or_else(|e| panic!("{e}"));
     std::fs::create_dir_all(&wt).unwrap_or_else(|e| panic!("{e}"));
     std::fs::write(wt.join(".git"), "gitdir: ../.git/worktrees/wt\n").unwrap_or_else(|e| panic!("{e}"));
     let (target, build) = (space.join("target"), space.join("build"));
@@ -158,7 +186,7 @@ fn settle_gives_a_nested_worktree_its_own_claimed_space_beside_the_homes() {
     let in_wt = settle(&wt, target.clone(), build.clone());
     let set = (std::env::var_os("CARGO_TARGET_DIR"), std::env::var_os("CARGO_BUILD_BUILD_DIR"));
     let again = settle(&home, target, build.clone());
-    let own = root.join("warm").join(space_name(&wt));
+    let own = root.join("build").join(UNREGISTERED).join(space_name(&wt));
     let own_claims: Vec<String> = [own.clone(), own.join("target"), own.join("build")]
         .iter()
         .map(|d| std::fs::read_to_string(d.join(CLAIM)).unwrap_or_default())
@@ -172,7 +200,7 @@ fn settle_gives_a_nested_worktree_its_own_claimed_space_beside_the_homes() {
     drop(std::fs::remove_dir_all(&root));
     assert_eq!(at_home, build, "the home keeps its pair");
     assert_eq!(claimed, home.display().to_string(), "and claims it");
-    assert_eq!(in_wt, own.join("build"), "the worktree builds in its own space, beside the home's");
+    assert_eq!(in_wt, own.join("build"), "the worktree builds in its own space, in the root's unregistered/");
     assert!(!in_wt.starts_with(&wt), "never under the checkout");
     assert_eq!(set, (Some(own.join("target").into()), Some(own.join("build").into())), "both set, for cargo");
     assert_eq!(own_claims, vec![wt.display().to_string(); 3], "the space and its dirs are the worktree's, by value");
