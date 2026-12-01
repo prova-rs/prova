@@ -88,6 +88,11 @@ pub const INFRA_REQUIRES_UNMET: &str = "requires-unmet";
 /// bouncing its author, and the failure names the holder (house rule 4).
 pub const INFRA_LOCK_WAIT_PASSED: &str = "lock-wait-passed";
 
+/// `Failure::infra_kind` for a container Docker started but that was still not ready at its bound (`docker.run`'s
+/// readiness wait): the host did not bring it up in time, so the node is the environment's, never the change's red.
+/// A container that EXITED before ready is no infra: that is a crash, and stays a plain failure.
+pub const INFRA_DOCKER_NOT_READY: &str = "docker-not-ready";
+
 /// A `prova.infra` cause as it travels from the body to the reporters: its first line and, when given, its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Infra {

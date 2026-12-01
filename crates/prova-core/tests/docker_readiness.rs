@@ -2,14 +2,6 @@ use std::path::PathBuf;
 
 mod common;
 
-// Defers to the engine's own capability probe, deliberately: this asserts pass/skip counts against
-// what the engine decided, so if the two disagreed about "is docker available" the assertion would
-// invert. One source of truth. (`docker info` alone is not it — Docker on Windows in
-// Windows-container mode answers info and then cannot pull a linux image.)
-fn docker_available() -> bool {
-    prova_core::docker_runs_linux_containers()
-}
-
 /// The readiness contract: when `docker.run` returns, the container is READY — a client's FIRST probe
 /// succeeds, with no retry. `wait` offers signals honest about different observables, and the proof
 /// exercises each on a server where it is TRUE: `wait = { port }` asks the container's own kernel
@@ -25,14 +17,5 @@ fn docker_available() -> bool {
 fn docker_readiness_proof_runs_or_skips_gracefully() {
     let _docker = common::docker_guard();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/docker_readiness.lua");
-    let summary = common::run_proof(&path);
-
-    assert_eq!(summary.failed, 0, "never fails, docker present or not");
-    if docker_available() {
-        assert_eq!(summary.passed, 4);
-        assert_eq!(summary.skipped, 0);
-    } else {
-        assert_eq!(summary.skipped, 4);
-        assert_eq!(summary.passed, 0);
-    }
+    common::run_docker_proof(&path).assert_ran_or_skipped(4);
 }

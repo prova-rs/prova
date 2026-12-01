@@ -812,6 +812,9 @@ pub(crate) use prova_expect::*;
 
 mod setup;
 use setup::*;
+// `prova.infra`'s typed error, for a module that raises the environment's cause itself (docker.run's
+// readiness timeout): one type, so the engine reads every infra node the same way.
+pub(crate) use setup::InfraCause;
 
 mod plan;
 pub use plan::*;
