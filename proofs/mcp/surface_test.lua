@@ -6,7 +6,8 @@
 --- a server-held topology reports through `status {}` and never writes a `running/` record;
 --- `run { topology }` resolves the held instance instead of provisioning (and never provisions
 --- implicitly); `eval` is the same one-shot execution path on both transports; and one skill
---- document is served by `prova skill`, MCP `instructions`, and `skill --install`.
+--- document is served by `prova skill`, `learn skill`, and `skill --install` — while MCP
+--- `instructions` stay one short paragraph pointing at `learn`.
 
 local scratch = prova.fixture("mcp-surface-scratch", Scope.File, function(ctx)
   -- Each call names its own directory, so asking twice for "1" is the same place and
@@ -540,9 +541,24 @@ prova.test("heavy", { switch = "heavy" }, function(t) t:expect(true):is_true() e
   t:expect(thrown.passed):equals(2)
 end)
 
--- ── one skill, three doors ───────────────────────────────────────────────────────────────────
+-- ── one skill, three doors; the instructions point at it ─────────────────────────────────────
 
-prova.test("the one embedded skill: printed, served as instructions, and installed",
+prova.test("the instructions are one short paragraph that points at learn", {
+  covers = "docs/design/mcp-mode.md#instructions-one-paragraph",
+  proves = "Claude Code keeps only ~4.2k chars of Agora's combined `initialize` instructions (every product's, relayed), and prova served its whole ~26k-char skill there — crowding out every other product and arriving cut mid-sentence",
+}, function(t)
+  local root = t:use(scratch)()
+  registered(root)
+  local by_id = mcp(t, root, {})
+  local instructions = by_id[1].result.instructions
+  t:expect(type(instructions), "served on connect"):equals("string")
+  t:expect(#instructions, "short enough to survive any relay's budget"):lte(500)
+  t:expect(instructions, "one paragraph"):never():contains("\n\n")
+  t:expect(instructions, "names the door to the rest"):contains("learn {}")
+  t:expect(instructions, "names the whole skill's topic"):contains('learn { topic = "skill" }')
+end)
+
+prova.test("the one embedded skill: printed, served by learn, and installed",
   { covers = "docs/design/mcp-mode.md#skill-embedded-everywhere" }, function(t)
   local root = t:use(scratch)()
   registered(root)
@@ -552,13 +568,23 @@ prova.test("the one embedded skill: printed, served as instructions, and install
   t:expect(printed.code):equals(0)
   t:expect(printed.stdout):contains(fingerprint)
 
-  local by_id = mcp(t, root, {})
-  t:expect(by_id[1].result.instructions, "served on connect"):contains(fingerprint)
+  local by_id = mcp(t, root, {
+    call(2, "learn", {}),
+    call(3, "learn", { topic = "skill" }),
+  })
+  local listing = by_id[2].result.content[1].text
+  t:expect(listing, "the catalog lists the skill as a topic"):matches("\n  skill%s%s+%S")
+  local served = by_id[3].result.content[1].text
+  t:expect(served, "learn serves the whole skill, byte for byte"):equals(printed.stdout)
+
+  local cli = shell.run({ prova.bin, "learn", "skill" }, { cwd = root })
+  t:expect(cli.code):equals(0)
+  t:expect(cli.stdout, "the CLI's learn serves the same document"):equals(printed.stdout)
 
   local installed = shell.run(prova.bin .. " skill --install", { cwd = root, merge_stderr = true })
   t:expect(installed.code):equals(0)
   t:expect(root .. "/.claude/skills/prova/SKILL.md"):exists()
-  t:expect(fs.read(root .. "/.claude/skills/prova/SKILL.md")):contains(fingerprint)
+  t:expect(fs.read(root .. "/.claude/skills/prova/SKILL.md")):equals(printed.stdout)
 end)
 
 -- ── capture: the specs lane's one write, verified ────────────────────────────────────────────

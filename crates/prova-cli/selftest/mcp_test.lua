@@ -66,13 +66,14 @@ local function tool_json(response, label)
 end
 
 prova.group("prova mcp", function(g)
-  g:test("initialize: serverInfo + the skill as instructions; clean exit on EOF", function(t)
+  g:test("initialize: serverInfo + one-paragraph instructions pointing at learn; clean exit on EOF", function(t)
     local by_id, r = mcp(t, {})
     t:expect(r.code, "server exits 0 on stdin EOF"):equals(0)
     local init = by_id[1]
     t:expect(init and init.result and init.result.serverInfo.name):equals("prova")
-    t:expect(init.result.instructions):contains("Proof-Driven Development")
-    t:expect(init.result.instructions):contains("prova --last-failed")
+    t:expect(#init.result.instructions):lte(500)
+    t:expect(init.result.instructions):contains("learn {}")
+    t:expect(init.result.instructions):contains("last_failed")
   end)
 
   g:test("tools/list exposes the CLI-parity cold tools", function(t)

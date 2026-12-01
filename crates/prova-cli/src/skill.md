@@ -358,7 +358,8 @@ those even when driving the MCP. Prefer the MCP tools for iteration (warm topolo
 JSON); the CLI is the bootstrap surface and what CI runs.
 
 The server resolves the manifest and dependencies from its working directory exactly like the CLI,
-serves this document as its `instructions`, and returns compact JSON results.
+and returns compact JSON results. Its `instructions` are one paragraph pointing at `learn`; this
+document is `learn { topic = "skill" }` (CLI: `prova learn skill`).
 
 **Warm re-runs — the MCP-only capability.** `up { name }` provisions a named topology once and
 holds it inside the server; `run { topology = name }` and `eval { code, topology = name }` then
@@ -378,5 +379,8 @@ wrong costs a cold stand-up of an environment that was already up, plus a port c
 binds fixed ports. `up` now refuses that stand-up rather than performing it — for a detached holder
 it names the pid and the two exits (`prova down <name>` in that package, or CLI `prova --topology
 <name>` to run against the live instance), since a hold it did not create is not its to reap.
+
+See also: `prova learn pdd` (the practice) · `prova learn project` (this package's shape) ·
+`prova learn mcp` (the server's tools)
 
 Full reference: https://prova-rs.github.io (source: https://github.com/prova-rs/prova)

@@ -195,7 +195,6 @@ impl Topic {
         ("stress", Topic::Running),
         ("list", Topic::Running),
         ("ide", Topic::Init),
-        ("skill", Topic::Pdd),
         ("up", Topic::Topologies),
         ("down", Topic::Topologies),
         ("start", Topic::Topologies),
@@ -934,12 +933,33 @@ pub fn render(topic: Topic, env: &RenderEnv, transport: Transport) -> String {
     out
 }
 
-/// The catalog listing: `key  hook` rows (plus this package's `ctx:*` docs) and the
-/// transport-appropriate next move.
+/// The whole embedded agent skill, served as a catalog entry. Not a [`Topic`]: it is the entry
+/// document the topics deepen (many screens, verbatim, no slots), so it rides beside them — the
+/// one place an MCP agent reads what its connection's one-paragraph `instructions` summarize
+/// (docs/design/mcp-mode.md#instructions-one-paragraph).
+pub const SKILL_KEY: &str = "skill";
+const SKILL_HOOK: &str = "the whole agent skill, the entry document these topics deepen";
+
+/// Whether `prova learn <name>` answers with a page (a topic, an alias, or the skill) — the
+/// question `every_verb_resolves_in_learn` asks of every verb.
+#[cfg(test)]
+pub fn resolves(name: &str) -> bool {
+    name.trim().eq_ignore_ascii_case(SKILL_KEY) || Topic::resolve(name).is_some()
+}
+
+/// The catalog listing: the skill and `key  hook` rows (plus this package's `ctx:*` docs) and
+/// the transport-appropriate next move.
 pub fn listing(env: &RenderEnv, transport: Transport) -> String {
     let context = env.context_docs();
-    let width = Topic::ALL.iter().map(|t| t.key().len()).chain(context.iter().map(|d| d.key.len())).max().unwrap_or(0);
+    let width = Topic::ALL
+        .iter()
+        .map(|t| t.key().len())
+        .chain(context.iter().map(|d| d.key.len()))
+        .chain(std::iter::once(SKILL_KEY.len()))
+        .max()
+        .unwrap_or(0);
     let mut out = vec!["Topics — progressive disclosure, one screen each:".to_string(), String::new()];
+    out.push(format!("  {:<width$}  {}", SKILL_KEY, SKILL_HOOK));
     for topic in Topic::ALL {
         out.push(format!("  {:<width$}  {}", topic.key(), topic.hook()));
     }
@@ -966,6 +986,9 @@ pub fn answer(topic: Option<&str>, env: &RenderEnv, transport: Transport) -> Res
         None | Some("") => return Ok(listing(env, transport)),
         Some(name) => name,
     };
+    if name.eq_ignore_ascii_case(SKILL_KEY) {
+        return Ok(crate::SKILL.to_string());
+    }
     if let Some(topic) = Topic::resolve(name) {
         return Ok(render(topic, env, transport));
     }
@@ -1168,6 +1191,10 @@ mod tests {
         let err = answer(Some("nope"), &env, Transport::Cli).unwrap_err();
         assert!(err.contains("unknown topic"));
         assert!(err.contains("pdd"), "the listing rides the error");
+        // The skill is a catalog entry, served whole and verbatim.
+        assert!(answer(None, &env, Transport::Mcp).unwrap().contains("\n  skill "));
+        assert_eq!(answer(Some("skill"), &env, Transport::Mcp).unwrap(), crate::SKILL);
+        assert!(resolves("skill") && resolves("mocks") && !resolves("nope"));
         // Outside a package there are no ctx topics.
         assert!(answer(Some("ctx:anything"), &env, Transport::Cli).is_err());
     }

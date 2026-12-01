@@ -86,8 +86,8 @@ completion signal to be the same artifact.
 `learn` renders one screen per topic *for the current package* — proof locations, declared
 packages, topologies computed at call time. `introspect` serves the full API surface from the
 same LuaCATS stubs that drive editor completion, so documentation cannot drift from what an
-author sees. The MCP server ships its skill as `instructions`, so a connected agent starts
-knowing the loop. Headless errors name the missing answer — the error message *is* the
+author sees. The MCP server's `instructions` are one paragraph naming the first move and
+pointing at `learn`, where the whole skill waits, so a connected agent starts knowing where to look. Headless errors name the missing answer — the error message *is* the
 interface. The design assumption — the reader is an agent with no context; never let it
 guess — is one almost no tool has made cleanly.
 
