@@ -22,6 +22,10 @@ struct Data {
     down: bool,
     /// Do appends and puts, then answer `UNAVAILABLE`: the write landed and its answer was lost.
     lose_replies: bool,
+    /// Answer appends and puts `UNAVAILABLE` without doing them, while reads answer: a write outage.
+    writes_down: bool,
+    /// Hold every call unanswered (a service that accepted the connection and went quiet).
+    hang: bool,
     /// Every call, in order (`append flakes <key>`, `get runs <key>`, …).
     calls: Vec<String>,
 }
@@ -34,10 +38,15 @@ impl Fake {
         f(&mut self.0.lock().unwrap())
     }
 
-    fn call(&self, what: String) -> Result<(), tonic::Status> {
+    async fn call(&self, what: String) -> Result<(), tonic::Status> {
+        if self.with(|d| d.hang) {
+            // The fake's stand-in for a service that never answers; the client's bound ends the wait.
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
         self.with(|d| {
+            let write = what.starts_with("append") || what.starts_with("put");
             d.calls.push(what);
-            if d.down {
+            if d.down || (write && d.writes_down) {
                 Err(tonic::Status::unavailable("down"))
             } else {
                 Ok(())
@@ -61,7 +70,7 @@ fn kind_name(k: i32) -> &'static str {
 impl State for Fake {
     async fn append(&self, r: tonic::Request<AppendRequest>) -> Result<tonic::Response<AppendReply>, tonic::Status> {
         let r = r.into_inner();
-        self.call(format!("append {} {}", kind_name(r.kind), r.key))?;
+        self.call(format!("append {} {}", kind_name(r.kind), r.key)).await?;
         let pos = self.with(|d| {
             let log = d.logs.entry(r.kind).or_default();
             match log.iter().position(|(k, _)| *k == r.key) {
@@ -78,7 +87,7 @@ impl State for Fake {
 
     async fn get(&self, r: tonic::Request<GetRequest>) -> Result<tonic::Response<GetReply>, tonic::Status> {
         let r = r.into_inner();
-        self.call(format!("get {} {}", kind_name(r.kind), r.key))?;
+        self.call(format!("get {} {}", kind_name(r.kind), r.key)).await?;
         let bytes = self.with(|d| {
             let logged = d.logs.get(&r.kind).and_then(|l| l.iter().find(|(k, _)| *k == r.key)).map(|(_, b)| b.clone());
             logged.or_else(|| d.keyed.get(&(r.kind, r.key.clone())).cloned())
@@ -88,14 +97,14 @@ impl State for Fake {
 
     async fn put(&self, r: tonic::Request<PutRequest>) -> Result<tonic::Response<PutReply>, tonic::Status> {
         let r = r.into_inner();
-        self.call(format!("put {} {}", kind_name(r.kind), r.key))?;
+        self.call(format!("put {} {}", kind_name(r.kind), r.key)).await?;
         self.with(|d| d.keyed.insert((r.kind, r.key), r.bytes));
         self.reply(PutReply {})
     }
 
     async fn list(&self, r: tonic::Request<ListRequest>) -> Result<tonic::Response<ListReply>, tonic::Status> {
         let r = r.into_inner();
-        self.call(format!("list {}", kind_name(r.kind)))?;
+        self.call(format!("list {}", kind_name(r.kind))).await?;
         let keys = self.with(|d| d.keyed.keys().filter(|(k, _)| *k == r.kind).map(|(_, key)| key.clone()).collect());
         Ok(tonic::Response::new(ListReply { keys }))
     }
@@ -107,7 +116,7 @@ impl State for Fake {
         r: tonic::Request<FollowRequest>,
     ) -> Result<tonic::Response<Self::FollowStream>, tonic::Status> {
         let r = r.into_inner();
-        self.call(format!("follow {} {}", kind_name(r.kind), r.from_position))?;
+        self.call(format!("follow {} {}", kind_name(r.kind), r.from_position)).await?;
         let records: Vec<Result<Record, tonic::Status>> = self.with(|d| {
             let log = d.logs.get(&r.kind).cloned().unwrap_or_default();
             log.into_iter()
@@ -322,4 +331,75 @@ fn no_state_service_is_the_file_store_byte_for_byte() {
 
 fn open_store(dir: &Path, service: Option<&str>) -> Box<dyn StateStore> {
     crate::state_store::open(files_in(dir), service)
+}
+
+/// A store at `address` on manual time: waits advance the clock, nothing sleeps.
+fn manual_store(dir: &Path, address: &str) -> (ServiceStore, crate::state_time::ManualTime) {
+    let time = crate::state_time::ManualTime::at(1_764_000_000_000);
+    let bounds = Bounds { reply: 2_000, probe: 100, probe_max: 400 };
+    (ServiceStore::with_time(files_in(dir), address, bounds, Arc::new(time.clone())), time)
+}
+
+fn probes(fake: &Fake) -> usize {
+    fake.with(|d| d.calls.iter().filter(|c| *c == "get KIND_RUNS probe").count())
+}
+
+/// A flush against a service that does not answer asks once at once, then once per backoff
+/// (100, 200, 400, 400 … ms of manual time), never in a hot loop: six probes in its 2 s bound.
+#[test]
+fn a_flush_against_a_down_service_makes_one_attempt_per_backoff() {
+    use crate::state_time::StateTime as _;
+    let (fake, address) = serve();
+    fake.with(|d| d.down = true);
+    let dir = temp("one-per-backoff");
+    let (store, time) = manual_store(&dir, &address);
+    store.append(Kind::Flakes, b"{\"n\":1}\n").unwrap();
+    let start = time.mono_ms();
+    assert!(matches!(store.flush(Duration::from_millis(2_000)), Err(StateError::Unclear(_))));
+    assert_eq!(time.mono_ms() - start, 2_000, "the flush waited its bound on the handed-in clock");
+    // At 0 (asked now), then 200, 600, 1000, 1400, 1800: one per backoff.
+    assert_eq!(probes(&fake), 6, "{:?}", fake.with(|d| d.calls.clone()));
+    assert_eq!(outbox(&dir).len(), 1, "still owed");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A short outage of writes (reads answer, appends do not) leaves the write owed in the outbox,
+/// marked unsent, never refused; when writes answer again it lands once.
+#[test]
+fn a_flush_through_a_short_outage_leaves_the_write_owed_never_refused() {
+    let (fake, address) = serve();
+    fake.with(|d| d.writes_down = true);
+    let dir = temp("short-outage");
+    let (store, _time) = manual_store(&dir, &address);
+    store.append(Kind::Flakes, b"{\"n\":1}\n").unwrap();
+    assert!(matches!(store.flush(Duration::from_millis(1_000)), Err(StateError::Unclear(_))));
+    let owed = outbox(&dir);
+    assert_eq!(owed.len(), 1, "owed, not refused: {:?}", fake.with(|d| d.calls.clone()));
+    assert!(owed[0].unsent, "marked unsent");
+    fake.with(|d| d.writes_down = false);
+    store.flush(Duration::from_millis(10_000)).unwrap();
+    assert!(outbox(&dir).is_empty());
+    fake.with(|d| assert_eq!(d.logs[&(proto::Kind::Flakes as i32)].len(), 1, "landed once"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Dropping a store whose service does not answer returns at once, even with the worker stuck on a
+/// probe the service never answers: the outbox already holds what is owed.
+#[test]
+fn drop_from_local_returns_without_waiting() {
+    let (fake, address) = serve();
+    fake.with(|d| d.down = true);
+    let dir = temp("drop-local");
+    let (store, _time) = manual_store(&dir, &address);
+    store.append(Kind::Flakes, b"{\"n\":1}\n").unwrap();
+    let _ = store.flush(Duration::from_millis(100)); // the service does not answer: Local
+    fake.with(|d| d.hang = true);
+    let (tx, _rx) = mpsc::channel();
+    // A flush the worker takes up and then holds on a probe the service never answers.
+    store.worker().unwrap().tx.send(Cmd::Flush(Duration::from_millis(100), tx)).unwrap();
+    let began = std::time::Instant::now();
+    drop(store);
+    assert!(began.elapsed() < Duration::from_millis(1_000), "drop waited {:?}", began.elapsed());
+    assert_eq!(outbox(&dir).len(), 1, "the outbox keeps it");
+    let _ = std::fs::remove_dir_all(&dir);
 }

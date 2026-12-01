@@ -35,6 +35,7 @@ pub mod scratch;
 pub mod state;
 pub mod state_client;
 pub mod state_store;
+pub mod state_time;
 #[cfg(feature = "grpc")]
 pub mod state_wire;
 pub mod suggest;

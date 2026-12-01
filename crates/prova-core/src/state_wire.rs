@@ -16,13 +16,15 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 use crate::state_client::{Action, Bounds, Event, Found, Id, Machine, Millis};
 use crate::state_store::{FileStore, Kind, StateError, StateResult, StateStore};
+use crate::state_time::{RealTime, StateTime};
 
 /// The generated `prova.state.v1` messages and client (the server half exists for the rows' fake).
 #[allow(clippy::all, missing_docs)]
@@ -145,10 +147,10 @@ struct Host {
     wire: Option<Wire>,
     owed: HashMap<Id, Envelope>,
     rt: tokio::runtime::Runtime,
-    start: Instant,
-    /// How far a flush moved the machine's clock past the real one (to ask a quiet service now
-    /// rather than wait out the backoff), so the clock the machine sees never runs backwards.
-    skew: Millis,
+    time: Arc<dyn StateTime>,
+    /// Published after every drive: whether the machine is `Local` (the service does not answer),
+    /// so dropping the store never waits on a service that is not there.
+    local: Arc<AtomicBool>,
     /// Every id ever queued here: a write recovered from the outbox and then handed in again by
     /// this same store is queued once.
     seen: std::collections::HashSet<Id>,
@@ -162,7 +164,7 @@ enum Within<T> {
 
 impl Host {
     fn now(&self) -> Millis {
-        u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX).saturating_add(self.skew)
+        self.time.mono_ms()
     }
 
     /// Run `fut` until it ends or the machine's deadline passes.
@@ -189,6 +191,7 @@ impl Host {
                 }
             }
         }
+        self.local.store(self.machine.is_local(), Ordering::SeqCst);
     }
 
     fn act(&mut self, action: Action) -> Option<Event> {
@@ -336,16 +339,18 @@ impl Host {
         }
     }
 
-    /// Drive until nothing is owed or `bound` passes; a flush asks a quiet service now rather than
-    /// waiting out the probe backoff.
+    /// Drive until nothing is owed or `bound` passes. A flush asks now once ([`Event::AskNow`]: a quiet
+    /// service is probed at once), then waits on the handed-in time for each of the machine's
+    /// deadlines, so a down service is asked once per backoff, never in a hot loop.
     fn flush(&mut self, bound: Duration) -> StateResult<()> {
-        let end = Instant::now() + bound;
+        let end = self.time.mono_ms().saturating_add(u64::try_from(bound.as_millis()).unwrap_or(u64::MAX));
+        self.drive(Event::AskNow);
         loop {
             let owed = self.machine.owed();
             if owed.is_empty() {
                 return Ok(());
             }
-            if Instant::now() >= end {
+            if self.time.mono_ms() >= end {
                 return Err(StateError::Unclear(format!(
                     "{} write(s) still owed to the state service {} (kept in {})",
                     owed.len(),
@@ -353,11 +358,11 @@ impl Host {
                     self.files.location(Kind::Outbox)
                 )));
             }
-            // Ask now: move the clock to the machine's deadline rather than sleep until it.
-            if let Some(d) = self.machine.deadline() {
-                self.skew += d.saturating_sub(self.now());
+            let Some(deadline) = self.machine.deadline() else { return Ok(()) };
+            self.time.wait_until(deadline.min(end));
+            if self.time.mono_ms() >= deadline {
+                self.drive(Event::Due);
             }
-            self.drive(Event::Due);
         }
     }
 }
@@ -375,6 +380,7 @@ enum Cmd {
 struct Worker {
     tx: mpsc::Sender<Cmd>,
     done: mpsc::Receiver<()>,
+    local: Arc<AtomicBool>,
 }
 
 fn work(mut host: Host, earlier: Vec<Id>, rx: mpsc::Receiver<Cmd>, done: mpsc::Sender<()>) {
@@ -413,6 +419,9 @@ fn work(mut host: Host, earlier: Vec<Id>, rx: mpsc::Receiver<Cmd>, done: mpsc::S
     let _ = done.send(());
 }
 
+/// Said once per process: an outbox write failed, so a record will not reach the service.
+static SAID_UNOWED: AtomicBool = AtomicBool::new(false);
+
 /// Each outbox key's sequence within this process, after its write-order millisecond prefix.
 static OUTBOX_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -424,6 +433,7 @@ pub struct ServiceStore {
     files: FileStore,
     address: String,
     bounds: Bounds,
+    time: Arc<dyn StateTime>,
     worker: std::sync::OnceLock<Option<std::sync::Mutex<Worker>>>,
 }
 
@@ -436,7 +446,18 @@ impl ServiceStore {
 
     /// [`ServiceStore::new`] with the machine's bounds named.
     pub fn with_bounds(files: FileStore, address: impl Into<String>, bounds: Bounds) -> ServiceStore {
-        ServiceStore { files, address: address.into(), bounds, worker: std::sync::OnceLock::new() }
+        ServiceStore::with_time(files, address, bounds, Arc::new(RealTime::new()))
+    }
+
+    /// [`ServiceStore::with_bounds`] on a named time source (a [`crate::state_time::ManualTime`] in
+    /// the rows, so nothing sleeps).
+    pub fn with_time(
+        files: FileStore,
+        address: impl Into<String>,
+        bounds: Bounds,
+        time: Arc<dyn StateTime>,
+    ) -> ServiceStore {
+        ServiceStore { files, address: address.into(), bounds, time, worker: std::sync::OnceLock::new() }
     }
 
     /// The file store under it.
@@ -447,6 +468,7 @@ impl ServiceStore {
     fn worker(&self) -> Option<std::sync::MutexGuard<'_, Worker>> {
         let slot = self.worker.get_or_init(|| {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+            let local = Arc::new(AtomicBool::new(false));
             let host = Host {
                 machine: Machine::new(0, self.bounds),
                 files: self.files.clone(),
@@ -455,8 +477,8 @@ impl ServiceStore {
                 wire: None,
                 owed: HashMap::new(),
                 rt,
-                start: Instant::now(),
-                skew: 0,
+                time: Arc::clone(&self.time),
+                local: Arc::clone(&local),
                 seen: std::collections::HashSet::new(),
             };
             let earlier = self.files.keys(Kind::Outbox).unwrap_or_default();
@@ -466,7 +488,7 @@ impl ServiceStore {
                 .name("prova-state-wire".into())
                 .spawn(move || work(host, earlier, rx, done_tx))
                 .ok()?;
-            Some(std::sync::Mutex::new(Worker { tx, done }))
+            Some(std::sync::Mutex::new(Worker { tx, done, local }))
         });
         slot.as_ref()?.lock().ok()
     }
@@ -486,12 +508,21 @@ impl ServiceStore {
             unsent: false,
             bytes: base64::engine::general_purpose::STANDARD.encode(bytes),
         };
-        let ms = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        let ms = self.time.wall_ms();
         let id = format!("{ms:013}-{}-{}", std::process::id(), OUTBOX_SEQ.fetch_add(1, Ordering::Relaxed));
         let Ok(json) = serde_json::to_vec(&env) else { return };
         // The file store's own copy is already written; an outbox that cannot be written costs the
         // service this record, never the run.
-        if self.files.put(Kind::Outbox, &id, &json).is_err() {
+        if let Err(e) = self.files.put(Kind::Outbox, &id, &json) {
+            if !SAID_UNOWED.swap(true, Ordering::Relaxed) {
+                eprintln!(
+                    "prova: the state outbox {} could not be written ({e}): this run's {} record stays in its \
+                     files and will not reach the state service {}",
+                    self.files.location(Kind::Outbox),
+                    kind.name(),
+                    self.address
+                );
+            }
             return;
         }
         if let Some(w) = worker {
@@ -525,13 +556,16 @@ impl ServiceStore {
 
 impl Drop for ServiceStore {
     fn drop(&mut self) {
-        // Close the worker's queue and give it its bound to finish what it is doing; whatever it has
-        // not confirmed is in the outbox already.
+        // Close the worker's queue. While the service answers, give the worker its bound to finish
+        // what it is sending; when it does not answer, return at once. Either way, whatever the
+        // worker has not confirmed is in the outbox already, and the next store sends it.
         if let Some(Some(w)) = self.worker.take() {
             if let Ok(w) = w.into_inner() {
-                let Worker { tx, done } = w;
+                let Worker { tx, done, local } = w;
                 drop(tx);
-                let _ = done.recv_timeout(self.patience());
+                if !local.load(Ordering::SeqCst) {
+                    let _ = done.recv_timeout(self.patience());
+                }
             }
         }
     }
