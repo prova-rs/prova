@@ -82,6 +82,9 @@ struct Cli {
     // `--flakes=fail|warn` (default fail): whether a run whose only blemish is a flake exits
     // non-zero. A flake is a defect (crate::flakes); `warn` reports it without failing the run.
     flakes_warn: bool,
+    // `--requires=skip|strict` (else `PROVA_REQUIRES`, else skip): what an unmet `requires` makes of
+    // a test. `strict` is a gate's mode: an infra failure of kind `requires-unmet`, never a skip.
+    requires: Option<prova_core::RequiresMode>,
     record_to: Option<std::path::PathBuf>,
     // `--allow-empty`: opt out of the empty-selection error, for the matrix leg that legitimately
     // selects nothing. Off by default, because a selection matching nothing is nearly always a typo
@@ -142,6 +145,7 @@ impl Default for Cli {
             reuse: false,
             uncached: false,
             flakes_warn: false,
+            requires: None,
             record_to: None,
             allow_empty: false,
             update_force: false,
@@ -223,6 +227,14 @@ impl Cli {
                 "warn" => self.flakes_warn = true,
                 other => {
                     eprintln!("prova: unknown --flakes {other:?} (expected fail|warn)");
+                    return Err(crate::exit::config());
+                }
+            }
+        } else if let Some(v) = value_flag(arg, args, &["--requires"]) {
+            match prova_core::RequiresMode::parse(&v) {
+                Ok(mode) => self.requires = Some(mode),
+                Err(e) => {
+                    eprintln!("prova: --requires: {e}");
                     return Err(crate::exit::config());
                 }
             }
@@ -516,6 +528,23 @@ fn resolve_env(cli: &mut Cli, home: &Option<Home>, layout: &XdgSystemLayout) -> 
     }
 }
 
+/// `--requires`, else `PROVA_REQUIRES`, else `skip`. The env var is the gate's second door (Herald
+/// may set either): said out loud by the conductor, never inferred from `HERALD_*` or any other
+/// ambient context. A bad value is refused, never defaulted: a misspelled `strict` read as `skip`
+/// would be exactly the green this mode exists to remove.
+fn resolve_requires(cli: &Cli) -> Result<prova_core::RequiresMode, ExitCode> {
+    if let Some(mode) = cli.requires {
+        return Ok(mode);
+    }
+    match std::env::var(prova_core::REQUIRES_ENV) {
+        Ok(v) if !v.trim().is_empty() => prova_core::RequiresMode::parse(v.trim()).map_err(|e| {
+            eprintln!("prova: {e} (from PROVA_REQUIRES)");
+            crate::exit::config()
+        }),
+        _ => Ok(prova_core::RequiresMode::Skip),
+    }
+}
+
 /// Progress resolution mirrors color's ladder: CLI flag > `PROVA_PROGRESS` > manifest > auto.
 /// A bad env value is a hard error rather than a silent fallback — a typo'd `PROVA_PROGRESS=nevr`
 /// that quietly leaves activity ON is the sort of thing someone debugs for ten minutes.
@@ -579,6 +608,7 @@ fn build_config(
         engine_config(env.env.jobs, &env.env.dependencies, home.as_ref(), std::sync::Arc::clone(progress_sink))
             .with_update_snapshots(cli.update_snapshots)
             .with_due(cli.due)
+            .with_requires(resolve_requires(cli)?)
             .with_promises_only(cli.promises_only)
             .with_proofs_only(cli.proofs_only)
             .with_falsify(cli.falsify)

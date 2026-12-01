@@ -964,6 +964,9 @@ impl CommandSpec {
         // "unset" by definition (prova-cli var.rs), and the caller's `env` overlay still wins, as
         // the proofs that pin it explicitly already do.
         c.env("PROVA_VAR_DIR", "");
+        // `PROVA_REQUIRES` likewise: a gate's strict mode is its own run's, and a proof that drives a
+        // nested prova to watch a requirement skip must see the skip, not inherit the gate's mode.
+        c.env(crate::REQUIRES_ENV, "");
         // `[isolation]`: the run's own roots in place of the host's live services, for every child.
         // Before the caller's overlay, which still wins for a proof that names the host on purpose.
         for (name, value) in crate::isolation::applied() {

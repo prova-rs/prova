@@ -85,6 +85,9 @@ pub(super) struct Leaf {
     pub(super) requires: Vec<String>,
     /// If set, this leaf is skipped before it ever runs (an unmet `requires`), with this reason.
     pub(super) precondition_skip: Option<String>,
+    /// The unmet `requires` itself (`requires "swift" ("swift" is unavailable)`), beside the skip it
+    /// makes by default: under `--requires=strict` the run reads THIS and fails the leaf as infra.
+    pub(super) unmet_requires: Option<String>,
     /// Effective tags: the unit's own plus every enclosing group's (selection matches on these).
     pub(super) tags: Vec<String>,
     /// Effective opt-in classes (own `switch` + every enclosing scope's). Off unless every one is
@@ -205,6 +208,7 @@ pub(super) fn push_leaf(leaves: &mut Vec<Leaf>, unit: PlanUnit, node: &Node, inh
         serial: inherited.serial || node.opts.serial,
         requires,
         precondition_skip: None,
+        unmet_requires: None,
         tags,
         switches,
         // Test-level only, by design: the leaf's own flag, never an ancestor's.
@@ -620,6 +624,7 @@ pub(super) fn resolve_requires(leaves: &mut [Leaf], caps: &Capabilities) -> mlua
                     Some(spec) => format!("skipped: {reason} — still promised: {spec}"),
                     None => format!("skipped: {reason}"),
                 });
+                leaf.unmet_requires = Some(reason);
                 break;
             }
         }

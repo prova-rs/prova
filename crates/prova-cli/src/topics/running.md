@@ -71,7 +71,8 @@ classes on one line ("switched off: ut (3) …"). Exact `--node` implies the thr
 
 `prova --profile ci` overlays `[profiles.ci]` on `[run]`. A profile's `must_run = ["docker"]`
 turns "docker missing → skip" into "docker missing → FAIL": guarantees are what stop a
-fully-skipped suite from exiting 0. `prova learn project` shows this package's profiles.
+fully-skipped suite from exiting 0. `prova learn project` shows this package's profiles. A gate
+says `--requires=strict` (`PROVA_REQUIRES=strict`): an unmet `requires` is infra, never a skip.
 
 ## The rest of the toolbox
 

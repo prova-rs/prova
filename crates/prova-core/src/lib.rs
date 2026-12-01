@@ -61,6 +61,11 @@ pub const VERSION: &str = env!("PROVA_VERSION");
 /// `parent + 1`, so no level has to reason about whether some ancestor already set a flag.
 pub const RUN_DEPTH_ENV: &str = "PROVA_RUN_DEPTH";
 
+/// The env door to `--requires=skip|strict` ([`RequiresMode`]): a gate that cannot change prova's argv
+/// sets it instead. The invoking run's, never its children's: `shell` clears it for every process a
+/// proof spawns, so a nested prova a proof drives in a sandbox package judges its own requires.
+pub const REQUIRES_ENV: &str = "PROVA_REQUIRES";
+
 /// This process's nesting depth: 0 at the top level, +1 for each enclosing prova run.
 ///
 /// Read from the environment rather than carried on `RunConfig`, because the question is asked
@@ -200,7 +205,7 @@ pub use engine::{
     resolve_capabilities, run_path, run_path_with, unreferenced_snapshots, up, AttachedRegistry, AttachedTopology,
     BuildModules, Capabilities, CapabilityExplanation, CapabilityFactory, CapabilityRegistration, CommandProbe,
     DeclKind, Endpoint, HeldTopology, InternedHandle, ListNode, Module, PackageReport, PackageShape, PortMode,
-    ProofObligation, RunConfig, Selection, SnapshotRegistry, Stream, TopologyPool, TopologyRegistration,
+    ProofObligation, RequiresMode, RunConfig, Selection, SnapshotRegistry, Stream, TopologyPool, TopologyRegistration,
     UndeclaredPolicy, VersionQuery,
 };
 pub use lanes::{Lane, LANES};

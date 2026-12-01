@@ -61,6 +61,10 @@ pub(super) fn run_blocking(env: &McpEnv, req: RunRequest) -> Result<(serde_json:
     }
 
     let jobs = req.jobs.map(|n| (n as usize).max(1)).unwrap_or(call.jobs);
+    let requires = match req.requires.as_deref() {
+        Some(v) => prova_core::RequiresMode::parse(v).map_err(|e| format!("requires: {e}"))?,
+        None => prova_core::RequiresMode::Skip,
+    };
     let mut config = crate::engine_config(jobs, &call.dependencies, Some(&call.home), prova_core::progress::null())
         .with_capabilities(call.capabilities.clone())
         .with_promises_only(req.selection.promises.unwrap_or(false))
@@ -68,7 +72,8 @@ pub(super) fn run_blocking(env: &McpEnv, req: RunRequest) -> Result<(serde_json:
         // Thrown switches: the resolution's ([run] ∪ profile) ∪ the call's own — same union the
         // CLI's `-s` performs (docs/design/manifest.md#switches-not-env-capabilities).
         .with_switches(call.switches.iter().cloned().chain(req.selection.switches.clone().unwrap_or_default()))
-        .with_due(req.due.unwrap_or(false));
+        .with_due(req.due.unwrap_or(false))
+        .with_requires(requires);
     config.selection = selection;
 
     let mut reporter = FailureCollector::default();

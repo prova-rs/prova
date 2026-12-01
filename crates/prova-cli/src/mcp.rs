@@ -366,6 +366,10 @@ struct RunRequest {
     /// `due` is the deprecated spelling (retires at 1.0).
     #[serde(alias = "due")]
     due: Option<bool>,
+    /// What an unmet `requires` makes of a test (CLI `--requires`, env `PROVA_REQUIRES`): `"skip"`
+    /// (the default; it skips, naming why) or `"strict"` (a gate's mode: an infra failure of kind
+    /// `requires-unmet`, never a skip that reads as a pass).
+    requires: Option<String>,
     /// Run up to N suites concurrently (CLI `--jobs N`). Ignored for warm runs (one held state).
     jobs: Option<u32>,
     /// Run WARM against a topology held by a prior `up`: `t:use(<topology>)` resolves the held

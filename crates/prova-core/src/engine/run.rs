@@ -488,6 +488,32 @@ pub(super) fn skip_leaf(unit: &PlanUnit, reason: &str, state: &RunState) -> Vec<
         .collect()
 }
 
+/// Build infra-failed results for a unit whose `requires` this host does not meet, under
+/// `--requires=strict`: one per reported path, as [`skip_leaf`] makes, each naming the requirement
+/// and the node, typed `infra` of kind [`crate::ledger::INFRA_REQUIRES_UNMET`] so a gate holds the
+/// head on the host rather than bouncing its author.
+pub(super) fn requires_unmet_leaf(unit: &PlanUnit, unmet: &str, state: &RunState) -> Vec<NodeResult> {
+    unit.items()
+        .into_iter()
+        .map(|item| {
+            let line = format!("{unmet} for {:?} (strict: a gate never skips a requirement)", item.path);
+            NodeResult {
+                advice: Vec::new(),
+                path: item.path.clone(),
+                outcome: Outcome::Failed,
+                duration: Duration::ZERO,
+                assertions: 0,
+                message: Some(format!("infra: {line}")),
+                file: state.file_path_str(item.file),
+                line: item.line,
+                teardown: false,
+                promises: None,
+                cause: Some(crate::ledger::Infra { line, kind: Some(crate::ledger::INFRA_REQUIRES_UNMET.to_string()) }),
+            }
+        })
+        .collect()
+}
+
 pub(super) fn emit_finished(reporter: &mut dyn Reporter, summary: &mut Summary, results: &[NodeResult]) {
     for result in results {
         summary.tally(result.outcome);
@@ -722,6 +748,19 @@ pub(super) async fn run_plan(
             changed = false;
             for i in 0..n {
                 if started[i] || outcome[i].is_some() {
+                    continue;
+                }
+                // Under `--requires=strict` (a gate's mode) an unmet `requires` is the host's infra
+                // failure, never the skip a person's host makes of it: a skip reads as a pass.
+                if let (RequiresMode::Strict, Some(unmet)) = (config.requires, &leaves[i].unmet_requires) {
+                    let results = requires_unmet_leaf(&leaves[i].unit, unmet, state);
+                    for path in leaves[i].unit.leaf_paths() {
+                        reporter.event(&Event::NodeStarted { path });
+                    }
+                    emit_finished(reporter, summary, &results);
+                    outcome[i] = Some(Outcome::Failed);
+                    started[i] = true;
+                    changed = true;
                     continue;
                 }
                 let reason =

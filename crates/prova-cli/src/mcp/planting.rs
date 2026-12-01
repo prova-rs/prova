@@ -93,6 +93,7 @@ fn plant_argv(env: &McpEnv, home: &Home, req: &RunRequest, patch: &Path) -> Resu
         ("--runs", req.runs.map(|n| n.to_string())),
         ("--profile", sel.profile.as_ref().or(startup).cloned()),
         ("--jobs", req.jobs.map(|n| n.max(1).to_string())),
+        ("--requires", req.requires.clone()),
     ];
     argv.extend(singles.into_iter().filter_map(|(flag, v)| v.map(|v| format!("{flag}={v}"))));
     let lists = [

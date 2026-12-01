@@ -65,7 +65,7 @@ pub struct Failure {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause: Option<String>,
     /// An infra failure's named kind, when `prova.infra(msg, { kind = … })` gave one: [`INFRA_NEVER_RAN`] for deputed
-    /// cases their deputy could not execute. Absent for every other failure, and in an older record (readers first).
+    /// cases their deputy could not execute, [`INFRA_REQUIRES_UNMET`] for a leaf `--requires=strict` would not skip. Absent for every other failure, and in an older record (readers first).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub infra_kind: Option<String>,
 }
@@ -77,6 +77,11 @@ pub const CAUSE_INFRA: &str = "infra";
 /// failure`). A gate reads it with the run's [`Record::build_dir`] to tell a head whose binaries don't execute from
 /// a build dir taken under the run (L m/34449).
 pub const INFRA_NEVER_RAN: &str = "never-ran";
+
+/// `Failure::infra_kind` for a leaf whose `requires` this host does not meet, under `--requires=strict` (a gate's
+/// mode): the tool is the host's to provide, so a gate holds the head rather than bouncing its author, and never
+/// reads the leaf as the skip a person's host would make of it.
+pub const INFRA_REQUIRES_UNMET: &str = "requires-unmet";
 
 /// A `prova.infra` cause as it travels from the body to the reporters: its first line and, when given, its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]

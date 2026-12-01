@@ -60,10 +60,10 @@ Built-ins work undeclared: `docker` (a daemon that answers *and* runs Linux cont
 
 ## Two directions: requires (skip) and must_run (fail)
 
-- `requires = { "docker" }` on a test/suite/topology — **skip** when unmet. The box without docker
-  runs everything else and stays green. A version rides along: `"dotnet >= 9"`, `"node ^20"`.
-- `[run] must_run` / `[profiles.ci] must_run` — **fail** (exit 2) when unmet, before anything runs.
-  A profile's *guarantee* about its environment. Only bare `prova` is opportunistic.
+- `requires = { "docker" }` on a test/suite/topology — **skip** when unmet; the rest stays green. A
+  version rides along: `"dotnet >= 9"`. A gate says `--requires=strict` (`PROVA_REQUIRES=strict`,
+  MCP `requires = "strict"`; Herald passes it): unmet is then infra, kind `requires-unmet`, never a skip.
+- `[run]`/`[profiles.ci] must_run` — **fail** (exit 2) when unmet, before anything runs: a guarantee.
 
 Neither is ever silently green. A **misconfigured** capability — typo'd constraint, bad regex, or an
 undeclared name under `"*" = "error"` — errors rather than skips: a gate that never matched reads green.

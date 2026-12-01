@@ -253,6 +253,35 @@ profile's `must_run`, and prova's own internal availability checks — resolves 
 one deliberate exception: they self-gate on the intrinsic probe directly, because they run without
 a manifest and so have no declaration to respect.
 
+## A gate's `requires`: strict, never a skip
+
+<!-- claim: requires-skips-by-default -->
+On a person's host an unmet `requires` **skips** the leaf, and the skip names the requirement:
+the tool is not there, so the proof does not apply here, and everything else runs and stays green.
+A met `requires` runs the leaf as if it had none. That is the default (`--requires=skip`).
+
+<!-- claim: strict-requires -->
+Under a gate the same skip is a lie: anything that counts reds reads a skip as a pass, so a leg
+whose `swift` was missing (K's), or a row whose tool was absent all day (horai's upgrade row,
+skipped, then red the moment a host had it), reads green having proved nothing. A gate therefore
+says **`--requires=strict`** (or sets **`PROVA_REQUIRES=strict`**, the same mode through the env
+door; the flag wins over the env; MCP's `run` takes `requires = "strict"`). Under strict an unmet
+`requires` is an **infra failure**, never a skip: the node is `failed` with `cause = "infra"`, its
+`infra_kind` is **`requires-unmet`**, and its line names the requirement and the node — e.g.
+`requires "swift" ("swift" is unavailable) for "builds the app" (strict: a gate never skips a
+requirement)`. It counts in `failed` like every other infra node, so the run is red, and a reader
+that keys on the kind (Herald) holds the head on the host rather than bouncing its author: the
+tool is the host's to provide. A met `requires` still runs normally, and dependents of the failed
+leaf cascade-skip as they do behind any red.
+
+The mode is **said out loud, never inferred**: prova does not guess it from `HERALD_*`, `CI`, or
+any other ambient context (rule 15: no hidden context). Herald passes `--requires=strict` (or the
+env var) to every gate it conducts; a person's `prova` never sees it. An unknown mode is refused
+(exit 78), never read as `skip` — a misspelled `strict` that quietly skipped would be the very green
+the mode exists to remove. And the env var is the invoking run's alone: `shell` clears
+`PROVA_REQUIRES` for every process a proof spawns, as it clears `PROVA_VAR_DIR`, so a proof that
+drives a nested prova to watch a requirement skip still sees the skip under a strict gate.
+
 ## Not a capability: intent
 
 <!-- claim: intent-is-a-switch-not-a-capability -->

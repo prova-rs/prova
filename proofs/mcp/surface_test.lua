@@ -540,6 +540,31 @@ prova.test("heavy", { switch = "heavy" }, function(t) t:expect(true):is_true() e
   t:expect(thrown.passed):equals(2)
 end)
 
+prova.test("the run tool takes requires = \"strict\" — a gate's door, as on the CLI",
+  { covers = "docs/design/capabilities.md#strict-requires" }, function(t)
+  local root = t:use(scratch)()
+  fs.mkdir(root .. "/proofs")
+  fs.write(root .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(root .. "/proofs/gated_test.lua", [[
+prova.test("needs the absent tool", { requires = { "prova-no-such-tool-for-strict-requires" } },
+  function(t) t:expect(1):equals(1) end)
+]])
+  local by_id = mcp(t, root, {
+    call(2, "run"),
+    call(3, "run", { requires = "strict" }),
+    call(4, "run", { requires = "strcit" }),
+  })
+  local bare = tool_json(by_id[2])
+  t:expect(bare.skipped, "skip by default, over MCP exactly as on the CLI"):equals(1)
+  local strict, red = tool_json(by_id[3])
+  t:expect(strict.failed, "strict: the unmet requires is a failure, never a skip"):equals(1)
+  t:expect(red, "and the call says so"):equals(true)
+  local f = (strict.failures or {})[1] or {}
+  t:expect(f.message or "", "naming the requirement, typed infra"):contains("infra: requires")
+  t:expect(f.message or ""):contains("strict: a gate never skips a requirement")
+  t:expect(by_id[4].result.content[1].text, "an unknown mode is refused"):contains("expected skip|strict")
+end)
+
 -- ── one skill, three doors ───────────────────────────────────────────────────────────────────
 
 prova.test("the one embedded skill: printed, served as instructions, and installed",

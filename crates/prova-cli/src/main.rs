@@ -381,6 +381,9 @@ options:
                             conducts in full (the audit run); what it conducts green is still filed
       --flakes fail|warn    a test that failed and passed on the same tree is FLAKY (a defect):
                             `fail` (default) exits 1 on it, `warn` reports it without failing
+      --requires skip|strict  an unmet `requires`: `skip` (default) skips the test with its reason;
+                            `strict` (a gate's mode) fails it as infra, kind `requires-unmet` —
+                            a gate never reads a missing tool as a pass (env: PROVA_REQUIRES)
       --topology NAME       require attaching to the held topology NAME (error when not running) —
                             judge the LIVE environment, never a silently fresh one
       --fresh               ignore held topologies: always provision fresh (the CI behavior)

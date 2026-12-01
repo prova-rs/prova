@@ -181,6 +181,42 @@ impl PortMode {
     }
 }
 
+/// What a run does with a leaf whose `requires` is unmet (`--requires=skip|strict`, `PROVA_REQUIRES`).
+///
+/// `Skip` (the default) is the person's host: a tool this machine lacks is not the proof's failure,
+/// so the leaf skips and names why. `Strict` is the gate's: a skip reads as a pass to anything that
+/// counts reds, so a gate that waved an absent `swift` through would call a leg green that proved
+/// nothing. Under `Strict` the leaf is an INFRA failure of kind [`crate::ledger::INFRA_REQUIRES_UNMET`]
+/// — the host's, never the author's. Said out loud by whoever conducts, never inferred from the
+/// environment a run happens to find itself in (docs/design/capabilities.md#strict-requires).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RequiresMode {
+    /// An unmet `requires` skips the leaf, with its reason.
+    #[default]
+    Skip,
+    /// An unmet `requires` fails the leaf as infra (kind `requires-unmet`).
+    Strict,
+}
+
+impl RequiresMode {
+    /// Parse `skip` / `strict`. Anything else is refused rather than defaulted: a gate that misspelled
+    /// `strict` and got `skip` would be the very green this mode exists to remove.
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "skip" => Ok(Self::Skip),
+            "strict" => Ok(Self::Strict),
+            other => Err(format!("unknown requires mode {other:?} (expected skip|strict)")),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Skip => "skip",
+            Self::Strict => "strict",
+        }
+    }
+}
+
 /// A thread-safe set of every `.snap` file referenced during a run — shared across worker Lua states
 /// so the CLI can find untouched (orphaned) snapshots afterward.
 pub use prova_expect::SnapshotRegistry;
@@ -275,6 +311,8 @@ pub struct RunConfig {
     /// `--due` (driver mode): open promises report as real failures — the implementing
     /// agent's loop sees full red. The graduate-on-pass inversion applies in both modes.
     pub due: bool,
+    /// `--requires=strict` (a gate's mode): an unmet `requires` is an infra failure, never a skip.
+    pub requires: RequiresMode,
     /// `--specs` (the selector): narrow the run to leaves carrying an effective spec flag —
     /// graduated leaves and ordinary tests are deselected. Composes with `--list`.
     pub promises_only: bool,
@@ -418,6 +456,7 @@ impl Default for RunConfig {
             topology_registrations: Vec::new(),
             capabilities: Capabilities::default(),
             due: false,
+            requires: RequiresMode::Skip,
             promises_only: false,
             proofs_only: false,
             falsify: false,
@@ -502,6 +541,12 @@ impl RunConfig {
     /// `--due` (driver mode): open promises report as real failures.
     pub fn with_due(mut self, strict: bool) -> Self {
         self.due = strict;
+        self
+    }
+
+    /// `--requires=skip|strict`: what an unmet `requires` makes of a leaf ([`RequiresMode`]).
+    pub fn with_requires(mut self, mode: RequiresMode) -> Self {
+        self.requires = mode;
         self
     }
 
