@@ -19,10 +19,12 @@ mod common;
 fn requires_version_predicates() {
     let _docker = common::docker_guard();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/requires_version.lua");
-    let summary = common::run_proof(&path);
+    let run = common::run_docker_proof(&path);
+    let summary = &run.summary;
 
-    // Nothing here ever *fails*: an unmet requirement is a skip, always. That is the invariant.
-    assert_eq!(summary.failed, 0, "failed (an unmet requirement skips)");
+    // Nothing here ever *fails*: an unmet requirement is a skip, always. That is the invariant. (The
+    // docker leaf may end as infra on a loaded host — the environment's, by its typed cause, never a red.)
+    assert_eq!(summary.failed, run.infra.len(), "failed (an unmet requirement skips): infra {:?}", run.infra);
 
     // Runs:  bare git · git>=1.0 · git>=1.0 (no spaces) · git<9999 · range · unix   (+ docker>=1.0)
     // Skips: bare missing · git>=9999 · missing>=1.0 · git<0.1 · windows>=10
@@ -35,6 +37,6 @@ fn requires_version_predicates() {
     let unix = cfg!(unix);
     let pass = if unix { 6 } else { 5 } + if docker { 1 } else { 0 };
     let skip = if unix { 5 } else { 6 } + if docker { 0 } else { 1 };
-    assert_eq!(summary.passed, pass, "passed");
+    assert_eq!(summary.passed + run.infra.len(), pass, "passed (or infra)");
     assert_eq!(summary.skipped, skip, "skipped");
 }

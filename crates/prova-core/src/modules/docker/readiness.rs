@@ -355,12 +355,20 @@ pub(super) async fn wait_ready(
                 tail_logs(&container.client, &container.id).await
             )));
         }
+        // Still RUNNING at the bound: Docker answered, but the host did not bring the container up
+        // in time (a loaded daemon is the usual cause; Horai sweeps 2026-12-01 saw it twice). That
+        // is the environment's answer, not the proof's (house rule 5: Unclear, never a red), so it
+        // raises prova's typed infra cause, read by value as `cause = "infra"` — never by its text.
+        // A container that EXITED stays a plain failure above: a crash is the code's.
         if Instant::now() >= deadline {
-            return Err(mlua::Error::RuntimeError(format!(
-                "docker.run: container {} not ready within {:?}{}",
-                container.id,
-                wait.timeout,
-                tail_logs(&container.client, &container.id).await
+            return Err(mlua::Error::external(crate::engine::InfraCause(
+                format!(
+                    "docker.run: container {} ({image}) not ready within {:?}{}",
+                    container.id,
+                    wait.timeout,
+                    tail_logs(&container.client, &container.id).await
+                ),
+                Some(crate::ledger::INFRA_DOCKER_NOT_READY.to_owned()),
             )));
         }
         tokio::time::sleep(wait.every).await;
