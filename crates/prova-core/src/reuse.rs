@@ -276,7 +276,7 @@ pub fn file_passes(
     keys: &BTreeMap<String, String>,
     passed: &BTreeSet<String>,
     run_id: &str,
-    run_began: SystemTime,
+    (run_began, elsewhere): (SystemTime, Option<&str>),
 ) -> StateResult<usize> {
     let now = SystemTime::now();
     let at = humantime::format_rfc3339_seconds(now).to_string();
@@ -289,7 +289,7 @@ pub fn file_passes(
         if key.ends_with(READS_SUFFIX) {
             let r = reads.get_or_insert_with(|| {
                 let root = root.ok_or_else(|| "no package root".to_string())?;
-                if let Some(why) = crate::cargo_deps::built_elsewhere() {
+                if let Some(why) = elsewhere {
                     return Err(format!("{why}, so its cargo may have built outside the dir prova reads"));
                 }
                 let m = crate::cargo_deps::metadata(root)?;
@@ -447,7 +447,7 @@ mod tests {
             .map(|(p, k)| (p.to_string(), k.to_string()))
             .collect();
         let passed: BTreeSet<String> = ["f › ok".to_string(), "f › res".to_string()].into();
-        assert_eq!(file_passes(&files(&store), None, &keys, &passed, "run-1", SystemTime::now()).unwrap(), 2);
+        assert_eq!(file_passes(&files(&store), None, &keys, &passed, "run-1", (SystemTime::now(), None)).unwrap(), 2);
         assert!(lookup(&files(&store), "k-red", "f › red").is_none(), "a failure is never reusable");
 
         let resumed: BTreeSet<String> = ["f › res".to_string()].into();

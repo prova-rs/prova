@@ -680,7 +680,6 @@ pub(super) async fn run_supervised(
 /// One `shell.run` conduct: build the command, bracket the blocking region with progress, drive
 /// it under the stdin/timeout policy, and fold the streams per `merge_stderr`.
 async fn run_command(cmd: &CommandSpec, o: &RunOpts, progress: &Arc<dyn Progress>) -> mlua::Result<ShellResult> {
-    crate::cargo_deps::note_command(&cmd.words(), &o.env);
     let mut command = cmd.build();
     if let Some(dir) = &o.cwd {
         command.current_dir(dir);
@@ -810,6 +809,7 @@ pub(crate) fn make_shell(lua: &Lua, progress: &Arc<dyn Progress>) -> mlua::Resul
                 // table runs the program directly — no shell, no quoting.
                 let cmd = CommandSpec::parse(cmd)?;
                 let o = parse_run_opts(&opts)?;
+                crate::cargo_deps::note(&lua, &cmd.words(), &o.env, o.cwd.as_deref());
                 let result = run_command(&cmd, &o, &progress).await?;
                 if o.check && result.code != 0 {
                     // Builds put failure detail on either stream (msbuild/pnpm favor stdout),
@@ -837,7 +837,7 @@ pub(crate) fn make_shell(lua: &Lua, progress: &Arc<dyn Progress>) -> mlua::Resul
             reject_shell_opts(&opts, SPAWN_OPTS, "shell.spawn")?;
             let cwd = opt_string(&opts, "cwd")?;
             let env = opt_env(&opts)?;
-            crate::cargo_deps::note_command(&cmd.words(), &env);
+            crate::cargo_deps::note(lua, &cmd.words(), &env, cwd.as_deref());
             let mut command = cmd.build();
             if let Some(dir) = &cwd {
                 command.current_dir(dir);
