@@ -628,9 +628,9 @@ mod unix {
             let _ = std::fs::write(&summary_path, text);
         }
         if crate::var::dir(home).is_ok() {
-            let store = crate::var::store(home);
-            if let Err(e) = prova_core::ledger::append_flakes(&store, &flakes) {
-                let ledger = prova_core::StateStore::location(&store, prova_core::StateKind::Flakes);
+            let store = crate::var::state(home);
+            if let Err(e) = prova_core::ledger::append_flakes(store.as_ref(), &flakes) {
+                let ledger = store.location(prova_core::StateKind::Flakes);
                 eprintln!("prova stress: the flake ledger {ledger} could not be written ({e})");
             }
         }

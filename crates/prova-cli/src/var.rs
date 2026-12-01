@@ -141,6 +141,16 @@ pub fn store(home: &Home) -> prova_core::FileStore {
     prova_core::FileStore::new(path(home), reuse_path(home))
 }
 
+/// This package's shared state as its manifest's `[state]` section asks for it: with no
+/// `service`, exactly [`store`] (the files, as Prova has always kept them); with one, the same
+/// files written first and the flake ledger and run records also sent to that service
+/// (docs/plans/INIT-DISTRIBUTED.md step 3, [`prova_core::state_store::open`]).
+pub fn state(home: &Home) -> Box<dyn prova_core::StateStore> {
+    let text = std::fs::read_to_string(&home.manifest).unwrap_or_default();
+    let section = crate::manifest::StateSection::of_manifest_text(&text);
+    prova_core::state_store::open(store(home), section.service.as_deref())
+}
+
 /// This package's state directory, created on demand with its self-ignoring `.gitignore`.
 ///
 /// Call this from WRITE paths only. Read paths use [`path`], so an enumeration (`prova promises`,

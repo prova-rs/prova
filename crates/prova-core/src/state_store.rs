@@ -81,11 +81,16 @@ pub enum Kind {
     /// The latest record of a subject, by the subject's name: [`LAST_RUN_KEY`] is the last run's
     /// record (`last-run.json`).
     Last,
+    /// Records written to the file store that have not yet been confirmed on the state service
+    /// (`[state] service`, [`crate::state_wire`]), one envelope per write, keyed in write order.
+    /// Local to this host and never on the wire: it is how an append made while the service does not
+    /// answer reaches the service later, so the swarm-wide record never gaps over an outage.
+    Outbox,
 }
 
 impl Kind {
     /// Every kind, in a fixed order.
-    pub const ALL: [Kind; 4] = [Kind::Reuse, Kind::Flakes, Kind::Runs, Kind::Last];
+    pub const ALL: [Kind; 5] = [Kind::Reuse, Kind::Flakes, Kind::Runs, Kind::Last, Kind::Outbox];
 
     /// Whether this kind is a log (append and read whole) rather than keyed records.
     pub fn is_log(self) -> bool {
@@ -99,6 +104,7 @@ impl Kind {
             Kind::Flakes => "flakes",
             Kind::Runs => "runs",
             Kind::Last => "last",
+            Kind::Outbox => "outbox",
         }
     }
 }
@@ -108,6 +114,9 @@ pub const LAST_RUN_KEY: &str = "run";
 
 /// The directory under the state directory that holds [`Kind::Runs`] records.
 pub const RUNS_DIR: &str = "runs";
+
+/// The directory under the state directory that holds [`Kind::Outbox`] envelopes.
+pub const OUTBOX_DIR: &str = "state-outbox";
 
 /// Prova's shared state, by kind. Synchronous and small: a keyed kind writes, reads, lists and
 /// removes whole records; a log kind appends lines and reads them back in order.
@@ -160,6 +169,7 @@ pub trait StateStore: std::fmt::Debug + Send + Sync {
 /// | `Flakes` | `<var>/flakes.jsonl`, appended |
 /// | `Runs` | `<var>/runs/<key>.json`, written in place |
 /// | `Last` | `<var>/last-<key>.json`, written in place (`last-run.json`) |
+/// | `Outbox` | `<var>/state-outbox/<key>.json`, written to a temp name, synced, renamed, dir synced |
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileStore {
     var: PathBuf,
@@ -180,6 +190,7 @@ impl FileStore {
             Kind::Flakes => self.var.join(crate::ledger::FLAKES_LEDGER),
             Kind::Runs => self.var.join(RUNS_DIR),
             Kind::Last => self.var.clone(),
+            Kind::Outbox => self.var.join(OUTBOX_DIR),
         }
     }
 
@@ -203,6 +214,26 @@ impl FileStore {
             return Err(unsupported(kind, "a log"));
         }
         Ok(self.home_of(kind))
+    }
+}
+
+/// The store a package's `[state]` section asks for (INIT-DISTRIBUTED step 3): with no `service`,
+/// the file store itself, exactly as Prova has always kept its state; with one, a
+/// [`crate::state_wire::ServiceStore`] that writes the same files first and also sends the flake
+/// ledger and run records to the service at that address.
+pub fn open(files: FileStore, service: Option<&str>) -> Box<dyn StateStore> {
+    match service.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Box::new(files),
+        #[cfg(feature = "grpc")]
+        Some(address) => Box::new(crate::state_wire::ServiceStore::new(files, address)),
+        #[cfg(not(feature = "grpc"))]
+        Some(address) => {
+            static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !SAID.swap(true, Ordering::Relaxed) {
+                eprintln!("prova: [state] service = {address:?} needs a prova built with grpc; this run keeps its state in its files");
+            }
+            Box::new(files)
+        }
     }
 }
 
@@ -251,6 +282,18 @@ impl StateStore for FileStore {
                 let tmp = dir.join(format!(".{key}.{}.{n}.tmp", std::process::id()));
                 std::fs::write(&tmp, bytes)?;
                 Ok(std::fs::rename(&tmp, at)?)
+            }
+            // An outbox envelope is the only copy of "this still has to reach the service", so it is
+            // durable before the call returns: synced under a temp name, renamed, and the rename synced.
+            Kind::Outbox => {
+                let n = PUT_SEQ.fetch_add(1, Ordering::Relaxed);
+                let tmp = dir.join(format!(".{key}.{}.{n}.tmp", std::process::id()));
+                let mut f = std::fs::File::create(&tmp)?;
+                f.write_all(bytes)?;
+                f.sync_all()?;
+                drop(f);
+                std::fs::rename(&tmp, at)?;
+                Ok(std::fs::File::open(&dir)?.sync_all()?)
             }
             // A run record is written in place, as the CLI always has.
             _ => Ok(std::fs::write(at, bytes)?),

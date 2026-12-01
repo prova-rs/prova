@@ -202,7 +202,7 @@ pub fn store(home: &Option<Home>, record: &Record, also: Option<&Path>) {
     };
     if let Some(home) = home.as_ref() {
         if var::dir(home).is_ok() {
-            let state = var::store(home);
+            let state = var::state(home);
             // A planted run is kept by id whatever its verdict (its green is a killed plant, and
             // `prova tests falsify --patch` names each of its runs for `run show` to read), and never
             // becomes `last-run.json`: its vacuous rows are the plant's, never the clean tree's, so a
@@ -212,7 +212,7 @@ pub fn store(home: &Option<Home>, record: &Record, also: Option<&Path>) {
                 let _ = state.put(StateKind::Last, LAST_RUN_KEY, text.as_bytes());
             }
             if record.verdict != "green" || planted {
-                keep(&state, &record.run_id, &text);
+                keep(state.as_ref(), &record.run_id, &text);
             }
         }
     }
