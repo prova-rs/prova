@@ -279,10 +279,14 @@ pub fn find_run(state: &dyn StateStore, id: &str) -> Option<(StateKind, String)>
     (run_id == id).then(|| (StateKind::Last, LAST_RUN_KEY.to_owned()))
 }
 
-/// Record `key` of `kind` read whole, refused past [`SHOW_BYTES`]; `path` is where it is said to be.
+/// Record `key` of `kind`, never read past [`SHOW_BYTES`] + 1 (so a record one byte over is refused
+/// without holding more than the bound); `path` is where it is said to be.
 fn read_bounded(state: &dyn StateStore, kind: StateKind, key: &str, path: &Path) -> Result<String, String> {
     let cannot = |e: std::io::Error| format!("cannot read {}: {e}", path.display());
-    let bytes = state.get(kind, key).map_err(cannot)?.ok_or_else(|| cannot(std::io::ErrorKind::NotFound.into()))?;
+    let bytes = state
+        .get_at_most(kind, key, SHOW_BYTES + 1)
+        .map_err(cannot)?
+        .ok_or_else(|| cannot(std::io::ErrorKind::NotFound.into()))?;
     if bytes.len() as u64 > SHOW_BYTES {
         return Err(format!("{} is larger than {SHOW_BYTES} bytes, so it isn't read as a record", path.display()));
     }

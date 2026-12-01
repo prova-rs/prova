@@ -72,6 +72,11 @@ pub trait StateStore: std::fmt::Debug + Send + Sync {
     /// The record `key` of `kind`, or `Ok(None)` when there is none.
     fn get(&self, kind: Kind, key: &str) -> std::io::Result<Option<Vec<u8>>>;
 
+    /// [`StateStore::get`], reading at most `limit` bytes: a record longer than that comes back
+    /// cut at `limit`, so a caller that bounds what it reads (`run show`'s 16 MiB) never holds more
+    /// than its bound, however large the record is. Absent is `Ok(None)`.
+    fn get_at_most(&self, kind: Kind, key: &str, limit: u64) -> std::io::Result<Option<Vec<u8>>>;
+
     /// Append `lines` (whole, newline-terminated lines) to `kind`'s log in one write, so concurrent
     /// appenders never interleave inside a line.
     fn append(&self, kind: Kind, lines: &[u8]) -> std::io::Result<()>;
@@ -197,6 +202,18 @@ impl StateStore for FileStore {
         absent_is_none(std::fs::read(self.keyed(kind, key)?))
     }
 
+    fn get_at_most(&self, kind: Kind, key: &str, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
+        use std::io::Read as _;
+        let file = match std::fs::File::open(self.keyed(kind, key)?) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let mut bytes = Vec::new();
+        file.take(limit).read_to_end(&mut bytes)?;
+        Ok(Some(bytes))
+    }
+
     fn append(&self, kind: Kind, lines: &[u8]) -> std::io::Result<()> {
         let at = self.log(kind)?;
         if let Some(parent) = at.parent() {
@@ -296,6 +313,17 @@ mod tests {
         }
         assert!(store.read_log(Kind::Flakes).unwrap().is_empty(), "an unwritten log is empty");
         assert!(!dir.exists(), "reading creates nothing");
+    }
+
+    /// A bounded read never holds more than its bound: a record past it comes back cut at the bound, one
+    /// within it whole, and an absent one as none (`run show`'s 16 MiB, never read whole first).
+    #[test]
+    fn a_bounded_read_holds_at_most_its_bound() {
+        let (_dir, store) = store_in("bounded");
+        store.put(Kind::Runs, "big", &[b'x'; 100]).unwrap();
+        assert_eq!(store.get_at_most(Kind::Runs, "big", 11).unwrap().map(|b| b.len()), Some(11));
+        assert_eq!(store.get_at_most(Kind::Runs, "big", 1000).unwrap().map(|b| b.len()), Some(100));
+        assert_eq!(store.get_at_most(Kind::Runs, "nothing-here", 11).unwrap(), None);
     }
 
     /// A log keeps every append, in order, and a second append never truncates the first.

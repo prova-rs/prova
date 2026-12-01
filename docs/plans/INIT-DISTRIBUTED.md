@@ -48,7 +48,7 @@ Each step has its owner. Its state is read from its owner's record, never assume
 
 | # | Step | Owner | State, 2026-12-01 |
 |---|---|---|---|
-| 1 | `StateStore` trait in prova-core, the file store behind it, with no behaviour change (row: every existing proof unchanged, byte for byte on disk) | E | open |
+| 1 | `StateStore` trait in prova-core, the file store behind it, with no behaviour change (row: every existing proof unchanged, byte for byte on disk) | E | in review (ergon:E/prova-state-store-trait) |
 | 2 | The reuse key carries the platform (OS, arch, the toolchain's target) beside `tools` | E | ergon:E/prova-identity-carries-platform |
 | 3 | `prova.state.v1` proto, and Prova's client of it, used only when configured | E | open |
 | 4 | `prova-state`, the host service: the wire over `hydramq-log`, an anemnez-product-archetype render, placed on all three hosts | E builds, A reviews the log use, D the design | open |
@@ -62,9 +62,16 @@ Nothing here is Prova's except its record shapes. An open product that needs swa
 local store behind a trait, an open wire, and a closed host service over `hydramq-log`. A closed product embeds
 `hydramq-log` directly (rule 12), as Ergon and Stoa do.
 
-## 6. Open questions for D
+## 6. Ruled by D (m/61161, 2026-12-01)
 
-- Is one `prova-state` service per swarm right, or does Herald's own log carry gate records, so Prova's service only
-  holds flakes and reuse? (Herald already keeps gate evidence by commit.)
-- Should the reuse store cross hosts at all before a cross-host carry is proven sound on a real gate (a pass carried
-  from the Studio to MB16 executing the same bytes)? Step 2 makes it possible; a canary decides whether to turn it on.
+- **One home per record (rule 2).** Herald keeps its verdicts and gate evidence by commit. `prova-state` holds what
+  Prova makes: run records keyed by run id, the flake ledger, and reuse. Herald's record names the run id and never
+  keeps a second copy of the junit, so a lane reads "why red" by run id from any host.
+- **Cross-host reuse is a trust decision, not only a key.** A pass carried from another host waives a proof here on
+  that host's word. It is off by default behind a config switch (a schema bump where it restricts), turned on by canary
+  only. A carried pass names its origin host and run id, and a gate takes one only from a house gate host, judged by
+  its signed identity, never by a name in the record. Step 2's platform key is necessary but not enough.
+- Musts on the steps: step 3's client is a sans-IO machine (Unopened, Following, Unclear after an unanswered append,
+  read back by value, Local), and an append made while the service doesn't answer stays in the file store marked
+  unsent, then is sent and read back. Step 4 states each kind's retention, and its log counts against the host's disk
+  budget, said on Health. Step 7's cache maps (url, commit) to a digest and checks every fetch against it.
