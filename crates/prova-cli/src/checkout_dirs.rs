@@ -1,0 +1,228 @@
+//! Two checkouts never share a cargo target (ergon:E/prova-worktree-own-target, C).
+//!
+//! Cargo names a path crate's units by its workspace-relative path and judges them fresh by mtime, so two checkouts of
+//! one repo building into one target dir (or one build dir) compile each other's crates: a worktree's crate linked
+//! against its sibling tree's newer one (E0533, E0004 on code the worktree doesn't have). In a gate that's a green or a
+//! red that isn't the head's. The dirs reach a checkout from outside it: a session launched in one checkout exports
+//! `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR` for it (Horai's `horai home`), and every worktree that session makes
+//! inherits the pair; an enclosing checkout's `.cargo/config.toml` is read from a nested one too. An inherited value
+//! can't be told from an explicit one, so a run judges the dirs cargo resolved, by whose they are:
+//!
+//! - The checkout is the nearest directory at or above the run holding `.git`: a dir (a clone) or a file (a linked
+//!   worktree). A worktree nested inside another checkout is its own checkout.
+//! - A dir inside the checkout is its own. Else a dir's owner record says whose it is: prova's claim
+//!   ([`CLAIM`], written in the dir) or the space's `SOURCE` beside it (Horai's ship targets), when the checkout it
+//!   names still stands. An unclaimed dir seen from a checkout nested inside another is presumed the enclosing one's
+//!   (the pair it inherited); seen from any other checkout it is claimed for it, and kept.
+//! - A dir that is another checkout's is replaced, and said by name. Target and build dir are kept together or
+//!   replaced together, never one of each. The replacement lands BESIDE the space it displaces, on the same volume in
+//!   the same root: an inherited `<root>/<space>/{target,build}` gives `<root>/checkout-<hash>/{target,build}`, keyed
+//!   by the checkout's canonical path and claimed for it by value, so an owner's orphan reclaim (its checkout gone)
+//!   finds it. A worktree builds tens of GB; build output off the space root, on the internal drive, is how MB16's
+//!   disk filled (2026-11-29). Only an inherited dir with no space parent to read falls back to `<checkout>/target`,
+//!   said.
+//!
+//! Outside a checkout nothing is judged, and a run resolves as before.
+
+use std::path::{Path, PathBuf};
+
+/// The owner record prova keeps in a cargo dir: the checkout it is for, one path.
+pub(crate) const CLAIM: &str = ".prova-checkout";
+
+/// The owner record a space keeps beside its dirs (Horai's ship targets: `<space>/SOURCE`, `<space>/target`).
+const SOURCE: &str = "SOURCE";
+
+/// Whose a cargo dir is, seen from one checkout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Owner {
+    /// This checkout's: inside it, or claimed for it.
+    Here,
+    /// Another standing checkout's, by its record or presumed (named).
+    Other(PathBuf),
+    /// Nobody's yet: no record, or one naming a checkout that no longer stands.
+    Unclaimed,
+}
+
+/// What a run does with its checkout's cargo dirs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Settled {
+    /// Keep them as cargo resolved them, claiming the unclaimed ones for this checkout.
+    Keep { claim: Vec<PathBuf> },
+    /// Use `own` in place of each `(dir, whose)` that is another checkout's.
+    Replace { own: Own, foreign: Vec<(PathBuf, PathBuf)> },
+}
+
+/// A checkout's own cargo dirs, when the ones it inherited are another checkout's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Own {
+    pub(crate) target: PathBuf,
+    pub(crate) build: PathBuf,
+    /// The space they make up (claimed whole), or `None` for the fallback `<checkout>/target`.
+    pub(crate) space: Option<PathBuf>,
+}
+
+/// The space name a checkout's own dirs take beside a displaced one: `checkout-<12 hex of sha256(canonical path)>`.
+pub(crate) fn space_name(checkout: &Path) -> String {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(checkout.display().to_string().as_bytes());
+    format!("checkout-{}", &hex::encode(digest)[..12])
+}
+
+/// Where `checkout`'s own dirs go, given the inherited dir `displaced` it may not use. Beside it when `displaced` reads
+/// as `<root>/<space>/{target,build}` and `<space>` is no checkout (`is_checkout`); else `<checkout>/target`. Pure.
+pub(crate) fn own_dirs(checkout: &Path, displaced: &Path, is_checkout: &dyn Fn(&Path) -> bool) -> Own {
+    let named = displaced.file_name().and_then(|n| n.to_str()).is_some_and(|n| n == "target" || n == "build");
+    let root = displaced.parent().filter(|space| !is_checkout(space)).and_then(Path::parent);
+    match root {
+        Some(root) if named => {
+            let space = root.join(space_name(checkout));
+            Own { target: space.join("target"), build: space.join("build"), space: Some(space) }
+        }
+        _ => Own { target: checkout.join("target"), build: checkout.join("target"), space: None },
+    }
+}
+
+/// The checkout at or above `dir`: the nearest ancestor holding `.git`, a dir or a file.
+pub(crate) fn checkout_of(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors().find(|d| d.join(".git").exists()).map(Path::to_path_buf)
+}
+
+/// Whose `dir` is, seen from `checkout`. Pure over its readings: `place` is the checkout `dir` sits in (if any),
+/// `record` the checkout its owner record names (if any), `stands` whether a named checkout is still there.
+pub(crate) fn owner(
+    checkout: &Path,
+    place: Option<&Path>,
+    record: Option<&Path>,
+    stands: &dyn Fn(&Path) -> bool,
+) -> Owner {
+    if place == Some(checkout) {
+        return Owner::Here;
+    }
+    match record {
+        Some(named) if named == checkout => Owner::Here,
+        Some(named) if stands(named) => Owner::Other(named.to_path_buf()),
+        _ => Owner::Unclaimed,
+    }
+}
+
+/// What `checkout` does with its resolved `target` and `build` dirs (one dir when they are the same), given whose each
+/// is. `enclosing` is the checkout `checkout` is nested in, if any: an unclaimed dir is presumed its. A replacement
+/// lands beside the first displaced dir ([`own_dirs`]). Pure.
+pub(crate) fn decide(
+    checkout: &Path,
+    enclosing: Option<&Path>,
+    target: (&Path, &Owner),
+    build: (&Path, &Owner),
+    is_checkout: &dyn Fn(&Path) -> bool,
+) -> Settled {
+    let dirs: Vec<(&Path, &Owner)> = if target.0 == build.0 { vec![target] } else { vec![target, build] };
+    let whose = |owner: &Owner| match (owner, enclosing) {
+        (Owner::Other(o), _) => Some(o.clone()),
+        (Owner::Unclaimed, Some(e)) => Some(e.to_path_buf()),
+        _ => None,
+    };
+    let foreign: Vec<(PathBuf, PathBuf)> =
+        dirs.iter().filter_map(|(dir, owner)| whose(owner).map(|o| (dir.to_path_buf(), o))).collect();
+    if let Some((displaced, _)) = foreign.first() {
+        return Settled::Replace { own: own_dirs(checkout, displaced, is_checkout), foreign };
+    }
+    let claim = dirs.iter().filter(|(_, o)| **o == Owner::Unclaimed).map(|(d, _)| d.to_path_buf()).collect();
+    Settled::Keep { claim }
+}
+
+/// The checkout a dir's owner record names: prova's claim in it, else its space's `SOURCE` beside it.
+fn record_of(dir: &Path) -> Option<PathBuf> {
+    let named = |p: PathBuf| std::fs::read_to_string(p).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+    named(dir.join(CLAIM))
+        .or_else(|| dir.parent().and_then(|space| named(space.join(SOURCE))))
+        .map(|s| canonical(Path::new(&s)))
+}
+
+/// `path` as the filesystem names it, when it can; else as given.
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Claim `dir` for `checkout`, best effort: a claim another run wrote first stands, and is judged by the next run.
+fn claim(dir: &Path, checkout: &Path) {
+    let path = dir.join(CLAIM);
+    let written = std::fs::create_dir_all(dir).and_then(|()| {
+        // A stale claim (its checkout gone) is replaced; an absent one is taken only if still absent.
+        if path.exists() {
+            std::fs::write(&path, checkout.display().to_string())
+        } else {
+            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+            std::io::Write::write_all(&mut file, checkout.display().to_string().as_bytes())
+        }
+    });
+    if let Err(e) = written {
+        if e.kind() != std::io::ErrorKind::AlreadyExists {
+            eprintln!("prova: {} could not be claimed for {}: {e}", dir.display(), checkout.display());
+        }
+    }
+}
+
+/// What named `dir` to cargo, for the said line: the env var that holds it, else cargo's config.
+fn named_by(dir: &Path, vars: &[&str], config: &str) -> String {
+    vars.iter()
+        .find(|v| std::env::var_os(v).is_some_and(|value| canonical(Path::new(&value)) == dir))
+        .map_or_else(|| config.to_owned(), |v| (*v).to_owned())
+}
+
+/// Settle the cargo dirs of the run at `here`, whose cargo resolved `target` and `build`: the build dir the run then
+/// builds in (the one to lease). A replacement is set in this process's env, so cargo and every child prova spawns
+/// build in the checkout's own dirs, and said once per foreign dir.
+pub(crate) fn settle(here: &Path, target: PathBuf, build: PathBuf) -> PathBuf {
+    let Some(checkout) = checkout_of(&canonical(here)) else { return build };
+    let enclosing = checkout.parent().and_then(checkout_of);
+    let (target, build) = (canonical(&target), canonical(&build));
+    let stands = |p: &Path| p.join(".git").exists();
+    let seen = |dir: &Path| owner(&checkout, checkout_of(dir).as_deref(), record_of(dir).as_deref(), &stands);
+    let (target_owner, build_owner) = (seen(&target), seen(&build));
+    match decide(&checkout, enclosing.as_deref(), (&target, &target_owner), (&build, &build_owner), &stands) {
+        Settled::Keep { claim: unclaimed } => {
+            for dir in unclaimed {
+                claim(&dir, &checkout);
+            }
+            build
+        }
+        Settled::Replace { own, foreign } => {
+            for (dir, whose) in foreign {
+                let var = if dir == target {
+                    named_by(&dir, &["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR"], "cargo's build.target-dir")
+                } else {
+                    named_by(&dir, &["CARGO_BUILD_BUILD_DIR"], "cargo's build.build-dir")
+                };
+                let used = if dir == target { &own.target } else { &own.build };
+                eprintln!(
+                    "prova: {var} named {}, another checkout's space ({}); using {} for {}",
+                    dir.display(),
+                    whose.display(),
+                    used.display(),
+                    checkout.display()
+                );
+            }
+            match &own.space {
+                // Claimed whole and by value: the space, and each dir in it (what the next run reads).
+                Some(space) => {
+                    for dir in [space, &own.target, &own.build] {
+                        claim(dir, &checkout);
+                    }
+                }
+                None => eprintln!(
+                    "prova: no space beside the displaced dir to put {}'s own in; using {} (the checkout's own \
+                     drive, off the build volume)",
+                    checkout.display(),
+                    own.target.display()
+                ),
+            }
+            std::env::set_var("CARGO_TARGET_DIR", &own.target);
+            std::env::set_var("CARGO_BUILD_BUILD_DIR", &own.build);
+            own.build
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "checkout_dirs_tests.rs"]
+mod tests;

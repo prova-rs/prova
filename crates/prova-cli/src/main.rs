@@ -515,6 +515,7 @@ fn main_body() -> ExitCode {
 }
 
 mod build_lease;
+mod checkout_dirs;
 mod machine_slot;
 
 mod cmd_meta;

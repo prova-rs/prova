@@ -40,8 +40,10 @@ impl Held {
 
 /// Hold the build dir's lease for this run, if the run is in a cargo project. Never fails the run.
 pub(crate) fn hold() -> Held {
-    let dir = match build_dir() {
-        Ok(Some(dir)) => dir,
+    let dir = match cargo_dirs() {
+        // Two checkouts never share a cargo target (crate::checkout_dirs): the dirs cargo resolved are settled for the
+        // checkout this run is in before anything builds, and the lease is the settled build dir's.
+        Ok(Some((here, target, build))) => crate::checkout_dirs::settle(&here, target, build),
         Ok(None) => return Held { _file: None, dir: None },
         Err(why) => {
             // Said, never silent (E m/33453): a run with no lease reads to the sweep as an idle dir, so a gate whose
@@ -135,9 +137,10 @@ fn is_the_path(_: &File, _: &Path) -> bool {
     true
 }
 
-/// The cargo build dir of the project at the current directory: `build_directory`, else `target_directory`, as cargo
-/// itself says. `Ok(None)` outside a cargo project; an error, naming why, when cargo can't answer.
-fn build_dir() -> Result<Option<PathBuf>, String> {
+/// The current directory and the cargo dirs of the project there, as cargo itself says: `target_directory`, and
+/// `build_directory`, else the target dir. `Ok(None)` outside a cargo project; an error, naming why, when cargo can't
+/// answer.
+fn cargo_dirs() -> Result<Option<(PathBuf, PathBuf, PathBuf)>, String> {
     let here = std::env::current_dir().map_err(|e| format!("no current directory: {e}"))?;
     if !here.ancestors().any(|d| d.join("Cargo.toml").is_file()) {
         return Ok(None);
@@ -176,10 +179,9 @@ fn build_dir() -> Result<Option<PathBuf>, String> {
         .map_err(|e| format!("cargo metadata's output: {e}"))?;
     let meta: serde_json::Value = serde_json::from_slice(&stdout).map_err(|e| format!("cargo metadata's JSON: {e}"))?;
     let pick = |k: &str| meta.get(k).and_then(serde_json::Value::as_str).map(PathBuf::from);
-    pick("build_directory")
-        .or_else(|| pick("target_directory"))
-        .map(Some)
-        .ok_or_else(|| "cargo metadata named neither build_directory nor target_directory".to_owned())
+    let target = pick("target_directory").ok_or("cargo metadata named no target_directory")?;
+    let build = pick("build_directory").unwrap_or_else(|| target.clone());
+    Ok(Some((here, target, build)))
 }
 
 #[cfg(test)]
@@ -209,13 +211,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
         std::fs::write(dir.join("Cargo.toml"), "this is not a manifest [[[").unwrap_or_else(|e| panic!("{e}"));
         std::env::set_current_dir(&dir).unwrap_or_else(|e| panic!("{e}"));
-        let why = build_dir().expect_err("a manifest cargo refuses names why");
+        let why = cargo_dirs().expect_err("a manifest cargo refuses names why");
         assert!(why.contains("cargo metadata"), "{why}");
         let outside = std::env::temp_dir().join(format!("prova-build-lease-none-{}", std::process::id()));
         std::fs::create_dir_all(&outside).unwrap_or_else(|e| panic!("{e}"));
         std::env::set_current_dir(&outside).unwrap_or_else(|e| panic!("{e}"));
         if !outside.ancestors().any(|d| d.join("Cargo.toml").is_file()) {
-            assert_eq!(build_dir(), Ok(None), "no cargo project: nothing to hold, nothing said");
+            assert_eq!(cargo_dirs(), Ok(None), "no cargo project: nothing to hold, nothing said");
         }
         drop(std::fs::remove_dir_all(&dir));
         drop(std::fs::remove_dir_all(&outside));
