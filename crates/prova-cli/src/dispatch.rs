@@ -511,6 +511,8 @@ fn resolve_env(cli: &mut Cli, home: &Option<Home>, layout: &XdgSystemLayout) -> 
                 switches: Vec::new(),              // no manifest, nothing thrown
                 resume_roots: Vec::new(),          // no manifest, no extra roots
                 modules: Default::default(),       // no manifest, no module adapters
+                // No manifest, the default window.
+                skipped_after: std::time::Duration::from_millis(prova_core::cliffs::DEFAULT_WINDOW_MS),
             },
         }),
     }
@@ -992,56 +994,58 @@ fn store_run_record(
     // The record's output is bounded as a whole, not only per case (D m/21985).
     let mut deputed = record::deputed_rows(&drain(&accounts.deputed));
     let deputed_output_unkept = prova_core::ledger::bound_deputed_output(&mut deputed);
-    record::store(
-        home,
-        &record::Record {
-            // 4: `reused_inputs` (input-keyed reuse). 3: `run_id`, `tree`, `reused_from` and the
-            // `"reused"` executed value (docs/plans/resume.md). 2: the open-promise value is
-            // `"promised"` (was `"spec"` in schema 1; `alias = "spec"` still reads an old record).
-            // 5: the `"flaky"` executed value, `summary.flaky`, `verdict` and `flakes`.
-            schema: 5,
-            version: env!("CARGO_PKG_VERSION").to_string(),
-            binary: record::binary_fingerprint(),
-            run_id: settled.run_id,
-            tree: settled.tree,
-            reused_from: settled.reused_from,
-            reused_inputs: settled.reused_inputs,
-            selection: spell_selection(config),
-            duration_ms: summary.duration.as_millis() as u64,
-            summary: record::Counts {
-                passed: summary.passed,
-                failed: summary.failed,
-                skipped: summary.skipped,
-                promised: summary.promised,
-                deselected: summary.deselected,
-                reused: summary.reused,
-                reused_inputs: summary.reused_inputs.len(),
-                flaky: summary.flaky,
-            },
-            verdict: if prova_core::admission_refused() {
-                "not-now".to_string()
-            } else {
-                prova_core::ledger::verdict(summary.failed, summary.flaky).to_string()
-            },
-            flakes,
-            executed: settled.executed,
-            failures: std::mem::take(&mut reporter.failures),
-            skipped: std::mem::take(&mut reporter.skipped),
-            deselected: summary.deselected_paths.clone(),
-            reminders: reminders.clone(),
-            deputed,
-            deputed_narrowed: !config.selection.is_empty(),
-            deputed_output_unkept,
-            build_dir: reporter.build_dir.clone(),
-            // A plant's runs are stamped together, once it is over (crate::plant::stamp).
-            plant: None,
-            measurements: record::measurement_rows(measurements),
-            reports: record::report_rows(&drain(&accounts.reports)),
-            attached: accounts.attached.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
-            dependency_overrides: accounts.dependency_overrides.clone(),
+    let rec = record::Record {
+        // 4: `reused_inputs` (input-keyed reuse). 3: `run_id`, `tree`, `reused_from` and the
+        // `"reused"` executed value (docs/plans/resume.md). 2: the open-promise value is
+        // `"promised"` (was `"spec"` in schema 1; `alias = "spec"` still reads an old record).
+        // 5: the `"flaky"` executed value, `summary.flaky`, `verdict` and `flakes`.
+        schema: 5,
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        binary: record::binary_fingerprint(),
+        run_id: settled.run_id,
+        tree: settled.tree,
+        reused_from: settled.reused_from,
+        reused_inputs: settled.reused_inputs,
+        selection: spell_selection(config),
+        duration_ms: summary.duration.as_millis() as u64,
+        summary: record::Counts {
+            passed: summary.passed,
+            failed: summary.failed,
+            skipped: summary.skipped,
+            promised: summary.promised,
+            deselected: summary.deselected,
+            reused: summary.reused,
+            reused_inputs: summary.reused_inputs.len(),
+            flaky: summary.flaky,
         },
-        cli.record_to.as_deref(),
-    );
+        verdict: if prova_core::admission_refused() {
+            "not-now".to_string()
+        } else {
+            prova_core::ledger::verdict(summary.failed, summary.flaky).to_string()
+        },
+        flakes,
+        executed: settled.executed,
+        failures: std::mem::take(&mut reporter.failures),
+        skipped: std::mem::take(&mut reporter.skipped),
+        deselected: summary.deselected_paths.clone(),
+        reminders: reminders.clone(),
+        deputed,
+        deputed_narrowed: !config.selection.is_empty(),
+        deputed_output_unkept,
+        build_dir: reporter.build_dir.clone(),
+        // A plant's runs are stamped together, once it is over (crate::plant::stamp).
+        plant: None,
+        measurements: record::measurement_rows(measurements),
+        reports: record::report_rows(&drain(&accounts.reports)),
+        attached: accounts.attached.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
+        dependency_overrides: accounts.dependency_overrides.clone(),
+    };
+    record::store(home, &rec, cli.record_to.as_deref());
+    // The skip-cliff fold (crate::cliffs): a plant's or a falsify's rows are not the tree's own, and a
+    // not-now run judged nothing.
+    if let Some(h) = home.as_ref().filter(|_| cli.plant.is_none() && !cli.falsify && !prova_core::admission_refused()) {
+        crate::cliffs::observe(h, &rec);
+    }
     reminders
 }
 
@@ -1335,8 +1339,7 @@ fn run_with(cli_args: Vec<String>, plant: Option<crate::plant::PlantRun>) -> Exi
             summary,
             reporter,
             accounts,
-            env.env.heed.clone(),
-            env.env.budget,
+            &env.env,
             from_manifest,
             is_console,
             journal_plan.as_ref(),

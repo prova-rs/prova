@@ -7,6 +7,7 @@
 
 pub mod barrier;
 pub mod baselines;
+pub mod cliffs;
 pub mod conduct_cache;
 mod engine;
 pub mod help;

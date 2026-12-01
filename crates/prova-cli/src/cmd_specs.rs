@@ -107,7 +107,18 @@ pub(crate) fn owed_subcommand(args: Vec<String>) -> ExitCode {
     let due: Vec<record::ReminderEntry> =
         record::load(&home).map(|r| r.reminders.into_iter().filter(|e| e.is_due()).collect()).unwrap_or_default();
 
-    if owed.is_empty() && due.is_empty() {
+    // Proofs skipped in every run for the `[cliffs]` window: a compat claim never judged is owed a
+    // verdict. Read from the kept fold, never evaluated.
+    let window = match manifest.cliffs.skipped_after() {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("prova: {e}");
+            return crate::exit::config();
+        }
+    };
+    let cliffs = crate::cliffs::cliffs(&home, std::time::SystemTime::now(), window);
+
+    if owed.is_empty() && due.is_empty() && cliffs.is_empty() {
         println!("prova: nothing owed — no open promises, every claim is covered, and no reminder is due");
         // The one moment the cold shelf may speak in this ledger: it stays out of `owed` proper,
         // but a clear ledger is exactly when the next burndown gets chosen — a count and a
@@ -130,8 +141,11 @@ pub(crate) fn owed_subcommand(args: Vec<String>) -> ExitCode {
             None => println!("            {}", e.message),
         }
     }
+    for c in &cliffs {
+        println!("  {:<9} {}", "CLIFF", crate::cliffs::line(c));
+    }
     println!();
-    println!("  {} owed", owed.len() + due.len());
+    println!("  {} owed", owed.len() + due.len() + cliffs.len());
     // Every debt is answered above; an unreadable anchor still exits non-zero, because it is a
     // defect in the docs rather than unfinished work (as a duplicate id always was).
     if owed.iter().any(|o| o.status == claims::Status::Malformed) {

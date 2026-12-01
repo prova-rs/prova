@@ -146,6 +146,28 @@ pub struct Manifest {
     /// `[isolation]` (docs/design/manifest.md#isolation, [`prova_core::isolation::Isolation`]).
     #[serde(default)]
     pub isolation: Option<prova_core::isolation::Isolation>,
+    /// `[cliffs]` — when a proof skipped in every run is said by name ([`prova_core::cliffs`]). A
+    /// package property: how long a skip may read like a pass cannot vary by lane.
+    #[serde(default)]
+    pub cliffs: CliffsSection,
+}
+
+/// `[cliffs]` — `skipped_after` is the window (`"1d"` by default, the `[updates]` duration syntax):
+/// a proof skipped in every run for longer than it is said at the end of a run and in `prova owed`.
+#[derive(Debug, Deserialize, Default, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CliffsSection {
+    pub skipped_after: Option<String>,
+}
+
+impl CliffsSection {
+    /// The window, defaulting to [`prova_core::cliffs::DEFAULT_WINDOW_MS`].
+    pub fn skipped_after(&self) -> Result<Duration, String> {
+        match &self.skipped_after {
+            None => Ok(Duration::from_millis(prova_core::cliffs::DEFAULT_WINDOW_MS)),
+            Some(s) => parse_duration_of("cliffs.skipped_after", s),
+        }
+    }
 }
 
 /// `[modules]` — `from` names the adapters (a bundled `prova.<name>` or a `[dependencies]` package;
@@ -333,21 +355,24 @@ impl UpdatesSection {
 /// Parse a human duration: a bare integer is seconds; a trailing `d`/`h`/`m`/`s` scales it. Keeps
 /// the manifest friendly (`"7d"`) without pulling in a date-parsing dependency.
 fn parse_duration(s: &str) -> Result<Duration, String> {
+    parse_duration_of("updates.interval", s)
+}
+
+/// [`parse_duration`], its errors naming `key`.
+fn parse_duration_of(key: &str, s: &str) -> Result<Duration, String> {
     let s = s.trim();
     let (num, scale) = match s.strip_suffix(|c: char| c.is_ascii_alphabetic()) {
         Some(prefix) => (prefix, s.as_bytes()[s.len() - 1].to_ascii_lowercase()),
         None => (s, b's'),
     };
-    let value: u64 = num
-        .trim()
-        .parse()
-        .map_err(|_| format!("invalid updates.interval {s:?} (expected e.g. \"7d\", \"12h\", \"3600s\")"))?;
+    let value: u64 =
+        num.trim().parse().map_err(|_| format!("invalid {key} {s:?} (expected e.g. \"7d\", \"12h\", \"3600s\")"))?;
     let secs = match scale {
         b's' => value,
         b'm' => value * 60,
         b'h' => value * 3600,
         b'd' => value * 86_400,
-        other => return Err(format!("invalid updates.interval unit {:?} in {s:?} (use d/h/m/s)", other as char)),
+        other => return Err(format!("invalid {key} unit {:?} in {s:?} (use d/h/m/s)", other as char)),
     };
     Ok(Duration::from_secs(secs))
 }
@@ -1427,5 +1452,18 @@ redis = "./plugins/redis-ci.lua"
         // An omitted `[run] proofs` resolves to the default, so discovery still finds `proofs/` dirs.
         assert_eq!(r.proofs, vec!["proofs".to_string()]);
         assert_eq!(r.jobs, None);
+    }
+
+    /// `[cliffs] skipped_after`: a day by default, a duration when given, a typo'd key or a bad
+    /// duration refused by name.
+    #[test]
+    fn cliffs_window_defaults_to_a_day_and_is_strict() {
+        let day = Manifest::parse("").unwrap().cliffs.skipped_after().unwrap();
+        assert_eq!(day, Duration::from_secs(86_400));
+        let two = Manifest::parse("[cliffs]\nskipped_after = \"2h\"\n").unwrap();
+        assert_eq!(two.cliffs.skipped_after().unwrap(), Duration::from_secs(7_200));
+        assert!(Manifest::parse("[cliffs]\nskipped_afer = \"2h\"\n").unwrap_err().contains("skipped_afer"));
+        let bad = Manifest::parse("[cliffs]\nskipped_after = \"2w\"\n").unwrap().cliffs.skipped_after();
+        assert!(bad.unwrap_err().contains("cliffs.skipped_after"));
     }
 }

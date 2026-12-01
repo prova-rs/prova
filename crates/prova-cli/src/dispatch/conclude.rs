@@ -1,6 +1,6 @@
 //! The run's conclusion (split from `dispatch` for size): the record, the topology-attach decree,
 //! baselines, the empty-selection error, the attention section, snapshot reconciliation, the flake
-//! verdict, and the exit code.
+//! verdict, the skip cliffs, and the exit code.
 
 use super::*;
 
@@ -15,8 +15,8 @@ pub(super) fn conclude_run(
     mut summary: prova_core::Summary,
     mut reporter: FailureRecorder,
     accounts: Accounts,
-    env_heed: crate::manifest::Heed,
-    budget: Option<std::time::Duration>,
+    // The manifest's run environment: its `heed`, the lane's `budget` and the `[cliffs]` window.
+    env: &ManifestRun,
     from_manifest: bool,
     is_console: bool,
     journal_plan: Option<&JournalPlan>,
@@ -133,6 +133,8 @@ pub(super) fn conclude_run(
     // evaluated it; re-printing it here would date-stamp stale news as this run's).
     if is_console && full_run {
         print_reminders(&reminders);
+        // Proofs skipped in every run for the window: attention, like a DUE reminder, never a red.
+        crate::cliffs::print_for(home.as_ref(), env.skipped_after);
     }
 
     // Reconcile unreferenced snapshots (only when tracking was enabled on a full run).
@@ -142,7 +144,7 @@ pub(super) fn conclude_run(
     // test. A context that promised attention fails on the DUE reminders it heeds: `heed` in
     // the manifest / a profile, plus this invocation's `--heed`, unioned. Selective heed
     // (`heed = ["line-counts"]`, `--heed=clippy`) gates only the matching DUE reminders.
-    let effective_heed = env_heed.merge(cli.heed.clone());
+    let effective_heed = env.heed.clone().merge(cli.heed.clone());
     let heeded_due = reminders.iter().filter(|e| e.is_due() && effective_heed.heeds(e)).count();
     if heeded_due > 0 {
         let plural = if heeded_due == 1 { "" } else { "s" };
@@ -158,7 +160,7 @@ pub(super) fn conclude_run(
     // conduct-carrying proof in the wrong lane is caught at placement time, not discovered at
     // usage time. Suite wall time only: the subject provision and collection are not the lane's
     // composition.
-    if let Some(budget) = budget {
+    if let Some(budget) = env.budget {
         if summary.duration > budget {
             eprintln!(
                 "prova: lane over budget — the suite ran {:.1?} against a {:.1?} budget \
