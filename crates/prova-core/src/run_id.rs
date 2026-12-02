@@ -10,6 +10,63 @@
 //!
 //! Readers first: every reader here takes both shapes, and nothing writes the new ones until it does.
 
+/// The longest node label [`label_of`] makes: short, so an id stays readable.
+pub const NODE_LABEL_MAX: usize = 32;
+
+/// The node label a host name makes: its first label (up to the first `.`), lower-cased, every byte
+/// outside `[a-z0-9-]` and every run of dashes made one `-`, no dash at either end, at most
+/// [`NODE_LABEL_MAX`] bytes; `host` when nothing is left.
+pub fn label_of(hostname: &str) -> String {
+    let first = hostname.split('.').next().unwrap_or_default();
+    let mut out = String::new();
+    for c in first.chars().map(|c| c.to_ascii_lowercase()) {
+        let c = if c.is_ascii_lowercase() || c.is_ascii_digit() { c } else { '-' };
+        if c == '-' && (out.is_empty() || out.ends_with('-')) {
+            continue;
+        }
+        if out.len() == NODE_LABEL_MAX {
+            break;
+        }
+        out.push(c);
+    }
+    let out = out.trim_end_matches('-');
+    if out.is_empty() { "host".to_string() } else { out.to_string() }
+}
+
+/// This host's node label ([`label_of`] its host name), read once per process so every id it writes
+/// carries the same one.
+pub fn node_label() -> &'static str {
+    static LABEL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    LABEL.get_or_init(|| label_of(&hostname()))
+}
+
+#[cfg(unix)]
+fn hostname() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: gethostname writes at most `buf.len()` bytes into a buffer we own.
+    let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
+    if rc != 0 {
+        return String::new();
+    }
+    let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+    String::from_utf8_lossy(&buf[..end]).into_owned()
+}
+
+#[cfg(not(unix))]
+fn hostname() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
+}
+
+/// A new run id, `run-<ms>-<node>-<pid>`, for a run that started at `ms`.
+pub fn new_run_id(ms: u64) -> String {
+    format!("run-{ms}-{}-{}", node_label(), std::process::id())
+}
+
+/// A new flake append key, `flake-<ms>-<uuid>`, for an append written at `ms`.
+pub fn new_flake_key(ms: u64) -> String {
+    format!("flake-{ms}-{}", uuid::Uuid::new_v4())
+}
+
 /// A run id, as parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunId<'a> {
@@ -99,6 +156,32 @@ mod tests {
         ] {
             assert!(!is_run_id(bad), "{bad:?}");
         }
+    }
+
+    /// A host name makes a short, stable label in `[a-z0-9-]`, and the ids written with it read back.
+    #[test]
+    fn a_host_name_makes_a_node_label_the_readers_take() {
+        for (host, label) in [
+            ("Jimmies-Mac-Studio.local", "jimmies-mac-studio"),
+            ("mb16", "mb16"),
+            ("Mac_Book Pro (2)", "mac-book-pro-2"),
+            ("--odd--.lan", "odd"),
+            ("", "host"),
+            ("...", "host"),
+            ("ünïcode", "n-code"),
+            (&"a".repeat(80), &"a".repeat(NODE_LABEL_MAX)),
+        ] {
+            assert_eq!(label_of(host), label, "{host:?}");
+            assert!(is_node_label(&label_of(host)), "{host:?}");
+        }
+        assert!(is_node_label(node_label()), "{}", node_label());
+        assert_eq!(node_label(), node_label(), "one label per process");
+        let id = new_run_id(1_764_000_000_000);
+        assert_eq!(
+            parse(&id).map(|r| (r.ms, r.node, r.pid)),
+            Some((1_764_000_000_000, Some(node_label()), u64::from(std::process::id())))
+        );
+        assert_eq!(flake_key_ms(&new_flake_key(1_764_000_000_000)), Some(1_764_000_000_000));
     }
 
     /// A flake key reads as `flake-<ms>-<uuid>` (its time) or a bare uuid (no time); nothing else is one.

@@ -59,7 +59,8 @@ pub fn sent_to_service(kind: Kind) -> bool {
 pub struct Envelope {
     /// The store kind's name (`flakes`, `runs`).
     pub kind: String,
-    /// The record's key on the wire: the run id, or a flake append's own uuid.
+    /// The record's key on the wire: the run id, or a flake append's own key (`flake-<ms>-<uuid>`; a
+    /// bare uuid from an older prova).
     pub key: String,
     /// True once the service was found not answering while this write was owed.
     pub unsent: bool,
@@ -704,7 +705,7 @@ impl StateStore for ServiceStore {
     fn append(&self, kind: Kind, lines: &[u8]) -> StateResult<()> {
         self.files.append(kind, lines)?;
         if kind == Kind::Flakes {
-            self.owe(kind, uuid::Uuid::new_v4().to_string(), lines);
+            self.owe(kind, crate::run_id::new_flake_key(self.time.wall_ms()), lines);
         }
         Ok(())
     }

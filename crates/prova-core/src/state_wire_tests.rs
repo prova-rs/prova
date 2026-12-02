@@ -416,6 +416,20 @@ fn list_reads_every_page_and_the_retention_cutoff() {
     assert_eq!(pages, 4, "three pages for the walk, one for the row's own");
 }
 
+/// A flake append goes on the wire keyed `flake-<ms>-<uuid>`, its write time on the store's clock, so a
+/// service can judge its age by its key.
+#[test]
+fn a_flake_append_is_keyed_by_its_write_time() {
+    let (fake, address) = serve();
+    let dir = temp("flake-key-time");
+    let (store, _time) = manual_store(&dir, &address);
+    store.append(Kind::Flakes, b"{\"n\":1}\n").unwrap();
+    store.flush(Duration::from_secs(10)).unwrap();
+    let key = fake.with(|d| d.logs[&(proto::Kind::Flakes as i32)][0].0.clone());
+    assert_eq!(crate::run_id::flake_key_ms(&key), Some(1_764_000_000_000), "{key}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Readers first: an envelope an older prova left owed, keyed by a bare uuid, is read back and sent
 /// under that key unchanged, beside one keyed `flake-<ms>-<uuid>`.
 #[test]

@@ -132,8 +132,9 @@ fn path(home: &Home, key: &[String]) -> PathBuf {
     var::path(home).join(JOURNALS).join(file_for(key))
 }
 
-/// A run's identity: its start in epoch millis and the process, which is unique on one machine and
-/// reads as a time to the person who has to find it.
+/// A run's identity, `run-<ms>-<node>-<pid>` ([`prova_core::run_id`]): its start in epoch millis, the
+/// host's short label and the process, which is unique across hosts sharing a state service and reads
+/// as a time to the person who has to find it.
 ///
 /// Unique within a process too: one process can run several times (`prova tests falsify --patch
 /// --runs N`), so a run started in the same millisecond as the last takes the next one.
@@ -147,7 +148,7 @@ pub fn new_run_id() -> String {
         }) {
             Ok(last) | Err(last) => now.max(last + 1),
         };
-    format!("run-{millis}-{}", std::process::id())
+    prova_core::run_id::new_run_id(millis)
 }
 
 /// An open journal. Best-effort by construction, like the record: a verdict never depends on
@@ -234,6 +235,18 @@ mod tests {
 
     fn row(path: &str, outcome: &str, from: Option<&str>) -> Row {
         Row { path: path.into(), outcome: outcome.into(), from: from.map(str::to_string), first_failure: None }
+    }
+
+    /// A new run id carries this host's label between its start and its process, `run-<ms>-<node>-<pid>`,
+    /// so two hosts' runs in one millisecond with one pid never share a key on a state service; and ids
+    /// from one process still go forward.
+    #[test]
+    fn a_new_run_id_carries_this_hosts_label() {
+        let (a, b) = (new_run_id(), new_run_id());
+        let parsed = prova_core::run_id::parse(&a).expect("a run id");
+        assert_eq!(parsed.node, Some(prova_core::run_id::node_label()), "{a}");
+        assert_eq!(parsed.pid, u64::from(std::process::id()), "{a}");
+        assert!(prova_core::run_id::parse(&b).expect("a run id").ms > parsed.ms, "{a} then {b}");
     }
 
     /// Written line by line, read back whole — and a KILLED run (no end line, a torn last line)
