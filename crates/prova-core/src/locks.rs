@@ -90,12 +90,12 @@ impl Drop for Hold {
     }
 }
 
-/// How a blocking hold behaves while it waits.
+/// How a lock wait behaves, a blocking hold's and a scheduled leaf's alike: one policy for both.
 ///
-/// The default is `narrate_every: 60s` and **no bound**: this change makes a wait visible without
-/// changing when any work dies (docs/plans/lock-starvation.md, sequencing). `PROVA_LOCK_WAIT_TIMEOUT`
-/// opts into a bound today; the defaults decision rides with the hold-side supervision that makes
-/// a bound rarely necessary in the first place.
+/// The default narrates every 60s and gives up after [`DEFAULT_BOUND`] (house rule 4: every wait has a bound, and the
+/// bound passing is an event; ergon:E/prova-resource-wait-bound). `PROVA_LOCK_WAIT_TIMEOUT` moves it, and `0`
+/// waits forever by name. A scheduled leaf whose bound passes fails as infra ([`crate::ledger::INFRA_LOCK_WAIT_PASSED`])
+/// naming the holder, so a gate holds the head on the host rather than bouncing its author.
 #[derive(Debug, Clone)]
 pub struct WaitPolicy {
     /// Give up after this long. `None` waits forever.
@@ -103,6 +103,10 @@ pub struct WaitPolicy {
     /// Re-narrate the wait this often. `None` narrates nothing.
     pub narrate_every: Option<Duration>,
 }
+
+/// How long a lock wait lasts when nothing says otherwise: past any one gate's or build's length, so only a holder that
+/// never lets go reaches it.
+pub const DEFAULT_BOUND: Duration = Duration::from_secs(60 * 60);
 
 impl Default for WaitPolicy {
     fn default() -> Self {
@@ -143,18 +147,22 @@ pub fn parse_bound(raw: &str) -> Result<Option<Duration>, String> {
         .map_err(|e| format!("{raw:?} is not a duration ({e}) — use 30m, 2h, or 0 for 'forever'"))
 }
 
-/// `PROVA_LOCK_WAIT_TIMEOUT`. An unparseable value warns ONCE and waits forever: an env var typo
-/// must not be the reason a build dies, and it must not be silent either.
+/// `PROVA_LOCK_WAIT_TIMEOUT`, else [`DEFAULT_BOUND`]; `0`/`off`/`never` waits forever by name. An unparseable
+/// value warns ONCE and keeps the default: an env var typo must not be the reason a build dies, and it must not be
+/// silent either.
 fn bound_from_env() -> Option<Duration> {
-    let raw = std::env::var("PROVA_LOCK_WAIT_TIMEOUT").ok()?;
+    let Ok(raw) = std::env::var("PROVA_LOCK_WAIT_TIMEOUT") else { return Some(DEFAULT_BOUND) };
     match parse_bound(&raw) {
         Ok(bound) => bound,
         Err(why) => {
             static WARNED: AtomicBool = AtomicBool::new(false);
             if !WARNED.swap(true, Ordering::Relaxed) {
-                eprintln!("prova: PROVA_LOCK_WAIT_TIMEOUT: {why} — waiting without a bound");
+                eprintln!(
+                    "prova: PROVA_LOCK_WAIT_TIMEOUT: {why} — waiting at most {}",
+                    humantime::format_duration(DEFAULT_BOUND)
+                );
             }
-            None
+            Some(DEFAULT_BOUND)
         }
     }
 }

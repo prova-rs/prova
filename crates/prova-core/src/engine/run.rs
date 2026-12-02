@@ -493,10 +493,18 @@ pub(super) fn skip_leaf(unit: &PlanUnit, reason: &str, state: &RunState) -> Vec<
 /// and the node, typed `infra` of kind [`crate::ledger::INFRA_REQUIRES_UNMET`] so a gate holds the
 /// head on the host rather than bouncing its author.
 pub(super) fn requires_unmet_leaf(unit: &PlanUnit, unmet: &str, state: &RunState) -> Vec<NodeResult> {
+    infra_leaf(unit, state, crate::ledger::INFRA_REQUIRES_UNMET, |path| {
+        format!("{unmet} for {path:?} (strict: a gate never skips a requirement)")
+    })
+}
+
+/// Infra-failed results for a unit, one per reported path as [`skip_leaf`] makes, each typed `infra` of `kind` with
+/// the line `line` says for its path: the host's failure, never the change's, so a gate holds the head.
+fn infra_leaf(unit: &PlanUnit, state: &RunState, kind: &str, line: impl Fn(&str) -> String) -> Vec<NodeResult> {
     unit.items()
         .into_iter()
         .map(|item| {
-            let line = format!("{unmet} for {:?} (strict: a gate never skips a requirement)", item.path);
+            let line = line(&item.path);
             NodeResult {
                 advice: Vec::new(),
                 path: item.path.clone(),
@@ -508,7 +516,7 @@ pub(super) fn requires_unmet_leaf(unit: &PlanUnit, unmet: &str, state: &RunState
                 line: item.line,
                 teardown: false,
                 promises: None,
-                cause: Some(crate::ledger::Infra { line, kind: Some(crate::ledger::INFRA_REQUIRES_UNMET.to_string()) }),
+                cause: Some(crate::ledger::Infra { line, kind: Some(kind.to_string()) }),
             }
         })
         .collect()
@@ -684,11 +692,20 @@ fn announce_queued(
         return;
     }
     let tokens: Vec<&str> = leaf.reqs.iter().map(|r| r.token.as_str()).collect();
-    // NAME the holder rather than asserting a category. "held by another prova instance" was true
-    // whatever the truth was, and the day it was wrong it cost 22 minutes with the answer — the
-    // waiter's own parent — sitting in a record beside the lock file
-    // (docs/design/agent-ergonomics.md#a-lock-wrapper-can-wait-on-its-own-parent).
-    let holder = if resources.can_acquire(&leaf.reqs) {
+    let holder = holder_of(leaf, resources, config);
+    *slot = Some(crate::progress::start(
+        config.progress(),
+        crate::progress::Kind::Waiting,
+        format!("lock(s) {} ({holder}) — {} is queued", tokens.join(", "), unit_name(leaf)),
+    ));
+}
+
+/// Who holds what `leaf` waits for, by name. NAME the holder rather than asserting a category. "held by another prova
+/// instance" was true whatever the truth was, and the day it was wrong it cost 22 minutes with the answer — the waiter's
+/// own parent — sitting in a record beside the lock file
+/// (docs/design/agent-ergonomics.md#a-lock-wrapper-can-wait-on-its-own-parent).
+fn holder_of(leaf: &Leaf, resources: &ResourceTable, config: &RunConfig) -> String {
+    if resources.can_acquire(&leaf.reqs) {
         leaf.reqs
             .iter()
             .find_map(|r| {
@@ -698,12 +715,83 @@ fn announce_queued(
             .unwrap_or_else(|| "held by another prova instance".to_string())
     } else {
         "held by this run".to_string()
-    };
-    *slot = Some(crate::progress::start(
-        config.progress(),
-        crate::progress::Kind::Waiting,
-        format!("lock(s) {} ({holder}) — {} is queued", tokens.join(", "), unit_name(leaf)),
-    ));
+    }
+}
+
+/// Build infra-failed results for a unit whose locks another process held past the wait's bound, typed
+/// [`crate::ledger::INFRA_LOCK_WAIT_PASSED`] and naming the tokens, the bound and the holder (house rule 4: the bound
+/// passing is said, never a hang).
+fn lock_wait_passed_leaf(unit: &PlanUnit, line: &str, state: &RunState) -> Vec<NodeResult> {
+    infra_leaf(unit, state, crate::ledger::INFRA_LOCK_WAIT_PASSED, |path| format!("{line}, for {path:?}"))
+}
+
+/// How long a run has sat idle on another process's hold, against the one lock-wait policy (house rule 4).
+#[derive(Default)]
+struct LockWait {
+    policy: crate::locks::WaitPolicy,
+    stalled: Duration,
+}
+
+impl LockWait {
+    /// One idle round, slept and banked: nothing of ours is running, so it is wall time the run LOST to a holder
+    /// elsewhere — the only kind of wait worth banking as `run.lock_wait_ms`. The bound, once the stall reaches it (and
+    /// the stall starts over), else `None`.
+    async fn idle_round(&mut self) -> Option<Duration> {
+        let round = Duration::from_millis(50);
+        tokio::time::sleep(round).await;
+        crate::locks::record_stall(round);
+        self.stalled += round;
+        let bound = self.policy.bound.filter(|bound| self.stalled >= *bound)?;
+        self.stalled = Duration::ZERO;
+        Some(bound)
+    }
+}
+
+/// The leaves still waiting on another process's hold when the wait's bound passes, and what a give-up reads.
+struct Waits<'a> {
+    leaves: &'a [Leaf],
+    resources: &'a ResourceTable,
+    config: &'a RunConfig,
+    state: &'a RunState,
+    bound: Duration,
+}
+
+impl Waits<'_> {
+    /// Fail every leaf still refused (its deps passed, not started) as infra naming its tokens, the bound and its
+    /// holder, ending its queued activity.
+    fn give_up(
+        &self,
+        started: &mut [bool],
+        outcome: &mut [Option<Outcome>],
+        queued: &mut [Option<crate::progress::Activity>],
+        reporter: &mut dyn Reporter,
+        summary: &mut Summary,
+    ) {
+        for i in 0..self.leaves.len() {
+            let leaf = &self.leaves[i];
+            if started[i] || outcome[i].is_some() || !leaf.deps.iter().all(|&d| outcome[d] == Some(Outcome::Passed)) {
+                continue;
+            }
+            let tokens: Vec<&str> = leaf.reqs.iter().map(|r| r.token.as_str()).collect();
+            let line = format!(
+                "lock(s) {} held past the wait's bound of {} ({}): raise or remove it with PROVA_LOCK_WAIT_TIMEOUT (0 \
+                 waits forever), or end the holder",
+                tokens.join(", "),
+                humantime::format_duration(self.bound),
+                holder_of(leaf, self.resources, self.config)
+            );
+            if let Some(activity) = queued[i].take() {
+                activity.done();
+            }
+            let results = lock_wait_passed_leaf(&leaf.unit, &line, self.state);
+            for path in leaf.unit.leaf_paths() {
+                reporter.event(&Event::NodeStarted { path });
+            }
+            emit_finished(reporter, summary, &results);
+            outcome[i] = Some(Outcome::Failed);
+            started[i] = true;
+        }
+    }
 }
 
 /// Dependency- and resource-aware scheduler. A leaf runs once all its dependency leaves have
@@ -738,6 +826,7 @@ pub(super) async fn run_plan(
         return;
     }
     let mut in_flight = futures::stream::FuturesUnordered::new();
+    let mut lock_wait = LockWait::default();
 
     loop {
         // Skip to a fixpoint: a leaf is skipped without running when it has an unmet `requires`
@@ -820,11 +909,10 @@ pub(super) async fn run_plan(
             // runnable-but-refused with this run fully idle, and it must wait for the other
             // instance, not be silently dropped.
             if stalled_on_lock(leaves, &started, &outcome) {
-                // Nothing of ours is running, so this round is wall time the run LOST to a holder
-                // elsewhere — the only kind of wait worth banking as `run.lock_wait_ms`.
-                let round = std::time::Duration::from_millis(50);
-                tokio::time::sleep(round).await;
-                crate::locks::record_stall(round);
+                if let Some(bound) = lock_wait.idle_round().await {
+                    let waits = Waits { leaves, resources: &resources, config, state, bound };
+                    waits.give_up(&mut started, &mut outcome, &mut queued, reporter, summary);
+                }
                 continue;
             }
             break; // all leaves resolved (or cascade-skipping on failed deps below)

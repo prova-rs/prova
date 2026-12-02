@@ -641,7 +641,10 @@ about scope, not a bug: make the path RELATIVE to the identity's root (portable,
 the root becomes part of what a caller declares), or keep absolute and say so in `fs.digest`'s own
 summary. Worth settling before anything persists a verdict across runs.
 
-<!-- backlog: lock-waits-are-unbounded recorded=2026-08-15 -->
+<!-- backlog: lock-waits-are-unbounded recorded=2026-08-15 resolved=2026-12-02 -->
+**Resolved 2026-12-02 (ergon:E/prova-resource-wait-bound, house rule 4):** the one lock-wait policy now
+defaults to a 60m bound, for `prova lock` and a scheduled leaf alike, and a leaf whose bound passes fails
+as infra `lock-wait-passed` naming the token, the bound and the holder. `0` still waits forever, by name.
 **A cross-instance lock wait has no bound, and it is the one place the rule above does not hold.**
 `locks::hold` flocks blocking with no deadline, so a run queued behind another instance's `cargo`
 waits indefinitely. It is safer than it looks — the kernel releases a flock when its holder dies,

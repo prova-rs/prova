@@ -83,6 +83,11 @@ pub const INFRA_NEVER_RAN: &str = "never-ran";
 /// reads the leaf as the skip a person's host would make of it.
 pub const INFRA_REQUIRES_UNMET: &str = "requires-unmet";
 
+/// `Failure::infra_kind` for a leaf whose lock another process held past the wait's bound
+/// ([`crate::locks::WaitPolicy`]): the holder is the host's, never the change's, so a gate holds the head rather than
+/// bouncing its author, and the failure names the holder (house rule 4).
+pub const INFRA_LOCK_WAIT_PASSED: &str = "lock-wait-passed";
+
 /// A `prova.infra` cause as it travels from the body to the reporters: its first line and, when given, its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Infra {

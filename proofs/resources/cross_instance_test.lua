@@ -253,3 +253,32 @@ prova.test("`prova locks` names the directory it consulted, even when empty", {
   -- And that directory is not the forkable one.
   t:expect(r.stdout, "…which is not $TMPDIR-derived"):never():contains("prova-locks")
 end)
+
+prova.test("a leaf's lock held past the wait's bound fails as infra naming its holder, never a hang", {
+  proves = "house rule 4 (ergon:E/prova-resource-wait-bound): a scheduled leaf waiting on another process's hold gives up at the one lock-wait bound, its failure typed infra lock-wait-passed and naming the holder, so a gate holds the head on the host rather than waiting forever or bouncing its author",
+}, function(t)
+  local pkg = t:tempdir()
+  fs.mkdir(pkg .. "/proofs")
+  fs.write(pkg .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(pkg .. "/proofs/wants_test.lua", [[
+prova.test("wants the crunch lock", { locks = { prova.writes("crunch") } }, function(t)
+  t:expect(true):is_true()
+end)
+]])
+  -- Another process holds the token for longer than the run's bound.
+  local holder = shell.spawn({ prova.bin, "lock", "crunch", "--", "sleep", "30" }, { cwd = pkg })
+  t:defer(function() holder:stop() end)
+  prova.retry(function()
+    local said = shell.run({ prova.bin, "locks" }, { cwd = pkg, merge_stderr = true })
+    return (said.stdout or ""):find("HELD%s+crunch")
+  end, { timeout = "20s", message = "the holder never took the lock" })
+
+  local r = shell.run({ prova.bin, "--json" }, {
+    cwd = pkg, env = { PROVA_LOCK_WAIT_TIMEOUT = "1s", PROVA_VAR_DIR = "" }, timeout = "60s",
+  })
+  t:expect(r.code, "the run ends, failed, never hangs: " .. (r.stderr or "")):never():equals(0)
+  local said = (r.stdout or "") .. (r.stderr or "")
+  t:expect(said, "the bound passing is said by name"):contains("held past the wait's bound of 1s")
+  t:expect(said, "with the holder named"):contains("prova lock crunch")
+  t:expect(said, "typed infra, so a gate holds rather than bounces"):contains("lock-wait-passed")
+end)

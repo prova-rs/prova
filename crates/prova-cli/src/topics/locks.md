@@ -70,8 +70,9 @@ machine  (/tmp/prova-locks)
 
 A blocking wait says the same while it waits: the holder by name on the first line, then again
 every 60s (`PROVA_LOCK_NARRATE_EVERY`). Bound it with `prova lock --wait-timeout 30m` or
-`PROVA_LOCK_WAIT_TIMEOUT`; **unbounded is the default**, because failing a queue is the wrong cure
-for a slow holder. **`HELD` with nobody named is normal** — a Makefile or `flock(1)` owes prova no
+`PROVA_LOCK_WAIT_TIMEOUT`; the default is **60m**, past any one build's length, and `0` waits forever
+by name. A test or fixture waiting on another process's hold obeys the same bound: past it the leaf
+fails as infra (`lock-wait-passed`) naming the holder, so a gate holds the head rather than hanging. **`HELD` with nobody named is normal** — a Makefile or `flock(1)` owes prova no
 record — and reads as `unregistered holder`, never as free. Nothing can *release* another
 process's flock, only end that process, so naming the holder is the recourse on offer.
 
