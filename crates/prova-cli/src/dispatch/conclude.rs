@@ -77,7 +77,7 @@ pub(super) fn conclude_run(
         && cli.plant.is_none()
         && !cli.promises_only
         && config.reuse.is_empty();
-    let reminders = store_run_record(
+    let (reminders, cliffs_unread) = store_run_record(
         cli,
         home,
         suites,
@@ -134,7 +134,7 @@ pub(super) fn conclude_run(
     if is_console && full_run {
         print_reminders(&reminders);
         // Proofs skipped in every run for the window: attention, like a DUE reminder, never a red.
-        crate::cliffs::print_for(home.as_ref(), env.skipped_after);
+        crate::cliffs::print_for(home.as_ref(), env.skipped_after, cliffs_unread);
     }
 
     // Reconcile unreferenced snapshots (only when tracking was enabled on a full run).

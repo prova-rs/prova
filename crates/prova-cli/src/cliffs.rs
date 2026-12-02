@@ -7,7 +7,6 @@
 //! carries across that host's gates of one repository, and each host keeps its own until the state
 //! service shares them (docs/plans/INIT-DISTRIBUTED.md, step 4).
 
-use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use prova_core::cliffs::{Cliff, Observation, Streaks};
@@ -38,19 +37,6 @@ impl Section {
 /// The [`StateKind::Last`] key the fold is kept under.
 pub const SKIPS_KEY: &str = "skips";
 
-/// Why this run's cliffs are not said: the fold could not be read, or this run's observation could not
-/// be kept (so the kept fold is stale). Set by [`observe`], read by [`print_for`]: a cliff said from a
-/// fold that is not the whole history could be the false "never ran since" about a node that ran.
-static UNREAD: Mutex<Option<String>> = Mutex::new(None);
-
-fn set_unread(why: String) {
-    *UNREAD.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(why);
-}
-
-fn unread() -> Option<String> {
-    UNREAD.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
-}
-
 /// Where the fold is kept, as a person reads it: `<var>/last-skips.json`.
 fn record_name(store: &dyn StateStore) -> String {
     format!("{}/last-{SKIPS_KEY}.json", store.location(StateKind::Last))
@@ -59,7 +45,10 @@ fn record_name(store: &dyn StateStore) -> String {
 /// Why a kept fold could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Unreadable {
-    /// The store failed to read it, or its bytes are not a fold (torn, hand-edited): ours to start over.
+    /// The store failed to read it (an interrupted or refused read): the bytes weren't seen, so nothing
+    /// shows they are bad (rule 5). Said, left as it is, and no cliff claimed, never started over (L m/64037).
+    Unclear(String),
+    /// Its bytes were read and are not a fold (torn, hand-edited): ours to start over.
     Broken(String),
     /// A fold of another schema (a newer Prova's): not ours to read, nor to overwrite.
     Foreign(u32),
@@ -68,7 +57,7 @@ enum Unreadable {
 impl std::fmt::Display for Unreadable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Unreadable::Broken(e) => f.write_str(e),
+            Unreadable::Unclear(e) | Unreadable::Broken(e) => f.write_str(e),
             Unreadable::Foreign(n) => {
                 write!(f, "it is schema {n}, this prova reads schema {}", prova_core::cliffs::STREAKS_SCHEMA)
             }
@@ -79,7 +68,7 @@ impl std::fmt::Display for Unreadable {
 /// The kept fold: empty when there is none, and an [`Unreadable`] when there is one that cannot be
 /// read, never an empty fold standing in for history that happened.
 fn read(store: &dyn StateStore) -> Result<Streaks, Unreadable> {
-    let Some(bytes) = store.get(StateKind::Last, SKIPS_KEY).map_err(|e| Unreadable::Broken(e.to_string()))? else {
+    let Some(bytes) = store.get(StateKind::Last, SKIPS_KEY).map_err(|e| Unreadable::Unclear(e.to_string()))? else {
         return Ok(Streaks::default());
     };
     #[derive(serde::Deserialize)]
@@ -102,38 +91,43 @@ pub fn load(home: &Home) -> Result<Streaks, String> {
 }
 
 /// Fold a finished run's record in, and keep the fold. Best effort, as the record itself is, but never
-/// silent: a fold that cannot be read or kept is said once on stderr, by name, and this run's cliffs go
-/// unsaid ([`print_for`]).
-pub fn observe(home: &Home, record: &prova_core::ledger::Record) {
-    let Some(run) = Observation::of(record) else { return };
+/// silent: a fold that cannot be read or kept is said once on stderr, by name, and the answer is why this
+/// run's cliffs go unsaid, for [`print_for`]: a cliff said from a fold that isn't the whole history could
+/// be the false "never ran since" about a node that ran. `None` when the fold was read and kept.
+#[must_use]
+pub fn observe(home: &Home, record: &prova_core::ledger::Record) -> Option<String> {
+    let run = Observation::of(record)?;
     if var::dir(home).is_err() {
-        return;
+        return None;
     }
     let store = var::store(home);
     let name = record_name(&store);
-    let mut streaks = match read(&store) {
+    let streaks = match read(&store) {
         Ok(s) => s,
-        Err(e @ Unreadable::Foreign(_)) => {
+        Err(e @ (Unreadable::Foreign(_) | Unreadable::Unclear(_))) => {
             eprintln!("prova: could not read the skip fold {name}: {e}; left as it is, and no cliff is said from it");
-            set_unread(format!("{name} could not be read: {e}"));
-            return;
+            return Some(format!("{name} could not be read: {e}"));
         }
         Err(e @ Unreadable::Broken(_)) => {
             // Torn or hand-edited: the history is lost either way, so the fold starts over from this run
             // (its streaks are then this run's, which can claim no cliff yet).
             eprintln!("prova: could not read the skip fold {name}: {e}; it starts over from this run");
-            set_unread(format!("{name} could not be read: {e}"));
-            Streaks::default()
+            let unread = format!("{name} could not be read: {e}");
+            return keep(&store, &name, Streaks::default(), &run).or(Some(unread));
         }
     };
-    streaks.observe(&run);
+    keep(&store, &name, streaks, &run)
+}
+
+/// Fold `run` into `streaks` and keep them; the why when they couldn't be kept (the kept fold is then stale).
+fn keep(store: &dyn StateStore, name: &str, mut streaks: Streaks, run: &Observation) -> Option<String> {
+    streaks.observe(run);
     let kept = serde_json::to_vec_pretty(&streaks)
         .map_err(|e| e.to_string())
         .and_then(|text| store.put(StateKind::Last, SKIPS_KEY, &text).map_err(|e| e.to_string()));
-    if let Err(e) = kept {
-        eprintln!("prova: could not keep the skip fold {name}: {e}; this run's skips and runs are not in it");
-        set_unread(format!("this run could not be kept in {name}: {e}"));
-    }
+    let Err(e) = kept else { return None };
+    eprintln!("prova: could not keep the skip fold {name}: {e}; this run's skips and runs are not in it");
+    Some(format!("this run could not be kept in {name}: {e}"))
 }
 
 /// The cliffs as of `now`, for the window; or why the fold could not be read.
@@ -154,10 +148,11 @@ pub fn line(c: &Cliff) -> String {
 }
 
 /// Print this package's cliffs as of now; a run with no home has none. A fold this run could not read
-/// or keep says why instead of any cliff ([`observe`] said it on stderr already).
-pub fn print_for(home: Option<&Home>, window: Duration) {
+/// or keep (`unread`, [`observe`]'s answer, handed in by value) says why instead of any cliff ([`observe`]
+/// said it on stderr already).
+pub fn print_for(home: Option<&Home>, window: Duration, unread: Option<String>) {
     let Some(home) = home else { return };
-    match unread().map_or_else(|| cliffs(home, SystemTime::now(), window), Err) {
+    match unread.map_or_else(|| cliffs(home, SystemTime::now(), window), Err) {
         Ok(cliffs) => print(&cliffs, window),
         Err(why) => {
             println!();
