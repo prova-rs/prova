@@ -26,6 +26,10 @@ struct Data {
     writes_down: bool,
     /// Hold every call unanswered (a service that accepted the connection and went quiet).
     hang: bool,
+    /// Answer every call only after this long (a slow service that does answer).
+    slow: Duration,
+    /// Told each call as it arrives, before it is held or answered.
+    arrived: Option<std::sync::mpsc::Sender<String>>,
     /// Every call, in order (`append flakes <key>`, `get runs <key>`, …).
     calls: Vec<String>,
 }
@@ -39,10 +43,17 @@ impl Fake {
     }
 
     async fn call(&self, what: String) -> Result<(), tonic::Status> {
-        if self.with(|d| d.hang) {
+        let (hang, slow) = self.with(|d| {
+            if let Some(tx) = &d.arrived {
+                let _ = tx.send(what.clone());
+            }
+            (d.hang, d.slow)
+        });
+        if hang {
             // The fake's stand-in for a service that never answers; the client's bound ends the wait.
             tokio::time::sleep(Duration::from_secs(60)).await;
         }
+        tokio::time::sleep(slow).await;
         self.with(|d| {
             let write = what.starts_with("append") || what.starts_with("put");
             d.calls.push(what);
@@ -52,6 +63,13 @@ impl Fake {
                 Ok(())
             }
         })
+    }
+
+    /// Each call's name as it arrives at the fake.
+    fn arrivals(&self) -> std::sync::mpsc::Receiver<String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.with(|d| d.arrived = Some(tx));
+        rx
     }
 
     fn reply<T>(&self, v: T) -> Result<tonic::Response<T>, tonic::Status> {
@@ -401,5 +419,63 @@ fn drop_from_local_returns_without_waiting() {
     drop(store);
     assert!(began.elapsed() < Duration::from_millis(1_000), "drop waited {:?}", began.elapsed());
     assert_eq!(outbox(&dir).len(), 1, "the outbox keeps it");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Wait (bounded) until `what` arrives at the fake.
+fn arrives(calls: &std::sync::mpsc::Receiver<String>, what: &str) {
+    let bound = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let left = bound.saturating_duration_since(std::time::Instant::now());
+        match calls.recv_timeout(left) {
+            Ok(call) if call.starts_with(what) => return,
+            Ok(_) => {}
+            Err(e) => panic!("{what} never arrived: {e}"),
+        }
+    }
+}
+
+/// D's should (m/63135): a machine `Unclear` with nothing on the wire drops at once, though the
+/// worker is held on a read the service never answers: only a send or read back in flight is waited
+/// for. The machine is walked into `Unclear` through the kernel, its read back not yet issued.
+#[test]
+fn drop_from_unclear_with_nothing_in_flight_returns_at_once() {
+    let (fake, address) = serve();
+    let dir = temp("drop-unclear");
+    let (store, _time) = manual_store(&dir, &address);
+    let mut machine = Machine::new(0, store.bounds);
+    machine.handle(0, Event::Opened);
+    machine.handle(0, Event::Queued { id: "w".into(), unsent: false });
+    machine.handle(0, Event::AppendUnanswered);
+    assert!(matches!(machine.state(), crate::state_client::State::Unclear { .. }), "{:?}", machine.state());
+    store.worker.set(store.start(machine)).unwrap();
+    fake.with(|d| d.hang = true);
+    let calls = fake.arrivals();
+    let (tx, _rx) = mpsc::channel();
+    store.worker().unwrap().tx.send(Cmd::Get(Kind::Runs, "run-9-9".into(), tx)).unwrap();
+    arrives(&calls, "get KIND_RUNS run-9-9");
+    let began = std::time::Instant::now();
+    drop(store);
+    assert!(began.elapsed() < Duration::from_millis(500), "drop waited {:?}", began.elapsed());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// D's should (m/63135): a send on the wire when the store drops is waited for (at most patience):
+/// the service holds the record once drop returns.
+#[test]
+fn drop_waits_for_a_send_in_flight() {
+    let (fake, address) = serve();
+    fake.with(|d| d.slow = Duration::from_millis(300));
+    let dir = temp("drop-in-flight");
+    let (store, _time) = manual_store(&dir, &address);
+    let calls = fake.arrivals();
+    store.append(Kind::Flakes, b"{\"n\":1}\n").unwrap();
+    arrives(&calls, "append KIND_FLAKES");
+    let began = std::time::Instant::now();
+    let patience = store.patience();
+    drop(store);
+    assert!(began.elapsed() < patience, "drop waited past patience: {:?}", began.elapsed());
+    let landed = fake.with(|d| d.logs.get(&(proto::Kind::Flakes as i32)).map_or(0, Vec::len));
+    assert_eq!(landed, 1, "the send was waited for: {:?}", fake.with(|d| d.calls.clone()));
     let _ = std::fs::remove_dir_all(&dir);
 }

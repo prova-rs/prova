@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
@@ -138,6 +138,30 @@ impl Wire {
 /// Said once per process: the state service does not answer, so the files serve.
 static SAID_LOCAL: AtomicBool = AtomicBool::new(false);
 
+/// Whether the worker has a send or read back on the wire: set as it goes out, cleared on its answer
+/// or its timeout. Dropping the store waits (at most its patience) only while this is set.
+#[derive(Debug, Default)]
+struct InFlight {
+    on: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl InFlight {
+    fn set(&self, on: bool) {
+        if let Ok(mut held) = self.on.lock() {
+            *held = on;
+        }
+        self.changed.notify_all();
+    }
+
+    /// Wait until nothing is on the wire, at most `bound`; at once when nothing is.
+    fn wait_out(&self, bound: Duration) {
+        if let Ok(held) = self.on.lock() {
+            let _ = self.changed.wait_timeout_while(held, bound, |on| *on);
+        }
+    }
+}
+
 /// The host: does the I/O the machine asks for, on its own current-thread runtime.
 struct Host {
     machine: Machine,
@@ -148,9 +172,8 @@ struct Host {
     owed: HashMap<Id, Envelope>,
     rt: tokio::runtime::Runtime,
     time: Arc<dyn StateTime>,
-    /// Published after every drive: whether the machine is `Local` (the service does not answer),
-    /// so dropping the store never waits on a service that is not there.
-    local: Arc<AtomicBool>,
+    /// Published around every send and read back: what dropping the store waits on.
+    in_flight: Arc<InFlight>,
     /// Every id ever queued here: a write recovered from the outbox and then handed in again by
     /// this same store is queued once.
     seen: std::collections::HashSet<Id>,
@@ -191,13 +214,12 @@ impl Host {
                 }
             }
         }
-        self.local.store(self.machine.is_local(), Ordering::SeqCst);
     }
 
     fn act(&mut self, action: Action) -> Option<Event> {
         match action {
-            Action::Send(id) | Action::Resend(id) => Some(self.send(&id)),
-            Action::ReadBack(id) => Some(self.read_back(&id)),
+            Action::Send(id) | Action::Resend(id) => Some(self.on_the_wire(|host| host.send(&id))),
+            Action::ReadBack(id) => Some(self.on_the_wire(|host| host.read_back(&id))),
             Action::Probe => Some(self.probe()),
             Action::MarkSent(id) => {
                 self.settle(&id);
@@ -227,6 +249,14 @@ impl Host {
                 None
             }
         }
+    }
+
+    /// A send or read back, published as in flight until its answer or its timeout comes back.
+    fn on_the_wire(&mut self, call: impl FnOnce(&mut Host) -> Event) -> Event {
+        self.in_flight.set(true);
+        let answer = call(self);
+        self.in_flight.set(false);
+        answer
     }
 
     fn dial(&mut self) -> Event {
@@ -379,11 +409,10 @@ enum Cmd {
 #[derive(Debug)]
 struct Worker {
     tx: mpsc::Sender<Cmd>,
-    done: mpsc::Receiver<()>,
-    local: Arc<AtomicBool>,
+    in_flight: Arc<InFlight>,
 }
 
-fn work(mut host: Host, earlier: Vec<Id>, rx: mpsc::Receiver<Cmd>, done: mpsc::Sender<()>) {
+fn work(mut host: Host, earlier: Vec<Id>, rx: mpsc::Receiver<Cmd>) {
     let dialled = host.dial();
     host.drive(dialled);
     host.recover(earlier);
@@ -416,7 +445,6 @@ fn work(mut host: Host, earlier: Vec<Id>, rx: mpsc::Receiver<Cmd>, done: mpsc::S
             }
         }
     }
-    let _ = done.send(());
 }
 
 /// Said once per process: an outbox write failed, so a record will not reach the service.
@@ -466,31 +494,30 @@ impl ServiceStore {
     }
 
     fn worker(&self) -> Option<std::sync::MutexGuard<'_, Worker>> {
-        let slot = self.worker.get_or_init(|| {
-            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
-            let local = Arc::new(AtomicBool::new(false));
-            let host = Host {
-                machine: Machine::new(0, self.bounds),
-                files: self.files.clone(),
-                address: self.address.clone(),
-                bounds: self.bounds,
-                wire: None,
-                owed: HashMap::new(),
-                rt,
-                time: Arc::clone(&self.time),
-                local: Arc::clone(&local),
-                seen: std::collections::HashSet::new(),
-            };
-            let earlier = self.files.keys(Kind::Outbox).unwrap_or_default();
-            let (tx, rx) = mpsc::channel();
-            let (done_tx, done) = mpsc::channel();
-            std::thread::Builder::new()
-                .name("prova-state-wire".into())
-                .spawn(move || work(host, earlier, rx, done_tx))
-                .ok()?;
-            Some(std::sync::Mutex::new(Worker { tx, done, local }))
-        });
+        let slot = self.worker.get_or_init(|| self.start(Machine::new(0, self.bounds)));
         slot.as_ref()?.lock().ok()
+    }
+
+    /// Start the worker thread over `machine`.
+    fn start(&self, machine: Machine) -> Option<std::sync::Mutex<Worker>> {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+        let in_flight = Arc::new(InFlight::default());
+        let host = Host {
+            machine,
+            files: self.files.clone(),
+            address: self.address.clone(),
+            bounds: self.bounds,
+            wire: None,
+            owed: HashMap::new(),
+            rt,
+            time: Arc::clone(&self.time),
+            in_flight: Arc::clone(&in_flight),
+            seen: std::collections::HashSet::new(),
+        };
+        let earlier = self.files.keys(Kind::Outbox).unwrap_or_default();
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new().name("prova-state-wire".into()).spawn(move || work(host, earlier, rx)).ok()?;
+        Some(std::sync::Mutex::new(Worker { tx, in_flight }))
     }
 
     /// The longest a call waits on the worker: a dial, a send and a read back, each bounded.
@@ -556,16 +583,14 @@ impl ServiceStore {
 
 impl Drop for ServiceStore {
     fn drop(&mut self) {
-        // Close the worker's queue. While the service answers, give the worker its bound to finish
-        // what it is sending; when it does not answer, return at once. Either way, whatever the
-        // worker has not confirmed is in the outbox already, and the next store sends it.
+        // Close the worker's queue. A send or read back on the wire is given its answer (at most
+        // patience); with nothing on the wire, return at once, whatever the machine's state.
+        // Whatever the worker has not confirmed is in the outbox already, and the next store sends it.
         if let Some(Some(w)) = self.worker.take() {
             if let Ok(w) = w.into_inner() {
-                let Worker { tx, done, local } = w;
+                let Worker { tx, in_flight } = w;
                 drop(tx);
-                if !local.load(Ordering::SeqCst) {
-                    let _ = done.recv_timeout(self.patience());
-                }
+                in_flight.wait_out(self.patience());
             }
         }
     }
