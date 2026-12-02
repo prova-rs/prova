@@ -156,7 +156,7 @@ pub struct Manifest {
     /// `[cliffs]` — when a proof skipped in every run is said by name ([`prova_core::cliffs`]). A
     /// package property: how long a skip may read like a pass cannot vary by lane.
     #[serde(default)]
-    pub cliffs: CliffsSection,
+    pub cliffs: crate::cliffs::Section,
 }
 
 /// `[state]` — `service` is the address of a `prova.state.v1` service (`http://host:port`). With
@@ -186,24 +186,6 @@ impl StateSection {
             .and_then(|o| o.state)
             .and_then(|v| v.try_into::<StateSection>().ok())
             .unwrap_or_default()
-    }
-}
-
-/// `[cliffs]` — `skipped_after` is the window (`"1d"` by default, the `[updates]` duration syntax):
-/// a proof skipped in every run for longer than it is said at the end of a run and in `prova owed`.
-#[derive(Debug, Deserialize, Default, Clone, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct CliffsSection {
-    pub skipped_after: Option<String>,
-}
-
-impl CliffsSection {
-    /// The window, defaulting to [`prova_core::cliffs::DEFAULT_WINDOW_MS`].
-    pub fn skipped_after(&self) -> Result<Duration, String> {
-        match &self.skipped_after {
-            None => Ok(Duration::from_millis(prova_core::cliffs::DEFAULT_WINDOW_MS)),
-            Some(s) => parse_duration_of("cliffs.skipped_after", s),
-        }
     }
 }
 
@@ -396,7 +378,7 @@ fn parse_duration(s: &str) -> Result<Duration, String> {
 }
 
 /// [`parse_duration`], its errors naming `key`.
-fn parse_duration_of(key: &str, s: &str) -> Result<Duration, String> {
+pub(crate) fn parse_duration_of(key: &str, s: &str) -> Result<Duration, String> {
     let s = s.trim();
     let (num, scale) = match s.strip_suffix(|c: char| c.is_ascii_alphabetic()) {
         Some(prefix) => (prefix, s.as_bytes()[s.len() - 1].to_ascii_lowercase()),

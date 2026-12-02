@@ -73,3 +73,67 @@ prova.test("a window that is not a duration is refused by name", function(t)
   t:expect(r.code, "a config error:\n" .. r.stdout):equals(78)
   t:expect(r.stdout):contains("cliffs.skipped_after")
 end)
+
+--- L's should (an observation that doesn't land is silent): a fold that cannot be kept or read is said
+--- once, by name, and that run claims no cliff from it — a lost put leaves the streak of a node that
+--- just ran open, and a record read as empty is history that never happened. Either would make a
+--- cliff line untrustworthy.
+
+local function count(s, needle)
+  local n, at = 0, 1
+  while true do
+    local i = s:find(needle, at, true)
+    if not i then return n end
+    n, at = n + 1, i + #needle
+  end
+end
+
+prova.test("a fold that cannot be kept is said once with its store and error, and no cliff is claimed from the stale one", function(t)
+  -- The proof RUNS this time, so the kept streak (old enough to be a cliff) must end; a put that fails
+  -- leaves it on disk, and saying a cliff from it would be the false "never ran since".
+  local pkg = package(t, true)
+  seed(pkg, 3, 4)
+  local kept = pkg .. "/.prova/var/last-skips.json"
+  shell.run({ "chmod", "0444", kept })
+  t:defer(function() shell.run({ "chmod", "0644", kept }) end)
+  local r = run(pkg)
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(count(r.stdout, "could not keep the skip fold"), "said once:\n" .. r.stdout):equals(1)
+  t:expect(r.stdout, "naming the store"):contains(kept)
+  t:expect(r.stdout, "and its error"):matches("[Pp]ermission denied")
+  t:expect(r.stdout, "no cliff from a stale fold"):never():contains("CLIFF")
+  t:expect(r.stdout):contains("cliffs unread:")
+end)
+
+prova.test("a fold that does not parse is said once by name, and no cliff is claimed that run", function(t)
+  local pkg = package(t)
+  seed(pkg, 3, 4)
+  local kept = pkg .. "/.prova/var/last-skips.json"
+  fs.write(kept, '{"schema": 1, "nodes": {')
+  local r = run(pkg)
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(count(r.stdout, "could not read the skip fold"), "said once:\n" .. r.stdout):equals(1)
+  t:expect(r.stdout, "naming it"):contains(kept)
+  t:expect(r.stdout):never():contains("CLIFF")
+  t:expect(r.stdout):contains("cliffs unread:")
+  -- A torn fold starts over: the next run reads its own, and says nothing about the lost history.
+  local again = run(pkg)
+  t:expect(again.stdout, "healed:\n" .. again.stdout):never():contains("skip fold")
+  t:expect(again.stdout):never():contains("cliffs unread")
+end)
+
+prova.test("a fold of another schema is said by name, left as it is, and read by neither the run nor owed", function(t)
+  local pkg = package(t)
+  seed(pkg, 3, 4)
+  local kept = pkg .. "/.prova/var/last-skips.json"
+  local foreign = fs.read(kept):gsub('"schema":%s*1', '"schema":99')
+  fs.write(kept, foreign)
+  local r = run(pkg)
+  t:expect(count(r.stdout, "could not read the skip fold"), "said once:\n" .. r.stdout):equals(1)
+  t:expect(r.stdout):contains("schema 99")
+  t:expect(r.stdout):never():contains("CLIFF")
+  t:expect(fs.read(kept), "another schema's record is not ours to overwrite"):equals(foreign)
+  local owed = run(pkg, "owed")
+  t:expect(owed.stdout, "owed says it too:\n" .. owed.stdout):contains("cliffs unread:")
+  t:expect(owed.stdout):never():contains("CLIFF ")
+end)

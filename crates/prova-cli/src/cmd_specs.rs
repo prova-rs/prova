@@ -116,9 +116,17 @@ pub(crate) fn owed_subcommand(args: Vec<String>) -> ExitCode {
             return crate::exit::config();
         }
     };
-    let cliffs = crate::cliffs::cliffs(&home, std::time::SystemTime::now(), window);
+    // A fold that cannot be read says so in place of its cliffs: never a cliff from a partial history,
+    // and never "nothing owed" over a ledger that could not be read.
+    let (cliffs, unread) = match crate::cliffs::cliffs(&home, std::time::SystemTime::now(), window) {
+        Ok(c) => (c, None),
+        Err(why) => (Vec::new(), Some(why)),
+    };
+    if let Some(why) = &unread {
+        println!("  {}", crate::cliffs::unread_line(why));
+    }
 
-    if owed.is_empty() && due.is_empty() && cliffs.is_empty() {
+    if owed.is_empty() && due.is_empty() && cliffs.is_empty() && unread.is_none() {
         println!("prova: nothing owed — no open promises, every claim is covered, and no reminder is due");
         // The one moment the cold shelf may speak in this ledger: it stays out of `owed` proper,
         // but a clear ledger is exactly when the next burndown gets chosen — a count and a
