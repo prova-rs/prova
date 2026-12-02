@@ -227,8 +227,9 @@ pub fn open(files: FileStore, service: Option<&str>) -> Box<dyn StateStore> {
     match target_of(service, run_dir().as_deref()) {
         ServiceTarget::Named { name, socket: None } => {
             say_once(&format!(
-                "prova: [state] service = {name:?} names a state service, and this host has no run directory to find \
-                 its socket in (set {RUN_DIR_ENV}); this run keeps its state in its files"
+                "prova: [state] service = {name:?} names a state service, and no {RUN_DIR_ENV} says where its socket \
+                 is: run under a house launch, or set it from `anemnez layout path --run`; this run keeps its state \
+                 in its files"
             ));
             Box::new(files)
         }
@@ -292,22 +293,17 @@ pub fn target_of(service: &str, run_dir: Option<&std::path::Path>) -> ServiceTar
     ServiceTarget::Named { name: service.to_string(), socket }
 }
 
-/// This host's run directory, where a named state service keeps its socket: `$ANEMNEZ_RUN_DIR` when
-/// it is set to an absolute path, else `~/Library/Application Support/Anemnez/run` on macOS; elsewhere
-/// none (a named service then needs `ANEMNEZ_RUN_DIR`).
+/// This host's run directory, where a named state service keeps its socket: `$ANEMNEZ_RUN_DIR`, set to
+/// an absolute path, and nothing else. Prova never guesses it: the one writer is the host's layout
+/// resolver, through each launch that runs Prova (D m/63990), so a guess would be a second resolver,
+/// wrong wherever the layout's root moved. Unset, a named service isn't dialled, and [`open`] says why.
 pub fn run_dir() -> Option<PathBuf> {
-    run_dir_from(std::env::var_os(RUN_DIR_ENV), dirs::home_dir())
+    run_dir_from(std::env::var_os(RUN_DIR_ENV))
 }
 
-/// [`run_dir`] over a handed-in environment value and home directory.
-pub fn run_dir_from(env: Option<std::ffi::OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
-    if let Some(dir) = env.map(PathBuf::from).filter(|d| d.is_absolute()) {
-        return Some(dir);
-    }
-    if cfg!(target_os = "macos") {
-        return home.map(|h| h.join("Library").join("Application Support").join("Anemnez").join("run"));
-    }
-    None
+/// [`run_dir`] over a handed-in environment value.
+pub fn run_dir_from(env: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    env.map(PathBuf::from).filter(|d| d.is_absolute())
 }
 
 /// The file-name prefix and suffix of a keyed kind's records.
@@ -583,19 +579,13 @@ mod tests {
         assert!(!is_bare_name(".hidden") && !is_bare_name("") && !is_bare_name("a b"));
     }
 
-    /// The run directory is `$ANEMNEZ_RUN_DIR` when absolute; else, on macOS only, under Application
-    /// Support; a relative value is not one.
+    /// D m/63990: the run directory is `$ANEMNEZ_RUN_DIR` when absolute, and nothing else: no platform
+    /// default is guessed, and a relative value is not one. Red before: unset read as Application Support.
     #[test]
-    fn the_run_directory_is_the_env_else_the_platform_default() {
-        let home = Some(PathBuf::from("/Users/u"));
-        assert_eq!(run_dir_from(Some("/r".into()), home.clone()), Some(PathBuf::from("/r")));
-        let default = run_dir_from(None, home.clone());
-        assert_eq!(run_dir_from(Some("rel".into()), home.clone()), default, "a relative value is ignored");
-        if cfg!(target_os = "macos") {
-            assert_eq!(default, Some(PathBuf::from("/Users/u/Library/Application Support/Anemnez/run")));
-        } else {
-            assert_eq!(default, None);
-        }
+    fn the_run_directory_is_the_env_and_never_a_guess() {
+        assert_eq!(run_dir_from(Some("/r".into())), Some(PathBuf::from("/r")));
+        assert_eq!(run_dir_from(None), None, "unset is no run directory, never a guessed one");
+        assert_eq!(run_dir_from(Some("rel".into())), None, "a relative value is not one");
     }
 
     /// A prune ages records on the time it is handed, never on a clock of its own: the same files are

@@ -160,8 +160,9 @@ pub struct Manifest {
 }
 
 /// `[state]` — `service` names a `prova.state.v1` service: a bare name (`"prova-state"`) is this
-/// host's socket for that service, `<run dir>/<name>.api.sock` (`ANEMNEZ_RUN_DIR`, else on macOS
-/// `~/Library/Application Support/Anemnez/run`), and anything else is an explicit address
+/// host's socket for that service, `<run dir>/<name>.api.sock` (`ANEMNEZ_RUN_DIR`, written by each house
+/// launch from the layout's resolver and never guessed; unset, the run keeps its files and says why), and
+/// anything else is an explicit address
 /// (`http://host:port`, `host:port`, `unix:<path>`). With it set, the flake ledger and run records are
 /// written to this package's files first, as always, and then sent to the service; a service that does
 /// not answer (a socket that is not there included) is said once by name and the files serve (the run

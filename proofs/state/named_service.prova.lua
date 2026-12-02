@@ -30,3 +30,21 @@ prova.test("a named state service with no socket leaves the verdict to the files
   t:expect(env.kind):equals("runs")
   t:expect(kept[1]):contains(env.key .. ".json")
 end)
+
+prova.test("a named state service with no ANEMNEZ_RUN_DIR says the fix once and keeps the run in its files", {
+  proves = "D m/63990: Prova never guesses the run directory. Only the layout's resolver writes it, through each house launch. Unset, the run stays Local and says once why, with the fix (rule 15).",
+}, function(t)
+  local sb = t:use(sandbox)
+  local r = shell.run(prova.bin, {
+    cwd = sb.pkg,
+    env = { PROVA_VAR_DIR = "", ANEMNEZ_RUN_DIR = "" },
+  })
+  t:expect(r.code, r.stderr):equals(1)
+  local _, said = (r.stderr or ""):gsub("no ANEMNEZ_RUN_DIR says where its socket is", "")
+  t:expect(said, "the missing variable is said once: " .. (r.stderr or "")):equals(1)
+  t:expect(r.stderr, "with its fix"):contains("anemnez layout path --run")
+  local kept = fs.glob(sb.pkg .. "/.prova/var", "runs/run-*.json")
+  t:expect(#kept, "the red run is kept in its files"):equals(1)
+  local owed = fs.glob(sb.pkg .. "/.prova/var", "state-outbox/*.json")
+  t:expect(#owed, "nothing is owed to a service it never named a socket for"):equals(0)
+end)
