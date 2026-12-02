@@ -141,7 +141,7 @@ pub(super) struct ScopeState {
     /// scope instance whatever the outcome: later consumers replay this error as a named
     /// memoized verdict instead of re-paying the provision — nothing changes between attempts
     /// within one instance except the clock.
-    pub(super) poisoned: HashMap<usize, String>,
+    pub(super) poisoned: HashMap<usize, (String, Option<crate::ledger::Infra>)>,
     pub(super) teardowns: Vec<Function>,
     pub(super) tempdirs: Vec<PathBuf>,
     /// This scope instance's temporary directories, one per key
