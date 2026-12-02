@@ -105,6 +105,43 @@ prova.test("red then green on one tree is FLAKY: the tally, the record, the ledg
   t:expect(lines[2].failed_run, "naming the run that FAILED, not the flaky one"):equals(first_id)
 end)
 
+prova.test("a flake's recap and its JSON name the earlier run its failure came from, never as this run's own", {
+  requires = { "git" },
+  proves = "ergon:E/prova-flaky-recap-names-run (J m/63537): a FLAKY recap printed the earlier run's failure, thread id and all, before saying which run it came from, so it read as this run's. The run that failed, and when it started, come first, the failure is said as that run's, and run_finished's flakes name the failing run for a reader such as Herald's bounce",
+}, function(t)
+  local sb = t:use(sandbox)
+  run(sb.pkg)
+  local first_id = record(sb.pkg).run_id
+  local ms = tonumber(first_id:match("^run%-(%d+)%-"))
+  local r = run(sb.pkg)
+  local this_id = record(sb.pkg).run_id
+  local said = r.stdout
+  local named = said:find("failed in " .. first_id .. " (", 1, true)
+  local failure = said:find("red on its first execution only", 1, true)
+  t:expect(named ~= nil, "the failing run is named with when it started:\n" .. said):is_true()
+  t:expect(failure ~= nil and named < failure, "before the failure it printed"):is_true()
+  t:expect(said, "the failure is that run's"):contains("its failure there:")
+  t:expect(said, "and this run passed it"):contains("passed here in " .. this_id)
+  local utc = os.date("!%Y-%m-%dT%H:%M:%SZ", ms // 1000)
+  t:expect(said, "its start, read from its id, in UTC"):contains(first_id .. " (" .. utc .. ")")
+
+  local j = shell.run(prova.bin .. " --json", { cwd = sb.pkg, env = { PROVA_VAR_DIR = "" } })
+  local finished
+  for line in (j.stdout or ""):gmatch("[^\n]+") do
+    local ok, e = pcall(json.decode, line)
+    if ok and type(e) == "table" and e.type == "run_finished" then
+      finished = e
+    end
+  end
+  t:expect(finished, "a run_finished event"):never():is_nil()
+  t:expect(#(finished.flakes or {}), "its flakes listed"):equals(1)
+  local f = finished.flakes[1]
+  t:expect(f.test):equals("widget_test › flaky")
+  t:expect(f.failedRun, "the run that failed, not this one"):equals(first_id)
+  t:expect(f.failedAt):equals(utc)
+  t:expect(f.firstFailure):contains("red on its first execution only")
+end)
+
 prova.test("--flakes=warn reports a flake without failing — and the verdict is still flaky", {
   requires = { "git" },
   covers = "docs/design/flakes.md#exit",
