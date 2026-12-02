@@ -137,3 +137,22 @@ prova.test("a fold of another schema is said by name, left as it is, and read by
   t:expect(owed.stdout, "owed says it too:\n" .. owed.stdout):contains("cliffs unread:")
   t:expect(owed.stdout):never():contains("CLIFF ")
 end)
+
+prova.test("a fold the store fails to read is said, left byte for byte, and no cliff is claimed from it", function(t)
+  -- L m/64037: a read that fails (today's AIML EINTR, here a refused open) hasn't shown the bytes are bad, so it
+  -- is never "start over": that put would overwrite good history (rule 5). Red before: the fold was rewritten.
+  local pkg = package(t)
+  seed(pkg, 3, 4)
+  local kept = pkg .. "/.prova/var/last-skips.json"
+  local before = fs.read(kept)
+  shell.run({ "chmod", "0000", kept })
+  t:defer(function() shell.run({ "chmod", "0644", kept }) end)
+  local r = run(pkg)
+  shell.run({ "chmod", "0644", kept })
+  t:expect(count(r.stdout, "could not read the skip fold"), "said once:\n" .. r.stdout):equals(1)
+  t:expect(r.stdout, "left, never started over"):contains("left as it is")
+  t:expect(r.stdout):never():contains("starts over")
+  t:expect(r.stdout, "no cliff from a fold it couldn't read"):never():contains("CLIFF")
+  t:expect(r.stdout):contains("cliffs unread:")
+  t:expect(fs.read(kept), "the kept history is byte for byte what it was"):equals(before)
+end)

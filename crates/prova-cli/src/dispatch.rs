@@ -995,7 +995,7 @@ fn store_run_record(
     full_run: bool,
     measurements: &[prova_core::Measurement],
     journal_plan: Option<&JournalPlan>,
-) -> Vec<record::ReminderEntry> {
+) -> (Vec<record::ReminderEntry>, Option<String>) {
     // The attention account (docs/design/reminders.md): conditions evaluate HERE — during
     // the run, in a phase after the proofs — and only against a FULL manifest run, the same
     // soundness rule as --unreferenced (a selection, --promises, or --falsify produces a
@@ -1073,10 +1073,13 @@ fn store_run_record(
     record::store(home, &rec, cli.record_to.as_deref());
     // The skip-cliff fold (crate::cliffs): a plant's or a falsify's rows are not the tree's own, and a
     // not-now run judged nothing.
-    if let Some(h) = home.as_ref().filter(|_| cli.plant.is_none() && !cli.falsify && !prova_core::admission_refused()) {
-        crate::cliffs::observe(h, &rec);
-    }
-    reminders
+    // Why this run's cliffs go unsaid, handed to the run's end by value (never a process static, which a
+    // second run in one process would read as its own, L m/64037).
+    let cliffs_unread = home
+        .as_ref()
+        .filter(|_| cli.plant.is_none() && !cli.falsify && !prova_core::admission_refused())
+        .and_then(|h| crate::cliffs::observe(h, &rec));
+    (reminders, cliffs_unread)
 }
 
 /// An explicit selection that matched NOTHING is an error, not a green run.
