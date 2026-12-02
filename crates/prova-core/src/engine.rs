@@ -426,7 +426,9 @@ pub type AttachedRegistry = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
 pub(crate) enum ConductSlot {
     Conducting,
     Ready(serde_json::Value),
-    Poisoned(String),
+    /// The failure said, and its `prova.infra` cause when the factory raised one, so every consumer, the first and each
+    /// replay, fails as infra and never as red (ergon:E/prova-eintr-fixture-infra).
+    Poisoned(String, Option<crate::ledger::Infra>),
 }
 
 /// The run-wide conduct store, keyed by fixture NAME (the run-level contract — Lua states have

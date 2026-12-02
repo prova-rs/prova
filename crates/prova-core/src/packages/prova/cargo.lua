@@ -21,6 +21,12 @@ local settings = {
   junit = "junit.xml", -- that profile's junit file name, under <target>/nextest/<profile>/
   args = {},           -- extra `cargo nextest run` arguments (features, --test-threads, …)
   run = {},            -- extra `shell.run` options for the conduct: `env`, `sample`, `idle_timeout`
+  -- A conduct that writes no junit and whose own output carries one of these is the host's, never the change's: said
+  -- by prova.infra (kind "host"), so a gate asks again rather than calling it red (ergon:E/prova-eintr-fixture-infra).
+  -- The default is the operating system's own words for an interrupted call (ld's "errno=4 (Interrupted system call)",
+  -- cargo's "failed to determine current working directory: Interrupted system call"). A house may add signs; a sign
+  -- that a test's own output could carry ("timed out") would turn a real red into infra, so it never belongs here.
+  infra_signs = { "Interrupted system call" },
 }
 
 --- Set the conduct's nextest profile, junit file name and extra arguments. Call it where the
@@ -29,7 +35,7 @@ local settings = {
 function cargo.configure(opts)
   for k, v in pairs(opts or {}) do
     if settings[k] == nil then
-      error("prova.cargo.configure: unknown option " .. tostring(k) .. " (profile, junit, args, run)", 2)
+      error("prova.cargo.configure: unknown option " .. tostring(k) .. " (profile, junit, args, run, infra_signs)", 2)
     end
     settings[k] = v
   end
@@ -289,6 +295,13 @@ cargo.accounts = prova.fixture("prova.cargo.accounts", Scope.Run, function()
       -- crate::plant) knows its readers judged nothing, whoever they are.
       for _, s in ipairs(stale) do junit.load(scratch .. "/" .. s.name .. ".xml") end
       local own = own_output(ran.stdout) .. "\n" .. own_output(ran.stderr)
+      for _, sign in ipairs(settings.infra_signs) do
+        if (ran.stdout or ""):find(sign, 1, true) or (ran.stderr or ""):find(sign, 1, true) then
+          prova.infra(string.format("prova.cargo: nextest exited %s and wrote no junit, its output naming the host's "
+            .. "%q (so this is no verdict on the change); the whole run's output is %s:\n%s",
+            tostring(ran.code), sign, whole_output, tail(own, 60)), { kind = "host" })
+        end
+      end
       error(string.format("prova.cargo: nextest exited %s and wrote no junit at %s (is junit enabled "
         .. "for profile %q?); the last of nextest's own output (the whole run's is %s):\n%s",
         tostring(ran.code), artifact, settings.profile, whole_output, tail(own, 60)), 0)

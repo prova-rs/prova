@@ -188,3 +188,39 @@ prova.test("a workspace cargo cannot read says cargo's error, never that a modul
   t:expect(r.stdout, "the failure's cause is infra, by value"):contains('"cause":"infra"')
   t:expect(r.stdout, "never the misleading member error"):never():contains("is no workspace member's directory")
 end)
+
+--- A conduct that writes no junit because the host interrupted a call (ld's "errno=4 (Interrupted system call)" on a
+--- build volume, cargo's own getcwd) is the host's, said as infra kind "host", so a gate asks again rather than
+--- bouncing the change (ergon:E/prova-eintr-fixture-infra, L m/44686's packaging twin). Any other no-junit exit, a
+--- real link error or a crate cargo can't find, stays red. A stand-in `cargo` speaks for `nextest` alone and hands
+--- every other call to the real one.
+for _, case in ipairs({
+  { case = "ld's EINTR is infra, kind host", says = "ld: multiple errors: file cannot be open()ed, errno=4 (Interrupted system call)", infra = true },
+  { case = "a real link error stays red", says = "Undefined symbols for architecture arm64", infra = false },
+  { case = "a crate cargo can't find stays red", says = "error[E0463]: can't find crate for `x`", infra = false },
+}) do
+prova.test("a no-junit conduct is infra only on the host's own words: " .. case.case, {
+  requires = { "cargo", "cargo-nextest", "git" },
+  covers = "docs/plans/module-proofs.md#2-the-adapter-answers-one-question",
+  timeout = "600s",
+}, function(t)
+  local ws = t:use(workspace)
+  local bin = t:tempdir() .. "/bin"
+  fs.mkdir(bin)
+  local real = shell.run({ "sh", "-c", "command -v cargo" }).stdout:gsub("%s+$", "")
+  fs.write(bin .. "/cargo", string.format(
+    '#!/bin/sh\nif [ "$1" = nextest ]; then echo %q >&2; exit 101; fi\nexec %q "$@"\n', case.says, real))
+  shell.run({ "chmod", "+x", bin .. "/cargo" })
+  local r = run(ws, "--format json", { PATH = bin .. ":" .. os.getenv("PATH") })
+  t:expect(r.code, "red either way:\n" .. r.stdout):never():equals(0)
+  if case.infra then
+    t:expect(r.stdout, "the cause is infra, by value"):contains('"cause":"infra"')
+    t:expect(r.stdout, "of kind host"):contains('"host"')
+    -- Every proof reading the run-wide account fails as infra, the first and each memoized replay alike.
+    local _, infra = r.stdout:gsub('"cause":"infra"', "")
+    t:expect(infra, "each of the workspace's three module proofs is infra:\n" .. r.stdout):gte(3)
+  else
+    t:expect(r.stdout, "never infra"):never():contains('"cause":"infra"')
+  end
+end)
+end

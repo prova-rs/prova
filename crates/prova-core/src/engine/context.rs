@@ -249,11 +249,18 @@ async fn resolve_run_scoped(lua: &Lua, this: &Ctx, def: &FixtureDef) -> mlua::Re
                     drop(slots);
                     return crate::modules::formats::json_value_to_lua(lua, &v);
                 }
-                Some(ConductSlot::Poisoned(err)) => {
-                    return Err(mlua::Error::RuntimeError(format!(
-                        "fixture {:?} already failed in this run — memoized, not re-provisioned: {err}",
-                        def.name
-                    )));
+                Some(ConductSlot::Poisoned(err, infra)) => {
+                    // A factory that failed as infra replays as infra, across workers too (herald 18c4443a8983).
+                    return Err(match infra {
+                        Some(i) => mlua::Error::external(super::setup::InfraCause(
+                            format!("fixture {:?} already failed in this run, memoized: {}", def.name, i.line),
+                            i.kind.clone(),
+                        )),
+                        None => mlua::Error::RuntimeError(format!(
+                            "fixture {:?} already failed in this run — memoized, not re-provisioned: {err}",
+                            def.name
+                        )),
+                    });
                 }
                 Some(ConductSlot::Conducting) => {}
             }
@@ -289,6 +296,7 @@ async fn resolve_run_scoped(lua: &Lua, this: &Ctx, def: &FixtureDef) -> mlua::Re
                     self.name.clone(),
                     crate::engine::ConductSlot::Poisoned(
                         "the conduct was abandoned before settling (cancelled or panicked)".into(),
+                        None,
                     ),
                 );
             }
@@ -305,16 +313,7 @@ async fn resolve_run_scoped(lua: &Lua, this: &Ctx, def: &FixtureDef) -> mlua::Re
         ..this.clone()
     };
     let child_ud = lua.create_userdata(child)?;
-    let settled = match def.factory.call_async::<Value>(child_ud).await {
-        Ok(value) => match crate::modules::formats::lua_value_to_json(lua, &value) {
-            Ok(json) => Ok(json),
-            Err(e) => Err(format!(
-                "a run-scoped fixture's value must be plain data (JSON-serializable) — it \
-                 crosses Lua states, so functions and userdata cannot travel: {e}"
-            )),
-        },
-        Err(e) => Err(e.to_string()),
-    };
+    let settled = run_factory(lua, def, child_ud).await;
     let result = {
         let mut slots = store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match settled {
@@ -323,14 +322,44 @@ async fn resolve_run_scoped(lua: &Lua, this: &Ctx, def: &FixtureDef) -> mlua::Re
                 slots.insert(key.clone(), ConductSlot::Ready(json));
                 out
             }
-            Err(msg) => {
-                slots.insert(key.clone(), ConductSlot::Poisoned(msg.clone()));
-                Err(mlua::Error::RuntimeError(msg))
+            Err((msg, infra)) => {
+                slots.insert(key.clone(), ConductSlot::Poisoned(msg.clone(), infra.clone()));
+                Err(match infra {
+                    // The whole of what was said, its first line the cause's own.
+                    Some(i) => mlua::Error::external(super::setup::InfraCause(
+                        msg.strip_prefix("infra: ").unwrap_or(&msg).to_owned(),
+                        i.kind,
+                    )),
+                    None => mlua::Error::RuntimeError(msg),
+                })
             }
         }
     };
     settle.done = true;
     result
+}
+
+/// A run-scoped fixture's factory, run: its value as JSON (it crosses Lua states), or what it said with its
+/// `prova.infra` cause kept by type, so every consumer fails as infra too (ergon:E/prova-eintr-fixture-infra).
+async fn run_factory(
+    lua: &Lua,
+    def: &FixtureDef,
+    child_ud: mlua::AnyUserData,
+) -> Result<serde_json::Value, (String, Option<crate::ledger::Infra>)> {
+    match def.factory.call_async::<Value>(child_ud).await {
+        Ok(value) => match crate::modules::formats::lua_value_to_json(lua, &value) {
+            Ok(json) => Ok(json),
+            Err(e) => Err((
+                format!(
+                    "a run-scoped fixture's value must be plain data (JSON-serializable) — it \
+                     crosses Lua states, so functions and userdata cannot travel: {e}"
+                ),
+                None,
+            )),
+        },
+        // Its infra cause kept by type, never only its text, so the first consumer fails as infra too.
+        Err(e) => Err((e.to_string(), super::setup::infra_cause(&e))),
+    }
 }
 
 impl UserData for Ctx {
