@@ -57,11 +57,7 @@ impl Fake {
         self.with(|d| {
             let write = what.starts_with("append") || what.starts_with("put");
             d.calls.push(what);
-            if d.down || (write && d.writes_down) {
-                Err(tonic::Status::unavailable("down"))
-            } else {
-                Ok(())
-            }
+            if d.down || (write && d.writes_down) { Err(tonic::Status::unavailable("down")) } else { Ok(()) }
         })
     }
 
@@ -116,7 +112,15 @@ impl State for Fake {
     async fn put(&self, r: tonic::Request<PutRequest>) -> Result<tonic::Response<PutReply>, tonic::Status> {
         let r = r.into_inner();
         self.call(format!("put {} {}", kind_name(r.kind), r.key)).await?;
-        self.with(|d| d.keyed.insert((r.kind, r.key), r.bytes));
+        // Put-once: the same bytes are answered as done, other bytes are refused; never replaced.
+        self.with(|d| match d.keyed.get(&(r.kind, r.key.clone())) {
+            Some(there) if *there == r.bytes => Ok(()),
+            Some(_) => Err(tonic::Status::already_exists("another record holds this key")),
+            None => {
+                d.keyed.insert((r.kind, r.key), r.bytes);
+                Ok(())
+            }
+        })?;
         self.reply(PutReply {})
     }
 
@@ -274,6 +278,45 @@ fn appends_during_an_outage_are_kept_unsent_then_sent_and_read_back() {
             let read = d.calls.iter().rposition(|c| *c == format!("get KIND_FLAKES {key}"));
             assert!(matches!((sent, read), (Some(s), Some(r)) if r > s), "{key} sent then read back: {:?}", d.calls);
         }
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Put-once: a run record the service already holds with the same bytes is settled as sent, said as
+/// nothing, and put once only.
+#[test]
+fn a_put_of_a_record_already_there_with_the_same_bytes_settles() {
+    let (fake, address) = serve();
+    fake.with(|d| d.keyed.insert((proto::Kind::Runs as i32, "run-1-1".into()), b"{\"run\":1}".to_vec()));
+    let dir = temp("put-same");
+    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+    store.put(Kind::Runs, "run-1-1", b"{\"run\":1}").unwrap();
+    store.flush(Duration::from_secs(10)).unwrap();
+    assert!(outbox(&dir).is_empty());
+    assert!(store.said().is_empty(), "nothing to say: {:?}", store.said());
+    fake.with(|d| assert_eq!(d.calls.iter().filter(|c| c.starts_with("put")).count(), 1, "{:?}", d.calls));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Put-once: a run record whose key holds other bytes on the service is a conflict, read back by
+/// value, said once by name, its envelope dropped (the files keep it) and never sent again.
+#[test]
+fn a_put_under_a_key_holding_other_bytes_is_a_named_conflict_never_resent() {
+    let (fake, address) = serve();
+    fake.with(|d| d.keyed.insert((proto::Kind::Runs as i32, "run-1-1".into()), b"{\"theirs\":1}".to_vec()));
+    let dir = temp("put-conflict");
+    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+    store.put(Kind::Runs, "run-1-1", b"{\"mine\":1}").unwrap();
+    store.flush(Duration::from_secs(10)).unwrap();
+    assert!(outbox(&dir).is_empty(), "settled, not owed");
+    assert_eq!(store.files().get(Kind::Runs, "run-1-1").unwrap().as_deref(), Some(&b"{\"mine\":1}"[..]));
+    let said = store.said();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("conflict") && said[0].contains("run-1-1"), "{said:?}");
+    fake.with(|d| {
+        assert_eq!(d.calls.iter().filter(|c| c.starts_with("put")).count(), 1, "never resent: {:?}", d.calls);
+        assert!(d.calls.iter().any(|c| c == "get KIND_RUNS run-1-1"), "read back by value: {:?}", d.calls);
+        assert_eq!(d.keyed[&(proto::Kind::Runs as i32, "run-1-1".into())], b"{\"theirs\":1}", "never replaced");
     });
     let _ = std::fs::remove_dir_all(&dir);
 }

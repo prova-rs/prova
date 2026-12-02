@@ -24,6 +24,14 @@
 //! name ([`Action::Lost`]). Only a positively different record is a loss; a read back that is not
 //! answered settles nothing, and the write stays owed.
 //!
+//! ## Put-once
+//!
+//! A record is immutable on the service: a second write under a key with the same bytes is answered
+//! as done, and with different bytes is refused "another record holds this key" ([`Event::Conflict`]).
+//! The machine never takes that answer on its word: it reads the key back by value, so the write's
+//! own bytes there settle it as sent and other bytes settle it as a conflict, said by name
+//! ([`Action::Lost`]). It is never sent again on a conflict alone.
+//!
 //! ## D's must: an outage never gaps the record
 //!
 //! A write queued while the service does not answer is marked unsent in the outbox
@@ -112,6 +120,9 @@ pub enum Event {
     Appended { ok: bool },
     /// The head write's send went unanswered.
     AppendUnanswered,
+    /// The service answered the head write "another record holds this key" (put-once's
+    /// ALREADY_EXISTS): it is read back by value to tell its own bytes from a conflict.
+    Conflict,
     /// What a read back of the head write found.
     ReadBack(Found),
     /// The service does not answer (a dial, a probe or a read back failed).
@@ -140,8 +151,8 @@ pub enum Action {
     MarkSent(Id),
     /// Mark the write's outbox envelope unsent: it is owed to the service and stays until it is.
     MarkUnsent(Id),
-    /// Another writer's record holds the write's key: say so by name and drop the envelope (the file
-    /// store keeps its own copy).
+    /// Another writer's record holds the write's key (a conflict): say so by name and drop the
+    /// envelope (the file store keeps its own copy). Never sent again.
     Lost(Id),
     /// The service refused the write by name: say so and drop the envelope (the file store keeps it).
     Refused(Id),
@@ -256,6 +267,7 @@ impl Machine {
             (State::Unopened { .. }, Event::Due) if due => self.go_local(now, &mut out),
             (State::Following { in_flight: Some(_) }, Event::Appended { ok }) => self.appended(now, ok, &mut out),
             (State::Following { in_flight: Some(_) }, Event::AppendUnanswered) => self.unanswered(now, &mut out),
+            (State::Following { in_flight: Some(_) }, Event::Conflict) => self.conflict(now, &mut out),
             (State::Following { in_flight: Some(_) }, Event::Due) if due => self.unanswered(now, &mut out),
             (State::Following { .. }, Event::ServiceDown) => self.go_local(now, &mut out),
             (State::Unclear { .. }, Event::ReadBack(found)) => self.read_back(now, found, &mut out),
@@ -326,6 +338,16 @@ impl Machine {
         self.queue.pop_front();
         out.push(if ok { Action::MarkSent(id) } else { Action::Refused(id) });
         self.pump(now, out);
+    }
+
+    /// Put-once's "another record holds this key": an answer, so a read back finding nothing counts
+    /// against [`MAX_RESENDS`]; the read back by value tells the write's own bytes from a conflict.
+    fn conflict(&mut self, now: Millis, out: &mut Vec<Action>) {
+        let Some(head) = self.queue.front_mut() else { return };
+        head.answered = true;
+        head.maybe_landed = true;
+        out.push(Action::ReadBack(head.id.clone()));
+        self.state = State::Unclear { due: now + self.bounds.reply };
     }
 
     fn unanswered(&mut self, now: Millis, out: &mut Vec<Action>) {

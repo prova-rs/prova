@@ -6,8 +6,12 @@
 //
 // Every write carries a key the writer chose, so an unanswered write is settled by reading it back by
 // value (rule 5): Get(kind, key) answering the writer's own bytes means it landed, no record means
-// send it again, and different bytes under that key mean another writer's record holds it (the write
-// is lost, by name).
+// send it again, and different bytes under that key mean another writer's record holds it (a
+// conflict: the write is not there, said by name, never sent again).
+//
+// A record is immutable once written (put-once): every write under a key is answered the same way,
+// whether it is an Append or a Put. The same key with the same bytes is answered as done (the record
+// is already there), and the same key with different bytes is refused ALREADY_EXISTS.
 syntax = "proto3";
 
 package prova.state.v1;
@@ -27,13 +31,15 @@ enum Kind {
 }
 
 service State {
-  // Append one record to a log kind under the writer's own key. Idempotent by key: the same key with
+  // Append one record to a log kind under the writer's own key. Put-once by key: the same key with
   // the same bytes answers the position it already holds; the same key with different bytes is
   // ALREADY_EXISTS (another writer's record holds it).
   rpc Append(AppendRequest) returns (AppendReply);
   // The record under a key: a keyed kind's record, or the log record appended under that key.
   rpc Get(GetRequest) returns (GetReply);
-  // Write a keyed kind's whole record, replacing any record under that key.
+  // Write a keyed kind's whole record under the writer's own key, once. Put-once by key, as Append
+  // is: the same key with the same bytes is answered as done, and the same key with different bytes is
+  // ALREADY_EXISTS. A record is never replaced.
   rpc Put(PutRequest) returns (PutReply);
   // The keys a kind holds, sorted.
   rpc List(ListRequest) returns (ListReply);

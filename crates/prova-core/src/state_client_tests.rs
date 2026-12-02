@@ -66,6 +66,44 @@ fn an_unanswered_append_that_reads_back_another_record_is_lost_by_name() {
     assert_eq!(m.owed(), [id("b")]);
 }
 
+/// Put-once: a send answered "another record holds this key" (ALREADY_EXISTS) is read back by value,
+/// never sent again: the write's own bytes there settle it as sent, other bytes are a conflict, said by
+/// name, and the next write goes on.
+#[test]
+fn a_conflict_answer_is_read_back_and_settled_never_resent() {
+    let mut m = following();
+    m.handle(1, Event::Queued { id: id("a"), unsent: false });
+    m.handle(2, Event::Queued { id: id("b"), unsent: false });
+    assert_eq!(m.handle(3, Event::Conflict), [Action::ReadBack(id("a"))]);
+    assert!(matches!(m.state(), State::Unclear { .. }));
+    assert_eq!(m.handle(4, Event::ReadBack(Found::Other)), [Action::Lost(id("a")), Action::Send(id("b"))]);
+    assert_eq!(m.handle(5, Event::Conflict), [Action::ReadBack(id("b"))]);
+    assert_eq!(m.handle(6, Event::ReadBack(Found::Own)), [Action::MarkSent(id("b"))], "same bytes: settled");
+    assert!(m.owed().is_empty());
+}
+
+/// A conflict answer whose read back finds nothing (a service that says a record holds the key and
+/// holds none) is resent only within [`MAX_RESENDS`], then refused by name: never a retry loop.
+#[test]
+fn a_conflict_that_reads_back_absent_is_bounded() {
+    let mut m = following();
+    m.handle(1, Event::Queued { id: id("a"), unsent: false });
+    let mut t = 2;
+    let mut refused = false;
+    for _ in 0..=MAX_RESENDS + 1 {
+        assert_eq!(m.handle(t, Event::Conflict), [Action::ReadBack(id("a"))]);
+        let acts = m.handle(t + 1, Event::ReadBack(Found::Absent));
+        m.check().unwrap();
+        if acts == [Action::Refused(id("a"))] {
+            refused = true;
+            break;
+        }
+        assert_eq!(acts, [Action::Resend(id("a"))]);
+        t += 2;
+    }
+    assert!(refused && m.owed().is_empty(), "refused by name within the bound");
+}
+
 /// A write made while the service does not answer is marked unsent and stays owed; when a probe
 /// finds the service again it is sent, then read back by value before the outbox lets it go.
 #[test]
@@ -169,6 +207,7 @@ fn alphabet(next: usize) -> Vec<Event> {
         Event::Appended { ok: true },
         Event::Appended { ok: false },
         Event::AppendUnanswered,
+        Event::Conflict,
         Event::ReadBack(Found::Own),
         Event::ReadBack(Found::Absent),
         Event::ReadBack(Found::Other),

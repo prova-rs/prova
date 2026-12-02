@@ -12,6 +12,10 @@
 //! run records by run id ([`Kind::Runs`], `Put`). The reuse store never does, and is never read from
 //! it (D's ruling 2: cross-host reuse is a trust decision, off by default); the latest-run record and
 //! the outbox are this host's own.
+//!
+//! Records are put once on the service: a write under a key holding other bytes is answered
+//! ALREADY_EXISTS, read back by value, and said by name as a conflict if the bytes there are not its
+//! own ([`crate::state_client`]'s put-once). It is never sent again.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -177,6 +181,28 @@ struct Host {
     /// Every id ever queued here: a write recovered from the outbox and then handed in again by
     /// this same store is queued once.
     seen: std::collections::HashSet<Id>,
+    /// What this store has said, in order (each line also goes to stderr).
+    said: Said,
+}
+
+/// What a store has said by name, kept so the rows can read it back (each line also goes to stderr).
+#[derive(Debug, Clone, Default)]
+struct Said(Arc<Mutex<Vec<String>>>);
+
+impl Said {
+    /// Keep `line`, and print it unless `quiet` (said already, by another store in this process).
+    fn say(&self, line: String, quiet: bool) {
+        if !quiet {
+            eprintln!("{line}");
+        }
+        if let Ok(mut lines) = self.0.lock() {
+            lines.push(line);
+        }
+    }
+
+    fn lines(&self) -> Vec<String> {
+        self.0.lock().map(|l| l.clone()).unwrap_or_default()
+    }
 }
 
 /// What an awaited call came to: its value, or the machine's deadline passing first.
@@ -230,7 +256,7 @@ impl Host {
                 None
             }
             Action::Lost(id) => {
-                self.say_dropped(&id, "holds another record under its key, so this write is lost there");
+                self.say_dropped(&id, "holds other bytes under this record's key (a conflict: records are put once), so this write is not there");
                 None
             }
             Action::Refused(id) => {
@@ -238,14 +264,13 @@ impl Host {
                 None
             }
             Action::SayLocal => {
-                if !SAID_LOCAL.swap(true, Ordering::Relaxed) {
-                    eprintln!(
-                        "prova: the state service {} does not answer: this run keeps its state in its files ({}) \
-                         and sends what it owes when the service answers",
-                        self.address,
-                        self.files.location(Kind::Outbox)
-                    );
-                }
+                let line = format!(
+                    "prova: the state service {} does not answer: this run keeps its state in its files ({}) \
+                     and sends what it owes when the service answers",
+                    self.address,
+                    self.files.location(Kind::Outbox)
+                );
+                self.said.say(line, SAID_LOCAL.swap(true, Ordering::Relaxed));
                 None
             }
         }
@@ -283,6 +308,7 @@ impl Host {
         };
         match sent {
             Within::Done(Ok(())) => Event::Appended { ok: true },
+            Within::Done(Err(s)) if s.code() == tonic::Code::AlreadyExists => Event::Conflict,
             Within::Done(Err(s)) if !unanswered(&s) => Event::Appended { ok: false },
             Within::Done(Err(_)) => Event::AppendUnanswered,
             Within::Late => Event::Due,
@@ -331,10 +357,11 @@ impl Host {
 
     fn say_dropped(&mut self, id: &str, what: &str) {
         if let Some(env) = self.owed.get(id) {
-            eprintln!(
+            let line = format!(
                 "prova: the state service {} {what} ({} {}); this host's files keep it",
                 self.address, env.kind, env.key
             );
+            self.said.say(line, false);
         }
         self.settle(id);
     }
@@ -463,6 +490,7 @@ pub struct ServiceStore {
     bounds: Bounds,
     time: Arc<dyn StateTime>,
     worker: std::sync::OnceLock<Option<std::sync::Mutex<Worker>>>,
+    said: Said,
 }
 
 impl ServiceStore {
@@ -485,7 +513,19 @@ impl ServiceStore {
         bounds: Bounds,
         time: Arc<dyn StateTime>,
     ) -> ServiceStore {
-        ServiceStore { files, address: address.into(), bounds, time, worker: std::sync::OnceLock::new() }
+        ServiceStore {
+            files,
+            address: address.into(),
+            bounds,
+            time,
+            worker: std::sync::OnceLock::new(),
+            said: Said::default(),
+        }
+    }
+
+    /// What this store has said by name so far (an outage, a conflict, a refusal), in order.
+    pub fn said(&self) -> Vec<String> {
+        self.said.lines()
     }
 
     /// The file store under it.
@@ -513,6 +553,7 @@ impl ServiceStore {
             time: Arc::clone(&self.time),
             in_flight: Arc::clone(&in_flight),
             seen: std::collections::HashSet::new(),
+            said: self.said.clone(),
         };
         let earlier = self.files.keys(Kind::Outbox).unwrap_or_default();
         let (tx, rx) = mpsc::channel();
