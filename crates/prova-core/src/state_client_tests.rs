@@ -104,6 +104,27 @@ fn a_conflict_that_reads_back_absent_is_bounded() {
     assert!(refused && m.owed().is_empty(), "refused by name within the bound");
 }
 
+/// A read back the service answers "past retention" settles the write, said once by name, and it is
+/// never sent again: whether it was sent unanswered, recovered unsent, or answered and confirmed.
+#[test]
+fn a_read_back_past_retention_settles_and_is_never_resent() {
+    let mut m = following();
+    m.handle(1, Event::Queued { id: id("a"), unsent: false });
+    m.handle(2, Event::AppendUnanswered);
+    assert_eq!(m.handle(3, Event::ReadBack(Found::PastRetention)), [Action::PastRetention(id("a"))]);
+    assert!(m.owed().is_empty());
+    let mut m = Machine::new(0, B);
+    m.handle(0, Event::Queued { id: id("old"), unsent: true });
+    assert_eq!(m.handle(1, Event::Opened), [Action::ReadBack(id("old"))]);
+    m.handle(1, Event::Queued { id: id("new"), unsent: false });
+    assert_eq!(
+        m.handle(2, Event::ReadBack(Found::PastRetention)),
+        [Action::PastRetention(id("old")), Action::Send(id("new"))],
+        "settled, and the next write goes on"
+    );
+    m.check().unwrap();
+}
+
 /// A write made while the service does not answer is marked unsent and stays owed; when a probe
 /// finds the service again it is sent, then read back by value before the outbox lets it go.
 #[test]
@@ -211,6 +232,7 @@ fn alphabet(next: usize) -> Vec<Event> {
         Event::ReadBack(Found::Own),
         Event::ReadBack(Found::Absent),
         Event::ReadBack(Found::Other),
+        Event::ReadBack(Found::PastRetention),
         Event::ServiceDown,
         Event::ServiceUp,
         Event::Due,
@@ -264,7 +286,7 @@ fn step(m: &mut Machine, model: &mut Model, e: Event) -> Result<(), String> {
                 }
             }
             Action::ReadBack(i) => model.reading = Some(i),
-            Action::MarkSent(i) | Action::Lost(i) | Action::Refused(i) => {
+            Action::MarkSent(i) | Action::Lost(i) | Action::Refused(i) | Action::PastRetention(i) => {
                 if !model.settled.insert(i.clone()) {
                     return Err(format!("{i} settled twice"));
                 }

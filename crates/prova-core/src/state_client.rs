@@ -22,7 +22,9 @@
 //! its key: the write's own bytes there mean it landed ([`Action::MarkSent`]), nothing there means
 //! send it again ([`Action::Resend`]), and another writer's bytes there mean it is lost, said by
 //! name ([`Action::Lost`]). Only a positively different record is a loss; a read back that is not
-//! answered settles nothing, and the write stays owed.
+//! answered settles nothing, and the write stays owed. A fourth answer, past retention
+//! ([`Found::PastRetention`]), settles the write too: the service no longer keeps records that old,
+//! so sending it again could never land; it is said once by name ([`Action::PastRetention`]).
 //!
 //! ## Put-once
 //!
@@ -106,6 +108,9 @@ pub enum Found {
     Absent,
     /// Different bytes under the key: another writer's record holds it.
     Other,
+    /// No record under the key, because the key is past the service's retention: whatever was written
+    /// under it has aged out. Settled; never sent again.
+    PastRetention,
 }
 
 /// What happened, as the host saw it.
@@ -156,6 +161,9 @@ pub enum Action {
     Lost(Id),
     /// The service refused the write by name: say so and drop the envelope (the file store keeps it).
     Refused(Id),
+    /// A read back found the write's key past the service's retention: say so once by name and drop
+    /// the envelope (the file store keeps it). Never sent again.
+    PastRetention(Id),
     /// Say, once, by name, that the service does not answer and the files serve.
     SayLocal,
 }
@@ -370,6 +378,10 @@ impl Machine {
             Found::Other => {
                 self.queue.pop_front();
                 out.push(Action::Lost(id));
+            }
+            Found::PastRetention => {
+                self.queue.pop_front();
+                out.push(Action::PastRetention(id));
             }
             Found::Absent if head.answered && head.resends >= MAX_RESENDS => {
                 self.queue.pop_front();

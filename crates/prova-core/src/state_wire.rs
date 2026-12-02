@@ -109,8 +109,14 @@ impl Wire {
 
     /// The record under `key`, or `None`.
     pub async fn get(&self, kind: proto::Kind, key: &str) -> Result<Option<Vec<u8>>, tonic::Status> {
+        Ok(self.get_reply(kind, key).await?.bytes)
+    }
+
+    /// The whole answer for `key`: its bytes, or none and whether that is because the key is past the
+    /// kind's retention.
+    pub async fn get_reply(&self, kind: proto::Kind, key: &str) -> Result<proto::GetReply, tonic::Status> {
         let req = proto::GetRequest { kind: kind.into(), key: key.into() };
-        Ok(self.client.clone().get(req).await?.into_inner().bytes)
+        Ok(self.client.clone().get(req).await?.into_inner())
     }
 
     /// Write the whole record `key`.
@@ -119,9 +125,32 @@ impl Wire {
         self.client.clone().put(req).await.map(|_| ())
     }
 
-    /// The keys `kind` holds.
+    /// Every key `kind` holds, sorted, read a page at a time. A service that answers a page token it
+    /// already gave (or one that does not go forward) ends the walk rather than looping on it.
     pub async fn list(&self, kind: proto::Kind) -> Result<Vec<String>, tonic::Status> {
-        Ok(self.client.clone().list(proto::ListRequest { kind: kind.into() }).await?.into_inner().keys)
+        let mut keys = Vec::new();
+        let mut token = String::new();
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            let page = self.list_page(kind, &token, 0).await?;
+            keys.extend(page.keys);
+            if page.next_page_token.is_empty() || !seen.insert(page.next_page_token.clone()) {
+                return Ok(keys);
+            }
+            token = page.next_page_token;
+        }
+    }
+
+    /// One page of `kind`'s keys from `token` (empty: the first), at most `size` (0: the service's
+    /// choice), with the next page's token and the kind's retention cutoff.
+    pub async fn list_page(
+        &self,
+        kind: proto::Kind,
+        token: &str,
+        size: u32,
+    ) -> Result<proto::ListReply, tonic::Status> {
+        let req = proto::ListRequest { kind: kind.into(), page_token: token.into(), page_size: size };
+        Ok(self.client.clone().list(req).await?.into_inner())
     }
 
     /// Up to `max` of `kind`'s log records from `from` on, in order (fewer when the stream ends).
@@ -263,6 +292,10 @@ impl Host {
                 self.say_dropped(&id, "refused this write");
                 None
             }
+            Action::PastRetention(id) => {
+                self.say_dropped(&id, "no longer keeps records this old (past its retention), so this write is settled and never sent again");
+                None
+            }
             Action::SayLocal => {
                 let line = format!(
                     "prova: the state service {} does not answer: this run keeps its state in its files ({}) \
@@ -320,10 +353,15 @@ impl Host {
             return Event::ServiceDown;
         };
         let Some(kind) = env.store_kind().and_then(wire_kind) else { return Event::ReadBack(Found::Other) };
-        match self.within(wire.get(kind, &env.key)) {
-            Within::Done(Ok(Some(there))) if there == env.raw() => Event::ReadBack(Found::Own),
-            Within::Done(Ok(Some(_))) => Event::ReadBack(Found::Other),
-            Within::Done(Ok(None)) => Event::ReadBack(Found::Absent),
+        match self.within(wire.get_reply(kind, &env.key)) {
+            Within::Done(Ok(proto::GetReply { bytes: Some(there), .. })) if there == env.raw() => {
+                Event::ReadBack(Found::Own)
+            }
+            Within::Done(Ok(proto::GetReply { bytes: Some(_), .. })) => Event::ReadBack(Found::Other),
+            Within::Done(Ok(proto::GetReply { bytes: None, past_retention: true })) => {
+                Event::ReadBack(Found::PastRetention)
+            }
+            Within::Done(Ok(proto::GetReply { bytes: None, .. })) => Event::ReadBack(Found::Absent),
             Within::Done(Err(_)) | Within::Late => Event::ServiceDown,
         }
     }

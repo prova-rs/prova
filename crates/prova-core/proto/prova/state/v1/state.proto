@@ -41,7 +41,7 @@ service State {
   // is: the same key with the same bytes is answered as done, and the same key with different bytes is
   // ALREADY_EXISTS. A record is never replaced.
   rpc Put(PutRequest) returns (PutReply);
-  // The keys a kind holds, sorted.
+  // The keys a kind holds, sorted, a page at a time, with the kind's retention cutoff.
   rpc List(ListRequest) returns (ListReply);
   // A log kind's records from a position on, in append order, then each new one as it lands.
   rpc Follow(FollowRequest) returns (stream Record);
@@ -67,6 +67,11 @@ message GetRequest {
 message GetReply {
   // Absent when the kind holds no record under the key.
   optional bytes bytes = 1;
+  // True when the kind holds no record under the key because the key is past the kind's retention:
+  // whatever was written under it has aged out, or would have at once. A writer reading back an owed
+  // write takes this as settled and never sends it again. Absent (a service that predates the field)
+  // reads as false.
+  bool past_retention = 2;
 }
 
 message PutRequest {
@@ -79,10 +84,20 @@ message PutReply {}
 
 message ListRequest {
   Kind kind = 1;
+  // Where to go on from: a previous reply's next_page_token. Absent (empty) is the first page.
+  string page_token = 2;
+  // The most keys to answer in one reply; absent (0) lets the service choose.
+  uint32 page_size = 3;
 }
 
 message ListReply {
+  // This page's keys, sorted; every page's keys sort after the page before.
   repeated string keys = 1;
+  // Where the next page starts; absent (empty) when this is the last page.
+  string next_page_token = 2;
+  // The kind's retention cutoff, in epoch milliseconds: keys written before it are past retention and
+  // are no longer held. Absent (0) when the service keeps everything, or predates the field.
+  uint64 retained_from_ms = 3;
 }
 
 message FollowRequest {

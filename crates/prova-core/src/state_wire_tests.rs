@@ -32,6 +32,12 @@ struct Data {
     arrived: Option<std::sync::mpsc::Sender<String>>,
     /// Every call, in order (`append flakes <key>`, `get runs <key>`, …).
     calls: Vec<String>,
+    /// Keys past retention: a get answers no record and `past_retention`.
+    past: std::collections::BTreeSet<String>,
+    /// The most keys one List page answers (0: every key in one page).
+    page: usize,
+    /// The retention cutoff List answers.
+    retained_from_ms: u64,
 }
 
 #[derive(Clone, Default)]
@@ -102,11 +108,14 @@ impl State for Fake {
     async fn get(&self, r: tonic::Request<GetRequest>) -> Result<tonic::Response<GetReply>, tonic::Status> {
         let r = r.into_inner();
         self.call(format!("get {} {}", kind_name(r.kind), r.key)).await?;
-        let bytes = self.with(|d| {
+        let reply = self.with(|d| {
+            if d.past.contains(&r.key) {
+                return GetReply { bytes: None, past_retention: true };
+            }
             let logged = d.logs.get(&r.kind).and_then(|l| l.iter().find(|(k, _)| *k == r.key)).map(|(_, b)| b.clone());
-            logged.or_else(|| d.keyed.get(&(r.kind, r.key.clone())).cloned())
+            GetReply { bytes: logged.or_else(|| d.keyed.get(&(r.kind, r.key.clone())).cloned()), past_retention: false }
         });
-        Ok(tonic::Response::new(GetReply { bytes }))
+        Ok(tonic::Response::new(reply))
     }
 
     async fn put(&self, r: tonic::Request<PutRequest>) -> Result<tonic::Response<PutReply>, tonic::Status> {
@@ -126,9 +135,21 @@ impl State for Fake {
 
     async fn list(&self, r: tonic::Request<ListRequest>) -> Result<tonic::Response<ListReply>, tonic::Status> {
         let r = r.into_inner();
-        self.call(format!("list {}", kind_name(r.kind))).await?;
-        let keys = self.with(|d| d.keyed.keys().filter(|(k, _)| *k == r.kind).map(|(_, key)| key.clone()).collect());
-        Ok(tonic::Response::new(ListReply { keys }))
+        self.call(format!("list {} {}", kind_name(r.kind), r.page_token)).await?;
+        let reply = self.with(|d| {
+            let all = d.keyed.keys().filter(|(k, _)| *k == r.kind).map(|(_, key)| key.clone());
+            let after: Vec<String> = all.filter(|k| r.page_token.is_empty() || *k > r.page_token).collect();
+            let size = match (d.page, r.page_size as usize) {
+                (0, 0) => after.len(),
+                (0, n) | (n, 0) => n,
+                (a, b) => a.min(b),
+            };
+            let keys: Vec<String> = after.iter().take(size).cloned().collect();
+            let next_page_token =
+                if after.len() > keys.len() { keys.last().cloned().unwrap_or_default() } else { String::new() };
+            ListReply { keys, next_page_token, retained_from_ms: d.retained_from_ms }
+        });
+        Ok(tonic::Response::new(reply))
     }
 
     type FollowStream = std::pin::Pin<Box<dyn futures::Stream<Item = Result<Record, tonic::Status>> + Send>>;
@@ -319,6 +340,80 @@ fn a_put_under_a_key_holding_other_bytes_is_a_named_conflict_never_resent() {
         assert_eq!(d.keyed[&(proto::Kind::Runs as i32, "run-1-1".into())], b"{\"theirs\":1}", "never replaced");
     });
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Readers first: a Get answer from a service that predates `past_retention` (the field absent on
+/// the wire) reads as false, so an absent record there is still absent, never past retention.
+#[test]
+fn a_get_reply_without_past_retention_reads_as_false() {
+    use prost::Message as _;
+    // The older shape: only `bytes` (field 1), and here not even that: an absent record.
+    let old = GetReply::decode(&[][..]).unwrap();
+    assert_eq!(old, GetReply { bytes: None, past_retention: false });
+    let mut with_bytes = Vec::new();
+    prost::encoding::bytes::encode(1, &b"x".to_vec(), &mut with_bytes);
+    assert_eq!(
+        GetReply::decode(&with_bytes[..]).unwrap(),
+        GetReply { bytes: Some(b"x".to_vec()), past_retention: false }
+    );
+}
+
+/// A write recovered from the outbox whose read back the service answers "past retention" is settled
+/// as such: said once by name, its envelope dropped, never sent.
+#[test]
+fn a_recovered_write_past_retention_is_settled_said_once_never_sent() {
+    let (fake, address) = serve();
+    fake.with(|d| d.down = true);
+    let dir = temp("past-retention");
+    {
+        let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+        store.append(Kind::Flakes, b"{\"n\":1}\n").unwrap();
+        let _ = store.flush(Duration::from_millis(100));
+    }
+    let owed = outbox(&dir);
+    assert_eq!(owed.len(), 1, "owed from the earlier store");
+    fake.with(|d| {
+        d.down = false;
+        d.past.insert(owed[0].key.clone());
+        d.calls.clear();
+    });
+    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+    store.flush(Duration::from_secs(10)).unwrap();
+    assert!(outbox(&dir).is_empty(), "settled");
+    let said = store.said();
+    assert_eq!(said.iter().filter(|l| l.contains("retention")).count(), 1, "{said:?}");
+    assert!(said.iter().any(|l| l.contains(&owed[0].key)), "by name: {said:?}");
+    fake.with(|d| {
+        assert!(!d.calls.iter().any(|c| c.starts_with("append")), "never sent: {:?}", d.calls);
+        assert!(d.calls.iter().any(|c| *c == format!("get KIND_FLAKES {}", owed[0].key)), "{:?}", d.calls);
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// List reads every page, in order, and a page names the kind's retention cutoff.
+#[test]
+fn list_reads_every_page_and_the_retention_cutoff() {
+    let (fake, address) = serve();
+    fake.with(|d| {
+        for i in 1..=5 {
+            d.keyed.insert((proto::Kind::Runs as i32, format!("run-{i}-1")), b"{}".to_vec());
+        }
+        d.page = 2;
+        d.retained_from_ms = 1_764_000_000_000;
+    });
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let wire = Wire::dial(&address, Duration::from_secs(5)).await.unwrap();
+        assert_eq!(
+            wire.list(proto::Kind::Runs).await.unwrap(),
+            ["run-1-1", "run-2-1", "run-3-1", "run-4-1", "run-5-1"]
+        );
+        let first = wire.list_page(proto::Kind::Runs, "", 0).await.unwrap();
+        assert_eq!((first.keys.len(), first.next_page_token.as_str()), (2, "run-2-1"));
+        assert_eq!(first.retained_from_ms, 1_764_000_000_000);
+    });
+    let pages = fake.with(|d| d.calls.iter().filter(|c| c.starts_with("list")).count());
+    assert_eq!(pages, 4, "three pages for the walk, one for the row's own");
 }
 
 /// Cross-host reuse stays off (D's ruling 2): a reuse record the service holds is never read, and a
