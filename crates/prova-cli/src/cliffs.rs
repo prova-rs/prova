@@ -69,7 +69,9 @@ impl std::fmt::Display for Unreadable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Unreadable::Broken(e) => f.write_str(e),
-            Unreadable::Foreign(n) => write!(f, "it is schema {n}, this prova reads schema {}", prova_core::cliffs::STREAKS_SCHEMA),
+            Unreadable::Foreign(n) => {
+                write!(f, "it is schema {n}, this prova reads schema {}", prova_core::cliffs::STREAKS_SCHEMA)
+            }
         }
     }
 }
@@ -85,7 +87,9 @@ fn read(store: &dyn StateStore) -> Result<Streaks, Unreadable> {
         schema: u32,
     }
     match serde_json::from_slice::<Schema>(&bytes) {
-        Ok(Schema { schema }) if schema != prova_core::cliffs::STREAKS_SCHEMA => return Err(Unreadable::Foreign(schema)),
+        Ok(Schema { schema }) if schema != prova_core::cliffs::STREAKS_SCHEMA => {
+            return Err(Unreadable::Foreign(schema))
+        }
         _ => {}
     }
     serde_json::from_slice::<Streaks>(&bytes).map_err(|e| Unreadable::Broken(e.to_string()))
