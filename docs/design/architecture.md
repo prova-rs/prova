@@ -456,9 +456,11 @@ things now hold together:
   name at the first line, then again every `PROVA_LOCK_NARRATE_EVERY` (60s). The kernel's queue is
   kept rather than replaced with a `try_hold` poll loop — flock guarantees no fairness, but
   barging would remove what ordering it does give, which is the wrong direction in an item about
-  starvation. `PROVA_LOCK_WAIT_TIMEOUT` and `prova lock --wait-timeout` bound the wait; **unbounded
-  stays the default**, because the honest fix for a hung holder is to bound the HOLD, not to start
-  failing legitimate queues.
+  starvation. `PROVA_LOCK_WAIT_TIMEOUT` and `prova lock --wait-timeout` bound the wait. The default is
+  **60m** (house rule 4, 2026-12-02: every wait has a bound, and the bound passing is an event), generous
+  enough that only a holder that never lets go reaches it; `0` waits forever by name. A scheduled leaf
+  obeys the same policy, its expiry an infra failure (`lock-wait-passed`) naming the holder. Bounding the
+  HOLD stays the better cure for a hung holder; the wait's bound is what makes the hang said.
 - **`prova locks`** answers "who holds what" directly, asking the kernel for held-ness and the
   records for identity.
 

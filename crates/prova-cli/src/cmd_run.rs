@@ -557,7 +557,7 @@ fn parse_lock_args(args: Vec<String>) -> Result<Option<LockRequest>, ExitCode> {
                      every 60s; forwards the command's exit code; the kernel releases on exit —\n\
                      crashes included.\n\n\
                      --wait-timeout <dur>  give up if the token is not held within <dur> (30m,\n\
-                     2h; 0 waits forever, the default). `prova locks` shows who is holding what.\n\
+                     2h; 60m by default, 0 waits forever). `prova locks` shows who is holding what.\n\
                      PROVA_LOCK_WAIT_TIMEOUT sets the same bound for every prova on this box."
                 );
                 return Ok(None);
