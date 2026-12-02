@@ -32,6 +32,7 @@ mod opts;
 mod packages;
 pub mod progress;
 pub mod reuse;
+pub mod run_id;
 pub mod scratch;
 pub mod state;
 pub mod state_client;

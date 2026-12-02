@@ -229,8 +229,8 @@ pub fn store(home: &Option<Home>, record: &Record, also: Option<&Path>) {
 }
 
 /// Keep a not-green record by its run id, then prune to the newest [`KEPT_RUNS_MAX`]. Run ids lead
-/// with their start in epoch milliseconds (`run-<ms>-<pid>`), so key order is age order. Best
-/// effort, as `store` is.
+/// with their start in epoch milliseconds (`run-<ms>-<pid>`, or `run-<ms>-<node>-<pid>`), so key order
+/// is age order in either shape. Best effort, as `store` is.
 fn keep(state: &dyn StateStore, run_id: &str, text: &str) {
     if run_id.is_empty() || run_id.contains(['/', '\\']) {
         return;
@@ -254,15 +254,10 @@ pub const SHOW_BYTES: u64 = 16 * 1024 * 1024;
 /// doesn't know (rule 8): keys are added within schema 1, never renamed or retyped.
 pub const SHOW_SCHEMA: u32 = 1;
 
-/// Whether `id` is a prova run id, `run-<ms>-<pid>`: never a path, so `run show` reads one record and
-/// nothing else.
+/// Whether `id` is a prova run id, `run-<ms>-<pid>` or `run-<ms>-<node>-<pid>`
+/// ([`prova_core::run_id`]): never a path, so `run show` reads one record and nothing else.
 pub fn is_run_id(id: &str) -> bool {
-    let Some(rest) = id.strip_prefix("run-") else {
-        return false;
-    };
-    let mut parts = rest.split('-');
-    let digits = |p: Option<&str>| p.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-    digits(parts.next()) && digits(parts.next()) && parts.next().is_none()
+    prova_core::run_id::is_run_id(id)
 }
 
 /// Where `id`'s record is held in `state` (this package's state, as prova resolves it): kept by id when
@@ -384,7 +379,7 @@ pub(crate) fn show_subcommand(args: Vec<String>) -> std::process::ExitCode {
         return crate::exit::config();
     }
     if !is_run_id(&id) {
-        eprintln!("prova run show: {id:?} isn't a prova run id (run-<ms>-<pid>)");
+        eprintln!("prova run show: {id:?} isn't a prova run id (run-<ms>-<node>-<pid>, or run-<ms>-<pid>)");
         return crate::exit::config();
     }
     if let Err(why) = var::check_env() {
@@ -623,6 +618,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Readers first: run ids in both shapes (`run-<ms>-<pid>`, and `run-<ms>-<node>-<pid>` from a
+    /// newer prova or another host) are run ids to `run show`, and prune by age together: key order is
+    /// the start time's order whichever shape a run was written in.
+    #[test]
+    fn both_run_id_shapes_are_shown_and_pruned_by_age() {
+        let dir = tempdir("both-shapes");
+        let home = home_in(&dir);
+        let id = |n: usize| match n % 2 {
+            0 => format!("run-{}-1", 3000000000000u64 + n as u64),
+            _ => format!("run-{}-mac-studio-1", 3000000000000u64 + n as u64),
+        };
+        for n in 0..KEPT_RUNS_MAX + 4 {
+            let mut r = minimal_record();
+            r.run_id = id(n);
+            r.verdict = "red".into();
+            store(&Some(home.clone()), &r, None);
+        }
+        assert!(is_run_id(&id(1)) && is_run_id(&id(2)), "both shapes are run ids");
+        let held = std::fs::read_dir(var::path(&home).join(KEPT_RUNS)).expect("runs/").count();
+        assert_eq!(held, KEPT_RUNS_MAX, "pruned to the newest");
+        for n in 0..4 {
+            assert!(kept(&home, &id(n)).is_none(), "the oldest went first, either shape: {}", id(n));
+        }
+        let newest = id(KEPT_RUNS_MAX + 3);
+        let state = var::store(&home);
+        assert_eq!(find_run(&state, &newest).map(|(_, key)| key), Some(newest.clone()), "found by id");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// `run show` finds a red run kept by id, and a green one while `last-run.json` is still its own.
     #[test]
     fn show_finds_a_kept_run_and_the_last_green_one_by_id() {
@@ -642,7 +666,7 @@ mod tests {
         assert_eq!(found("run-100-1"), Some(var.join(KEPT_RUNS).join("run-100-1.json")));
         assert_eq!(found("run-200-1"), Some(var.join(LAST_RUN)));
         assert_eq!(found("run-300-1"), None);
-        assert!(is_run_id("run-100-1") && !is_run_id("run-1") && !is_run_id("../run-1-1") && !is_run_id("run-1-1-1"));
+        assert!(is_run_id("run-100-1") && !is_run_id("run-1") && !is_run_id("../run-1-1") && !is_run_id("run-1-1/1"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

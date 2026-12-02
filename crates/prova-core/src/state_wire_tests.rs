@@ -416,6 +416,32 @@ fn list_reads_every_page_and_the_retention_cutoff() {
     assert_eq!(pages, 4, "three pages for the walk, one for the row's own");
 }
 
+/// Readers first: an envelope an older prova left owed, keyed by a bare uuid, is read back and sent
+/// under that key unchanged, beside one keyed `flake-<ms>-<uuid>`.
+#[test]
+fn owed_flake_keys_in_either_shape_are_sent_under_their_own_key() {
+    let (fake, address) = serve();
+    let dir = temp("flake-keys");
+    let files = files_in(&dir);
+    let uuid = "6f1c1c2e-8a8b-4b55-9f7a-2b5c3f0d9e11";
+    for (id, key, n) in
+        [("0000000000001-1-0", uuid.to_string(), 1), ("0000000000002-1-0", format!("flake-2-{uuid}"), 2)]
+    {
+        assert!(crate::run_id::is_flake_key(&key), "{key}");
+        let bytes = base64::engine::general_purpose::STANDARD.encode(format!("{{\"n\":{n}}}\n"));
+        let env = Envelope { kind: "flakes".into(), key, unsent: true, bytes };
+        files.put(Kind::Outbox, id, &serde_json::to_vec(&env).unwrap()).unwrap();
+    }
+    let store = ServiceStore::with_bounds(files, &address, FAST);
+    store.flush(Duration::from_secs(10)).unwrap();
+    assert!(outbox(&dir).is_empty());
+    fake.with(|d| {
+        let keys: Vec<&str> = d.logs[&(proto::Kind::Flakes as i32)].iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, [uuid.to_string(), format!("flake-2-{uuid}")], "{:?}", d.calls);
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Cross-host reuse stays off (D's ruling 2): a reuse record the service holds is never read, and a
 /// reuse put never goes to it.
 #[test]

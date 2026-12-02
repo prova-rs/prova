@@ -43,7 +43,8 @@ local function kept_id(base)
   if #found ~= 1 then
     return nil
   end
-  return found[1]:match("(run%-%d+%-%d+)%.json$")
+  -- `run-<ms>-<pid>`, or `run-<ms>-<node>-<pid>` once ids carry the host's label.
+  return found[1]:match("(run%-%d+%-[%w%-]*%d)%.json$")
 end
 
 prova.test("a red run is shown by its id, its rows and the tree it ran on in a versioned shape", {
@@ -90,6 +91,14 @@ prova.test("a run prova doesn't hold is refused, naming the id and where it look
   t:expect(r.stderr):contains("run-1-1")
   t:expect(r.stderr):contains(".prova/var")
   t:expect(r.stdout, "nothing a reader could take for a record"):equals("")
+end)
+
+prova.test("a run id that carries its host's label is a run id, read like any other", {}, function(t)
+  local sb = t:use(sandbox)
+  local r = run(sb.pkg, "run show run-1-mac-studio-1 --format json")
+  t:expect(r.code):never():equals(0)
+  t:expect(r.stderr):contains("no run run-1-mac-studio-1")
+  t:expect(r.stderr):never():contains("isn't a prova run id")
 end)
 
 prova.test("tree --rev prints the fingerprint a run at that revision records, and ignores the worktree", {
