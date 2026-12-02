@@ -65,7 +65,11 @@ impl Fake {
         self.with(|d| {
             let write = what.starts_with("append") || what.starts_with("put");
             d.calls.push(what);
-            if d.down || (write && d.writes_down) { Err(tonic::Status::unavailable("down")) } else { Ok(()) }
+            if d.down || (write && d.writes_down) {
+                Err(tonic::Status::unavailable("down"))
+            } else {
+                Ok(())
+            }
         })
     }
 

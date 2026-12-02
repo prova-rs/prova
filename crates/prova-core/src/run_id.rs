@@ -30,7 +30,11 @@ pub fn label_of(hostname: &str) -> String {
         out.push(c);
     }
     let out = out.trim_end_matches('-');
-    if out.is_empty() { "host".to_string() } else { out.to_string() }
+    if out.is_empty() {
+        "host".to_string()
+    } else {
+        out.to_string()
+    }
 }
 
 /// This host's node label ([`label_of`] its host name), read once per process so every id it writes
