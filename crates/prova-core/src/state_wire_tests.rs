@@ -189,10 +189,39 @@ fn serve() -> (Fake, String) {
     (fake, format!("http://{}", rx.recv().unwrap()))
 }
 
+/// Serve the fake on the unix socket at `path`, on its own runtime thread.
+fn serve_unix(path: &Path) -> Fake {
+    let fake = Fake::default();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (svc, path) = (fake.clone(), path.to_path_buf());
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async move {
+            let listener = tokio::net::UnixListener::bind(&path).unwrap();
+            tx.send(()).unwrap();
+            let incoming = futures::stream::unfold(listener, |l| async move {
+                let conn = l.accept().await.map(|(s, _)| s);
+                Some((conn, l))
+            });
+            tonic::transport::Server::builder().add_service(StateServer::new(svc)).serve_with_incoming(incoming).await
+        })
+    });
+    rx.recv().unwrap();
+    fake
+}
+
 const FAST: Bounds = Bounds { reply: 2_000, probe: 50, probe_max: 200 };
 
 fn temp(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("prova-state-wire-ut-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+/// A temp dir short enough to hold a unix socket (a socket path is at most ~104 bytes on macOS, and the
+/// per-user temp dir there is long).
+fn short_temp(tag: &str) -> PathBuf {
+    let dir = PathBuf::from("/tmp").join(format!("pv-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }
@@ -453,6 +482,52 @@ fn owed_flake_keys_in_either_shape_are_sent_under_their_own_key() {
         let keys: Vec<&str> = d.logs[&(proto::Kind::Flakes as i32)].iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(keys, [uuid.to_string(), format!("flake-2-{uuid}")], "{:?}", d.calls);
     });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `[state] service = "<name>"`: the store dials this host's socket for that service. While the socket
+/// is not there the service does not answer: the files serve, said once naming the service and its
+/// socket, and the write waits in the outbox; once a service answers on the socket, it is sent there.
+#[test]
+fn a_named_service_is_dialled_on_its_socket_and_a_missing_one_is_local_said_once() {
+    let dir = short_temp("named");
+    let run = dir.join("run");
+    std::fs::create_dir_all(&run).unwrap();
+    let socket = match crate::state_store::target_of("prova-state", Some(&run)) {
+        crate::state_store::ServiceTarget::Named { socket: Some(socket), .. } => socket,
+        other => panic!("{other:?}"),
+    };
+    let store = ServiceStore::named(files_in(&dir), "prova-state", &socket);
+    store.append(Kind::Flakes, b"{\"n\":1}\n").unwrap();
+    assert!(matches!(store.flush(Duration::from_millis(200)), Err(StateError::Unclear(_))), "no socket: owed");
+    let _ = store.flush(Duration::from_millis(200));
+    let said = store.said();
+    assert_eq!(said.len(), 1, "said once: {said:?}");
+    assert!(said[0].contains("prova-state") && said[0].contains(&socket.display().to_string()), "{said:?}");
+    assert_eq!(outbox(&dir).len(), 1, "the outbox keeps it");
+
+    let fake = serve_unix(&socket);
+    store.flush(Duration::from_secs(10)).unwrap();
+    assert!(outbox(&dir).is_empty(), "sent once the socket answers");
+    fake.with(|d| assert_eq!(d.logs[&(proto::Kind::Flakes as i32)].len(), 1, "{:?}", d.calls));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An explicit socket address, `unix:<path>` or an absolute path, is dialled as written.
+#[test]
+fn an_explicit_unix_socket_address_is_dialled() {
+    let dir = short_temp("unix");
+    std::fs::create_dir_all(&dir).unwrap();
+    let socket = dir.join("s.sock");
+    let fake = serve_unix(&socket);
+    for address in [format!("unix:{}", socket.display()), socket.display().to_string()] {
+        let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+        store.put(Kind::Runs, &format!("run-1-{}", address.len()), b"{}").unwrap();
+        store.flush(Duration::from_secs(10)).unwrap();
+    }
+    fake.with(|d| assert_eq!(d.calls.iter().filter(|c| c.starts_with("put")).count(), 2, "{:?}", d.calls));
+    assert_eq!(unix_path("127.0.0.1:7171"), None);
+    assert_eq!(unix_path("http://h:1"), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

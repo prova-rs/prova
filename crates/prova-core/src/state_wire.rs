@@ -1,7 +1,9 @@
 //! Prova's client of the open `prova.state.v1` wire (proto/prova/state/v1/state.proto,
 //! docs/plans/INIT-DISTRIBUTED.md step 3): the thin host around the sans-IO [`crate::state_client`]
 //! machine, and [`ServiceStore`], the [`StateStore`] a package gets when it sets
-//! `[state] service = "<address>"`.
+//! `[state] service`: a bare name (`"prova-state"`, this host's socket for that service in its run
+//! directory, [`crate::state_store::target_of`]) or an explicit address (`http://host:port`,
+//! `unix:<path>`).
 //!
 //! The file store is always written first, so a host whose service never answers behaves exactly as
 //! one with no service: the run never fails on the service, it says so once by name and its files
@@ -84,6 +86,13 @@ pub struct Wire {
     client: StateClient<tonic::transport::Channel>,
 }
 
+/// The socket path an address names, when it names one: `unix:<path>`, or an absolute path.
+pub fn unix_path(address: &str) -> Option<&std::path::Path> {
+    let path = address.strip_prefix("unix:").unwrap_or(address);
+    let path = std::path::Path::new(path);
+    (address.starts_with("unix:") || path.is_absolute()).then_some(path)
+}
+
 /// Whether a status means the service did not answer (as opposed to answering no).
 fn unanswered(status: &tonic::Status) -> bool {
     use tonic::Code;
@@ -91,8 +100,12 @@ fn unanswered(status: &tonic::Status) -> bool {
 }
 
 impl Wire {
-    /// Dial `address` (`http://host:port`, or `host:port`), bounded by `bound`.
+    /// Dial `address` (`http://host:port`, `host:port`, or a unix socket: `unix:<path>` or an absolute
+    /// path), bounded by `bound`.
     pub async fn dial(address: &str, bound: Duration) -> Result<Wire, String> {
+        if let Some(path) = unix_path(address) {
+            return Wire::dial_unix(path, bound).await;
+        }
         let uri = if address.contains("://") { address.to_string() } else { format!("http://{address}") };
         let endpoint = tonic::transport::Endpoint::from_shared(uri).map_err(|e| e.to_string())?;
         let channel = tokio::time::timeout(bound, endpoint.connect_timeout(bound).connect())
@@ -100,6 +113,30 @@ impl Wire {
             .map_err(|_| "the dial was not answered".to_string())?
             .map_err(|e| e.to_string())?;
         Ok(Wire { client: StateClient::new(channel) })
+    }
+
+    /// Dial the service on the unix socket at `path`, bounded by `bound`.
+    #[cfg(unix)]
+    async fn dial_unix(path: &std::path::Path, bound: Duration) -> Result<Wire, String> {
+        let path = path.to_path_buf();
+        // The URI is tonic's to carry; the connector below is what reaches the socket.
+        let endpoint = tonic::transport::Endpoint::from_static("http://state.sock").connect_timeout(bound);
+        let connector = tower::service_fn(move |_: tonic::transport::Uri| {
+            let path = path.clone();
+            async move {
+                Ok::<_, std::io::Error>(hyper_util::rt::TokioIo::new(tokio::net::UnixStream::connect(path).await?))
+            }
+        });
+        let channel = tokio::time::timeout(bound, endpoint.connect_with_connector(connector))
+            .await
+            .map_err(|_| "the dial was not answered".to_string())?
+            .map_err(|e| e.to_string())?;
+        Ok(Wire { client: StateClient::new(channel) })
+    }
+
+    #[cfg(not(unix))]
+    async fn dial_unix(path: &std::path::Path, _bound: Duration) -> Result<Wire, String> {
+        Err(format!("{} is a unix socket, and this platform has none", path.display()))
     }
 
     /// Append `bytes` to `kind`'s log under the writer's own `key`; its position.
@@ -201,6 +238,8 @@ struct Host {
     machine: Machine,
     files: FileStore,
     address: String,
+    /// How messages name the service: its address, or its name and socket.
+    label: String,
     bounds: Bounds,
     wire: Option<Wire>,
     owed: HashMap<Id, Envelope>,
@@ -301,7 +340,7 @@ impl Host {
                 let line = format!(
                     "prova: the state service {} does not answer: this run keeps its state in its files ({}) \
                      and sends what it owes when the service answers",
-                    self.address,
+                    self.label,
                     self.files.location(Kind::Outbox)
                 );
                 self.said.say(line, SAID_LOCAL.swap(true, Ordering::Relaxed));
@@ -398,7 +437,7 @@ impl Host {
         if let Some(env) = self.owed.get(id) {
             let line = format!(
                 "prova: the state service {} {what} ({} {}); this host's files keep it",
-                self.address, env.kind, env.key
+                self.label, env.kind, env.key
             );
             self.said.say(line, false);
         }
@@ -450,7 +489,7 @@ impl Host {
                 return Err(StateError::Unclear(format!(
                     "{} write(s) still owed to the state service {} (kept in {})",
                     owed.len(),
-                    self.address,
+                    self.label,
                     self.files.location(Kind::Outbox)
                 )));
             }
@@ -526,6 +565,7 @@ static OUTBOX_SEQ: AtomicU64 = AtomicU64::new(0);
 pub struct ServiceStore {
     files: FileStore,
     address: String,
+    label: String,
     bounds: Bounds,
     time: Arc<dyn StateTime>,
     worker: std::sync::OnceLock<Option<std::sync::Mutex<Worker>>>,
@@ -537,6 +577,15 @@ impl ServiceStore {
     /// the first write (or read) that needs the service.
     pub fn new(files: FileStore, address: impl Into<String>) -> ServiceStore {
         ServiceStore::with_bounds(files, address, Bounds::default())
+    }
+
+    /// A store over `files` that also sends to the state service `name` on this host, on its unix
+    /// socket at `socket` (`[state] service = "<name>"`). A socket that is not there is a service that
+    /// does not answer: the files serve, said once by name, and what is owed waits in the outbox.
+    pub fn named(files: FileStore, name: &str, socket: &std::path::Path) -> ServiceStore {
+        let mut store = ServiceStore::new(files, format!("unix:{}", socket.display()));
+        store.label = format!("{name} ({})", socket.display());
+        store
     }
 
     /// [`ServiceStore::new`] with the machine's bounds named.
@@ -552,9 +601,11 @@ impl ServiceStore {
         bounds: Bounds,
         time: Arc<dyn StateTime>,
     ) -> ServiceStore {
+        let address = address.into();
         ServiceStore {
             files,
-            address: address.into(),
+            label: address.clone(),
+            address,
             bounds,
             time,
             worker: std::sync::OnceLock::new(),
@@ -585,6 +636,7 @@ impl ServiceStore {
             machine,
             files: self.files.clone(),
             address: self.address.clone(),
+            label: self.label.clone(),
             bounds: self.bounds,
             wire: None,
             owed: HashMap::new(),
@@ -627,7 +679,7 @@ impl ServiceStore {
                      files and will not reach the state service {}",
                     self.files.location(Kind::Outbox),
                     kind.name(),
-                    self.address
+                    self.label
                 );
             }
             return;
@@ -646,7 +698,7 @@ impl ServiceStore {
             return Ok(());
         }
         rx.recv_timeout(bound + self.patience())
-            .unwrap_or_else(|_| Err(StateError::Unclear(format!("the state service {} did not settle", self.address))))
+            .unwrap_or_else(|_| Err(StateError::Unclear(format!("the state service {} did not settle", self.label))))
     }
 
     fn remote_get(&self, kind: Kind, key: &str) -> Option<Vec<u8>> {

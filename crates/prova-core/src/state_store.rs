@@ -217,24 +217,97 @@ impl FileStore {
     }
 }
 
-/// The store a package's `[state]` section asks for (INIT-DISTRIBUTED step 3): with no `service`,
-/// the file store itself, exactly as Prova has always kept its state; with one, a
+/// The store a package's `[state]` section asks for (INIT-DISTRIBUTED steps 3 and 4): with no
+/// `service`, the file store itself, exactly as Prova has always kept its state; with one, a
 /// [`crate::state_wire::ServiceStore`] that writes the same files first and also sends the flake
-/// ledger and run records to the service at that address.
+/// ledger and run records to the service it names ([`target_of`]: a bare name is this host's socket
+/// for that service, anything else an explicit address).
 pub fn open(files: FileStore, service: Option<&str>) -> Box<dyn StateStore> {
-    match service.map(str::trim).filter(|s| !s.is_empty()) {
-        None => Box::new(files),
+    let Some(service) = service.map(str::trim).filter(|s| !s.is_empty()) else { return Box::new(files) };
+    match target_of(service, run_dir().as_deref()) {
+        ServiceTarget::Named { name, socket: None } => {
+            say_once(&format!(
+                "prova: [state] service = {name:?} names a state service, and this host has no run directory to find \
+                 its socket in (set {RUN_DIR_ENV}); this run keeps its state in its files"
+            ));
+            Box::new(files)
+        }
         #[cfg(feature = "grpc")]
-        Some(address) => Box::new(crate::state_wire::ServiceStore::new(files, address)),
+        ServiceTarget::Named { name, socket: Some(socket) } => {
+            Box::new(crate::state_wire::ServiceStore::named(files, &name, &socket))
+        }
+        #[cfg(feature = "grpc")]
+        ServiceTarget::Address(address) => Box::new(crate::state_wire::ServiceStore::new(files, address)),
         #[cfg(not(feature = "grpc"))]
-        Some(address) => {
-            static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if !SAID.swap(true, Ordering::Relaxed) {
-                eprintln!("prova: [state] service = {address:?} needs a prova built with grpc; this run keeps its state in its files");
-            }
+        _ => {
+            say_once(&format!(
+                "prova: [state] service = {service:?} needs a prova built with grpc; this run keeps its state in its files"
+            ));
             Box::new(files)
         }
     }
+}
+
+fn say_once(line: &str) {
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !SAID.swap(true, Ordering::Relaxed) {
+        eprintln!("{line}");
+    }
+}
+
+/// The environment variable naming this host's run directory, where a state service named by a bare
+/// name keeps its socket ([`run_dir`]).
+pub const RUN_DIR_ENV: &str = "ANEMNEZ_RUN_DIR";
+
+/// The suffix of a named service's socket in the run directory: `<run dir>/<name>.api.sock`.
+pub const SOCKET_SUFFIX: &str = ".api.sock";
+
+/// What `[state] service` names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceTarget {
+    /// A bare service name (`prova-state`): this host's socket for it, `<run dir>/<name>.api.sock`, or
+    /// `None` when this host has no run directory.
+    Named { name: String, socket: Option<PathBuf> },
+    /// An explicit address, dialled as written: `http://host:port`, `host:port`, `unix:<path>`, or an
+    /// absolute socket path.
+    Address(String),
+}
+
+/// Whether `service` is a bare service name: letters, digits, `.`, `_` and `-` only, not leading with
+/// a dot, so no scheme, no port and no path.
+pub fn is_bare_name(service: &str) -> bool {
+    !service.is_empty()
+        && !service.starts_with('.')
+        && service.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// What `service` names on a host whose run directory is `run_dir`: a bare name is its socket there,
+/// anything else is an explicit address.
+pub fn target_of(service: &str, run_dir: Option<&std::path::Path>) -> ServiceTarget {
+    let service = service.trim();
+    if !is_bare_name(service) {
+        return ServiceTarget::Address(service.to_string());
+    }
+    let socket = run_dir.map(|d| d.join(format!("{service}{SOCKET_SUFFIX}")));
+    ServiceTarget::Named { name: service.to_string(), socket }
+}
+
+/// This host's run directory, where a named state service keeps its socket: `$ANEMNEZ_RUN_DIR` when
+/// it is set to an absolute path, else `~/Library/Application Support/Anemnez/run` on macOS; elsewhere
+/// none (a named service then needs `ANEMNEZ_RUN_DIR`).
+pub fn run_dir() -> Option<PathBuf> {
+    run_dir_from(std::env::var_os(RUN_DIR_ENV), dirs::home_dir())
+}
+
+/// [`run_dir`] over a handed-in environment value and home directory.
+pub fn run_dir_from(env: Option<std::ffi::OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
+    if let Some(dir) = env.map(PathBuf::from).filter(|d| d.is_absolute()) {
+        return Some(dir);
+    }
+    if cfg!(target_os = "macos") {
+        return home.map(|h| h.join("Library").join("Application Support").join("Anemnez").join("run"));
+    }
+    None
 }
 
 /// The file-name prefix and suffix of a keyed kind's records.
@@ -492,6 +565,37 @@ mod tests {
         let unclear = StateError::Unclear("no answer from the leader".into()).to_string();
         assert!(unclear.contains("no answer from the leader") && unclear != "no answer from the leader", "{unclear}");
         assert!(!dir.exists(), "a refusal writes nothing");
+    }
+
+    /// `[state] service`: a bare name is this host's socket for that service in the run directory, and
+    /// anything with a scheme, a port or a path is an explicit address, dialled as written.
+    #[test]
+    fn a_bare_service_name_is_this_hosts_socket_and_an_address_stays_one() {
+        let run = std::path::Path::new("/run/dir");
+        assert_eq!(
+            target_of("prova-state", Some(run)),
+            ServiceTarget::Named { name: "prova-state".into(), socket: Some(run.join("prova-state.api.sock")) }
+        );
+        assert_eq!(target_of(" prova-state ", None), ServiceTarget::Named { name: "prova-state".into(), socket: None });
+        for address in ["http://127.0.0.1:7171", "127.0.0.1:7171", "unix:/tmp/s.sock", "/tmp/s.sock", "./s.sock"] {
+            assert_eq!(target_of(address, Some(run)), ServiceTarget::Address(address.into()), "{address}");
+        }
+        assert!(!is_bare_name(".hidden") && !is_bare_name("") && !is_bare_name("a b"));
+    }
+
+    /// The run directory is `$ANEMNEZ_RUN_DIR` when absolute; else, on macOS only, under Application
+    /// Support; a relative value is not one.
+    #[test]
+    fn the_run_directory_is_the_env_else_the_platform_default() {
+        let home = Some(PathBuf::from("/Users/u"));
+        assert_eq!(run_dir_from(Some("/r".into()), home.clone()), Some(PathBuf::from("/r")));
+        let default = run_dir_from(None, home.clone());
+        assert_eq!(run_dir_from(Some("rel".into()), home.clone()), default, "a relative value is ignored");
+        if cfg!(target_os = "macos") {
+            assert_eq!(default, Some(PathBuf::from("/Users/u/Library/Application Support/Anemnez/run")));
+        } else {
+            assert_eq!(default, None);
+        }
     }
 
     /// A prune ages records on the time it is handed, never on a clock of its own: the same files are

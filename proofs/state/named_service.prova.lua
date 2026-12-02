@@ -1,0 +1,32 @@
+--- `[state] service = "<name>"`, black-box: a bare name is this host's socket for that state service, in
+--- the run directory (`ANEMNEZ_RUN_DIR`). With no service answering there, the run is decided exactly as
+--- it is with files alone, its records stay in its files, and what the service is owed waits in the
+--- outbox (`<var>/state-outbox/`) to be sent when one answers (docs/plans/INIT-DISTRIBUTED.md step 4).
+
+local sandbox = prova.fixture("named-state-sandbox", Scope.Test, function(ctx)
+  local root = ctx:tempdir()
+  local pkg = root .. "/pkg"
+  fs.mkdir(pkg .. "/proofs")
+  fs.mkdir(root .. "/run")
+  fs.write(pkg .. "/prova.toml", '[run]\nproofs = ["proofs"]\n[state]\nservice = "prova-state"\n')
+  fs.write(pkg .. "/proofs/widget_test.lua", [[
+prova.test("the widget is finished", function(t) t:expect("not yet"):equals("finished") end)
+]])
+  return { root = root, pkg = pkg }
+end)
+
+prova.test("a named state service with no socket leaves the verdict to the files and the record owed", {}, function(t)
+  local sb = t:use(sandbox)
+  local r = shell.run(prova.bin, {
+    cwd = sb.pkg,
+    env = { PROVA_VAR_DIR = "", ANEMNEZ_RUN_DIR = sb.root .. "/run" },
+  })
+  t:expect(r.code, r.stderr):equals(1)
+  local kept = fs.glob(sb.pkg .. "/.prova/var", "runs/run-*.json")
+  t:expect(#kept, "the red run is kept in its files"):equals(1)
+  local owed = fs.glob(sb.pkg .. "/.prova/var", "state-outbox/*.json")
+  t:expect(#owed, "its record waits in the outbox for the service"):equals(1)
+  local env = json.decode(fs.read(owed[1]))
+  t:expect(env.kind):equals("runs")
+  t:expect(kept[1]):contains(env.key .. ".json")
+end)

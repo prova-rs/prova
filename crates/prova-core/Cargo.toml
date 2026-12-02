@@ -188,6 +188,10 @@ rustls-native-certs = { version = "0.8", optional = true }
 # codec tonic's generated client speaks. Already compiled into this binary (archetect-core and
 # tonic-reflection pull it), so a declaration, not new weight. Part of the `grpc` feature.
 tonic-prost = { version = "0.14", optional = true }
+# Dialing a state service on a unix socket (`[state] service = "<name>"` resolves to one): tonic takes a
+# connector, a tower service from a URI to a stream, and hyper-util's TokioIo adapts tokio's
+# UnixStream to it. Both already compiled into this binary (tonic's own graph), a declaration only.
+tower = { version = "0.5", default-features = false, features = ["util"], optional = true }
 
 [build-dependencies]
 # The `prova.state.v1` wire's codegen (proto/prova/state/v1/state.proto), with a vendored `protoc` so
@@ -278,6 +282,8 @@ sqlite = ["dep:sqlx", "sqlx/sqlite"]
 docker = ["dep:bollard", "dep:tar"]
 grpc = [
     "dep:tonic-prost",
+    "dep:tower",
+    "dep:hyper-util",
     "dep:tonic-prost-build",
     "dep:protoc-bin-vendored",
     "tonic/codegen",
