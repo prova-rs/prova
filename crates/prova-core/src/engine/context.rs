@@ -145,12 +145,25 @@ pub(super) async fn resolve_use(lua: &Lua, this: &Ctx, target: Value) -> mlua::R
     // Failure memoizes exactly like success (the poison lives and dies with this scope
     // instance): the recorded error replays to every later consumer, named as a replay so a
     // memoized verdict can never read as a fresh attempt.
-    if let Some(err) = ss.borrow().poisoned.get(&id) {
-        return Err(mlua::Error::RuntimeError(format!(
+    if let Some((err, infra)) = ss.borrow().poisoned.get(&id) {
+        let said = format!(
             "fixture {:?} already failed in this {} scope — memoized, not re-provisioned: {err}",
             def.name,
             def.scope.label()
-        )));
+        );
+        // A factory that failed as infra replays as infra: the same cause, never a red (herald 18c4443a8983).
+        return Err(match infra {
+            Some(i) => mlua::Error::external(super::setup::InfraCause(
+                format!(
+                    "fixture {:?} already failed in this {} scope, memoized: {}",
+                    def.name,
+                    def.scope.label(),
+                    i.line
+                ),
+                i.kind.clone(),
+            )),
+            None => mlua::Error::RuntimeError(said),
+        });
     }
 
     // A run-wide topology (`[topologies] … scope = "run"`) resolves through the run's pool: one
@@ -196,7 +209,7 @@ pub(super) async fn resolve_use(lua: &Lua, this: &Ctx, target: Value) -> mlua::R
     let value: Value = match def.factory.call_async(child_ud).await {
         Ok(v) => v,
         Err(e) => {
-            ss.borrow_mut().poisoned.insert(id, e.to_string());
+            ss.borrow_mut().poisoned.insert(id, (e.to_string(), super::setup::infra_cause(&e)));
             return Err(e);
         }
     };

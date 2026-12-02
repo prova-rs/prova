@@ -48,3 +48,29 @@ prova.test("only prova.infra marks a failure's cause as infra, with its first li
 		t:expect(e.cause == nil or e.cause == json.null, name .. " is never infra"):equals(true)
 	end
 end)
+
+prova.test("a fixture that failed as infra stays infra for every later use of its memoized failure", {
+	proves = "herald gate 18c4443a8983: a File fixture called prova.infra; its first user said cause infra and its second, replaying the memoized failure, said none, so an environment's failure read as a red. The replay carries the cause and the kind.",
+}, function(t)
+	local proj = t:tempdir() .. "/pkg"
+	fs.mkdir(proj .. "/proofs")
+	fs.write(proj .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+	fs.write(proj .. "/proofs/shared_test.lua", [[
+local bin = prova.fixture("the-binary", Scope.File, function() prova.infra("no release at 1.2.3: move the pin") end)
+prova.test("first use", function(t) t:use(bin) end)
+prova.test("second use", function(t) t:use(bin) end)
+]])
+	local r = shell.run(prova.bin .. " --format json", { cwd = proj })
+	local by = {}
+	for line in r.stdout:gmatch("[^\n]+") do
+		local ok, e = pcall(json.decode, line)
+		if ok and type(e) == "table" and e.type == "node_finished" then by[e.path] = e end
+	end
+	for _, name in ipairs({ "first use", "second use" }) do
+		local e = by[name] or {}
+		t:expect(e.outcome, name):equals("failed")
+		t:expect(e.cause, name .. " is infra"):equals("infra")
+		t:expect(e.cause_line, name .. " names the cause"):contains("no release at 1.2.3")
+	end
+	t:expect(by["second use"].cause_line, "the replay says it is one"):contains("memoized")
+end)
