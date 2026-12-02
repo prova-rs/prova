@@ -512,7 +512,9 @@ fn main_body() -> ExitCode {
         }
     }
     // The run path builds too (its black-box proofs drive the workspace's artifacts): dispatch::run holds the build
-    // dir's lease for the run, and its record names it.
+    // dir's lease for the run, and its record names it. The inner loop takes no machine slot, and its children (a
+    // proof's own `prova.bin run`) take none either: they are this run's load, never the host's (machine_slot).
+    machine_slot::mark_children();
     run(std::env::args().skip(1).collect())
 }
 

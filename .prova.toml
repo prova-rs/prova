@@ -116,6 +116,11 @@ manage = "never"
 # ad hoc — jscpd, cargo-llvm-cov, prlctl — and closing the vocabulary here would trade a real
 # ergonomic for a purity this repo does not need. `"*" = "error"` is the right setting for a package
 # whose tool list is fixed; ours is not.
+[isolation]
+# A proof's own prova (a nested `prova.bin run` or `lock -- cargo`) takes its slots from this run's own directory,
+# never the host's capacity slots (ergon:E/prova-joins-capacity-slots): an older conductor marks nothing held.
+env = { ANEMNEZ_CAPACITY_DIR = "{run}/capacity" }
+
 [capabilities]
 prova_selftest = { package = "env", capability = "selftest" }
 

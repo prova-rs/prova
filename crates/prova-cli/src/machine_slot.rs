@@ -9,7 +9,16 @@
 //! process ends, however it ends. Nothing to configure for a machine that has no such directory:
 //! a project opts in with `[machine] slots = "<dir>"` in prova.toml, or the environment names it
 //! (`PROVA_MACHINE_SLOTS`). `prova run <lane>`, `prova stress` and `prova lock … -- cargo <heavy>`
-//! (the way agents build and test mid-edit) take a slot; light cargo and the inner loop do not. A process whose caller already holds a slot for it (`PROVA_MACHINE_SLOT_HELD`, which a
+//! (the way agents build and test mid-edit) take a slot; light cargo and the inner loop do not.
+//!
+//! With neither named, a host that keeps the house's capacity slots (`ANEMNEZ_CAPACITY_DIR`, else
+//! [`HOUSE_DIR`] where it exists: Herald's gates and Horai's sweeps hold them) is joined, so an
+//! agent's own run is counted beside them (ergon:E/prova-joins-capacity-slots). A waiter holds a
+//! `want-<pid>-<n>` file while it waits, as Herald's takers do, so a soak gives way to it. The wait
+//! is bounded (`PROVA_MACHINE_SLOT_WAIT`, else [`WAIT`]); past it the holders are named and the run
+//! goes on without a slot, never hangs (rule 4). Every prova marks its children as accounted for
+//! (`HELD`), so a nested run never takes a second slot, and a proof's own `prova.bin run` never
+//! reaches the host's slots; a row that proves slots names its own directory and clears `HELD`. A process whose caller already holds a slot for it (`PROVA_MACHINE_SLOT_HELD`, which a
 //! run sets for its own children) takes none, so nested runs never count twice or deadlock.
 
 use std::fs::{File, OpenOptions};
@@ -21,6 +30,16 @@ use std::time::Duration;
 pub(crate) const HELD: &str = "PROVA_MACHINE_SLOT_HELD";
 /// The slots directory, when the environment names it (it wins over prova.toml).
 pub(crate) const DIR_ENV: &str = "PROVA_MACHINE_SLOTS";
+/// The house's capacity slots (Herald's `capacity::DIR`, Horai's `machine_slot::DIR`), joined
+/// when the host keeps them and nothing names another directory.
+pub(crate) const HOUSE_DIR: &str = "/tmp/anemnez-capacity";
+/// The house's override of [`HOUSE_DIR`] (a hermetic test's own directory).
+pub(crate) const HOUSE_ENV: &str = "ANEMNEZ_CAPACITY_DIR";
+/// How long a run waits for a slot, when the environment names a duration.
+pub(crate) const WAIT_ENV: &str = "PROVA_MACHINE_SLOT_WAIT";
+/// How long a run waits for a slot before it runs without one: a gate's run is minutes, so a wait
+/// past this is a holder that never lets go, said by name.
+pub(crate) const WAIT: Duration = Duration::from_secs(30 * 60);
 /// Slots when the directory's `slots` file names none.
 pub(crate) const DEFAULT_SLOTS: usize = 3;
 /// How often a waiting run looks again: a sampling rate, never a budget.
@@ -62,39 +81,130 @@ pub(crate) fn try_take(dir: &Path, who: &str) -> std::io::Result<Option<File>> {
     Ok(None)
 }
 
+fn set(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(name).filter(|v| !v.is_empty())
+}
+
+/// Whether a caller already holds a slot for this process (`HELD`, set and not empty).
+pub(crate) fn held() -> bool {
+    set(HELD).is_some()
+}
+
+/// Mark this process's children as accounted for: whatever this prova took or didn't, a child never
+/// takes a second slot.
+pub(crate) fn mark_children() {
+    std::env::set_var(HELD, "1");
+}
+
+/// The slots directory: `PROVA_MACHINE_SLOTS`, else the project's `[machine] slots`, else the house's
+/// (`ANEMNEZ_CAPACITY_DIR`, else [`HOUSE_DIR`] when it exists), else none.
+pub(crate) fn dir() -> Option<PathBuf> {
+    set(DIR_ENV)
+        .map(PathBuf::from)
+        .or_else(|| {
+            let cwd = std::env::current_dir().ok()?;
+            let home = crate::home::find(&cwd).ok()??;
+            declared(&std::fs::read_to_string(&home.manifest).ok()?, &home.dir)
+        })
+        .or_else(|| set(HOUSE_ENV).map(PathBuf::from))
+        .or_else(|| Some(PathBuf::from(HOUSE_DIR)).filter(|d| d.is_dir()))
+}
+
+/// The wait's bound: `PROVA_MACHINE_SLOT_WAIT` as a duration, else [`WAIT`]; one that doesn't parse is
+/// said and the default stands.
+fn wait_bound() -> Duration {
+    let Some(text) = set(WAIT_ENV) else { return WAIT };
+    let text = text.to_string_lossy();
+    humantime::parse_duration(&text).unwrap_or_else(|e| {
+        eprintln!(
+            "prova: {WAIT_ENV}={text} is no duration ({e}); waiting at most {}",
+            humantime::format_duration(WAIT)
+        );
+        WAIT
+    })
+}
+
+/// Who holds each slot now, as each wrote itself into its file.
+pub(crate) fn holders(dir: &Path) -> Vec<String> {
+    (0..count(dir))
+        .filter_map(|i| std::fs::read_to_string(dir.join(format!("slot-{i}.lock"))).ok())
+        .filter_map(|t| t.lines().next().map(str::to_owned))
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// A waiter's want, held while it waits (`want-<pid>-<n>`, locked), as Herald's takers hold one: a
+/// soak sees a run waiting and gives way. Removed when the wait ends; a want left by a dead waiter
+/// has a free lock, and readers remove it as they see it.
+struct Want {
+    _file: File,
+    path: PathBuf,
+}
+
+impl Want {
+    fn hold(dir: &Path) -> std::io::Result<Self> {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = dir.join(format!("want-{}-{n}", std::process::id()));
+        let file = OpenOptions::new().create(true).truncate(true).write(true).open(&path)?;
+        file.lock()?;
+        Ok(Self { _file: file, path })
+    }
+}
+
+impl Drop for Want {
+    fn drop(&mut self) {
+        drop(std::fs::remove_file(&self.path));
+    }
+}
+
 /// Take a slot for `who` if this machine has slots and no caller holds one for this process;
-/// waits, saying so once, while every slot is held. Children inherit `HELD`.
+/// waits, saying so once and holding a want, while every slot is held, at most the wait's bound.
+/// Children are marked as accounted for, whatever was taken.
 pub(crate) fn take(who: &str) -> Held {
-    if std::env::var_os(HELD).is_some() {
+    if held() {
         return Held { _slot: None };
     }
-    let dir = std::env::var_os(DIR_ENV).map(PathBuf::from).or_else(|| {
-        let cwd = std::env::current_dir().ok()?;
-        let home = crate::home::find(&cwd).ok()??;
-        declared(&std::fs::read_to_string(&home.manifest).ok()?, &home.dir)
-    });
-    let Some(dir) = dir else {
-        return Held { _slot: None };
-    };
-    let mut said = false;
-    let file = loop {
-        match try_take(&dir, who) {
-            Ok(Some(file)) => break Some(file),
+    let file = dir().and_then(|dir| take_in(&dir, who, wait_bound()));
+    mark_children();
+    Held { _slot: file }
+}
+
+fn take_in(dir: &Path, who: &str, bound: Duration) -> Option<File> {
+    let started = std::time::Instant::now();
+    let mut want = None;
+    loop {
+        match try_take(dir, who) {
+            Ok(Some(file)) => return Some(file),
+            Ok(None) if started.elapsed() >= bound => {
+                eprintln!(
+                    "prova: no machine slot in {} came free within {}; running without one. Held by: {}",
+                    dir.display(),
+                    humantime::format_duration(bound),
+                    holders(dir).join("; ")
+                );
+                return None;
+            }
             Ok(None) => {
-                if !said {
-                    eprintln!("prova: every machine slot in {} is held; waiting for one", dir.display());
-                    said = true;
+                if want.is_none() {
+                    eprintln!(
+                        "prova: every machine slot in {} is held; waiting for one, at most {} (held by: {})",
+                        dir.display(),
+                        humantime::format_duration(bound),
+                        holders(dir).join("; ")
+                    );
+                    want = Some(Want::hold(dir));
                 }
-                std::thread::sleep(LOOK_AGAIN);
+                std::thread::sleep(
+                    LOOK_AGAIN.min(bound.saturating_sub(started.elapsed())).max(Duration::from_millis(50)),
+                );
             }
             Err(e) => {
                 eprintln!("prova: machine slots in {} unusable ({e}); running without one", dir.display());
-                break None;
+                return None;
             }
         }
-    };
-    std::env::set_var(HELD, "1");
-    Held { _slot: file }
+    }
 }
 
 /// Whether `prova <verb> <args>` is heavy work that waits for a machine slot: `prova run <lane>`
