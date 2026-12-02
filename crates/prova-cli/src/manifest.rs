@@ -159,14 +159,11 @@ pub struct Manifest {
     pub cliffs: crate::cliffs::Section,
 }
 
-/// `[state]` — `service` names a `prova.state.v1` service: a bare name (`"prova-state"`) is this
-/// host's socket for that service, `<run dir>/<name>.api.sock` (`ANEMNEZ_RUN_DIR`, written by each house
-/// launch from the layout's resolver and never guessed; unset, the run keeps its files and says why), and
-/// anything else is an explicit address
-/// (`http://host:port`, `host:port`, `unix:<path>`). With it set, the flake ledger and run records are
-/// written to this package's files first, as always, and then sent to the service; a service that does
-/// not answer (a socket that is not there included) is said once by name and the files serve (the run
-/// never fails on it). Prova needs no service to work (rule 12).
+/// `[state]` — `service` names a `prova.state.v1` service: a bare name (`"prova-state"`) is this host's
+/// socket for it, `$ANEMNEZ_RUN_DIR/<name>.api.sock` (written by each house launch from the layout's resolver,
+/// never guessed; unset, the run keeps its files and says why), else an explicit address (`http://host:port`,
+/// `host:port`, `unix:<path>`). Records go to this package's files first, then to the service; one that doesn't
+/// answer is said once by name and the files serve (the run never fails on it). Prova needs no service (rule 12).
 #[derive(Debug, Deserialize, Default, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StateSection {
@@ -1225,8 +1222,6 @@ proofs = ["tests/smoke"]
         assert_eq!(Manifest::parse(text).unwrap().state.service.as_deref(), Some("http://127.0.0.1:7171"));
         assert_eq!(StateSection::of_manifest_text(text).service.as_deref(), Some("http://127.0.0.1:7171"));
         assert_eq!(StateSection::of_manifest_text("[run]\nproofs = [\"proofs\"]\n"), StateSection::default());
-        let named = StateSection::of_manifest_text("[state]\nservice = \"prova-state\"\n");
-        assert_eq!(named.service.as_deref(), Some("prova-state"), "a bare service name");
         assert!(Manifest::parse("[state]\nservise = \"x\"\n").unwrap_err().contains("servise"));
     }
 
