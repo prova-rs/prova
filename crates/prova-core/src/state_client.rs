@@ -34,6 +34,12 @@
 //! own bytes there settle it as sent and other bytes settle it as a conflict, said by name
 //! ([`Action::Lost`]). It is never sent again on a conflict alone.
 //!
+//! ## A record over the service's cap
+//!
+//! A write the service refuses as `record-over-cap` ([`Event::OverCap`]) is settled at once by name
+//! ([`Action::OverCap`]), even an unsent one: no read back could find it and no resend could land it,
+//! so the files keep it and the service is never asked again.
+//!
 //! ## D's must: an outage never gaps the record
 //!
 //! A write queued while the service does not answer is marked unsent in the outbox
@@ -128,6 +134,10 @@ pub enum Event {
     /// The service answered the head write "another record holds this key" (put-once's
     /// ALREADY_EXISTS): it is read back by value to tell its own bytes from a conflict.
     Conflict,
+    /// The service refused the head write as `record-over-cap`: the record is larger than the service
+    /// keeps. Settled at once, whatever the write's history: it can never land, so it is never read
+    /// back or sent again.
+    OverCap,
     /// What a read back of the head write found.
     ReadBack(Found),
     /// The service does not answer (a dial, a probe or a read back failed).
@@ -164,6 +174,9 @@ pub enum Action {
     /// A read back found the write's key past the service's retention: say so once by name and drop
     /// the envelope (the file store keeps it). Never sent again.
     PastRetention(Id),
+    /// The service refused the write as `record-over-cap`: say so once by name with its size and drop
+    /// the envelope (the file store keeps it). Never sent again.
+    OverCap(Id),
     /// Say, once, by name, that the service does not answer and the files serve.
     SayLocal,
 }
@@ -276,6 +289,12 @@ impl Machine {
             (State::Following { in_flight: Some(_) }, Event::Appended { ok }) => self.appended(now, ok, &mut out),
             (State::Following { in_flight: Some(_) }, Event::AppendUnanswered) => self.unanswered(now, &mut out),
             (State::Following { in_flight: Some(_) }, Event::Conflict) => self.conflict(now, &mut out),
+            (State::Following { in_flight: Some(_) }, Event::OverCap) => {
+                if let Some(head) = self.queue.pop_front() {
+                    out.push(Action::OverCap(head.id));
+                }
+                self.pump(now, &mut out);
+            }
             (State::Following { in_flight: Some(_) }, Event::Due) if due => self.unanswered(now, &mut out),
             (State::Following { .. }, Event::ServiceDown) => self.go_local(now, &mut out),
             (State::Unclear { .. }, Event::ReadBack(found)) => self.read_back(now, found, &mut out),

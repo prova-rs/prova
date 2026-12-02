@@ -38,6 +38,8 @@ struct Data {
     page: usize,
     /// The retention cutoff List answers.
     retained_from_ms: u64,
+    /// The largest record a write may carry (0: no cap): a larger one is refused `record-over-cap`.
+    cap: usize,
 }
 
 #[derive(Clone, Default)]
@@ -67,6 +69,16 @@ impl Fake {
         })
     }
 
+    /// Refuse a record over the cap, as the proto says: RESOURCE_EXHAUSTED, `record-over-cap`.
+    fn check_cap(&self, size: usize) -> Result<(), tonic::Status> {
+        match self.with(|d| d.cap) {
+            cap if cap > 0 && size > cap => {
+                Err(tonic::Status::resource_exhausted(format!("record-over-cap: {size} bytes, cap {cap} bytes")))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Each call's name as it arrives at the fake.
     fn arrivals(&self) -> std::sync::mpsc::Receiver<String> {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -91,6 +103,7 @@ impl State for Fake {
     async fn append(&self, r: tonic::Request<AppendRequest>) -> Result<tonic::Response<AppendReply>, tonic::Status> {
         let r = r.into_inner();
         self.call(format!("append {} {}", kind_name(r.kind), r.key)).await?;
+        self.check_cap(r.bytes.len())?;
         let pos = self.with(|d| {
             let log = d.logs.entry(r.kind).or_default();
             match log.iter().position(|(k, _)| *k == r.key) {
@@ -121,6 +134,7 @@ impl State for Fake {
     async fn put(&self, r: tonic::Request<PutRequest>) -> Result<tonic::Response<PutReply>, tonic::Status> {
         let r = r.into_inner();
         self.call(format!("put {} {}", kind_name(r.kind), r.key)).await?;
+        self.check_cap(r.bytes.len())?;
         // Put-once: the same bytes are answered as done, other bytes are refused; never replaced.
         self.with(|d| match d.keyed.get(&(r.kind, r.key.clone())) {
             Some(there) if *there == r.bytes => Ok(()),
@@ -528,6 +542,40 @@ fn an_explicit_unix_socket_address_is_dialled() {
     fake.with(|d| assert_eq!(d.calls.iter().filter(|c| c.starts_with("put")).count(), 2, "{:?}", d.calls));
     assert_eq!(unix_path("127.0.0.1:7171"), None);
     assert_eq!(unix_path("http://h:1"), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A record over the service's cap is refused `record-over-cap`: the store keeps it in its files, says
+/// so once by name with its size, drops its envelope and never sends it again; the next write goes on.
+#[test]
+fn a_record_over_the_cap_stays_local_said_once_with_its_size_never_resent() {
+    let (fake, address) = serve();
+    fake.with(|d| d.cap = 64);
+    let dir = temp("over-cap");
+    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+    let big = vec![b'x'; 100];
+    store.put(Kind::Runs, "run-1-big-1", &big).unwrap();
+    store.put(Kind::Runs, "run-2-small-1", b"{}").unwrap();
+    store.flush(Duration::from_secs(10)).unwrap();
+    store.flush(Duration::from_secs(10)).unwrap();
+    assert!(outbox(&dir).is_empty(), "settled, not owed");
+    assert_eq!(store.files().get(Kind::Runs, "run-1-big-1").unwrap(), Some(big), "the files keep it");
+    let said = store.said();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("record-over-cap") && said[0].contains("100 bytes") && said[0].contains("run-1-big-1"),
+        "{said:?}"
+    );
+    fake.with(|d| {
+        assert_eq!(
+            d.calls.iter().filter(|c| *c == "put KIND_RUNS run-1-big-1").count(),
+            1,
+            "never resent: {:?}",
+            d.calls
+        );
+        assert!(!d.calls.iter().any(|c| c == "get KIND_RUNS run-1-big-1"), "never read back: {:?}", d.calls);
+        assert!(d.keyed.contains_key(&(proto::Kind::Runs as i32, "run-2-small-1".into())), "the next went on");
+    });
     let _ = std::fs::remove_dir_all(&dir);
 }
 

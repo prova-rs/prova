@@ -12,6 +12,11 @@
 // A record is immutable once written (put-once): every write under a key is answered the same way,
 // whether it is an Append or a Put. The same key with the same bytes is answered as done (the record
 // is already there), and the same key with different bytes is refused ALREADY_EXISTS.
+//
+// A service may cap a record's size. A write over the cap is refused RESOURCE_EXHAUSTED with a message
+// that starts `record-over-cap` and names the record's size and the cap
+// (`record-over-cap: <size> bytes, cap <cap> bytes`). The writer keeps that record in its own files,
+// says so by name, and never sends it again.
 syntax = "proto3";
 
 package prova.state.v1;

@@ -93,6 +93,15 @@ pub fn unix_path(address: &str) -> Option<&std::path::Path> {
     (address.starts_with("unix:") || path.is_absolute()).then_some(path)
 }
 
+/// The refusal a service gives a record larger than its cap.
+pub const RECORD_OVER_CAP: &str = "record-over-cap";
+
+/// Whether a status is the service refusing a record as larger than its cap: RESOURCE_EXHAUSTED, its
+/// message starting `record-over-cap`.
+fn over_cap(status: &tonic::Status) -> bool {
+    status.code() == tonic::Code::ResourceExhausted && status.message().starts_with(RECORD_OVER_CAP)
+}
+
 /// Whether a status means the service did not answer (as opposed to answering no).
 fn unanswered(status: &tonic::Status) -> bool {
     use tonic::Code;
@@ -252,6 +261,8 @@ struct Host {
     seen: std::collections::HashSet<Id>,
     /// What this store has said, in order (each line also goes to stderr).
     said: Said,
+    /// The service's words on the last write it refused as `record-over-cap`.
+    over_cap: String,
 }
 
 /// What a store has said by name, kept so the rows can read it back (each line also goes to stderr).
@@ -332,6 +343,15 @@ impl Host {
                 self.say_dropped(&id, "refused this write");
                 None
             }
+            Action::OverCap(id) => {
+                let size = self.owed.get(&id).map_or(0, |env| env.raw().len());
+                let why = std::mem::take(&mut self.over_cap);
+                self.say_dropped(
+                    &id,
+                    &format!("refused this record as record-over-cap ({size} bytes: {why}), so it is never sent again"),
+                );
+                None
+            }
             Action::PastRetention(id) => {
                 self.say_dropped(&id, "no longer keeps records this old (past its retention), so this write is settled and never sent again");
                 None
@@ -382,6 +402,10 @@ impl Host {
         match sent {
             Within::Done(Ok(())) => Event::Appended { ok: true },
             Within::Done(Err(s)) if s.code() == tonic::Code::AlreadyExists => Event::Conflict,
+            Within::Done(Err(s)) if over_cap(&s) => {
+                self.over_cap = s.message().to_string();
+                Event::OverCap
+            }
             Within::Done(Err(s)) if !unanswered(&s) => Event::Appended { ok: false },
             Within::Done(Err(_)) => Event::AppendUnanswered,
             Within::Late => Event::Due,
@@ -645,6 +669,7 @@ impl ServiceStore {
             in_flight: Arc::clone(&in_flight),
             seen: std::collections::HashSet::new(),
             said: self.said.clone(),
+            over_cap: String::new(),
         };
         let earlier = self.files.keys(Kind::Outbox).unwrap_or_default();
         let (tx, rx) = mpsc::channel();

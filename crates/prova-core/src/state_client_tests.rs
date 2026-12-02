@@ -125,6 +125,23 @@ fn a_read_back_past_retention_settles_and_is_never_resent() {
     m.check().unwrap();
 }
 
+/// A record over the service's cap is refused by name and settled at once, never read back or sent
+/// again: not when it was sent fresh, and not when it was owed from an outage (an unsent write).
+#[test]
+fn a_record_over_cap_is_settled_by_name_never_resent() {
+    let mut m = following();
+    m.handle(1, Event::Queued { id: id("big"), unsent: false });
+    m.handle(1, Event::Queued { id: id("b"), unsent: false });
+    assert_eq!(m.handle(2, Event::OverCap), [Action::OverCap(id("big")), Action::Send(id("b"))]);
+    let mut m = local();
+    m.handle(2, Event::Queued { id: id("big"), unsent: false });
+    m.handle(3, Event::AskNow);
+    assert_eq!(m.handle(4, Event::ServiceUp), [Action::Send(id("big"))]);
+    assert_eq!(m.handle(5, Event::OverCap), [Action::OverCap(id("big"))], "unsent too: no read back");
+    assert!(m.owed().is_empty());
+    m.check().unwrap();
+}
+
 /// A write made while the service does not answer is marked unsent and stays owed; when a probe
 /// finds the service again it is sent, then read back by value before the outbox lets it go.
 #[test]
@@ -229,6 +246,7 @@ fn alphabet(next: usize) -> Vec<Event> {
         Event::Appended { ok: false },
         Event::AppendUnanswered,
         Event::Conflict,
+        Event::OverCap,
         Event::ReadBack(Found::Own),
         Event::ReadBack(Found::Absent),
         Event::ReadBack(Found::Other),
@@ -286,7 +304,11 @@ fn step(m: &mut Machine, model: &mut Model, e: Event) -> Result<(), String> {
                 }
             }
             Action::ReadBack(i) => model.reading = Some(i),
-            Action::MarkSent(i) | Action::Lost(i) | Action::Refused(i) | Action::PastRetention(i) => {
+            Action::MarkSent(i)
+            | Action::Lost(i)
+            | Action::Refused(i)
+            | Action::PastRetention(i)
+            | Action::OverCap(i) => {
                 if !model.settled.insert(i.clone()) {
                     return Err(format!("{i} settled twice"));
                 }
