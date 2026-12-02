@@ -111,6 +111,15 @@ pub fn parse(id: &str) -> Option<RunId<'_>> {
     Some(RunId { ms, node, pid })
 }
 
+/// When the run `id` names started, as UTC RFC 3339 to the second, read from the id itself (`run-<ms>-…`); `None` for
+/// anything that isn't a run id. A flake recap says it beside the run whose failure it names, so an earlier run's
+/// failure is never read as this run's (ergon:E/prova-flaky-recap-names-run). Pure.
+pub fn started_at(id: &str) -> Option<String> {
+    let ms = parse(id)?.ms;
+    let at = std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_millis(ms))?;
+    Some(humantime::format_rfc3339_seconds(at).to_string())
+}
+
 /// Whether `id` is a Prova run id in either shape.
 pub fn is_run_id(id: &str) -> bool {
     parse(id).is_some()

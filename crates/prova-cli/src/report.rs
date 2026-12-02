@@ -350,12 +350,14 @@ impl GitHubReporter {
         ));
         for f in &summary.flakes {
             md.push_str(&format!(
-                "\n- ⚠️ **FLAKY** `{}` — failed in {}, passed in {} ({}){}",
+                "\n- ⚠️ **FLAKY** `{}` — {} ({}){}",
                 summary_cell(&f.test),
-                f.failed_run,
-                f.passed_run,
+                failed_then_passed(f),
                 f.source,
-                f.first_failure.as_deref().map(|m| format!(": {}", summary_cell(m))).unwrap_or_default()
+                f.first_failure
+                    .as_deref()
+                    .map(|m| format!("; its failure there: {}", summary_cell(m)))
+                    .unwrap_or_default()
             ));
         }
         if !summary.flakes.is_empty() {
@@ -503,10 +505,13 @@ impl HumanReporter {
             let _ = writeln!(out, "\n{SKIP}flaky (failed and passed on the same tree — a defect, not load):{SKIP:#}");
             for f in &summary.flakes {
                 let _ = writeln!(out, "\n  {SKIP}FLAKY{SKIP:#}  {}  {DIM}({}){DIM:#}", f.test, f.source);
+                // Where the failure came from first, then the failure: it is the earlier run's, never this one's (J m/63537
+                // read an earlier run's thread id as this run's own failure).
+                let _ = writeln!(out, "        {DIM}{}{DIM:#}", failed_then_passed(f));
                 if let Some(m) = &f.first_failure {
-                    write_message(out, "        ", m);
+                    let _ = writeln!(out, "        {DIM}its failure there:{DIM:#}");
+                    write_message(out, "          ", m);
                 }
-                let _ = writeln!(out, "        {DIM}failed in {}, passed in {}{DIM:#}", f.failed_run, f.passed_run);
                 let _ = writeln!(out, "        {DIM}{}{DIM:#}", reproduce_line(f));
             }
         }
@@ -539,6 +544,13 @@ impl HumanReporter {
                 writeln!(out, "{DIM}switched off: {classes} — throw with -s <switch> or a profile's switches{DIM:#}");
         }
     }
+}
+
+/// A flake's two runs, the failing one first with when it started: `failed in run-… (<UTC>), passed here in run-…`.
+/// The failure a recap prints after it is that earlier run's, never this run's (ergon:E/prova-flaky-recap-names-run).
+fn failed_then_passed(f: &prova_core::ledger::FlakeEvent) -> String {
+    let at = prova_core::run_id::started_at(&f.failed_run).map(|t| format!(" ({t})")).unwrap_or_default();
+    format!("failed in {}{at}, passed here in {}", f.failed_run, f.passed_run)
 }
 
 /// The line that reproduces a flake: a nextest-shaped deputed case (suite = binary id) goes to

@@ -620,6 +620,16 @@ pub fn event_to_json(event: &Event) -> serde_json::Value {
             "reused": summary.reused,
             "reusedInputs": summary.reused_inputs.len(),
             "flaky": summary.flaky,
+            // Each flake with the run whose failure it passed after, and when that run started, so a reader (Herald's
+            // bounce) never takes an earlier run's failure for this run's (ergon:E/prova-flaky-recap-names-run).
+            "flakes": summary.flakes.iter().map(|f| json!({
+                "test": f.test,
+                "failedRun": f.failed_run,
+                "failedAt": crate::run_id::started_at(&f.failed_run),
+                "passedRun": f.passed_run,
+                "firstFailure": f.first_failure,
+                "source": f.source,
+            })).collect::<Vec<_>>(),
             "durationMs": summary.duration.as_secs_f64() * 1000.0,
         }),
     }
