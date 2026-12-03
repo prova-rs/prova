@@ -41,6 +41,30 @@ prova.test("junit.load parses the stable core into named cases, never a blob", {
   t:expect(report.cases[2].message):equals("expected 400 & got 500")
 end)
 
+-- nextest's shape for an `assert_eq!` that failed: the header in the message, the panic's words in the output.
+local PANIC_XML = [[<testsuites><testsuite name="agora">
+  <testcase name="read_plane" classname="agora"><failure message="thread 'read_plane' panicked at src/read_plane_tests.rs:93:5:" type="test failure with exit code 101"/>
+    <system-err>thread 'read_plane' panicked at src/read_plane_tests.rs:93:5:
+assertion `left == right` failed: the read answers its own rows
+  left: Unclear("reach timed out after 5s")
+ right: Rows(3)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</system-err>
+  </testcase>
+</testsuite></testsuites>]]
+
+prova.test("a deputed panic keeps its whole message, every line the assert said", {
+  proves = "ergon:E/prova-deputed-panic-message: the record kept only 'panicked at file:line' and the panic's first line, so what an assert_eq! compared (the read's actual answer) was lost to every triage; read through the subject",
+}, function(t)
+  local dir = t:use(scratch)
+  fs.write(dir .. "/nextest.xml", PANIC_XML)
+  local r = shell.run({ prova.bin, "eval", 'return junit.load("' .. dir .. '/nextest.xml").cases[1].message' })
+  t:expect(r.code, r.stderr):equals(0)
+  t:expect(r.stdout):contains("panicked at src/read_plane_tests.rs:93:5: assertion `left == right` failed")
+  t:expect(r.stdout, "what the assert compared is kept"):contains('left: Unclear("reach timed out after 5s")')
+  t:expect(r.stdout):contains("right: Rows(3)")
+  t:expect(r.stdout, "the runtime's note is not the message"):never():contains("RUST_BACKTRACE")
+end)
+
 prova.test("junit.verify adopts the verdict loudly, with the deputed cases' own names", {
   covers = "docs/design/verifiers.md#verifier-falsifiable",
   proves = "the negative control: a facet proven only on green fixtures is a rubber stamp — this drives the deputy red and asserts the facet surfaces it",

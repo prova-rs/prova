@@ -54,6 +54,14 @@ const FLAKY_FROM: &str = "prova.flaky_from";
 /// The longest label [`body_label`] keeps: a message names the failure, it is not the report.
 const LABEL_MAX: usize = 400;
 
+/// The most of a panic's message its label keeps: every line of it up to [`PANIC_LINES`], within [`PANIC_MAX`]
+/// characters. An `assert_eq!` says what it compared on the lines after its first (`left:`, `right:`), and a test's own
+/// message may carry the answer it read, so one line lost the one fact a triage needed
+/// (ergon:E/prova-deputed-panic-message: artichoke f3f67515494e, agora read_plane 12-01).
+const PANIC_LINES: usize = 16;
+/// See [`PANIC_LINES`]: bounded, since a record crosses hosts inside one swarm value ([`OUTPUT_MAX_BYTES`]).
+const PANIC_MAX: usize = 1600;
+
 /// How many of a failed case's last output lines reach the report. A label names the failure;
 /// the tail is the evidence, so a red read off CI says why without the junit file at hand.
 const OUTPUT_TAIL: usize = 40;
@@ -103,19 +111,36 @@ fn panic_label(text: &str, place: Option<&str>) -> Option<String> {
     let label = match at_place.or_else(|| lines.iter().position(|l| l.contains("panicked at"))) {
         Some(at) => {
             let place = lines[at].split_once("panicked at").map_or(lines[at], |(_, p)| p).trim();
-            match lines[at + 1..].iter().find(|l| !l.is_empty()) {
-                Some(said) => format!("panicked at {place} {said}"),
-                None => format!("panicked at {place}"),
+            match panic_message(&lines[at + 1..]).as_slice() {
+                [] => format!("panicked at {place}"),
+                said => format!("panicked at {place} {}", said.join("\n")),
             }
         }
         None => return None,
     };
-    Some(capped(label))
+    Some(capped_at(label, PANIC_MAX))
+}
+
+/// A panic's message: the lines after its header, from the first that says anything to the first empty one, the
+/// runtime's own note (`note: run with RUST_BACKTRACE`, `stack backtrace:`) or the next panic, at most [`PANIC_LINES`].
+fn panic_message<'a>(after: &[&'a str]) -> Vec<&'a str> {
+    let ends = |l: &&str| {
+        l.is_empty()
+            || l.starts_with("note: run with `RUST_BACKTRACE")
+            || l.starts_with("stack backtrace:")
+            || l.contains("panicked at")
+    };
+    after.iter().copied().skip_while(|l| l.is_empty()).take_while(|l| !ends(l)).take(PANIC_LINES).collect()
 }
 
 /// `label`, cut at [`LABEL_MAX`] characters.
 fn capped(label: String) -> String {
-    match label.char_indices().nth(LABEL_MAX) {
+    capped_at(label, LABEL_MAX)
+}
+
+/// `label`, cut at `max` characters, with an ellipsis when cut.
+fn capped_at(label: String, max: usize) -> String {
+    match label.char_indices().nth(max) {
         Some((cut, _)) => format!("{}…", &label[..cut]),
         None => label,
     }
@@ -824,9 +849,9 @@ note: run with `RUST_BACKTRACE=1`</failure></testcase>
             cases[0].message.as_deref(),
             Some("panicked at crates/cos-daemon/tests/reaped_watch_path.rs:120:5: end_session reaps the settled child: 0199")
         );
-        let long = format!("thread 't' panicked at a.rs:1:1:\n{}", "x".repeat(1000));
+        let long = format!("thread 't' panicked at a.rs:1:1:\n{}", "x".repeat(3000));
         let label = body_label(&long, None).unwrap();
-        assert_eq!(label.chars().count(), LABEL_MAX + 1, "capped, with an ellipsis: {label}");
+        assert_eq!(label.chars().count(), PANIC_MAX + 1, "capped, with an ellipsis: {label}");
         assert!(label.ends_with('…'));
     }
 
@@ -901,7 +926,11 @@ thread 't' (8989) panicked at crates/prova-core/tests/common/mod.rs:49:5:</syste
         parse_document(xml, "nextest.xml", &mut cases).unwrap();
         assert_eq!(
             cases[0].message.as_deref(),
-            Some("panicked at crates/prova-core/tests/common/mod.rs:49:5: docker_failure_reporting.lua reported 1 failure(s):")
+            Some(
+                "panicked at crates/prova-core/tests/common/mod.rs:49:5: docker_failure_reporting.lua reported 1 failure(s):\n- \
+                 a container that exits: names the exit code"
+            ),
+            "every line of the message, not only its first"
         );
         assert!(
             tail(&cases[0].output).ends_with("- a container that exits: names the exit code"),
@@ -950,6 +979,38 @@ other words</system-err>
             Some("thread 'none' panicked at a.rs:2:2:"),
             "with no output to read, the header is still better than nothing"
         );
+    }
+
+    /// ergon:E/prova-deputed-panic-message: an `assert_eq!` says what it compared on the lines after its first, so the
+    /// label keeps every line of the panic's message, up to the runtime's note; a blank line ends it, and the next
+    /// panic never joins it. Red with the label taking only the first line.
+    #[test]
+    fn a_panics_whole_message_is_its_label_up_to_the_runtimes_note() {
+        let xml = r#"<testsuites><testsuite name="agora">
+          <testcase name="read_plane" classname="agora"><failure message="thread 'read_plane' panicked at src/read_plane_tests.rs:93:5:" type="x"/>
+            <system-err>thread 'read_plane' panicked at src/read_plane_tests.rs:93:5:
+assertion `left == right` failed: the read answers its own rows
+  left: Some(Unclear("reach timed out after 5s"))
+ right: Some(Rows(3))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'tokio-runtime-worker' panicked at src/other.rs:1:1:
+a later panic's words</system-err>
+          </testcase>
+        </testsuite></testsuites>"#;
+        let mut cases = Vec::new();
+        parse_document(xml, "nextest.xml", &mut cases).unwrap();
+        assert_eq!(
+            cases[0].message.as_deref(),
+            Some(
+                "panicked at src/read_plane_tests.rs:93:5: assertion `left == right` failed: the read answers its own \
+                 rows\nleft: Some(Unclear(\"reach timed out after 5s\"))\nright: Some(Rows(3))"
+            )
+        );
+        let many =
+            format!("thread 't' panicked at a.rs:1:1:\n{}", (0..40).map(|i| format!("line {i}\n")).collect::<String>());
+        let label = body_label(&many, None).unwrap();
+        assert_eq!(label.lines().count(), PANIC_LINES, "at most {PANIC_LINES} lines: {label}");
     }
 
     /// Two panics in one output (a spawned thread's before the test's own): the header names its
