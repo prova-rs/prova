@@ -26,7 +26,11 @@ local settings = {
   -- The default is the operating system's own words for an interrupted call (ld's "errno=4 (Interrupted system call)",
   -- cargo's "failed to determine current working directory: Interrupted system call"). A house may add signs; a sign
   -- that a test's own output could carry ("timed out") would turn a real red into infra, so it never belongs here.
-  infra_signs = { "Interrupted system call" },
+  -- One more is the host's alone (ergon:E/prova-build-host-faults-infra, stoa f312ba7c01da): a process out of file
+  -- descriptors ("Too many open files", EMFILE, sccache under a loaded sweep), which no compile error carries. A sign
+  -- must be said only when it is the failure: a build budget's "not now: retry later" is printed beside a build that
+  -- goes on anyway, so it would make every real red on a full volume read as infra, and it is never one.
+  infra_signs = { "Interrupted system call", "Too many open files" },
 }
 
 --- Set the conduct's nextest profile, junit file name and extra arguments. Call it where the
@@ -49,6 +53,34 @@ local function tail(text, n)
   local lines = {}
   for l in (text or ""):gmatch("[^\n]+") do lines[#lines + 1] = l end
   return table.concat(lines, "\n", math.max(1, #lines - (n or 40) + 1))
+end
+
+--- The host's sign in a failed command's output, or nil: the first of `infra_signs` that `stdout` or `stderr`
+--- carries. One reader for every path that runs cargo, so a build and a conduct judge a host fault alike.
+function cargo.host_fault(stdout, stderr)
+  for _, sign in ipairs(settings.infra_signs) do
+    if (stdout or ""):find(sign, 1, true) or (stderr or ""):find(sign, 1, true) then return sign end
+  end
+  return nil
+end
+
+--- Build the workspace (`cargo build --workspace`, then `opts.args`), as a proof's boot surface does before it drives
+--- the built binaries. A failure whose output carries a host's sign fails as prova.infra kind "host", so a gate asks
+--- again rather than bouncing the change; any other failure is an error naming cargo's own last lines. `opts.timeout`
+--- bounds it (default 1800s). Returns the command's result.
+function cargo.build(opts)
+  opts = opts or {}
+  local argv = { "cargo", "build", "--workspace" }
+  for _, a in ipairs(opts.args or {}) do argv[#argv + 1] = a end
+  local r = shell.run(argv, { cwd = prova.root, merge_stderr = false, timeout = opts.timeout or "1800s" })
+  if r.code == 0 then return r end
+  local said = (r.stdout or "") .. "\n" .. (r.stderr or "")
+  local sign = cargo.host_fault(r.stdout, r.stderr)
+  if sign then
+    prova.infra(string.format("prova.cargo: cargo build exited %s, its output naming the host's %q (so this is no "
+      .. "verdict on the change):\n%s", tostring(r.code), sign, tail(said, 60)), { kind = "host" })
+  end
+  error(string.format("prova.cargo: cargo build exited %s:\n%s", tostring(r.code), tail(said, 60)), 0)
 end
 
 -- The line Horai's cargo wrapper prints once nextest has exited and before its own post-check
@@ -295,12 +327,11 @@ cargo.accounts = prova.fixture("prova.cargo.accounts", Scope.Run, function()
       -- crate::plant) knows its readers judged nothing, whoever they are.
       for _, s in ipairs(stale) do junit.load(scratch .. "/" .. s.name .. ".xml") end
       local own = own_output(ran.stdout) .. "\n" .. own_output(ran.stderr)
-      for _, sign in ipairs(settings.infra_signs) do
-        if (ran.stdout or ""):find(sign, 1, true) or (ran.stderr or ""):find(sign, 1, true) then
-          prova.infra(string.format("prova.cargo: nextest exited %s and wrote no junit, its output naming the host's "
-            .. "%q (so this is no verdict on the change); the whole run's output is %s:\n%s",
-            tostring(ran.code), sign, whole_output, tail(own, 60)), { kind = "host" })
-        end
+      local sign = cargo.host_fault(ran.stdout, ran.stderr)
+      if sign then
+        prova.infra(string.format("prova.cargo: nextest exited %s and wrote no junit, its output naming the host's "
+          .. "%q (so this is no verdict on the change); the whole run's output is %s:\n%s",
+          tostring(ran.code), sign, whole_output, tail(own, 60)), { kind = "host" })
       end
       error(string.format("prova.cargo: nextest exited %s and wrote no junit at %s (is junit enabled "
         .. "for profile %q?); the last of nextest's own output (the whole run's is %s):\n%s",
