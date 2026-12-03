@@ -658,6 +658,30 @@ fn a_plant_stopped_before_its_end_stamps_nothing() {
     }
 }
 
+/// ergon:E/flake-falsify-killed-plant-tree: the reaper sidecar (`prova reap`) never restores a dead plant's tree. A plant
+/// spawns it with its first conduct, the moment a killed plant may be dying, and a reaper that restored there made a
+/// `prova ps` beside it find the journal held and say "a plant is running here", leaving the tree planted (6 of 96
+/// under load). Here the tree is still planted, with its journal, after the plant's own reaper and one more have run;
+/// the next prova a person runs restores it. Red with reap restoring at its boot.
+#[cfg(unix)]
+#[test]
+fn the_reaper_leaves_a_dead_plants_tree_to_the_next_prova() {
+    let row = waiting_row("value ~= \"good\\n\"");
+    let repo = Repo::with("reaper-leaves", &[("tests/wait_test.lua", &row)]);
+    let mut plant = repo.in_flight(repo.falsify_command(&["-k", "waits"]));
+    // SAFETY: a signal to the child this test started and has not yet reaped.
+    assert_eq!(unsafe { libc::kill(plant.id() as i32, libc::SIGKILL) }, 0);
+    plant.wait().unwrap();
+    let reaped = repo.command(&["reap"]).stdin(Stdio::null()).output().expect("run prova reap");
+    assert!(reaped.status.success(), "{}", said(&reaped));
+    assert_eq!(repo.value(), "bad\n", "the reaper leaves the planted tree: {}", said(&reaped));
+    assert_eq!(repo.journals().len(), 1, "and its journal");
+    std::fs::write(repo.base.join("go"), "").unwrap();
+    let ps = repo.prova(&["ps"]);
+    assert!(said(&ps).contains("restored plant"), "{}", said(&ps));
+    repo.assert_restored();
+}
+
 #[test]
 fn a_plant_that_does_not_build_stamps_nothing_red() {
     let Some(repo) = nextest_repo("stamp-no-build") else { return };
