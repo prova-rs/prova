@@ -281,6 +281,121 @@ pub const FLAKE_SCHEMA: u32 = 1;
 /// The ledger's basename under `var/` (the file store's [`crate::state_store::Kind::Flakes`] log).
 pub const FLAKES_LEDGER: &str = "flakes.jsonl";
 
+/// The classes a flake is named by once its fix shows what it was (GATE_RELIABILITY's classes: each flake a latent
+/// bug, each class made impossible), each with the one line that says it. A reader counts flakes by class: a review
+/// node's tally of "asked, answered yes, then flaked in this class" reads them here. A new class is a row here.
+pub const FLAKE_CLASSES: &[(&str, &str)] = &[
+    ("event-not-time", "a proof asserted before the event that makes its claim true: it waited on time, a count of yields, or a read the system may already have consumed"),
+    ("two-readings", "a wait on one representation of a fact and an assert on another (an in-memory settled, a durable record)"),
+    ("leaky-world", "a process outlived its test, a path worked only when tidy, or a resource was shared (a port, a build, a scratch dir)"),
+    ("product-race", "a real race in the product the flake exposed: a lost update, work spawned after the reply that reports it"),
+    ("clock-as-verdict", "elapsed time stood in for a property (linear, prompt, served by an index)"),
+    ("evidence-lost", "the red could not be diagnosed: a failure mislabelled, output elided, a killed test left nothing"),
+    ("machine", "the machine, not the code: a full disk, paused processes, load from outside"),
+];
+
+/// The record kind of a [`FlakeClassed`] row in the flake ledger.
+pub const CLASSED_KIND: &str = "classed";
+
+/// A flake named by its class, appended to the flake ledger beside the event it names (by `test` and `failed_run`).
+/// The ledger stays append-only: a later row for the same event names it again, and the latest stands. Readers that
+/// count flakes read `kind = "flake"` rows alone, so a classed row never counts as a flake.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlakeClassed {
+    pub schema: u32,
+    /// Always [`CLASSED_KIND`].
+    pub kind: String,
+    /// The flake event's test, as its row names it.
+    pub test: String,
+    /// The flake event's failed run, as its row names it.
+    pub failed_run: String,
+    /// One of [`FLAKE_CLASSES`].
+    pub class: String,
+    /// What showed it: the fix, its commit, the review.
+    pub why: String,
+    /// RFC 3339, when it was named.
+    pub at: String,
+}
+
+/// The flake ledger read whole: its flake events in order, and the latest class named for each, by (test, failed_run).
+/// Rows of another kind or schema are skipped, so a ledger a newer prova wrote still reads.
+#[derive(Debug, Default)]
+pub struct FlakeLedger {
+    pub events: Vec<FlakeEvent>,
+    pub classes: std::collections::BTreeMap<(String, String), FlakeClassed>,
+}
+
+impl FlakeLedger {
+    /// Read a ledger's text.
+    pub fn read(text: &str) -> FlakeLedger {
+        let mut ledger = FlakeLedger::default();
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+            if row["schema"].as_u64() != Some(u64::from(FLAKE_SCHEMA)) {
+                continue;
+            }
+            match row["kind"].as_str() {
+                Some("flake") => ledger.events.extend(serde_json::from_value::<FlakeEvent>(row).ok()),
+                Some(CLASSED_KIND) => {
+                    if let Ok(classed) = serde_json::from_value::<FlakeClassed>(row) {
+                        ledger.classes.insert((classed.test.clone(), classed.failed_run.clone()), classed);
+                    }
+                }
+                _ => {}
+            }
+        }
+        ledger
+    }
+
+    /// The class named for `event`, if one is.
+    pub fn class_of(&self, event: &FlakeEvent) -> Option<&FlakeClassed> {
+        self.classes.get(&(event.test.clone(), event.failed_run.clone()))
+    }
+}
+
+/// Name a flake's class: refused unless `class` is one of [`FLAKE_CLASSES`] and the ledger holds a flake event for
+/// `test` in `failed_run`, each refusal naming what would be accepted.
+pub fn classify(
+    ledger: &FlakeLedger,
+    test: &str,
+    failed_run: &str,
+    class: &str,
+    why: &str,
+    at: &str,
+) -> Result<FlakeClassed, String> {
+    if !FLAKE_CLASSES.iter().any(|(name, _)| *name == class) {
+        let names: Vec<&str> = FLAKE_CLASSES.iter().map(|(name, _)| *name).collect();
+        return Err(format!("{class:?} is no flake class: one of {}", names.join(", ")));
+    }
+    if why.trim().is_empty() {
+        return Err("a class says what showed it: --why \"<the fix, its commit or review>\"".to_owned());
+    }
+    if !ledger.events.iter().any(|e| e.test == test && e.failed_run == failed_run) {
+        return Err(format!(
+            "the ledger holds no flake of {test:?} failed in {failed_run}: `prova flakes` lists each by its test and failed run"
+        ));
+    }
+    Ok(FlakeClassed {
+        schema: FLAKE_SCHEMA,
+        kind: CLASSED_KIND.to_owned(),
+        test: test.to_owned(),
+        failed_run: failed_run.to_owned(),
+        class: class.to_owned(),
+        why: why.to_owned(),
+        at: at.to_owned(),
+    })
+}
+
+/// Append a class row to the store's flake ledger, one line in one append.
+pub fn append_classed(
+    store: &dyn crate::state_store::StateStore,
+    classed: &FlakeClassed,
+) -> crate::state_store::StateResult<()> {
+    let mut text = serde_json::to_string(classed).map_err(std::io::Error::other)?;
+    text.push('\n');
+    store.append(crate::state_store::Kind::Flakes, text.as_bytes())
+}
+
 /// Append flake events to the store's flake ledger — append-only, never truncated: the ledger is the
 /// history that lets "red in run A, green in run B" outlive both runs' records. All of `events` go
 /// in one append, so concurrent appenders (a stress run beside a gate) never interleave inside a line.
@@ -581,6 +696,30 @@ pub fn account(claims: &[Claim], proofs: &[crate::ProofObligation], record: Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The ledger reads its flakes and the latest class of each, and skips what it can't read: a row of another
+    /// kind or a newer schema (a newer prova's), and a line that isn't JSON, so a reader never fails on the ledger.
+    #[test]
+    fn the_ledger_reads_flakes_and_the_latest_class_and_skips_what_it_cannot_read() {
+        let flake = r#"{"schema":1,"kind":"flake","test":"a","deputed":null,"tree":null,"binary":"b","failed_run":"run-1","passed_run":"run-2","first_failure":null,"source":"rerun","at":"t"}"#;
+        let classed = |class: &str| {
+            format!(
+                r#"{{"schema":1,"kind":"classed","test":"a","failed_run":"run-1","class":"{class}","why":"w","at":"t"}}"#
+            )
+        };
+        let text = [
+            flake.to_owned(),
+            classed("machine"),
+            classed("event-not-time"),
+            r#"{"schema":2,"kind":"flake","test":"newer"}"#.to_owned(),
+            r#"{"schema":1,"kind":"note","test":"a"}"#.to_owned(),
+            "not json".to_owned(),
+        ]
+        .join("\n");
+        let ledger = FlakeLedger::read(&text);
+        assert_eq!(ledger.events.len(), 1);
+        assert_eq!(ledger.class_of(&ledger.events[0]).map(|c| c.class.as_str()), Some("event-not-time"));
+    }
 
     /// The schema-1 back-compat contract: `"promised"` is the current spelling, and a pre-rename
     /// record's `"spec"` still loads (until the next run rewrites it) — a stale record must load,

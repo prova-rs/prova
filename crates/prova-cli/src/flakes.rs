@@ -80,7 +80,7 @@ pub(crate) fn first_line(message: Option<&str>) -> Option<String> {
     message.and_then(|m| m.lines().map(str::trim).find(|l| !l.is_empty())).map(str::to_string)
 }
 
-fn now() -> String {
+pub(crate) fn now() -> String {
     humantime::format_rfc3339_seconds(std::time::SystemTime::now()).to_string()
 }
 
