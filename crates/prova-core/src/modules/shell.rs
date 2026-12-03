@@ -18,7 +18,8 @@ pub(crate) mod sampler;
 /// teardown to the scope with `ctx:manage`, and returns `{ url, container }` — attaching a managed
 /// `client` (via `prova.retry`) only when the spec provides a `client` factory, so provisioning works
 /// even where the native client is absent (§ black-box). `opts` overrides `image`/`tag`/`timeout`/`env`
-/// at call time; `env`/`url`/`client` may read `opts`.
+/// at call time (a tag applies to `opts.image` too, unless that image already names one or a digest); `env`/`url`/
+/// `client` may read `opts`.
 ///
 /// The same recipe expresses the **system under test**: give it `build` instead of `image` and its
 /// image is built from the project's own Dockerfile rather than pulled. Nothing else changes — a SUT
@@ -38,6 +39,29 @@ pub(crate) mod sampler;
 /// `exec` into it; a native client just uses `url`), `extra?` (`function(url, opts, container)->table`
 /// of additional resource fields beyond the trio, e.g. s3 credentials).
 pub(crate) const CONTAINERIZED_LUA: &str = r#"
+-- A reference and a tag given beside it, as one reference docker reads. The tag is applied only where the
+-- reference names none: `redis` with `6-alpine` is `redis:6-alpine`. A reference pinned by digest
+-- (`name@sha256:…` or `name:tag@sha256:…`) is used exactly as written, since a tag appended after a digest
+-- is no reference at all. A tag beside a reference that already names a different tag or a digest is
+-- refused by name, never silently dropped. A registry's port (`host:5000/redis`) is not a tag: only the
+-- last path segment is read.
+local function image_ref(image, tag, who)
+  local last = image:match("[^/]*$")
+  local pinned = last:find("@", 1, true) ~= nil
+  local named = last:match("^[^@]*:([^:@]+)")
+  if tag == nil or tag == named then return image end
+  local whose = (who and (who .. ": ") or "prova.containerized: ")
+  if pinned then
+    error(whose .. "image " .. image .. " is pinned by digest, so tag " .. tostring(tag)
+      .. " beside it can't apply: give the tag inside the reference (name:tag@sha256:...) or drop it", 0)
+  end
+  if named then
+    error(whose .. "image " .. image .. " already names tag " .. named .. ", and tag " .. tostring(tag)
+      .. " is given beside it: name one", 0)
+  end
+  return image .. ":" .. tag
+end
+
 function prova.containerized(spec)
   assert(type(spec) == "table", "prova.containerized: pass a spec table")
   assert((spec.image or spec.build) and spec.url,
@@ -85,7 +109,9 @@ function prova.containerized(spec)
     -- swap, readiness, teardown — is identical, which is the point. `opts.image` still overrides
     -- either, so a caller can pin a prebuilt artifact (e.g. an image CI already published).
     local image = opts.image
-    if not image then
+    if image then
+      image = image_ref(image, opts.tag, name)
+    else
       if spec.build then
         local b = spec.build
         if type(b) == "string" then b = { context = b } end   -- `build = "."` shorthand
@@ -94,9 +120,7 @@ function prova.containerized(spec)
           buildargs = b.buildargs, target = b.target, pull = b.pull, nocache = b.nocache,
         }
       else
-        image = spec.image
-        local tag = opts.tag or spec.tag
-        if tag then image = image .. ":" .. tag end
+        image = image_ref(spec.image, opts.tag or spec.tag, name)
       end
     end
     local timeout = opts.timeout or spec.timeout or "60s"
