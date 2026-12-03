@@ -66,6 +66,25 @@ identity is also in `deputed: {"verifier","suite","name"}`. `last-run.json` gain
 `"verdict": "green" | "flaky" | "red"` and `"flakes": [ …the same events… ]`. Herald reads
 `verdict` to report flaky and red separately; these names are a wire format and stay stable.
 
+### Classes
+
+A flake is a latent bug, and once its fix shows what it was, it is named by its class, so a reader can count
+flakes by class (a review node's tally: asked, answered yes, then flaked in that class). The class is appended to the
+same ledger, beside the event it names by `test` and `failed_run`; naming it again appends again, and the latest
+stands:
+
+```json
+{"schema":1,"kind":"classed","test":"widget_test › flaky","failed_run":"run-…",
+ "class":"event-not-time","why":"asserted before its write landed (fix abc123)","at":"2026-12-03T01:00:00Z"}
+```
+
+The classes (`prova flakes classes`, `prova_core::ledger::FLAKE_CLASSES`): `event-not-time` (asserted before the event
+that makes the claim true), `two-readings`, `leaky-world`, `product-race`, `clock-as-verdict`, `evidence-lost`,
+`machine`. `prova flakes` lists the ledger with each class, `--class <c>` (or `unclassed`) filters, `--json` prints a
+line per flake. `prova flakes class <test> <failed-run> <class> --why "…"` is refused, naming what it would accept,
+for an unknown class, a flake the ledger doesn't hold, or no `--why`. A reader that counts flakes reads
+`kind = "flake"` alone, so a classed row is never a flake.
+
 ## Output and exit
 
 The tally shouts it — `12 passed, 0 failed, 1 FLAKY, 0 skipped` — and a recap names each flake with

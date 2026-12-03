@@ -174,6 +174,12 @@ const VERBS: &[Verb] = &[
         run: reminders_subcommand,
     },
     Verb {
+        name: "flakes",
+        help: "  prova flakes              the flake ledger: every test that failed and passed on one tree, with\n\
+               \x20                           its class; `class <test> <run> <class> --why` names one, `classes` lists them",
+        run: cmd_flakes::flakes_subcommand,
+    },
+    Verb {
         name: "switches",
         help: "  prova switches            every declared opt-in class (`switch = ...`): how many tests it\n\
                \x20                           gates, and who throws it — a profile, [run], or ad-hoc only",
@@ -530,6 +536,7 @@ mod cmd_run;
 use cmd_run::*;
 
 mod cmd_attest;
+mod cmd_flakes;
 mod cmd_reports;
 use cmd_attest::*;
 
