@@ -31,11 +31,12 @@ pub(super) fn flake_watch(
     plan: Option<&JournalPlan>,
     cli: &Cli,
     deputed: &prova_core::DeputedRegistry,
+    home: Option<&Home>,
 ) -> crate::flakes::Watch {
     let planted = cli.plant.as_ref().map(|p| p.tree.clone());
     let (history, run_id, tree, binary) = match plan {
         Some(p) => (p.history.clone(), p.header.run_id.clone(), Some(p.header.tree.clone()), p.header.binary.clone()),
-        None => (Default::default(), journal::new_run_id(), planted, record::binary_fingerprint()),
+        None => (Default::default(), journal::new_run_id(), planted, record::run_fingerprint(home)),
     };
     crate::flakes::Watch::new(history, run_id, tree, binary, cli.resume, Some(deputed.clone()))
 }
@@ -170,7 +171,7 @@ pub(super) fn plan_journal(
         }
     };
     let key = journal_key(cli, config);
-    let binary = record::binary_fingerprint();
+    let binary = record::run_fingerprint(Some(h));
     let (reuse, resumed_from) = if cli.resume {
         let (reuse, prior) = carried(h, &key, &tree, &binary)?;
         (reuse, Some(prior))

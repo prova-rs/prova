@@ -41,6 +41,11 @@ row carries the failure's first line) is flaky; a deputed case that passes now a
 re-marked flaky in this run's account. Only unnarrowed lane runs keep a journal, so `-k`/`--node`
 inner loops judge only the deputy's own flake marks.
 
+"Binary" is the run's fingerprint: the conducting prova's, and, when the run's subject (`prova.bin`, a
+`[runner]` build or `PROVA_SUBJECT_BIN`) is another binary, that subject's path, size and mtime too. A red
+judged on one subject and a green on its rebuild are two subjects, never a flake; a run whose subject is
+its own executable keys as before.
+
 <!-- claim: deputed-cases -->
 A deputed case is flaky when the deputy says so (`<flakyFailure>` or `<flakyError>` with no
 `<failure>`: it failed, then passed on a retry — the FIRST failure message is kept; a `<failure>`

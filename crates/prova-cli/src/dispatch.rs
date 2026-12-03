@@ -1031,7 +1031,7 @@ fn store_run_record(
         // 5: the `"flaky"` executed value, `summary.flaky`, `verdict` and `flakes`.
         schema: 5,
         version: env!("CARGO_PKG_VERSION").to_string(),
-        binary: record::binary_fingerprint(),
+        binary: record::run_fingerprint(home.as_ref()),
         run_id: settled.run_id,
         tree: settled.tree,
         reused_from: settled.reused_from,
@@ -1353,7 +1353,7 @@ fn run_with(cli_args: Vec<String>, plant: Option<crate::plant::PlantRun>) -> Exi
     let mut reporter = reporter;
     reporter.build_dir = lease.dir();
     reporter.journal = open_journal(journal_plan.as_ref(), &home);
-    reporter.flakes = journaling::flake_watch(journal_plan.as_ref(), &cli, &accounts.deputed);
+    reporter.flakes = journaling::flake_watch(journal_plan.as_ref(), &cli, &accounts.deputed, home.as_ref());
     let outcome = run_suites(&suites, &mut reporter, &config);
     // The run is over, so the run-wide instances are reaped here — before the summary, because a
     // teardown that takes a minute must not look like a hung reporter, and after every suite,

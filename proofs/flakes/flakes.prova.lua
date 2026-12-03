@@ -296,3 +296,55 @@ end)
   t:expect(second.code, second.stdout):equals(0)
   t:expect(second.stdout, "a pass after an infra failure is no flake"):never():contains("FLAKY")
 end)
+
+-- ergon:E/flake-ledger-keys-subject: a red judged on one subject binary and a green on another are two subjects, never
+-- a flake: the run's fingerprint carries its subject (prova.bin) when that is another binary than the conductor. The
+-- sandbox's [runner] subject is a copy of this suite's; between the runs only its mtime moves (a rebuild of the same
+-- bytes), and the tree and the conducting binary stay the same. The same subject red then green is still FLAKY.
+prova.test("a red on one subject and a green on its rebuild is no flake; on one subject it still is", {
+  requires = { "git" },
+}, function(t)
+  local function sandbox(name)
+    local pkg = t:tempdir() .. "/" .. name
+    fs.mkdir(pkg .. "/proofs")
+    fs.mkdir(pkg .. "/src")
+    fs.mkdir(pkg .. "/bin")
+    fs.write(pkg .. "/src/marker", "sources\n")
+    fs.write(pkg .. "/.gitignore", "bin/\n.prova/\n")
+    fs.write(pkg .. "/prova.toml", table.concat({
+      "[run]",
+      'proofs = ["proofs"]',
+      "[runner]",
+      "build   = 'cp \"$PROVA_SRC\" bin/prova'",
+      'bin     = "bin/prova"',
+      'sources = ["src"]',
+    }, "\n"))
+    fs.write(pkg .. "/proofs/flips_test.lua", [[
+prova.test("flips", function(t)
+  t:expect(os.getenv("FLIP_RED"), "red while FLIP_RED is set"):never():equals("1")
+end)
+]])
+    shell.run({ "git", "init", "-q" }, { cwd = pkg, check = true })
+    shell.run({ "git", "add", "-A" }, { cwd = pkg, check = true })
+    return pkg
+  end
+  local env = { PROVA_VAR_DIR = "", PROVA_SRC = prova.bin, PROVA_RUN_DEPTH = "", PROVA_SUBJECT_BIN = "" }
+  local function run(pkg, red)
+    env.FLIP_RED = red and "1" or ""
+    return shell.run({ prova.bin }, { cwd = pkg, env = env, merge_stderr = true })
+  end
+
+  local rebuilt = sandbox("rebuilt")
+  t:expect(run(rebuilt, true).code, "red first"):never():equals(0)
+  -- Another subject: the same bytes with another mtime, as a rebuild leaves it; the provision keeps it (its stamp
+  -- is fresh), so only the subject moved.
+  shell.run({ "touch", "-t", "202001010000", rebuilt .. "/bin/prova" }, { check = true })
+  local green = run(rebuilt, false)
+  t:expect(green.code, green.stdout):equals(0)
+  t:expect(green.stdout, "a green on another subject pairs with no red"):never():contains("FLAKY")
+
+  local same = sandbox("same")
+  t:expect(run(same, true).code, "red first"):never():equals(0)
+  local flaky = run(same, false)
+  t:expect(flaky.stdout, "the same subject, red then green, is still a flake"):contains("FLAKY")
+end)

@@ -145,17 +145,45 @@ pub fn binary_fingerprint() -> String {
     let mut hasher = <Sha256 as Digest>::new();
     hasher.update(env!("CARGO_PKG_VERSION").as_bytes());
     if let Ok(exe) = prova_core::current_exe() {
-        hasher.update(exe.to_string_lossy().as_bytes());
-        if let Ok(meta) = std::fs::metadata(&exe) {
-            hasher.update(meta.len().to_le_bytes());
-            if let Ok(modified) = meta.modified() {
-                if let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH) {
-                    hasher.update(since.as_secs().to_le_bytes());
-                }
+        stat_into(&mut hasher, &exe);
+    }
+    hex::encode(hasher.finalize())[..12].to_string()
+}
+
+/// Which builds a run judged: the conducting binary's [`binary_fingerprint`] and, when the run's subject (`prova.bin`,
+/// [`crate::cmd_run::subject_bin`]) is another binary, that subject's path, size and mtime too. The journal, the record
+/// and the flake check key on it, so a red on one subject and a green on its rebuild are two subjects, never a flake
+/// (ergon:E/flake-ledger-keys-subject). A run whose subject is its own executable keys as before, so its earlier
+/// records still match.
+pub fn run_fingerprint(home: Option<&Home>) -> String {
+    let conductor = binary_fingerprint();
+    let exe = prova_core::current_exe().ok().and_then(|p| p.canonicalize().ok());
+    match crate::cmd_run::subject_bin(home) {
+        Some(subject) if subject.canonicalize().ok() != exe => fingerprint_with(&conductor, &subject),
+        _ => conductor,
+    }
+}
+
+/// `conductor` with `subject`'s identity folded in. Pure but for the one `stat`.
+fn fingerprint_with(conductor: &str, subject: &Path) -> String {
+    let mut hasher = <Sha256 as Digest>::new();
+    hasher.update(conductor.as_bytes());
+    hasher.update(b"\0subject\0");
+    stat_into(&mut hasher, subject);
+    hex::encode(hasher.finalize())[..12].to_string()
+}
+
+/// A path's identity as the fingerprints read it: its spelling, size and mtime (seconds), one `stat`.
+fn stat_into(hasher: &mut Sha256, path: &Path) {
+    hasher.update(path.to_string_lossy().as_bytes());
+    if let Ok(meta) = std::fs::metadata(path) {
+        hasher.update(meta.len().to_le_bytes());
+        if let Ok(modified) = meta.modified() {
+            if let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH) {
+                hasher.update(since.as_secs().to_le_bytes());
             }
         }
     }
-    hex::encode(hasher.finalize())[..12].to_string()
 }
 
 /// A leaf's path, qualified by the file it was declared in — the record's key form.
