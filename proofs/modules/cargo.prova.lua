@@ -224,3 +224,47 @@ prova.test("a no-junit conduct is infra only on the host's own words: " .. case.
   end
 end)
 end
+
+--- A proof's own build (cargo.build, the boot surface a rendered project's lib.build calls) fails as infra kind "host"
+--- only on the host's own words, as a conduct does, through the one reader (cargo.host_fault): a process out of file
+--- descriptors or an interrupted call. A real compile error stays red, even beside a build budget's "retry later" line
+--- (printed while the build goes on), and a build that passes passes (ergon:E/prova-build-host-faults-infra: stoa
+--- f312ba7c01da read sccache's EMFILE as red, its build a hand-rolled copy that read no sign). A stand-in `cargo` answers for itself, so no toolchain runs.
+for _, case in ipairs({
+  { case = "sccache's EMFILE is infra", says = "sccache: caused by: Too many open files (os error 24)", code = 101, infra = true },
+  { case = "a budget's line beside a compile error stays red", says = "refused /v/build: overcommitted: 4107.9 GB reserved over a budget of 4000.6 GB (not now: retry later)\nerror[E0308]: mismatched types", code = 101, infra = false },
+  { case = "an interrupted call is infra", says = "failed to determine current working directory: Interrupted system call", code = 101, infra = true },
+  { case = "a compile error stays red", says = "error[E0308]: mismatched types", code = 101, infra = false },
+  { case = "a build that passes passes", says = "Finished `dev` profile", code = 0, infra = false },
+}) do
+prova.test("a proof's build is infra only on the host's own words: " .. case.case, {
+  requires = { "git" },
+  covers = "docs/plans/module-proofs.md#2-the-adapter-answers-one-question",
+  timeout = "120s",
+}, function(t)
+  local root = t:tempdir() .. "/built"
+  fs.mkdir(root .. "/proofs")
+  fs.write(root .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(root .. "/proofs/build_test.lua",
+    'local cargo = require("prova.cargo")\nprova.test("it builds", function(t) cargo.build() end)\n')
+  shell.run({ "git", "init", "-q" }, { cwd = root, check = true })
+  local bin = t:tempdir() .. "/bin"
+  fs.mkdir(bin)
+  fs.write(bin .. "/cargo", string.format('#!/bin/sh\nif [ "$1" = build ]; then echo %q >&2; exit %d; fi\nexit 0\n',
+    case.says, case.code))
+  shell.run({ "chmod", "+x", bin .. "/cargo" })
+  local r = run(root, "--format json", { PATH = bin .. ":" .. os.getenv("PATH") })
+  if case.code == 0 then
+    t:expect(r.code, "passes:\n" .. r.stdout):equals(0)
+    return
+  end
+  t:expect(r.code, "fails either way:\n" .. r.stdout):never():equals(0)
+  if case.infra then
+    t:expect(r.stdout, "the cause is infra, by value"):contains('"cause":"infra"')
+    t:expect(r.stdout, "of kind host"):contains('"host"')
+  else
+    t:expect(r.stdout, "never infra"):never():contains('"cause":"infra"')
+    t:expect(r.stdout, "names cargo's own error"):contains("mismatched types")
+  end
+end)
+end
