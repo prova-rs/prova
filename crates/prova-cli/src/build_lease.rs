@@ -29,6 +29,11 @@ const POLL: std::time::Duration = std::time::Duration::from_millis(100);
 pub(crate) struct Held {
     _file: Option<File>,
     dir: Option<PathBuf>,
+    /// The target dir's lease, when the target is another dir than the build dir: the sweep reclaims a target by its
+    /// own `.space-lease` too, and a run's uplifted binaries and the files its tests write there (a census, a junit)
+    /// are read later in the same run (ergon:E/census-target-differs-in-sweep: a sweep's target deleted mid-run under
+    /// pressure, between a test writing its census and the proof reading it).
+    _target: Option<File>,
 }
 
 impl Held {
@@ -43,16 +48,42 @@ pub(crate) fn hold() -> Held {
     let dir = match cargo_dirs() {
         // Two checkouts never share a cargo target (crate::checkout_dirs): the dirs cargo resolved are settled for the
         // checkout this run is in before anything builds, and the lease is the settled build dir's.
-        Ok(Some((here, target, build))) => crate::checkout_dirs::settle(&here, target, build),
-        Ok(None) => return Held { _file: None, dir: None },
+        Ok(Some((here, target, build))) => crate::checkout_dirs::settle_both(&here, target, build),
+        Ok(None) => return Held { _file: None, dir: None, _target: None },
         Err(why) => {
             // Said, never silent (E m/33453): a run with no lease reads to the sweep as an idle dir, so a gate whose
             // binaries vanish mid-run must be able to tell this from the sweep ignoring a held lease.
             eprintln!("prova: the build dir's lease is not held: {why}; the sweep may reclaim it mid-run");
-            return Held { _file: None, dir: None };
+            return Held { _file: None, dir: None, _target: None };
         }
     };
-    held_at(dir)
+    let (target, build) = dir;
+    Held { _target: target_held(&target, &build), ..held_at(build) }
+}
+
+/// The target dir's lease, when `target` is another dir than `build` (a split build dir), said as the build dir's is.
+fn target_held(target: &Path, build: &Path) -> Option<File> {
+    if canonical_or(target) == canonical_or(build) {
+        return None;
+    }
+    match hold_at(target) {
+        Ok(file) => {
+            eprintln!("prova: holding the target dir's lease at {}", target.join(LEASE).display());
+            Some(file)
+        }
+        Err(e) => {
+            eprintln!(
+                "prova: the target dir's lease ({}) could not be held: {e}; the sweep may reclaim it mid-run",
+                target.display()
+            );
+            None
+        }
+    }
+}
+
+/// `p` canonical when it reads, else as spelled.
+fn canonical_or(p: &Path) -> PathBuf {
+    p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
 }
 
 /// [`hold`] once the build dir is known: the lease of `dir`, held for this run alone, and naming `dir` only when held.
@@ -62,14 +93,14 @@ fn held_at(dir: PathBuf) -> Held {
             // Said once, with the path (L m/33465): the sweep honours a held lease, so a gate that loses its binaries
             // mid-run reads here whether this run held the dir the sweep deleted, by value.
             eprintln!("prova: holding the build dir's lease at {}", dir.join(LEASE).display());
-            Held { _file: Some(file), dir: Some(dir) }
+            Held { _file: Some(file), dir: Some(dir), _target: None }
         }
         Err(e) => {
             eprintln!(
                 "prova: the build dir's lease ({}) could not be held: {e}; the sweep may reclaim it mid-run",
                 dir.display()
             );
-            Held { _file: None, dir: None }
+            Held { _file: None, dir: None, _target: None }
         }
     }
 }
@@ -223,6 +254,24 @@ mod tests {
         drop(std::fs::remove_dir_all(&outside));
     }
 
+    /// ergon:E/census-target-differs-in-sweep: a split target is leased beside the build dir, so the sweep can't take
+    /// it while the run lives (a sweep's target was deleted under pressure between a test writing its census and the
+    /// proof reading it), and can once the run ends. A target that is the build dir takes no second lease. Red with the
+    /// target left unleased.
+    #[test]
+    fn a_split_target_is_leased_beside_the_build_dir() {
+        let root = std::env::temp_dir().join(format!("prova-build-lease-target-{}", std::process::id()));
+        let (target, build) = (root.join("target"), root.join("build"));
+        std::fs::create_dir_all(&target).unwrap_or_else(|e| panic!("{e}"));
+        let held = target_held(&target, &build);
+        assert!(held.is_some(), "a split target is leased");
+        assert!(!sweep_takes(&target), "the sweep can't take a leased target");
+        drop(held);
+        assert!(sweep_takes(&target), "once the run ends, it can");
+        assert!(target_held(&build, &build).is_none(), "the build dir's own lease is held once");
+        drop(std::fs::remove_dir_all(&root));
+    }
+
     /// E m/28458: while a run holds its build dir's lease the sweep can't take it, two runs share it, and once both
     /// end the sweep can.
     #[test]
@@ -363,8 +412,11 @@ mod tests {
             .open(blocked.join(LEASE))
             .unwrap_or_else(|e| panic!("{e}"));
         sweep.lock().unwrap_or_else(|e| panic!("{e}"));
-        let refused =
-            Held { _file: hold_within(&blocked, std::time::Duration::from_millis(200)).ok(), dir: Some(blocked) };
+        let refused = Held {
+            _file: hold_within(&blocked, std::time::Duration::from_millis(200)).ok(),
+            dir: Some(blocked),
+            _target: None,
+        };
         let named_none = refused.dir();
         drop((refused, sweep));
         drop(std::fs::remove_dir_all(&root));
