@@ -245,3 +245,54 @@ end)
   t:expect(by["s#t"].first_failure):equals("lost the race")
   t:expect(by["adopt_test › adopt"] ~= nil, "and so is the proof that adopted it"):is_true()
 end)
+
+-- ergon:E/prova-subject-missing-is-infra: a run whose subject binary is removed mid-run failed every case that drove
+-- it, and the next run with the binary back passed them, so the pair read as a hundred FLAKY (archetect, 12-01; a
+-- prova sweep, 12-03, 476 at once). A case failing while the subject doesn't exist fails as infra, kind
+-- subject-missing, said first, and lends nothing to the flake check. The sandbox's [runner] provisions its subject
+-- as a copy of this suite's, so its proof can remove the subject (its prova.bin) while prova.bin conducts it, and
+-- the next run provisions it again: one tree, one conducting binary, as in the gate that lost its build.
+prova.test("a case failing while its subject is gone is infra, and its next pass is no flake", {
+  requires = { "git" },
+}, function(t)
+  local pkg = t:tempdir() .. "/pkg"
+  fs.mkdir(pkg .. "/proofs")
+  fs.mkdir(pkg .. "/src")
+  fs.mkdir(pkg .. "/bin")
+  fs.write(pkg .. "/src/marker", "sources\n")
+  fs.write(pkg .. "/.gitignore", "bin/\n.prova/\n")
+  fs.write(pkg .. "/prova.toml", table.concat({
+    "[run]",
+    'proofs = ["proofs"]',
+    "[runner]",
+    "build   = 'cp \"$PROVA_SRC\" bin/prova'",
+    'bin     = "bin/prova"',
+    'sources = ["src"]',
+  }, "\n"))
+  fs.write(pkg .. "/proofs/drives_test.lua", [[
+prova.test("drives the subject", function(t)
+  if os.getenv("SUBJECT_GONE") == "1" then
+    os.remove(prova.bin)
+  end
+  local r = shell.run({ "sh", "-c", '"$1" --version', "sh", prova.bin })
+  t:expect(r.code, r.stderr):equals(0)
+end)
+]])
+  shell.run({ "git", "init", "-q" }, { cwd = pkg, check = true })
+  shell.run({ "git", "add", "-A" }, { cwd = pkg, check = true })
+  local env = { PROVA_VAR_DIR = "", PROVA_SRC = prova.bin, PROVA_RUN_DEPTH = "", PROVA_SUBJECT_BIN = "" }
+  local function run(gone)
+    env.SUBJECT_GONE = gone and "1" or ""
+    return shell.run({ prova.bin }, { cwd = pkg, env = env, merge_stderr = true })
+  end
+  local first = run(true)
+  t:expect(first.code, first.stdout):never():equals(0)
+  t:expect(first.stdout, "said first as the subject's absence"):contains("infra: the subject ")
+  t:expect(first.stdout):contains("didn't exist when this case failed")
+  local rec = json.decode(fs.read(pkg .. "/.prova/var/last-run.json"))
+  local failure = rec.failures["drives_test › drives the subject"]
+  t:expect(failure and failure.infra_kind, "recorded as infra by kind"):equals("subject-missing")
+  local second = run(false)
+  t:expect(second.code, second.stdout):equals(0)
+  t:expect(second.stdout, "a pass after an infra failure is no flake"):never():contains("FLAKY")
+end)

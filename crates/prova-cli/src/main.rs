@@ -856,11 +856,13 @@ impl Reporter for FailureRecorder {
                 outcome: outcome.as_str().to_string(),
                 from: None,
                 first_failure: None,
+                cause: None,
             };
             match outcome {
                 prova_core::Outcome::Failed => {
                     row.first_failure = flakes::first_line(*message);
                     let cause = infra.map(|_| prova_core::ledger::CAUSE_INFRA);
+                    row.cause = cause.map(str::to_owned);
                     let mut words = prova_core::ledger::Failure::new(message.unwrap_or("failed"), *line, cause);
                     words.infra_kind = infra.and_then(|i| i.kind.clone());
                     self.failures.insert(key.clone(), words);

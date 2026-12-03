@@ -232,8 +232,11 @@ fn provision_reference(home: &Home, runner: &crate::manifest::RunnerSection) -> 
 fn provision_runner(home: &Home, runner: &crate::manifest::RunnerSection, force: bool) -> Option<ExitCode> {
     let build = runner.build.as_deref()?;
     let stamp = home.dir.join("target").join(".prova-runner-stamp");
+    // A subject that doesn't exist is never fresh, whatever the stamp says: its build was removed since the last
+    // provision, and skipping it would hand every proof a missing prova.bin (ergon:E/prova-subject-missing-is-infra).
     let fresh = !force
         && !runner.sources.is_empty()
+        && subject_path(home, &runner.bin).exists()
         && provision_reference(home, runner)
             .map(|stamped| {
                 let mut roots: Vec<std::path::PathBuf> = runner.sources.iter().map(|s| home.dir.join(s)).collect();

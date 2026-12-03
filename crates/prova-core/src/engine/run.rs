@@ -358,6 +358,7 @@ pub(super) async fn run_one(
 
     let falsifying = state.falsify && (state.planted || item.falsifier.is_some());
     let infra = result.as_ref().err().and_then(super::setup::infra_cause);
+    let (infra, gone) = with_subject_gone(infra, result.is_err(), state.subject.as_deref());
     // A plant that breaks what the row needs to run (a tool that can't read the workspace), or an environment
     // that went down beside it, turned nothing red: the row failed for a cause that isn't its assertion, so it is
     // never inverted, and its cause stands (E m/55865).
@@ -366,6 +367,7 @@ pub(super) async fn run_one(
     let (outcome, message) =
         if inverts { invert_for_falsify(outcome, message, falsifier_error) } else { (outcome, message) };
     let cause = infra.filter(|_| outcome == Outcome::Failed && !inverts);
+    let message = said_gone(message, cause.as_ref().and(gone.as_ref()));
 
     let errors = teardown_scope(&test_scope).await;
 
@@ -384,6 +386,42 @@ pub(super) async fn run_one(
     }];
     out.extend(teardown_results(&item.path, errors, file.as_deref(), item.line));
     out
+}
+
+/// A case's own infra cause, or, when it has none and it `failed` while the subject binary was gone, that: a case
+/// that failed while its subject was gone never judged it, so it is infra by name, whatever it said. The second is the
+/// gone cause alone, for [`said_gone`].
+fn with_subject_gone(
+    infra: Option<crate::ledger::Infra>,
+    failed: bool,
+    subject: Option<&std::path::Path>,
+) -> (Option<crate::ledger::Infra>, Option<crate::ledger::Infra>) {
+    let gone = if infra.is_none() && failed { subject_gone(subject) } else { None };
+    (infra.or_else(|| gone.clone()), gone)
+}
+
+/// A case failed as infra because its subject was gone says so first, as every infra failure is said
+/// (`infra: <line>`), with what the case itself said below it.
+fn said_gone(message: Option<String>, gone: Option<&crate::ledger::Infra>) -> Option<String> {
+    match gone {
+        Some(g) => Some(format!("infra: {}\n{}", g.line, message.unwrap_or_default())),
+        None => message,
+    }
+}
+
+/// The infra cause for a case that failed while `subject` (the run's `prova.bin`) didn't exist, or None when it
+/// does or the run has none (ergon:E/prova-subject-missing-is-infra). Read when the case ends, by value: a build
+/// removed or replaced during the run fails every case that drives it, and those failures say nothing of the cases.
+pub(super) fn subject_gone(subject: Option<&std::path::Path>) -> Option<crate::ledger::Infra> {
+    let subject = subject?;
+    (!subject.exists()).then(|| crate::ledger::Infra {
+        line: format!(
+            "the subject {} didn't exist when this case failed: its build was removed or replaced during the run, \
+             so the case never judged it",
+            subject.display()
+        ),
+        kind: Some(crate::ledger::INFRA_SUBJECT_MISSING.to_owned()),
+    })
 }
 
 /// A flow is one unit: its steps run serially, in order, on one worker, sharing a `flow`-scope

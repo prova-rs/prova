@@ -163,6 +163,7 @@ pub(super) fn load_topology(
         timeout_cap: config.timeout_cap,
         conducts: config.conducts.clone(),
         progress: std::sync::Arc::clone(config.progress()),
+        subject: config.prova_bin.clone(),
         project_dir: config.project_dir.clone(),
         // A holder PROVISIONS; it never resolves through a pool. This is the state the run-wide
         // pool's own holder thread runs in, so routing it back through the pool would have a
@@ -412,6 +413,7 @@ impl HeldTopology {
                 timeout_cap: self.config.timeout_cap,
                 conducts: self.config.conducts.clone(),
                 progress: std::sync::Arc::clone(self.config.progress()),
+                subject: self.config.prova_bin.clone(),
                 project_dir: self.config.project_dir.clone(),
                 interned: self.config.interned.clone(),
             });
@@ -474,6 +476,7 @@ impl HeldTopology {
             timeout_cap: self.config.timeout_cap,
             conducts: self.config.conducts.clone(),
             progress: std::sync::Arc::clone(self.config.progress()),
+            subject: self.config.prova_bin.clone(),
             project_dir: self.config.project_dir.clone(),
             interned: None,
         });

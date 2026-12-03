@@ -93,6 +93,11 @@ pub const INFRA_LOCK_WAIT_PASSED: &str = "lock-wait-passed";
 /// A container that EXITED before ready is no infra: that is a crash, and stays a plain failure.
 pub const INFRA_DOCKER_NOT_READY: &str = "docker-not-ready";
 
+/// `Failure::infra_kind` for a case that failed while the run's subject binary (`prova.bin`) no longer existed: its
+/// build was removed or replaced during the run, so the case never judged the subject (ergon:E/prova-subject-missing-is-infra).
+/// Never a red against the case, and never a flake when a later run passes it.
+pub const INFRA_SUBJECT_MISSING: &str = "subject-missing";
+
 /// A `prova.infra` cause as it travels from the body to the reporters: its first line and, when given, its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Infra {
