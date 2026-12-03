@@ -37,3 +37,25 @@ end)
 prova.test("url.encode percent-encodes a component", function(t)
   t:expect(url.encode("a b&c")):equals("a%20b%26c")
 end)
+
+-- ergon:E/prova-fs-binary-hash: a proof hashes a binary file's own bytes, as `shasum -a 256` does. Driven through
+-- prova.bin, the binary under test. The file is real binary: invalid UTF-8 (fs.read refuses it) and past one 64 KiB
+-- read, so a digest of only the first piece, or of text, is red.
+prova.test("hash.sha256_file digests a binary file's bytes as shasum does", { requires = { "shasum" } }, function(t)
+  local dir = t:tempdir()
+  local file = dir .. "/bytes.bin"
+  shell.run({ "sh", "-c", 'printf "\\377\\376\\000\\200" > "$1" && head -c 200000 /dev/urandom >> "$1"', "sh", file },
+    { check = true })
+  local want = shell.run({ "shasum", "-a", "256", file }, { check = true }).stdout:match("^(%x+)")
+  local got = shell.run({ prova.bin, "eval", 'return hash.sha256_file(os.getenv("F"))' }, { env = { F = file } })
+  t:expect(got.code, got.stderr):equals(0)
+  t:expect((got.stdout:gsub("%s+$", ""))):equals(want)
+end)
+
+prova.test("hash.sha256_file refuses a missing file by its path", function(t)
+  local missing = t:tempdir() .. "/no-such.bin"
+  local got = shell.run({ prova.bin, "eval", 'return hash.sha256_file(os.getenv("F"))' }, { env = { F = missing } })
+  t:expect(got.code):never():equals(0)
+  t:expect(got.stderr):contains("hash.sha256_file")
+  t:expect(got.stderr):contains("no-such.bin")
+end)

@@ -394,12 +394,15 @@ pub(crate) fn make_base64(lua: &Lua) -> mlua::Result<Table> {
     Ok(b64)
 }
 
-/// `hash.{sha256,hmac_sha256}` — lowercase hex digests.
+/// `hash.{sha256,sha256_file,hmac_sha256}` — lowercase hex digests.
 pub(crate) fn make_hash(lua: &Lua) -> mlua::Result<Table> {
     use hmac::Mac as _;
     use sha2::Digest as _;
     let hash = lua.create_table()?;
     hash.set("sha256", lua.create_function(|_, s: mlua::String| Ok(hex_string(&sha2::Sha256::digest(s.as_bytes()))))?)?;
+    // A file's own bytes, streamed: no size cap and no UTF-8 requirement, where `fs.read` is text only, so a proof can
+    // hash a binary file (a `.crate`, an archive) as `shasum -a 256` does (ergon:E/prova-fs-binary-hash).
+    hash.set("sha256_file", lua.create_function(|_, path: String| sha256_file(&path))?)?;
     hash.set(
         "hmac_sha256",
         lua.create_function(|_, (key, msg): (mlua::String, mlua::String)| {
@@ -410,6 +413,26 @@ pub(crate) fn make_hash(lua: &Lua) -> mlua::Result<Table> {
         })?,
     )?;
     Ok(hash)
+}
+
+/// The sha256 of the file at `path`, as lowercase hex, read in 64 KiB pieces; a file that can't be opened or read is
+/// refused naming its path and the OS's cause.
+fn sha256_file(path: &str) -> mlua::Result<String> {
+    use sha2::Digest as _;
+    use std::io::Read as _;
+    let refused = |e: std::io::Error| mlua::Error::RuntimeError(format!("hash.sha256_file {path:?}: {e}"));
+    let mut file = std::fs::File::open(path).map_err(refused)?;
+    let mut digest = sha2::Sha256::new();
+    let mut piece = vec![0_u8; 64 * 1024];
+    loop {
+        match file.read(&mut piece) {
+            Ok(0) => break,
+            Ok(n) => digest.update(&piece[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(refused(e)),
+        }
+    }
+    Ok(hex_string(&digest.finalize()))
 }
 
 fn hex_string(bytes: &[u8]) -> String {

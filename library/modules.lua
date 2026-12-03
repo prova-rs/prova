@@ -63,8 +63,9 @@ function fs.tempdir() end
 --- Delete a path and everything under it. No error if it is already gone.
 ---@param path string
 function fs.remove_all(path) end
---- Read a whole file as a string. Raises if it does not exist — check `fs.exists` first when absence
---- is a normal outcome rather than a bug.
+--- Read a whole file as a string: UTF-8 text only, so a binary file raises (hash one with
+--- `hash.sha256_file`). Raises if it does not exist — check `fs.exists` first when absence is a normal
+--- outcome rather than a bug.
 ---@param path string
 ---@return string
 function fs.read(path) end
@@ -1138,6 +1139,11 @@ hash = {}
 ---@param s string
 ---@return string
 function hash.sha256(s) end
+--- SHA-256 of a file's own bytes, as lowercase hex: binary-safe and streamed, with no size cap, as
+--- `shasum -a 256` prints it. Raises naming the path when the file can't be opened or read.
+---@param path string
+---@return string
+function hash.sha256_file(path) end
 --- HMAC-SHA-256 of `msg` keyed by `key`, as lowercase hex.
 ---@param key string
 ---@param msg string
