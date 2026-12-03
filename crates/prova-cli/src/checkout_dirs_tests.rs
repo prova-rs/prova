@@ -211,6 +211,7 @@ fn settle_gives_a_nested_worktree_its_own_claimed_space_in_the_roots_unregistere
 /// canonical (the named path, and the checkout found from the canonical cwd), so a symlinked state dir, or `/tmp` for
 /// `/private/tmp`, never reads as another checkout: the home keeps its space and nothing is set. Red if the record's
 /// path were compared as written.
+#[cfg(unix)]
 #[test]
 fn a_record_naming_the_checkout_through_a_symlink_is_its_own() {
     let _cwd = crate::CwdGuard::hold();
