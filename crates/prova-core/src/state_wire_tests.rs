@@ -208,6 +208,7 @@ fn serve() -> (Fake, String) {
 }
 
 /// Serve the fake on the unix socket at `path`, on its own runtime thread.
+#[cfg(unix)] // a unix socket: Windows has none to dial
 fn serve_unix(path: &Path) -> Fake {
     let fake = Fake::default();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -238,6 +239,7 @@ fn temp(tag: &str) -> PathBuf {
 
 /// A temp dir short enough to hold a unix socket (a socket path is at most ~104 bytes on macOS, and the
 /// per-user temp dir there is long).
+#[cfg(unix)] // only the unix-socket rows need a path short enough for sun_path
 fn short_temp(tag: &str) -> PathBuf {
     let dir = PathBuf::from("/tmp").join(format!("pv-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -507,6 +509,7 @@ fn owed_flake_keys_in_either_shape_are_sent_under_their_own_key() {
 /// is not there the service does not answer: the files serve, said once naming the service and its
 /// socket, and the write waits in the outbox; once a service answers on the socket, it is sent there.
 #[test]
+#[cfg(unix)] // a unix socket: Windows has none to dial
 fn a_named_service_is_dialled_on_its_socket_and_a_missing_one_is_local_said_once() {
     let dir = short_temp("named");
     let run = dir.join("run");
@@ -533,6 +536,7 @@ fn a_named_service_is_dialled_on_its_socket_and_a_missing_one_is_local_said_once
 
 /// An explicit socket address, `unix:<path>` or an absolute path, is dialled as written.
 #[test]
+#[cfg(unix)] // a unix socket: Windows has none to dial
 fn an_explicit_unix_socket_address_is_dialled() {
     let dir = short_temp("unix");
     std::fs::create_dir_all(&dir).unwrap();
