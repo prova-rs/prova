@@ -10,6 +10,11 @@
 ---@field junit? string       # that profile's junit file name, under <target>/nextest/<profile>/
 ---@field args? string[]      # extra `cargo nextest run` arguments (features, --test-threads, …)
 ---@field run? table          # extra `shell.run` options for the conduct: `env`, `sample`, `idle_timeout`
+---@field infra_signs? string[] # words in a failed build's or conduct's output that make it the host's (prova.infra kind "host")
+
+---@class prova.CargoBuildOpts
+---@field args? string[]      # arguments after `cargo build --workspace`
+---@field timeout? string     # the build's bound (default "1800s")
 
 ---@class prova.cargo
 local cargo = {}
@@ -39,5 +44,24 @@ function cargo.account(t, name) end
 ---@param opts? { module?: string }
 ---@return prova.JunitReport
 function cargo.verify(t, opts) end
+
+--- Build the workspace (`cargo build --workspace`, then `opts.args`), a proof's boot surface before it drives the built
+--- binaries. A failure whose output carries one of `infra_signs` (an interrupted call, a process out of file
+--- descriptors) fails as `prova.infra` kind "host", so a gate asks again; any other failure is an error with cargo's
+--- own last lines.
+--- ```lua
+--- local cargo = require("prova.cargo")
+--- local built = prova.fixture("built", Scope.Run, function() cargo.build() end)
+--- ```
+---@param opts? prova.CargoBuildOpts
+---@return prova.ShellResult
+function cargo.build(opts) end
+
+--- The host's sign in a failed command's output, or nil: the first of `infra_signs` that `stdout` or `stderr` carries.
+--- The one reader a build and a conduct share.
+---@param stdout? string
+---@param stderr? string
+---@return string?
+function cargo.host_fault(stdout, stderr) end
 
 return cargo
