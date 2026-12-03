@@ -1231,6 +1231,7 @@ fn execute_collected(
             timeout_cap: config.timeout_cap,
             conducts: config.conducts.clone(),
             progress: std::sync::Arc::clone(config.progress()),
+            subject: config.prova_bin.clone(),
             project_dir: config.project_dir.clone(),
             interned: config.interned.clone(),
         });

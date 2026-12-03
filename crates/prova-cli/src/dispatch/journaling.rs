@@ -352,6 +352,7 @@ pub(super) fn open_journal(plan: Option<&JournalPlan>, home: &Option<Home>) -> O
             outcome: "reused".into(),
             from: Some(from.clone()),
             first_failure: None,
+            cause: None,
         });
     }
     Some(writer)

@@ -51,6 +51,14 @@ re-run pass (the merged case is written `<flakyFailure message=…>` with the pr
 When a prova leaf conducts a deputy and the deputy's case flaked, both are recorded: the leaf
 failed and then passed on the same tree, and so did the case.
 
+A failure that never judged its leaf lends nothing. A leaf failing with an infra cause (`prova.infra`, a deputy that
+could not execute, or a subject that was gone) is journaled with `cause = "infra"`, and a later pass on the same tree is
+no flake of it. A case that fails while the run's subject binary (`prova.bin`) doesn't exist fails as infra of kind
+`subject-missing`, said first as `infra: the subject <path> didn't exist when this case failed`, whatever the case
+itself said: a build removed or replaced mid-run fails every case that drives it, and once read those failures paired
+with the next run's passes as a hundred flakes. A provision never counts a missing subject as fresh, whatever its
+stamp says.
+
 ## On disk
 
 `.prova/var/flakes.jsonl` — append-only, never truncated, one line per flake event:

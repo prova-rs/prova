@@ -61,6 +61,10 @@ pub struct Row {
     /// flake ledger names when a later run on the same tree passes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_failure: Option<String>,
+    /// For `failed`: `infra` when the failure carried an infra cause (the case never judged what it tests), which
+    /// lends it to no flake check. Absent on every other row, and on rows older builds wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
 }
 
 /// A journal as read back.
@@ -102,6 +106,11 @@ impl Journal {
         let mut out = std::collections::BTreeMap::new();
         for r in &self.rows {
             match r.outcome.as_str() {
+                // An infra failure never judged the leaf, so a later pass makes no flake of it
+                // (ergon:E/prova-subject-missing-is-infra): it lends nothing, and clears what an earlier row lent.
+                "failed" if r.cause.as_deref() == Some(prova_core::ledger::CAUSE_INFRA) => {
+                    out.remove(&r.path);
+                }
                 "failed" => {
                     out.insert(r.path.clone(), (self.header.run_id.clone(), r.first_failure.clone()));
                 }
@@ -234,7 +243,13 @@ mod tests {
     }
 
     fn row(path: &str, outcome: &str, from: Option<&str>) -> Row {
-        Row { path: path.into(), outcome: outcome.into(), from: from.map(str::to_string), first_failure: None }
+        Row {
+            path: path.into(),
+            outcome: outcome.into(),
+            from: from.map(str::to_string),
+            first_failure: None,
+            cause: None,
+        }
     }
 
     /// A new run id carries this host's label between its start and its process, `run-<ms>-<node>-<pid>`,
@@ -315,6 +330,34 @@ mod tests {
         assert_eq!(f["f › b"].0, "run-1");
         assert!(!f.contains_key("f › c"), "the last row decides");
         assert!(!j.passes().contains_key("f › b"), "a flaky pass is never lent to a resume");
+    }
+
+    /// An infra failure never judged its leaf, so it lends nothing to the flake check, and clears what an earlier row
+    /// of the same leaf lent; a row older builds wrote, with no cause, reads as before
+    /// (ergon:E/prova-subject-missing-is-infra). Red with every `failed` row lent.
+    #[test]
+    fn an_infra_failure_lends_nothing_to_the_flake_check() {
+        let infra = |path: &str| {
+            let mut r = row(path, "failed", None);
+            r.cause = Some(prova_core::ledger::CAUSE_INFRA.into());
+            r
+        };
+        let j = Journal {
+            header: header("all", "run-2"),
+            rows: vec![
+                infra("f › gone"),
+                row("f › real", "failed", None),
+                row("f › again", "failed", None),
+                infra("f › again"),
+            ],
+            end: Some(Some("jj:abc".into())),
+        };
+        let f = j.failures();
+        assert!(!f.contains_key("f › gone"), "an infra failure lends nothing");
+        assert!(!f.contains_key("f › again"), "and clears the leaf's earlier row");
+        assert_eq!(f["f › real"].0, "run-2", "a failure with no cause is lent as before");
+        let old: Row = serde_json::from_str(r#"{"path":"f › x","outcome":"failed"}"#).expect("an older row reads");
+        assert_eq!(old.cause, None);
     }
 
     /// Keys never collide on disk: `ut` and `all` each keep their own journal.

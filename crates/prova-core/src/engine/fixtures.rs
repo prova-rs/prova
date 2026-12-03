@@ -206,6 +206,9 @@ pub(super) struct RunState {
     /// (docs/design/agent-ergonomics.md#narrate-lock-waits) — a `Scope.Run` reader queued behind
     /// another worker's conduct is the one wait that lands inside the reader's own duration.
     pub(super) progress: std::sync::Arc<dyn crate::progress::Progress>,
+    /// The run's subject binary (`prova.bin`), when it has one: a case failing while it doesn't exist failed as
+    /// infra, never as a judgement of the subject (ergon:E/prova-subject-missing-is-infra).
+    pub(super) subject: Option<PathBuf>,
 }
 
 impl RunState {
