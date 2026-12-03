@@ -184,8 +184,16 @@ fn named_by(dir: &Path, vars: &[&str], config: &str) -> String {
 /// Settle the cargo dirs of the run at `here`, whose cargo resolved `target` and `build`: the build dir the run then
 /// builds in (the one to lease). A replacement is set in this process's env, so cargo and every child prova spawns
 /// build in the checkout's own dirs, and said once per foreign dir.
+#[cfg(test)]
 pub(crate) fn settle(here: &Path, target: PathBuf, build: PathBuf) -> PathBuf {
-    let Some(checkout) = checkout_of(&canonical(here)) else { return build };
+    settle_both(here, target, build).1
+}
+
+/// [`settle`], answering both dirs the run then builds in, `(target, build)`: the run leases each (crate::build_lease),
+/// since the volume's sweep reclaims either by its own `.space-lease`.
+pub(crate) fn settle_both(here: &Path, target: PathBuf, build: PathBuf) -> (PathBuf, PathBuf) {
+    let resolved = target.clone();
+    let Some(checkout) = checkout_of(&canonical(here)) else { return (resolved, build) };
     let enclosing = checkout.parent().and_then(checkout_of);
     let (target, build) = (canonical(&target), canonical(&build));
     let stands = |p: &Path| p.join(".git").exists();
@@ -198,7 +206,7 @@ pub(crate) fn settle(here: &Path, target: PathBuf, build: PathBuf) -> PathBuf {
             for dir in unclaimed {
                 claim(&dir, &checkout);
             }
-            build
+            (resolved, build)
         }
         Settled::Replace { own, foreign } => {
             for (dir, whose) in foreign {
@@ -232,7 +240,7 @@ pub(crate) fn settle(here: &Path, target: PathBuf, build: PathBuf) -> PathBuf {
             }
             std::env::set_var("CARGO_TARGET_DIR", &own.target);
             std::env::set_var("CARGO_BUILD_BUILD_DIR", &own.build);
-            own.build
+            (own.target, own.build)
         }
     }
 }
