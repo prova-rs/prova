@@ -129,3 +129,45 @@ return M
   reap_stray(token)
   t:expect(survived, "the detached topology outlived the invocation"):is_true()
 end)
+
+--- A conduct ends by proving its group empty (ergon:E/conduct-group-empty): a grandchild that redirected its streams
+--- away and outlived its leader was never seen, so the run went green and the process lived on (Studio, 11-28: a
+--- fabricd alone in its conduct's group for 37 h). Now the call fails naming it, and it is ended. Both conduct paths,
+--- the bounded supervisor and the unbounded buffered wait.
+for _, path in ipairs({
+  { name = "unbounded", opts = "{}" },
+  { name = "bounded", opts = '{ timeout = "30s" }' },
+}) do
+prova.test("a process left in a conduct's group fails the call by name and is ended: " .. path.name, {
+  covers = "docs/design/verifiers.md#conduct-ends-with-its-group-empty",
+  proves = "a leaked grandchild surfaces as a red carrying the call and its own pid and argv, never as a silent survivor of a green run",
+}, function(t)
+  local token = strays.duration("86.217")
+  local r = shell.run({ prova.bin, "eval", [[
+local ok, err = pcall(function()
+  return shell.run("(sleep ]] .. token .. [[ >/dev/null 2>&1 &); exit 0", ]] .. path.opts .. [[)
+end)
+return ok and "passed" or tostring(err)
+]] }, { timeout = "30s" })
+  local ended = wait_until(function() return not alive(token) end, 5)
+  reap_stray(token)
+  t:expect(r.stdout, "the call failed:\n" .. r.stdout):never():contains("passed")
+  t:expect(r.stdout, "says what outlived it"):contains("outlived it in its group")
+  t:expect(r.stdout, "names the leftover's argv"):contains("sleep " .. token)
+  t:expect(r.stdout:match("pid %d+ `") ~= nil, "names its pid:\n" .. r.stdout):is_true()
+  t:expect(ended, "the leftover was ended by prova, not left to the test"):is_true()
+end)
+end
+
+prova.test("a conduct whose group is empty when it exits passes as before", {
+  covers = "docs/design/verifiers.md#conduct-ends-with-its-group-empty",
+}, function(t)
+  local r = shell.run({ prova.bin, "eval", [[
+local a = shell.run("sleep 0.1 & wait; echo whole")
+local b = shell.run({ "sh", "-c", "echo bounded" }, { timeout = "10s" })
+return a.stdout .. b.stdout
+]] }, { timeout = "30s" })
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout, "both ran and passed"):contains("whole")
+  t:expect(r.stdout):contains("bounded")
+end)

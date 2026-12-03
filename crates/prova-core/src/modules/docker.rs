@@ -462,7 +462,12 @@ async fn build(spec: BuildSpec) -> mlua::Result<String> {
     // the build in its own process group under prova's lease — so `kill -9 prova` no longer leaves
     // a `docker build` running.
     let output = match super::shell::run_supervised(cmd, None, None, None, spec.first_byte, None).await.map_err(derr)? {
-        super::shell::Supervised::Finished(output) => output,
+        super::shell::Supervised::Finished(output, census) => {
+            if let Some(why) = crate::lease::said(&census) {
+                return Err(derr(format!("docker.build exited, and {why}")));
+            }
+            output
+        }
         super::shell::Supervised::Mute => {
             let bound = spec.first_byte.unwrap_or(DEFAULT_BUILD_FIRST_BYTE);
             return Err(derr(format!(

@@ -332,6 +332,17 @@ re-group themselves, which today's shared-group accident never did. Windows keep
 direct-child kills until the windows lane lands job objects — stated, not silent. Composes
 with timeout-reaps-the-conduct (the direct-child half).
 
+<!-- claim: conduct-ends-with-its-group-empty recorded=2026-12-03 -->
+**A conduct ends by proving its group empty.** When a `shell.run` (or `docker.build`) child exits, its process group
+is counted: one signal-0 probe says whether any member lives, and only a populated group is listed (`ps`, bounded,
+zombies excluded). Anything left outlived the conduct that started it, so the call fails, naming each leftover by pid
+and argv, and the leftovers are ended: TERM to each listed member, a fresh look until a short grace passes, then KILL
+to each member the last look lists, never a member no look listed. A group that can't be listed is said as such, never
+read as empty. Before this, a grandchild that redirected its streams away and outlived its leader was never seen: the
+run went green and the process lived on (a fabricd alone in its conduct's group for 37 hours). A process meant to
+outlive its call is `shell.spawn`'s, whose handle stops it. Re-grouped escapees (`setsid`) stay the lease's and the
+sweep's. Unix only; Windows has no group yet, stated.
+
 <!-- claim: conduct-lease-survives-prova-death recorded=2026-08-13 -->
 **A conduct's right to run is a lease enforced by something that survives prova's worst death.** Cleanup code cannot be the mechanism — the deaths that matter (SIGKILL, OOM, a panic, CI's SIGTERM) run no destructors — so the lease is held outside the dying process: on unix a reaper sidecar (`prova reap`, the same static binary) holds the read end of a pipe whose write end lives and dies with prova, keeps the registered conduct process groups, and on pipe EOF — delivered by the kernel for every death, Ctrl-C through kill -9 — sweeps them and exits; on Windows the native spelling is a job object with KILL_ON_JOB_CLOSE (the windows lane's business — until it lands, Windows keeps today's direct-child behavior, stated, not silent). Ctrl-C gets stronger, never broken: the reaper sits in its own group so the terminal's SIGINT cannot kill the janitor before it sweeps.
 

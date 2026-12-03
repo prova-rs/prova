@@ -541,7 +541,8 @@ pub(super) fn isolate_group(command: &mut tokio::process::Command) {
 /// How a supervised conduct ended: ran to completion, or was killed for silence (carrying what
 /// had been captured when the idle clock ran out, so the error can show where it stalled).
 pub(super) enum Supervised {
-    Finished(std::process::Output),
+    /// It exited, and its group's census was taken (anything left is killed by then).
+    Finished(std::process::Output, crate::lease::Census),
     Idle {
         stdout: Vec<u8>,
         stderr: Vec<u8>,
@@ -659,7 +660,12 @@ pub(super) async fn run_supervised(
         let wait_slice =
             deadline.map(|d| d.saturating_duration_since(tokio::time::Instant::now()).min(tick)).unwrap_or(tick);
         match tokio::time::timeout(wait_slice, child.wait()).await {
-            Ok(status) => return Ok(Supervised::Finished(std::process::Output { status: status?, stdout, stderr })),
+            Ok(status) => {
+                let status = status?;
+                // The leader has exited: what it left in its group outlived it (ergon:E/conduct-group-empty).
+                let census = crate::lease::settle(pid, crate::lease::GRACE).await;
+                return Ok(Supervised::Finished(std::process::Output { status, stdout, stderr }, census));
+            }
             Err(_) => {
                 let wall_fired = deadline.is_some_and(|d| tokio::time::Instant::now() >= d);
                 if wall_fired {
@@ -675,6 +681,19 @@ pub(super) async fn run_supervised(
             }
         }
     }
+}
+
+/// The red for a conduct whose group wasn't empty when it exited, or None when it was: a process it left behind names
+/// itself, never a silent survivor of the run. `shell.spawn` is the verb for a process meant to outlive its call.
+fn outlived(cmd: &CommandSpec, census: &crate::lease::Census, output: &std::process::Output) -> Option<mlua::Error> {
+    let why = crate::lease::said(census)?;
+    Some(mlua::Error::RuntimeError(format!(
+        "shell.run: {cmd} exited {}, and {why}; a process meant to outlive its call is shell.spawn's\n\
+         --- stderr tail ---\n{}\n--- stdout tail ---\n{}",
+        output.status.code().map_or_else(|| "by a signal".to_owned(), |c| c.to_string()),
+        tail(&String::from_utf8_lossy(&output.stderr), 4096),
+        tail(&String::from_utf8_lossy(&output.stdout), 4096),
+    )))
 }
 
 /// One `shell.run` conduct: build the command, bracket the blocking region with progress, drive
@@ -705,13 +724,14 @@ async fn run_command(cmd: &CommandSpec, o: &RunOpts, progress: &Arc<dyn Progress
     // group (docs/design/verifiers.md#conduct-process-group-reaping). kill_on_drop stays as the
     // last-resort child-only kill for an externally-cancelled future.
     command.kill_on_drop(true);
-    let output = if o.idle_timeout.is_some() || o.timeout.is_some() || o.first_byte.is_some() || o.sample.is_some() {
+    let bounded = o.idle_timeout.is_some() || o.timeout.is_some() || o.first_byte.is_some() || o.sample.is_some();
+    let (output, census) = if bounded {
         let supervised =
             run_supervised(command, o.stdin.clone(), o.idle_timeout, o.timeout, o.first_byte, o.sample.clone())
                 .await
                 .map_err(|e| spawn_failed(cmd, &e))?;
         match supervised {
-            Supervised::Finished(output) => output,
+            Supervised::Finished(output, census) => (output, census),
             Supervised::Idle { stdout, stderr } => {
                 let idle = o.idle_timeout.unwrap_or_default();
                 return Err(mlua::Error::RuntimeError(format!(
@@ -754,23 +774,32 @@ async fn run_command(cmd: &CommandSpec, o: &RunOpts, progress: &Arc<dyn Progress
                     .stdout(std::process::Stdio::piped())
                     .stderr(std::process::Stdio::piped());
                 let mut child = command.spawn()?;
-                let _lease = crate::lease::Lease::register(child.id());
+                let pid = child.id();
+                let _lease = crate::lease::Lease::register(pid);
                 if let Some(mut si) = child.stdin.take() {
                     si.write_all(input.as_bytes()).await?;
                     si.shutdown().await?; // close so the child sees EOF
                 }
-                child.wait_with_output().await
+                let output = child.wait_with_output().await?;
+                Ok::<_, std::io::Error>((output, crate::lease::settle(pid, crate::lease::GRACE).await))
             } else {
                 command.stdin(std::process::Stdio::null());
                 command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
                 let child = command.spawn()?;
-                let _lease = crate::lease::Lease::register(child.id());
-                child.wait_with_output().await
+                let pid = child.id();
+                let _lease = crate::lease::Lease::register(pid);
+                let output = child.wait_with_output().await?;
+                Ok((output, crate::lease::settle(pid, crate::lease::GRACE).await))
             }
         };
         run.await.map_err(|e| spawn_failed(cmd, &e))?
     };
 
+    // A conduct ends by proving its group empty (ergon:E/conduct-group-empty).
+    if let Some(red) = outlived(cmd, &census, &output) {
+        activity.done_with("outlived".to_owned());
+        return Err(red);
+    }
     let mut stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     if o.merge_stderr {
