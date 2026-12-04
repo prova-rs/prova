@@ -314,8 +314,22 @@ impl UserData for Process {
             Ok(String::from_utf8_lossy(&buf).into_owned())
         });
         // Kill and reap. Idempotent — a second stop, or stop after exit, is a no-op.
-        methods.add_async_method_mut("stop", |_, mut this, ()| async move {
+        //
+        // `proc:stop{ grace = "2s" }` asks first: SIGTERM to the group, then the group kill once the
+        // grace passes (house rule 4: the grace is the bound, and passing it is handled, never a hang).
+        // A process that exits on SIGTERM runs its own teardown (its atexit, a socket it removes, a
+        // coverage profile it writes); one that ignores it is killed exactly as a bare stop kills it.
+        methods.add_async_method_mut("stop", |_, mut this, opts: Option<Table>| async move {
+            reject_shell_opts(&opts, &["grace"], "proc:stop")?;
+            let grace = opt_duration(&opts, "grace", "proc:stop")?;
             if let Some(mut child) = this.child.take() {
+                #[cfg(unix)]
+                if let Some(grace) = grace {
+                    crate::lease::term_group(this.pid);
+                    let _ = tokio::time::timeout(grace, child.wait()).await;
+                }
+                #[cfg(not(unix))]
+                let _ = grace;
                 // On Windows the command runs under `cmd /C <cmd>`, which does NOT exec-replace: cmd.exe
                 // stays the parent and the real program (e.g. python) is a CHILD that survives
                 // TerminateProcess(cmd.exe) and keeps the inherited stdout/stderr pipe open — wedging

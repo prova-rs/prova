@@ -99,6 +99,18 @@ impl Drop for Lease {
     }
 }
 
+/// Ask a group we created to stop (SIGTERM), so each member can run its own teardown before
+/// [`kill_group`] ends whatever is left. An already-gone group is ESRCH, which is fine.
+#[cfg(unix)]
+pub(crate) fn term_group(pid: Option<u32>) {
+    if let Some(p) = pid {
+        // SAFETY: killpg with SIGTERM on a group we created; ESRCH (already gone) is ignored.
+        unsafe {
+            libc::killpg(p as i32, libc::SIGTERM);
+        }
+    }
+}
+
 /// Kill the whole process group led by `pid` (spawned with `process_group(0)`), then let the
 /// caller reap the direct child. Non-unix: the direct-child kill the caller already performs is
 /// all there is.
