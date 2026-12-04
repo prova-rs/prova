@@ -22,6 +22,8 @@
 //! and strand its containers, which is not an improvement over today's orphan. Windows detached
 //! teardown is one story, told once, when job objects land for the windows lane.
 
+#[cfg(unix)]
+use std::sync::atomic::AtomicI32;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// How many stop signals have arrived since [`arm`]. A counter rather than a flag so a caller can
@@ -44,6 +46,44 @@ pub(crate) fn raised() -> bool {
 #[cfg(unix)]
 extern "C" fn on_signal(_sig: libc::c_int) {
     COUNT.fetch_add(1, Ordering::SeqCst);
+    let fd = WAKE.load(Ordering::SeqCst);
+    if fd >= 0 {
+        let byte = 1u8;
+        // SAFETY: write(2) is async-signal-safe, and the write end is non-blocking, so a full pipe
+        // (a waiter already woken) drops the byte rather than blocking the handler.
+        unsafe {
+            libc::write(fd, (&raw const byte).cast(), 1);
+        }
+    }
+}
+
+/// The write end of [`wake`]'s pipe, or -1 when no one waits on a stop by blocking.
+#[cfg(unix)]
+static WAKE: AtomicI32 = AtomicI32::new(-1);
+
+/// [`arm`], and a reader that becomes readable when a stop signal arrives: a thread blocked on
+/// it is woken by the signal itself, an event, never by polling [`raised`] on a tick (house rule
+/// 4). For a verb that serves until stopped (`prova broker`), whose teardown must run on SIGTERM.
+///
+/// # Errors
+/// The pipe could not be made.
+#[cfg(unix)]
+pub(crate) fn wake() -> std::io::Result<std::fs::File> {
+    use std::os::fd::FromRawFd;
+    let mut fds = [0; 2];
+    // SAFETY: pipe(2) fills both fds on success; each is checked before use.
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: fcntl on the write end we just made, to keep the handler's write from ever blocking.
+    unsafe {
+        let flags = libc::fcntl(fds[1], libc::F_GETFL);
+        libc::fcntl(fds[1], libc::F_SETFL, flags | libc::O_NONBLOCK);
+    }
+    WAKE.store(fds[1], Ordering::SeqCst);
+    arm();
+    // SAFETY: fds[0] is a fresh fd this process owns, handed to the File alone.
+    Ok(unsafe { std::fs::File::from_raw_fd(fds[0]) })
 }
 
 /// Catch SIGINT (Ctrl-C), SIGTERM (a supervisor or CI cancelling us) and SIGHUP (the terminal went

@@ -111,6 +111,23 @@ pub fn run(args: Vec<String>) -> ExitCode {
         }
     };
 
+    // A stop signal (a supervisor's SIGTERM, a proof's `proc:stop{ grace }`) ends the broker as a
+    // normal exit: its socket is removed and its atexit runs, so nothing is left at the address and
+    // an instrumented build writes its coverage. A SIGKILL still ends it, with nothing of this run.
+    match crate::interrupt::wake() {
+        Ok(mut woken) => {
+            let socket = socket.clone();
+            std::thread::spawn(move || {
+                let mut byte = [0u8; 1];
+                let _ = std::io::Read::read(&mut woken, &mut byte);
+                let _ = std::fs::remove_file(&socket);
+                eprintln!("prova broker: stopped by signal; {} removed", socket.display());
+                std::process::exit(0);
+            });
+        }
+        Err(e) => eprintln!("prova broker: a stop signal will end this broker without its teardown ({e})"),
+    }
+
     let state = Arc::new(Broker::new(offers));
     println!("prova broker: listening on unix://{}", socket.display());
     // The parent that spawned us may be scraping for readiness.
