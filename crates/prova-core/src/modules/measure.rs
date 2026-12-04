@@ -49,7 +49,7 @@ function measure.ratchet(t, name, value, opts)
     -- No committed baseline for this metric. Refuse to pass vacuously (mirrors matches_snapshot on a
     -- missing snapshot): establish it with `prova --update-baseline`, then this becomes a ratchet.
     t:expect(false, "measure.ratchet: no baseline for '" .. name .. "' in set '" .. set ..
-      "' — run `prova --update-baseline` to establish it"):is_true()
+      "' — run `prova --update-baseline=" .. name .. "` to establish it"):is_true()
     return value
   end
 

@@ -44,6 +44,9 @@ prova.test("ratchet refuses to pass with no committed baseline", function(t)
   local r = shell.run({ prova.bin }, { cwd = dir, merge_stderr = true })
   t:expect(r.code):never():equals(0)
   t:expect(r.stdout):contains("no baseline")
+  -- The hint names the key by the one spelling that banks it (H, 12-04: a bare --update-baseline under --node left
+  -- a rule's second key unbanked, and only --update-baseline=<key> established it).
+  t:expect(r.stdout):contains("prova --update-baseline=demo.size")
 end)
 
 prova.test("higher-is-better ratchet fails below the floor, passes at or above it", function(t)
