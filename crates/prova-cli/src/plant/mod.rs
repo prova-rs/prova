@@ -108,6 +108,15 @@ fn refused_by_journal(root: &Path) -> Option<String> {
 /// run while a live plant holds one. `Some(code)` stops the command. A live plant, or a journal that
 /// cannot be restored, is said, and stops every verb but those that read no tree.
 pub(crate) fn boot() -> Option<ExitCode> {
+    // The reaper sidecar (`prova reap`) never sweeps: it is spawned by a conduct, often the plant's own, and when that
+    // plant is killed while the reaper is still starting, its sweep took the dead plant's journal and restored the tree
+    // while the reaper's real work, sweeping the plant's process groups, waited. Under load that restore was still
+    // running when the next prova looked, so the next prova read the journal as a live plant's and the tree as planted
+    // (horai sweep of c084db3a55ef, a_plant_stopped_before_its_end_stamps_nothing). One restorer: the next prova that
+    // reads or reports on the tree.
+    if std::env::args().nth(1).as_deref() == Some(REAPER_VERB) {
+        return None;
+    }
     let cwd = std::env::current_dir().ok()?;
     let root = root_of(&cwd)?;
     if !journal::dir(&root).is_dir() {
@@ -121,6 +130,9 @@ pub(crate) fn boot() -> Option<ExitCode> {
     }
     Some(crate::exit::host())
 }
+
+/// The reaper sidecar's verb (prova_core::lease spawns `prova reap`): the one verb that never sweeps a plant journal.
+const REAPER_VERB: &str = "reap";
 
 /// The verbs that read no tree: teachings, the janitor, the topology records (`ps`, `down`; over MCP
 /// `status`, `down`), and `mcp`, which must start beside a plant to be asked what became of it: each of
