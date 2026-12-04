@@ -315,6 +315,14 @@ cargo.accounts = prova.fixture("prova.cargo.accounts", Scope.Run, function()
     fs.remove_all(artifact)
     local opts = { cwd = prova.root, idle_timeout = "600s" }
     for k, v in pairs(settings.run) do opts[k] = v end
+    -- Where the host's capacity helper notes a case that never got its slot (junit.capacity): this run's own file, so
+    -- a busy host reads as infra by type, never as the change's red (ergon:E/capacity-wait-is-typed-infra).
+    local capacity = scratch .. "/capacity-notes.tsv"
+    fs.remove_all(capacity)
+    local env = {}
+    for k, v in pairs(opts.env or {}) do env[k] = v end
+    env.PROVA_INFRA_FILE = capacity
+    opts.env = env
     -- The two streams apart: a merge appends stderr after all of stdout, so nextest's build error (on
     -- stderr) could never be told from a wrapper's later lines. Each is cut at the wrapper's line on its own.
     opts.merge_stderr = false
@@ -339,6 +347,11 @@ cargo.accounts = prova.fixture("prova.cargo.accounts", Scope.Run, function()
     end
     local whole = scratch .. "/conducted.xml"
     fs.write(whole, fs.read(artifact))
+    local busy = junit.capacity(whole, capacity, { out = whole })
+    if busy > 0 then
+      io.stderr:write(string.format("prova.cargo: %d case(s) never had the host's capacity slot, read as infra (%s)\n",
+        busy, capacity))
+    end
     out.whole = whole
     -- File under the key the NEXT run computes: after this build, whose dep-info now names what
     -- each target embeds (a fresh target directory had none before it).

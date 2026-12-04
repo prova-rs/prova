@@ -939,6 +939,15 @@ function junit.select(path, opts) end
 ---@param opts { out: string }
 ---@return string             # `opts.out`
 function junit.union(paths, opts) end
+--- A failed case the host's capacity helper noted never had its slot: each one `notes` names (a line
+--- `<exe>\t<test>\t<why>`, written to the conduct's `PROVA_INFRA_FILE` by the shared helper alone) is
+--- read as infra, typed `capacity wait`, its message the note's why. A passed, skipped or flaky case
+--- keeps its verdict, and absent notes change nothing. Writes the account to `opts.out`.
+---@param path string         # the account to read
+---@param notes string        # the capacity notes' path
+---@param opts { out: string }
+---@return integer            # cases read as infra
+function junit.capacity(path, notes, opts) end
 
 ------------------------------------------------------------------------------------------
 -- sarif — the findings-ingestion seam (docs/design/verifiers.md): SARIF is to static-analysis

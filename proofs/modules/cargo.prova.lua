@@ -24,6 +24,31 @@ prova.test("%s's cases pass", { locks = { prova.writes("cargo") } }, function(t)
 ]], name))
 end
 
+--- c's second test stands in for a row behind the host's capacity helper (anemnez-swarm-testing's real-swarm slot),
+--- by PROVA_SLOT_MODE: "busy" notes itself as the helper does (its executable and its test as nextest's argv names it,
+--- on the conduct's PROVA_INFRA_FILE) and panics; "red" panics with the same words and no note; "noted-pass" notes and
+--- passes. Unset, it passes, so every other row is unmoved.
+local SLOT_TEST = [=[
+#[test] fn takes_a_slot() {
+    let mode = std::env::var("PROVA_SLOT_MODE").unwrap_or_default();
+    let note = || {
+        use std::io::Write as _;
+        let exe = std::env::current_exe().unwrap();
+        let exe = exe.file_name().unwrap().to_string_lossy().into_owned();
+        let test = std::env::args().skip(1).find(|a| !a.starts_with("--")).unwrap_or_default();
+        let path = std::env::var("PROVA_INFRA_FILE").expect("the conduct names its notes");
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+        writeln!(f, "{exe}	{test}	the slot was held by 99 elsewhere").unwrap();
+    };
+    match mode.as_str() {
+        "busy" => { note(); panic!("infra: the slot was held"); }
+        "red" => panic!("infra: the slot was held"),
+        "noted-pass" => note(),
+        _ => {}
+    }
+}
+]=]
+
 local workspace = prova.fixture("cargo-workspace", Scope.Test, function(ctx)
   local root = ctx:tempdir() .. "/ws"
   fs.mkdir(root .. "/data")
@@ -35,7 +60,7 @@ local workspace = prova.fixture("cargo-workspace", Scope.Test, function(ctx)
   fs.write(root .. "/.gitignore", "target/\n.prova/\n")
   fs.write(root .. "/prova.toml", '[run]\nproofs = ["proofs"]\n[modules]\nfrom = ["cargo"]\nreads = { "b" = ["data/y.txt"] }\n')
   crate(root, "c", nil, 'pub const X: &str = include_str!("../../data/x.txt");',
-    '#[test] fn embeds() { assert!(super::X.starts_with("x")); }')
+    '#[test] fn embeds() { assert!(super::X.starts_with("x")); }\n' .. SLOT_TEST)
   crate(root, "b", "c", "pub fn x() -> &'static str { c::X }",
     '#[test] fn reads() { let y = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/y.txt")).unwrap(); assert!(y.starts_with("y")); }')
   crate(root, "a", "b", "pub fn x() -> &'static str { b::x() }", "#[test] fn chains() { assert!(super::x().starts_with(\"x\")); }\n#[test] fn hears_the_conducts_env() { assert_eq!(std::env::var(\"PROVA_CARGO_MARK\").as_deref(), Ok(\"through\")); }")
@@ -265,6 +290,39 @@ prova.test("a proof's build is infra only on the host's own words: " .. case.cas
   else
     t:expect(r.stdout, "never infra"):never():contains('"cause":"infra"')
     t:expect(r.stdout, "names cargo's own error"):contains("mismatched types")
+  end
+end)
+end
+
+--- A row that never got the host's capacity slot is infra by type (ergon:E/capacity-wait-is-typed-infra): the shared
+--- helper notes the case on the conduct's own PROVA_INFRA_FILE, and the conduct reads that failed case as infra, kind
+--- never-ran, so a gate holds the run rather than bouncing the change. A red with the same words and no note stays red
+--- (a row never excuses itself by its wording), and a noted case that passed is a pass. Seen red with junit.capacity
+--- taken out of the conduct.
+for _, case in ipairs({
+  { mode = "busy", case = "a noted failure is infra, never red", code = "red", infra = true },
+  { mode = "red", case = "the same words with no note stay red", code = "red", infra = false },
+  { mode = "noted-pass", case = "a noted case that passed is a pass", code = 0, infra = false },
+}) do
+prova.test("a row that never had its capacity slot: " .. case.case, {
+  requires = { "cargo", "cargo-nextest", "git" },
+  covers = "docs/plans/module-proofs.md#2-the-adapter-answers-one-question",
+  timeout = "1800s",
+}, function(t)
+  local ws = t:use(workspace)
+  local r = run(ws, "--format json", { PROVA_SLOT_MODE = case.mode })
+  if case.code == 0 then
+    t:expect(r.code, r.stdout):equals(0)
+  else
+    t:expect(r.code, "not green:\n" .. r.stdout):never():equals(0)
+  end
+  if case.infra then
+    t:expect(r.stdout, "the cause is infra, by type"):contains('"cause":"infra"')
+    t:expect(r.stdout, "of kind never-ran"):contains("never-ran")
+    t:expect(r.stdout, "with the helper's why"):contains("capacity wait: the slot was held by 99 elsewhere")
+    t:expect(r.stdout, "and no red beside it"):never():contains("deputed failures")
+  else
+    t:expect(r.stdout, "never infra"):never():contains('"cause":"infra"')
   end
 end)
 end

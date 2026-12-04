@@ -46,6 +46,10 @@ struct Case {
 /// spawns every argv `cargo nextest run` with `NEXTEST_DOUBLE_SPAWN=0` to keep it typed.
 pub const EXECUTION_FAILURE: &str = "execution failure";
 
+/// The `type` prova writes on an `<error>` for a failed case the host's capacity helper said never got its slot
+/// ([`capacity_notes`]): the work under test never ran, so it is infra, typed, never read from the case's own words.
+pub const CAPACITY_WAIT: &str = "capacity wait";
+
 /// The testcase property that marks a verdict carried forward by `junit.merge`.
 const REUSED_FROM: &str = "prova.reused_from";
 /// The testcase property that names the run a `flaky` case failed in, written by `junit.merge`.
@@ -200,7 +204,7 @@ fn apply_child(case: &mut Case, tag: &[u8], message: Option<String>, kind: Optio
                 // A case whose binary could not be executed never ran: the environment's, by the deputy's own
                 // type (nextest's `execution failure`), never read from text. It is neither red nor green, so it
                 // never pairs with a later pass into a flake (ergon:E/prova-infra-never-a-flake).
-                b"error" if kind.as_deref() == Some(EXECUTION_FAILURE) => "infra",
+                b"error" if matches!(kind.as_deref(), Some(EXECUTION_FAILURE | CAPACITY_WAIT)) => "infra",
                 b"error" => "error",
                 _ => "skipped",
             };
@@ -440,7 +444,8 @@ function junit.verify(t, opts)
   -- gate holds the run rather than bouncing it, and it never enters the flake ledger. A red beside it stands as red,
   -- with the infra said: what ran and failed is evidence, what never ran is not.
   if #infra > 0 then
-    local said = #infra .. " deputed case(s) never ran (the deputy could not execute them):\n  "
+    local said = #infra .. " deputed case(s) never ran (the deputy could not execute them, or the host never gave them"
+      .. " their capacity slot):\n  "
       .. table.concat(infra, "\n  ", 1, math.min(#infra, 20)) .. (#infra > 20 and ("\n  and " .. (#infra - 20) .. " more") or "")
     if #red == 0 then
       prova.infra("junit.verify: " .. said, { kind = "never-ran" })
@@ -556,6 +561,7 @@ pub(crate) fn make(lua: &Lua, deputed: Option<DeputedRegistry>, accounts: Option
 
     register_union(lua, &junit)?;
     register_select(lua, &junit)?;
+    register_capacity(lua, &junit)?;
 
     Ok(junit)
 }
@@ -589,6 +595,72 @@ fn register_select(lua: &Lua, junit: &Table) -> mlua::Result<()> {
         })?,
     )?;
     Ok(())
+}
+
+/// `junit.capacity(path, notes, { out })`: the account at `path` with every failed case the capacity notes at `notes`
+/// name read as infra, typed [`CAPACITY_WAIT`] and labelled with the note's why ([`capacity_notes`]). Absent notes
+/// change nothing. Returns how many cases it read as infra.
+fn register_capacity(lua: &Lua, junit: &Table) -> mlua::Result<()> {
+    junit.set(
+        "capacity",
+        lua.create_function(|_, (path, notes, opts): (String, String, Table)| {
+            let out: String = opts
+                .get::<Option<String>>("out")?
+                .ok_or_else(|| mlua::Error::RuntimeError("junit.capacity: out = <path to write> is required".into()))?;
+            let said = match std::fs::read_to_string(&notes) {
+                Ok(said) => said,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+                Err(e) => return Err(mlua::Error::RuntimeError(format!("junit.capacity: cannot read {notes}: {e}"))),
+            };
+            let xml = std::fs::read_to_string(&path)
+                .map_err(|e| mlua::Error::RuntimeError(format!("junit.capacity: cannot read {path}: {e}")))?;
+            let mut cases = Vec::new();
+            parse_document(&xml, &path, &mut cases).map_err(mlua::Error::RuntimeError)?;
+            let read = capacity_notes(&mut cases, &said);
+            std::fs::write(&out, render_account(&cases))
+                .map_err(|e| mlua::Error::RuntimeError(format!("junit.capacity: cannot write {out}: {e}")))?;
+            Ok(read)
+        })?,
+    )
+}
+
+/// Whether the test executable `exe` (its file name, `<name>-<16 hex>` as cargo writes it) is the binary nextest calls
+/// `suite` (`<package>` for a library's tests, `<package>::<binary>` for an integration test's), `-` and `_` alike.
+fn exe_is_suite(exe: &str, suite: &str) -> bool {
+    let stem = exe
+        .rsplit_once('-')
+        .filter(|(_, h)| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map_or(exe, |(s, _)| s);
+    let binary = suite.rsplit_once("::").map_or(suite, |(_, b)| b);
+    stem.replace('-', "_") == binary.replace('-', "_")
+}
+
+/// Read each failed case the capacity notes name as infra: typed [`CAPACITY_WAIT`], its message the note's why. A note
+/// is `<exe>\t<test>\t<why>`, written to the conduct's `PROVA_INFRA_FILE` by the shared capacity helper alone
+/// (anemnez-swarm-testing's real-swarm slot), so no row excuses its own red by its wording
+/// (ergon:E/capacity-wait-is-typed-infra); a line of another shape is skipped. A case that passed, was
+/// skipped or flaked keeps its verdict: a note says only that one try never had its slot, and what ran is evidence.
+/// Returns how many cases it read as infra.
+fn capacity_notes(cases: &mut [Case], notes: &str) -> usize {
+    let noted: Vec<(&str, &str, &str)> = notes
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.splitn(3, '\t');
+            Some((f.next()?, f.next()?, f.next().unwrap_or("").trim()))
+        })
+        .filter(|(exe, test, _)| !exe.is_empty() && !test.is_empty())
+        .collect();
+    let mut read = 0;
+    for c in cases.iter_mut().filter(|c| matches!(c.outcome, "failed" | "error")) {
+        if let Some((_, _, why)) = noted.iter().find(|(exe, test, _)| *test == c.name && exe_is_suite(exe, &c.suite)) {
+            c.outcome = "infra";
+            c.kind = Some(CAPACITY_WAIT.to_owned());
+            let why = if why.is_empty() { "it never had its capacity slot" } else { why };
+            c.message = Some(capped(format!("{CAPACITY_WAIT}: {why}")));
+            read += 1;
+        }
+    }
+    read
 }
 
 /// `junit.union(paths, { out })` — disjoint accounts made one: the slices of one partitioned
@@ -705,7 +777,10 @@ fn render_account(cases: &[Case]) -> String {
                 "failed" => xml.push_str(&format!("      <failure{message}/>\n")),
                 "error" => xml.push_str(&format!("      <error{message}/>\n")),
                 // Written back as the deputy typed it, so a merged account reads as infra again.
-                "infra" => xml.push_str(&format!("      <error type=\"{EXECUTION_FAILURE}\"{message}/>\n")),
+                "infra" => {
+                    let kind = if c.kind.as_deref() == Some(CAPACITY_WAIT) { CAPACITY_WAIT } else { EXECUTION_FAILURE };
+                    xml.push_str(&format!("      <error type=\"{kind}\"{message}/>\n"));
+                }
                 "skipped" => xml.push_str("      <skipped/>\n"),
                 // nextest's own spelling of failed-then-passed, so every JUnit reader that knows
                 // retries reads it as a flake rather than a plain pass.
@@ -742,6 +817,36 @@ mod tests {
         let mut cases = Vec::new();
         parse_document(xml, file, &mut cases).expect("parses");
         cases
+    }
+
+    /// ergon:E/capacity-wait-is-typed-infra: a failed case the capacity helper noted is infra, typed, and a merged
+    /// account keeps it so. Its binary is matched by the executable's name (hash and `-`/`_` aside), its test by name,
+    /// and nothing else moves: a passed case named in the notes stays a pass, a red of another binary stays red, and a
+    /// malformed note is skipped.
+    #[test]
+    fn a_failed_case_the_capacity_helper_noted_is_infra_by_type() {
+        let xml = r#"<testsuites>
+          <testsuite name="horai::shadow_live">
+            <testcase name="an_act_on_a_stale_term_differs"><failure message="thread panicked"/></testcase>
+            <testcase name="a_fresh_act_lands"/>
+          </testsuite>
+          <testsuite name="prova-core">
+            <testcase name="an_act_on_a_stale_term_differs"><failure message="its own red"/></testcase>
+          </testsuite>
+        </testsuites>"#;
+        let mut cases = slice(xml, "a.xml");
+        let notes = "shadow_live-0123456789abcdef\tan_act_on_a_stale_term_differs\tslot held by 28900 tree\n\
+                     shadow_live-0123456789abcdef\ta_fresh_act_lands\tslot held\n\
+                     a line of another shape\n";
+        assert_eq!(capacity_notes(&mut cases, notes), 1);
+        let outcomes: Vec<_> = cases.iter().map(|c| c.outcome).collect();
+        assert_eq!(outcomes, ["infra", "passed", "failed"], "only the noted red of the noted binary");
+        assert_eq!(cases[0].message.as_deref(), Some("capacity wait: slot held by 28900 tree"));
+        let kept = slice(&render_account(&cases), "k.xml");
+        assert_eq!((kept[0].outcome, kept[0].kind.as_deref()), ("infra", Some(CAPACITY_WAIT)), "kept typed");
+        assert_eq!(kept[0].message.as_deref(), Some("capacity wait: slot held by 28900 tree"));
+        assert!(exe_is_suite("prova_core-0123456789abcdef", "prova-core"), "a library's tests by package");
+        assert!(!exe_is_suite("shadow_live-0123456789abcdef", "horai::shadow_lives"));
     }
 
     /// A case nextest could not execute is infra by nextest's own type; any other `<error>` stays an error. A merged
