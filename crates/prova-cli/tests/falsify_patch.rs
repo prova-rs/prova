@@ -658,6 +658,28 @@ fn a_plant_stopped_before_its_end_stamps_nothing() {
     }
 }
 
+/// The reaper sidecar never restores a plant: a killed plant's own reaper, started by its first conduct, was still
+/// starting when the plant died, took the journal and restored the tree, and under load the next prova read it as a
+/// live plant's with the tree still planted (horai sweep of c084db3a55ef). The next prova that reads the tree is the
+/// one restorer. RED while `reap` swept like every other verb.
+#[cfg(unix)]
+#[test]
+fn a_reaper_never_restores_a_plant() {
+    let repo = Repo::with("reaper", &[("tests/wait_test.lua", &waiting_row("value ~= \"good\\n\""))]);
+    let mut plant = repo.in_flight(repo.falsify_command(&["-k", "waits"]));
+    // SAFETY: a signal to the child this test started and has not yet reaped.
+    assert_eq!(unsafe { libc::kill(plant.id() as i32, libc::SIGKILL) }, 0);
+    plant.wait().unwrap();
+    let reap = repo.command(&["reap"]).stdin(Stdio::null()).output().expect("run prova reap");
+    assert!(reap.status.success(), "{}", said(&reap));
+    assert_eq!(repo.value(), "bad\n", "a reaper leaves the dead plant's tree as it found it");
+    assert_eq!(repo.journals().len(), 1, "and its journal");
+    std::fs::write(repo.base.join("go"), "").unwrap();
+    repo.prova(&["ps"]);
+    assert_eq!(repo.value(), GOOD, "the next prova restores it");
+    assert!(repo.journals().is_empty(), "and removes the journal");
+}
+
 #[test]
 fn a_plant_that_does_not_build_stamps_nothing_red() {
     let Some(repo) = nextest_repo("stamp-no-build") else { return };
