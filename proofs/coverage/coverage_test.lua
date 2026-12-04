@@ -525,10 +525,13 @@ end)
 --- still hold against the new basis (unit 71.84 vs 71.9 ±1.0 · blackbox 63.16 vs 62.4 ±1.0 · merged
 --- 80.67 vs 80.9 ±0.5). Moving them would loosen unit and merged for no reason.
 local BASIS = {
-  -- layer      lines counted at bank time (2026-10-30, after prova 0.29.0)
-  unit     = 35685,
-  blackbox = 35685,
-  merged   = 35685,
+  -- layer      lines counted at bank time (2026-12-04, before 0.30.16, the second of two conducts: the STEADY
+  --            regime the floors were banked in, never a first conduct after a wipe, which reads blackbox ~11 points
+  --            high over ~33k lines). The 10-30 bank was 35685 for each; the source grew ~10.9k net lines since.
+  --            Blackbox needed falsify --patch's own proofs (plant_test.lua) and the broker's graceful stop to clear.
+  unit     = 40558,
+  blackbox = 40722,
+  merged   = 40558,
 }
 
 --- How far the basis may drift before the percentages stop being comparable. Small on purpose:
