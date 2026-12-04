@@ -56,7 +56,7 @@ jobs:
       channel: ${{ steps.v.outputs.channel }}         # stable-latest | maintenance
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Resolve version & channel
         id: v
@@ -106,9 +106,9 @@ jobs:
       # platform build runs. A red test therefore cannot produce a published
       # release, regardless of branch protection or which commit was tagged.
       - name: Install protoc
-        uses: arduino/setup-protoc@v3
+        uses: taiki-e/install-action@v2
         with:
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          tool: protoc
 
       - name: Enable Rust Dependency Caching
         uses: Swatinem/rust-cache@v2
@@ -192,7 +192,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout Tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ env.VERSION }}
 
@@ -205,9 +205,9 @@ jobs:
 
       # `pulsar`'s build script needs protoc on PATH; runner images don't ship it.
       - name: Install protoc
-        uses: arduino/setup-protoc@v3
+        uses: taiki-e/install-action@v2
         with:
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          tool: protoc
 
       - name: Enable Rust Dependency Caching
         uses: Swatinem/rust-cache@v2
@@ -270,7 +270,7 @@ jobs:
       # Artichoke's importer verifies before it keeps a prova build, so every host can run the public
       # release byte for byte (fabric CONNECTORS.md, P1; User ruling 2026-11-04).
       - name: Attest Build Provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: ${{ env.ARCHIVE }}
 
@@ -284,7 +284,7 @@ jobs:
       # Windows specific steps
       - name: Create Windows Installer
         if: matrix.platform == 'windows'
-        uses: Minionguyjpro/Inno-Setup-Action@v1.2.2
+        uses: Minionguyjpro/Inno-Setup-Action@v1.3.0
         with:
           path: pkg/windows/Prova.iss
           options: /O+
@@ -333,16 +333,20 @@ jobs:
       # consumer silently stayed on the previous engine — which is exactly what happened across the
       # v0.11 -> v0.14 deserializer rename.
       - name: Dispatch event to ${{ env.DESTINATION_RUN_ACTION }}
-        uses: ph-fritsche/action-dispatch@v1
-        with:
-          token: ${{ env.PROVA_DISPATCH_TOKEN }}
-          type: repository
-          repo: ${{ env.DESTINATION_RUN_ACTION }}
-          ident: update-default-version
-          payload: |
+        # A repository_dispatch, as ph-fritsche/action-dispatch@v1 sent it (node12, retired): event_type is its ident,
+        # client_payload its payload.
+        env:
+          GH_TOKEN: ${{ env.PROVA_DISPATCH_TOKEN }}
+        shell: bash
+        run: |
+          payload=$(cat <<'JSON'
             {
               "version": "${{ needs.setup.outputs.tag }}"
             }
+          JSON
+          )
+          jq -n --arg type 'update-default-version' --argjson payload "$payload" '{event_type: $type, client_payload: $payload}' \
+            | gh api "repos/${{ env.DESTINATION_RUN_ACTION }}/dispatches" --input -
 
   update_homebrew_formula:
     name: Update Homebrew Formula
@@ -350,13 +354,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Dispatch event to ${{ env.DESTINATION_HOMEBREW_TAP }}
-        uses: ph-fritsche/action-dispatch@v1
-        with:
-          token: ${{ env.PROVA_DISPATCH_TOKEN }}
-          type: repository
-          repo: ${{ env.DESTINATION_HOMEBREW_TAP }}
-          ident: update-formula
-          payload: |
+        # A repository_dispatch, as ph-fritsche/action-dispatch@v1 sent it (node12, retired): event_type is its ident,
+        # client_payload its payload.
+        env:
+          GH_TOKEN: ${{ env.PROVA_DISPATCH_TOKEN }}
+        shell: bash
+        run: |
+          payload=$(cat <<'JSON'
             {
               "binary": "${{ env.BINARY_NAME }}",
               "homepage": "${{ env.BINARY_HOMEPAGE }}",
@@ -375,3 +379,7 @@ jobs:
                 "macos-arm64_sha256": "${{ needs.build.outputs.macos-arm64_sha256 }}"
               }
             }
+          JSON
+          )
+          jq -n --arg type 'update-formula' --argjson payload "$payload" '{event_type: $type, client_payload: $payload}' \
+            | gh api "repos/${{ env.DESTINATION_HOMEBREW_TAP }}/dispatches" --input -
