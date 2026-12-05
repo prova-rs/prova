@@ -341,6 +341,9 @@ end)
 prova.test("the unit-test account holds", { locks = { prova.writes("cargo") } }, function(t)
   junit.verify(t, { results = t:use(deputy) })
 end)
+prova.test("claim a slot is taken", { locks = { prova.writes("cargo") } }, function(t)
+  junit.claim(t, t:use(deputy), { "tests::takes_a_slot" })
+end)
 ]=]
 
 local hand_rolled = prova.fixture("hand-rolled-conduct", Scope.Test, function(ctx)
@@ -370,8 +373,14 @@ prova.test("a repo's own nextest conduct, a row that never had its capacity slot
     t:expect(r.stdout, "the cause is infra, by type"):contains('"cause":"infra"')
     t:expect(r.stdout, "with the helper's why"):contains("capacity wait: the slot was held by 99 elsewhere")
     t:expect(r.stdout, "and no red beside it"):never():contains("deputed failures")
+    -- D's ruling on ergon:E/infra-reaches-claim-rows: the claim that case discharges is infra by the case's own
+    -- outcome, never a red that bounces the gate. Seen red with junit.claim reading infra as not passed.
+    t:expect(r.stdout, "the claim says its case never ran"):contains("junit.claim: 1 case(s) discharging this claim never ran")
+    t:expect(r.stdout, "and is no red"):never():contains("the count not passed")
   else
     t:expect(r.stdout, "never infra"):never():contains('"cause":"infra"')
+    t:expect(r.stdout, "the claim is red, naming its case"):contains("tests::takes_a_slot")
+    t:expect(r.stdout, "by the claim's own count"):contains("the count not passed")
   end
 end)
 end

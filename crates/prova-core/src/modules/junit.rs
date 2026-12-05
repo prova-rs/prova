@@ -61,6 +61,8 @@ pub const PROVA_INFRA_FILE: &str = "PROVA_INFRA_FILE";
 /// Whether this process has handed a `cargo nextest run` its run-scoped notes ([`fresh_run_notes`]): until it has,
 /// [`run_notes`]'s file is another process's (a pid reused), never read.
 static RUN_NOTES_HANDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether the infra count of the notes last handed was said: once per notes, never per read.
+static RUN_NOTES_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// This run's own capacity notes (ergon:E/capacity-notes-run-scoped): what every `cargo nextest run` a run spawns is
 /// handed as [`PROVA_INFRA_FILE`], whoever conducts it (prova.cargo's own, or a repo's hand-rolled `shell.run`), so a
@@ -76,6 +78,7 @@ pub(crate) fn fresh_run_notes() -> PathBuf {
     let path = run_notes();
     let _ = std::fs::remove_file(&path);
     RUN_NOTES_HANDED.store(true, std::sync::atomic::Ordering::SeqCst);
+    RUN_NOTES_SAID.store(false, std::sync::atomic::Ordering::SeqCst);
     path
 }
 
@@ -88,7 +91,9 @@ fn apply_run_notes(cases: &mut [Case]) -> usize {
     let path = run_notes();
     let Ok(notes) = std::fs::read_to_string(&path) else { return 0 };
     let read = capacity_notes(cases, &notes);
-    if read > 0 {
+    // Said once per notes handed: every junit.load of the account reads the same notes (11 times in one fabric gate's
+    // log).
+    if read > 0 && !RUN_NOTES_SAID.swap(true, std::sync::atomic::Ordering::SeqCst) {
         eprintln!("prova: {read} case(s) never had the host's capacity slot, read as infra ({})", path.display());
     }
     read
@@ -503,6 +508,47 @@ function junit.verify(t, opts)
   -- The count's "expected 0, got N" goes on a line of its own: after the last label it read as that
   -- panic's message (substrate 9ce6f90f, E 2026-11-14).
   t:expect(#red, "deputed failures:\n  " .. table.concat(red, "\n  ") .. "\nthe count of deputed failures"):equals(0)
+  return report
+end
+
+-- A claim discharged by named cases in a deputy's account (D's ruling on ergon:E/infra-reaches-claim-rows; it was
+-- hand-rolled as each repo's spoken_for). `results` is a path or glob, or a report junit.load returned; `cases` names
+-- each case, whole or by its trailing path (`mod::test`). A named case that passed discharges it. One that never had
+-- its capacity slot is infra by its own outcome, so with no red beside it the claim fails as infra and a gate holds it.
+-- Any other outcome, or a case missing from the account, is red with the case named: a renamed test never orphans its
+-- claim silently.
+function junit.claim(t, results, cases, opts)
+  opts = opts or {}
+  if type(cases) ~= "table" or #cases == 0 then
+    error("junit.claim: cases = { \"mod::test\", ... } is required: the unit tests that discharge the claim")
+  end
+  local report = type(results) == "table" and results or junit.load(results, { cwd = opts.cwd })
+  local seen, red, infra = {}, {}, {}
+  for _, c in ipairs(report.cases) do
+    for _, wanted in ipairs(cases) do
+      if c.name == wanted or c.name:sub(-#wanted - 2) == "::" .. wanted then
+        seen[wanted] = true
+        if c.outcome == "infra" then
+          infra[#infra + 1] = c.name .. " — " .. (c.message or "it never ran")
+        elseif c.outcome ~= "passed" then
+          red[#red + 1] = c.name .. " — " .. c.outcome .. (c.message and (": " .. c.message) or "")
+        end
+      end
+    end
+  end
+  for _, wanted in ipairs(cases) do
+    if not seen[wanted] then
+      red[#red + 1] = wanted .. " is missing from the account"
+    end
+  end
+  if #infra > 0 then
+    local said = #infra .. " case(s) discharging this claim never ran:\n  " .. table.concat(infra, "\n  ")
+    if #red == 0 then
+      prova.infra("junit.claim: " .. said, { kind = "never-ran" })
+    end
+    t:log("junit.claim: " .. said)
+  end
+  t:expect(#red, "the claim's cases:\n  " .. table.concat(red, "\n  ") .. "\nthe count not passed"):equals(0)
   return report
 end
 "##;
