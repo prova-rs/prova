@@ -326,3 +326,52 @@ prova.test("a row that never had its capacity slot: " .. case.case, {
   end
 end)
 end
+
+--- A repo's own conduct, as the house archetype renders proofs/ut/nextest.prova.lua (ergon:E/capacity-notes-run-scoped):
+--- `shell.run{ "cargo", "nextest", "run", … }` by hand and `junit.verify`, never prova.cargo. Every `cargo nextest run`
+--- a run spawns is handed the run's own PROVA_INFRA_FILE, and `junit.load` reads it, so the same noted row is infra
+--- here too. Seen red with the file not handed by shell.run (the row's note has nowhere to go: a plain red).
+local HAND_ROLLED = [=[
+local deputy = prova.fixture("nextest-junit", Scope.File, function()
+  local artifact = prova.root .. "/target/nextest/prova/junit.xml"
+  fs.remove_all(artifact)
+  shell.run({ "cargo", "nextest", "run", "--workspace", "--profile", "prova" }, { cwd = prova.root, merge_stderr = true })
+  return artifact
+end)
+prova.test("the unit-test account holds", { locks = { prova.writes("cargo") } }, function(t)
+  junit.verify(t, { results = t:use(deputy) })
+end)
+]=]
+
+local hand_rolled = prova.fixture("hand-rolled-conduct", Scope.Test, function(ctx)
+  local root = ctx:tempdir() .. "/hand"
+  for _, d in ipairs({ "/src", "/proofs", "/.config" }) do fs.mkdir(root .. d) end
+  fs.write(root .. "/Cargo.toml", '[package]\nname = "hand"\nversion = "0.1.0"\nedition = "2021"\n')
+  fs.write(root .. "/src/lib.rs", "#[cfg(test)]\nmod tests {\n" .. SLOT_TEST .. "\n}\n")
+  fs.write(root .. "/.config/nextest.toml", '[profile.prova]\njunit = { path = "junit.xml" }\n')
+  fs.write(root .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(root .. "/proofs/ut_test.lua", HAND_ROLLED)
+  shell.run({ "cargo", "generate-lockfile", "--offline" }, { cwd = root, check = true })
+  return root
+end)
+
+for _, case in ipairs({
+  { mode = "busy", case = "a noted failure is infra, never red", infra = true },
+  { mode = "red", case = "the same words with no note stay red", infra = false },
+}) do
+prova.test("a repo's own nextest conduct, a row that never had its capacity slot: " .. case.case, {
+  requires = { "cargo", "cargo-nextest" },
+  covers = "docs/plans/module-proofs.md#2-the-adapter-answers-one-question",
+  timeout = "1800s",
+}, function(t)
+  local r = run(t:use(hand_rolled), "--format json", { PROVA_SLOT_MODE = case.mode })
+  t:expect(r.code, "not green:\n" .. r.stdout):never():equals(0)
+  if case.infra then
+    t:expect(r.stdout, "the cause is infra, by type"):contains('"cause":"infra"')
+    t:expect(r.stdout, "with the helper's why"):contains("capacity wait: the slot was held by 99 elsewhere")
+    t:expect(r.stdout, "and no red beside it"):never():contains("deputed failures")
+  else
+    t:expect(r.stdout, "never infra"):never():contains('"cause":"infra"')
+  end
+end)
+end

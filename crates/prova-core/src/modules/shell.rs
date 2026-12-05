@@ -1030,6 +1030,12 @@ impl CommandSpec {
             if is_nextest_run(argv) && std::env::var_os(NEXTEST_DOUBLE_SPAWN).is_none() {
                 c.env(NEXTEST_DOUBLE_SPAWN, "0");
             }
+            // The run's own capacity notes, handed to every nextest conduct (ergon:E/capacity-notes-run-scoped), so a
+            // row that never had the host's slot reads as infra through junit.load whoever conducts it. Always the
+            // run's, never inherited; the caller's overlay after this still wins (prova.cargo's per-conduct file).
+            if is_nextest_run(argv) {
+                c.env(super::junit::PROVA_INFRA_FILE, super::junit::fresh_run_notes());
+            }
         }
         c
     }

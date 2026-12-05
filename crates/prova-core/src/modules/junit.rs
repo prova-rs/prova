@@ -54,6 +54,46 @@ pub const EXECUTION_FAILURE: &str = "execution failure";
 /// ([`capacity_notes`]): the work under test never ran, so it is infra, typed, never read from the case's own words.
 pub const CAPACITY_WAIT: &str = "capacity wait";
 
+/// The variable a conduct's capacity helper notes a case on when it never had its slot (anemnez-swarm-testing's
+/// `PROVA_INFRA_FILE`): `<exe>\t<test>\t<why>` a line ([`capacity_notes`]).
+pub const PROVA_INFRA_FILE: &str = "PROVA_INFRA_FILE";
+
+/// Whether this process has handed a `cargo nextest run` its run-scoped notes ([`fresh_run_notes`]): until it has,
+/// [`run_notes`]'s file is another process's (a pid reused), never read.
+static RUN_NOTES_HANDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// This run's own capacity notes (ergon:E/capacity-notes-run-scoped): what every `cargo nextest run` a run spawns is
+/// handed as [`PROVA_INFRA_FILE`], whoever conducts it (prova.cargo's own, or a repo's hand-rolled `shell.run`), so a
+/// row that never had the host's slot reads as infra through `junit.load` too, never only through `junit.capacity`.
+fn run_notes() -> PathBuf {
+    std::env::temp_dir().join(format!("prova-capacity-notes-{}.tsv", std::process::id()))
+}
+
+/// The run-scoped notes file, emptied for a `cargo nextest run` about to spawn: what `shell.run` hands it (a caller's
+/// own `env` overlay still wins, as prova.cargo's per-conduct file does). Emptied at each spawn, so the file only ever
+/// holds the latest conduct's notes: a lost note reads red, and a stale one never reads as infra (fail-safe).
+pub(crate) fn fresh_run_notes() -> PathBuf {
+    let path = run_notes();
+    let _ = std::fs::remove_file(&path);
+    RUN_NOTES_HANDED.store(true, std::sync::atomic::Ordering::SeqCst);
+    path
+}
+
+/// Apply this run's capacity notes ([`run_notes`]) to `cases` as `junit.load` reads them, once a conduct was handed
+/// them. Returns how many cases it read as infra, said on stderr as prova.cargo says its own.
+fn apply_run_notes(cases: &mut [Case]) -> usize {
+    if !RUN_NOTES_HANDED.load(std::sync::atomic::Ordering::SeqCst) {
+        return 0;
+    }
+    let path = run_notes();
+    let Ok(notes) = std::fs::read_to_string(&path) else { return 0 };
+    let read = capacity_notes(cases, &notes);
+    if read > 0 {
+        eprintln!("prova: {read} case(s) never had the host's capacity slot, read as infra ({})", path.display());
+    }
+    read
+}
+
 /// The testcase property that marks a verdict carried forward by `junit.merge`.
 const REUSED_FROM: &str = "prova.reused_from";
 /// The testcase property that names the run a `flaky` case failed in, written by `junit.merge`.
@@ -494,6 +534,7 @@ pub(crate) fn make(lua: &Lua, deputed: Option<DeputedRegistry>, accounts: Option
                     .map_err(|e| mlua::Error::RuntimeError(format!("junit.load: cannot read {}: {e}", f.display())))?;
                 parse_document(&xml, &f.to_string_lossy(), &mut cases).map_err(mlua::Error::RuntimeError)?;
             }
+            apply_run_notes(&mut cases);
             note_read(&accounts, &pattern, cwd.as_deref(), cases.len());
             report_table(lua, &files, &cases)
         })?,
