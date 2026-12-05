@@ -674,13 +674,15 @@ fn register_capacity(lua: &Lua, junit: &Table) -> mlua::Result<()> {
 }
 
 /// Whether the test executable `exe` (its file name, `<name>-<16 hex>` as cargo writes it) is the binary nextest calls
-/// `suite` (`<package>` for a library's tests, `<package>::<binary>` for an integration test's), `-` and `_` alike.
+/// `suite` (`<package>` for a library's tests, `<package>::<binary>` for an integration test's, and
+/// `<package>::<kind>/<name>` for a binary's, an example's or a bench's), `-` and `_` alike.
 fn exe_is_suite(exe: &str, suite: &str) -> bool {
     let stem = exe
         .rsplit_once('-')
         .filter(|(_, h)| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
         .map_or(exe, |(s, _)| s);
     let binary = suite.rsplit_once("::").map_or(suite, |(_, b)| b);
+    let binary = binary.rsplit_once('/').map_or(binary, |(_, name)| name);
     stem.replace('-', "_") == binary.replace('-', "_")
 }
 
@@ -912,6 +914,10 @@ mod tests {
         assert_eq!(kept[0].message.as_deref(), Some("capacity wait: slot held by 28900 tree"));
         assert!(exe_is_suite("prova_core-0123456789abcdef", "prova-core"), "a library's tests by package");
         assert!(!exe_is_suite("shadow_live-0123456789abcdef", "horai::shadow_lives"));
+        // A binary target's tests are `<package>::bin/<name>` (stoa cced104b61fc, 12-05: stoad's slot waits read red).
+        assert!(exe_is_suite("stoad-0123456789abcdef", "stoa::bin/stoad"), "a binary's tests by its name");
+        assert!(exe_is_suite("soak-0123456789abcdef", "k::bench/soak"), "a bench's");
+        assert!(!exe_is_suite("stoad-0123456789abcdef", "stoa::bin/stoa"), "another binary's");
     }
 
     /// D's must every-failed-try-was-noted: under nextest's retries, one try waits out its slot (noted) while the next
