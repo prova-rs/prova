@@ -39,6 +39,10 @@ struct Case {
     /// For a `flaky` case: the run whose failure it passed after — the `prova.flaky_from` property
     /// `junit.merge` writes when a re-run pass replaces a red. `None` for a deputy's own retry.
     flaky_from: Option<String>,
+    /// How many tries of this case failed: its `<failure>`/`<error>` and each `<rerunFailure>`/`<rerunError>` nextest
+    /// wrote for a retry that failed too. A capacity note covers one try, so a case is the host's only when every
+    /// failed try was noted (D's must every-failed-try-was-noted).
+    failed_tries: u32,
 }
 
 /// nextest's `type` on an `<error>` for a case it could not execute (its binary gone or unspawnable): the case
@@ -197,6 +201,9 @@ fn is_bare_panic_header(message: &str) -> bool {
 /// explain. `<rerunFailure>`/`<rerunError>` accompany a `<failure>` that stayed failed, so they change
 /// nothing. A `<failure>` always wins over a flaky child, in either order.
 fn apply_child(case: &mut Case, tag: &[u8], message: Option<String>, kind: Option<String>) {
+    if matches!(tag, b"failure" | b"error" | b"rerunFailure" | b"rerunError") {
+        case.failed_tries += 1;
+    }
     match tag {
         b"failure" | b"error" | b"skipped" => {
             case.outcome = match tag {
@@ -283,6 +290,7 @@ fn parse_document(xml: &str, file: &str, cases: &mut Vec<Case>) -> Result<(), St
             file: file.to_string(),
             reused_from: None,
             flaky_from: None,
+            failed_tries: 0,
         }
     };
 
@@ -640,7 +648,9 @@ fn exe_is_suite(exe: &str, suite: &str) -> bool {
 /// (anemnez-swarm-testing's real-swarm slot), so no row excuses its own red by its wording
 /// (ergon:E/capacity-wait-is-typed-infra); a line of another shape is skipped. A case that passed, was
 /// skipped or flaked keeps its verdict: a note says only that one try never had its slot, and what ran is evidence.
-/// Returns how many cases it read as infra.
+/// So a failed case is infra only when its notes cover every failed try (D's must every-failed-try-was-noted): under
+/// nextest's retries, one try can wait out its slot while another gets it and fails on a real bug, and that case stays
+/// red, its note said beside its own failure. Returns how many cases it read as infra.
 fn capacity_notes(cases: &mut [Case], notes: &str) -> usize {
     let noted: Vec<(&str, &str, &str)> = notes
         .lines()
@@ -652,13 +662,27 @@ fn capacity_notes(cases: &mut [Case], notes: &str) -> usize {
         .collect();
     let mut read = 0;
     for c in cases.iter_mut().filter(|c| matches!(c.outcome, "failed" | "error")) {
-        if let Some((_, _, why)) = noted.iter().find(|(exe, test, _)| *test == c.name && exe_is_suite(exe, &c.suite)) {
-            c.outcome = "infra";
-            c.kind = Some(CAPACITY_WAIT.to_owned());
-            let why = if why.is_empty() { "it never had its capacity slot" } else { why };
-            c.message = Some(capped(format!("{CAPACITY_WAIT}: {why}")));
-            read += 1;
+        let mine: Vec<&str> = noted
+            .iter()
+            .filter(|(exe, test, _)| *test == c.name && exe_is_suite(exe, &c.suite))
+            .map(|(_, _, why)| *why)
+            .collect();
+        let Some(why) = mine.first().copied() else { continue };
+        let tries = usize::try_from(c.failed_tries.max(1)).unwrap_or(usize::MAX);
+        if mine.len() < tries {
+            // A failed try the helper never noted ran and failed: the case's red stands, the wait said beside it.
+            let said = format!("{} of {tries} failed tries never had the host's capacity slot ({why})", mine.len());
+            c.message = Some(capped(match c.message.take() {
+                Some(own) => format!("{own}\n{said}"),
+                None => said,
+            }));
+            continue;
         }
+        c.outcome = "infra";
+        c.kind = Some(CAPACITY_WAIT.to_owned());
+        let why = if why.is_empty() { "it never had its capacity slot" } else { why };
+        c.message = Some(capped(format!("{CAPACITY_WAIT}: {why}")));
+        read += 1;
     }
     read
 }
@@ -847,6 +871,25 @@ mod tests {
         assert_eq!(kept[0].message.as_deref(), Some("capacity wait: slot held by 28900 tree"));
         assert!(exe_is_suite("prova_core-0123456789abcdef", "prova-core"), "a library's tests by package");
         assert!(!exe_is_suite("shadow_live-0123456789abcdef", "horai::shadow_lives"));
+    }
+
+    /// D's must every-failed-try-was-noted: under nextest's retries, one try waits out its slot (noted) while the next
+    /// gets it and fails on a real bug. The case's red stands, the wait said beside it; noted on both tries, it's infra.
+    #[test]
+    fn a_retried_case_is_infra_only_when_every_failed_try_was_noted() {
+        let xml = r#"<testsuites><testsuite name="horai::shadow_live">
+            <testcase name="retried"><failure message="a real bug"/><rerunFailure message="slot wait"/></testcase>
+          </testsuite></testsuites>"#;
+        let note = "shadow_live-0123456789abcdef\tretried\tslot held by 28900 tree\n";
+        let mut once = slice(xml, "a.xml");
+        assert_eq!(once[0].failed_tries, 2, "the failure and its rerun");
+        assert_eq!(capacity_notes(&mut once, note), 0, "one of two tries noted");
+        assert_eq!(once[0].outcome, "failed", "a real red stays red");
+        let said = once[0].message.as_deref().unwrap_or_default();
+        assert!(said.starts_with("a real bug") && said.contains("1 of 2 failed tries"), "{said}");
+        let mut both = slice(xml, "a.xml");
+        assert_eq!(capacity_notes(&mut both, &format!("{note}{note}")), 1, "both tries noted");
+        assert_eq!(both[0].outcome, "infra");
     }
 
     /// A case nextest could not execute is infra by nextest's own type; any other `<error>` stays an error. A merged
