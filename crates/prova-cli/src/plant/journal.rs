@@ -14,6 +14,12 @@
 //! journal's flock, holds the tree's one restore lock ([`RESTORE_TOKEN`]) first: a restore in flight is waited out,
 //! bounded by [`RESTORE_WITHIN`], and its tree then read restored. Under that lock, a journal whose flock is held can
 //! only be a live plant's.
+//!
+//! The lock order, and why it can't deadlock (D's should say-the-lock-order): a plant takes its journal's flock first
+//! and the restore lock only at its own restore; a sweep takes the restore lock first and then only TRIES each journal's
+//! flock ([`recover`]), reading a held one as a live plant and never waiting on it. The two orders are opposite, so this
+//! is deadlock-free only because the sweep's journal flock is a try. Never turn that try into a wait: a sweep blocked on
+//! a live plant's journal, while holding the restore lock that plant needs to finish, waits on it forever.
 
 use std::fs::File;
 use std::io::Write;
@@ -36,6 +42,13 @@ pub(crate) const RESTORE_WITHIN: std::time::Duration = std::time::Duration::from
 
 /// Hold `root`'s restore lock, waiting out another prova's restore within [`RESTORE_WITHIN`].
 pub(crate) fn restoring(root: &Path) -> Result<prova_core::locks::Hold, String> {
+    if let Some(held) = prova_core::locks::try_hold(RESTORE_TOKEN, false, false, Some(root))
+        .map_err(|e| format!("this tree's plant restore lock: {e}"))?
+    {
+        return Ok(held);
+    }
+    #[cfg(test)]
+    tests::waiting_now();
     let policy = prova_core::locks::WaitPolicy { bound: Some(RESTORE_WITHIN), narrate_every: None };
     prova_core::locks::hold_with(RESTORE_TOKEN, false, false, Some(root), &policy).map_err(|e| {
         format!("another prova's restore of this tree's plant journal didn't end within {RESTORE_WITHIN:?}: {e}")
@@ -373,6 +386,16 @@ fn still_linked(file: &File, path: &Path) -> bool {
 mod tests {
     use super::*;
 
+    /// A row's seam, by value (D's nit on fd3186e): a sweep that found the restore lock held says it's waiting here, so
+    /// a row asserts on the wait itself, never on a sleep that hopes it began.
+    static WAITING: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>> = std::sync::Mutex::new(None);
+
+    pub(super) fn waiting_now() {
+        if let Some(tx) = WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
+            let _ = tx.send(());
+        }
+    }
+
     fn tree(files: &[(&str, &[u8])]) -> PathBuf {
         crate::plant::test_tree("plant-journal", files)
     }
@@ -446,11 +469,15 @@ mod tests {
         let restore_lock = restoring(&root).unwrap();
         let journal = std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
         assert!(prova_core::locks::try_lock_exclusive(&journal).unwrap(), "the dead plant's flock is free");
+        let (tx, rx) = std::sync::mpsc::channel();
+        *WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tx);
         let second = {
             let root = root.clone();
             std::thread::spawn(move || sweep(&root))
         };
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        // By value, never a sleep (D's nit): the second sweep says it's waiting on the restore lock.
+        rx.recv_timeout(std::time::Duration::from_secs(20)).expect("the second prova waits on the restore");
+        *WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         assert!(!second.is_finished(), "the second prova waits on the restore, never reads it as a live plant");
         let text = std::fs::read(&path).unwrap();
         let on_disk: Journal = serde_json::from_slice(&text).unwrap();
