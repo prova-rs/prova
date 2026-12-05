@@ -916,6 +916,22 @@ function junit.ingest(report) end
 ---@param opts prova.JunitVerifyOpts
 ---@return prova.JunitReport
 function junit.verify(t, opts) end
+--- A claim discharged by named cases in a deputy's account (the one home of a repo's `spoken_for`).
+--- A named case that passed discharges it; a missing case or any other outcome is red, naming the
+--- case; a case that never had its capacity slot is infra by its own outcome, so with no red
+--- beside it the claim fails as infra and a gate holds it. Cases are named whole or by their
+--- trailing path (`mod::test`). Returns the report.
+--- ```lua
+--- prova.test("claim the-wire-is-pinned — spoken for by its unit tests", {}, function(t)
+---   junit.claim(t, t:use(deputy), { "wire::tests::a_newer_frame_is_refused_by_name" })
+--- end)
+--- ```
+---@param t prova.TestContext
+---@param results string|prova.JunitReport  # a path or glob, or a report `junit.load` returned
+---@param cases string[]
+---@param opts? { cwd?: string }
+---@return prova.JunitReport
+function junit.claim(t, results, cases, opts) end
 --- A deputy's full account after a resumed run re-ran only its failures: every case of `prior`
 --- the rerun did not re-run is carried forward and MARKED with the run it came from; a re-run
 --- case replaces its prior verdict. A re-run pass over a prior red is `flaky`, never a pass.
