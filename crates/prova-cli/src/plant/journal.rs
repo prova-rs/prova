@@ -8,6 +8,12 @@
 //! restore writes the originals back (deleting what the plant created), verifies each digest, and
 //! only then removes the journal. A file whose bytes are neither the plant's nor the original's was
 //! edited after the plant: it is never overwritten, and the journal is kept for a person to read.
+//!
+//! A restorer holds the journal's flock while it puts the tree back, and to every other prova that looks exactly like a
+//! live plant (D's must a-restore-in-flight-is-not-a-live-plant). So every restore, and every sweep that reads a
+//! journal's flock, holds the tree's one restore lock ([`RESTORE_TOKEN`]) first: a restore in flight is waited out,
+//! bounded by [`RESTORE_WITHIN`], and its tree then read restored. Under that lock, a journal whose flock is held can
+//! only be a live plant's.
 
 use std::fs::File;
 use std::io::Write;
@@ -20,6 +26,21 @@ use super::patch::Change;
 
 /// The journal's shape; a reader refuses a higher one by name.
 const SCHEMA: u32 = 1;
+
+/// The tree's restore lock (`.prova/var/locks/plant-restore.lock`): held by every restore and every sweep.
+pub(crate) const RESTORE_TOKEN: &str = "plant-restore";
+
+/// How long a prova waits for another's restore of this tree: a restore writes a few files back, so past this the
+/// restorer is wedged, and the wait ends refused by name, never read as a live plant.
+pub(crate) const RESTORE_WITHIN: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Hold `root`'s restore lock, waiting out another prova's restore within [`RESTORE_WITHIN`].
+pub(crate) fn restoring(root: &Path) -> Result<prova_core::locks::Hold, String> {
+    let policy = prova_core::locks::WaitPolicy { bound: Some(RESTORE_WITHIN), narrate_every: None };
+    prova_core::locks::hold_with(RESTORE_TOKEN, false, false, Some(root), &policy).map_err(|e| {
+        format!("another prova's restore of this tree's plant journal didn't end within {RESTORE_WITHIN:?}: {e}")
+    })
+}
 
 /// One touched file: where, its original bytes (hex) and digests either side. `before_*` absent:
 /// the plant created it, so a restore deletes it; `after_sha256` absent: the plant deleted it.
@@ -179,6 +200,7 @@ pub(crate) fn apply(root: &Path, id: &str, changes: &[Change]) -> Result<(), Str
 impl Held {
     /// Restore the tree and remove the journal (the lock goes with `self`).
     pub(crate) fn restore(self) -> Result<(), String> {
+        let _restoring = restoring(&self.root)?;
         restore_files(&self.root, &self.journal, &self.path)?;
         std::fs::remove_file(&self.path).map_err(|e| format!("removing {}: {e}", self.path.display()))
     }
@@ -263,6 +285,11 @@ pub(crate) enum Found {
 /// one whose lock is held. A journal that cannot be read or restored is an error, never skipped.
 pub(crate) fn sweep(root: &Path) -> Result<Found, String> {
     let dir = dir(root);
+    if !dir.is_dir() {
+        return Ok(Found::Clear(Vec::new()));
+    }
+    // Held before any journal's flock is read: a restore in flight is waited out, never read as a live plant.
+    let _restoring = restoring(root)?;
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Ok(Found::Clear(Vec::new()));
     };
@@ -402,6 +429,35 @@ mod tests {
         assert_eq!(std::fs::read(root.join("a.txt")).unwrap(), b"A\n", "the live plant's bytes stay");
         assert!(held.path.exists());
         held.restore().unwrap();
+        originals(&root);
+    }
+
+    /// D's must a-restore-in-flight-is-not-a-live-plant: a restorer holds the dead plant's journal flock while it puts
+    /// the tree back, and a second prova used to read that as a live plant. Held mid-way here (its restore lock and the
+    /// journal's flock, as a restorer holds them), a second sweep waits, then reads the tree restored. RED with the
+    /// sweep not taking the restore lock: it reads Running.
+    #[test]
+    fn a_restore_in_flight_is_waited_out_and_read_restored() {
+        let root = tree(&[("a.txt", b"a\n"), ("gone.txt", b"g\n")]);
+        let held = planted(&root);
+        let (id, path) = (held.journal.id.clone(), held.path.clone());
+        drop(held);
+        // A restorer, mid-way: it holds the restore lock and the dead journal's flock, and hasn't put a byte back.
+        let restore_lock = restoring(&root).unwrap();
+        let journal = std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
+        assert!(prova_core::locks::try_lock_exclusive(&journal).unwrap(), "the dead plant's flock is free");
+        let second = {
+            let root = root.clone();
+            std::thread::spawn(move || sweep(&root))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!second.is_finished(), "the second prova waits on the restore, never reads it as a live plant");
+        let text = std::fs::read(&path).unwrap();
+        let on_disk: Journal = serde_json::from_slice(&text).unwrap();
+        restore_files(&root, &on_disk, &path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        drop((journal, restore_lock));
+        assert_eq!(second.join().unwrap().unwrap(), Found::Clear(Vec::new()), "the restored tree, never Running({id})");
         originals(&root);
     }
 
