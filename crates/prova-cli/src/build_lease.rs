@@ -19,6 +19,11 @@ pub(crate) const LEASE: &str = ".space-lease";
 /// How long a run waits for the sweep to let go of a dir it is deleting, before it goes on unprotected and says so.
 const SWEEP_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// How long a lease may stay held, exclusively and in place at its path, before the holder reads as the dir's producer
+/// holding it open (`space::host::open` holds a space's lease for the producer's life) rather than a sweep deleting it:
+/// a delete holds the lease only while it renames the dir into its trash, so the lease moves away within this.
+const OPENED_AFTER: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// How long `cargo metadata` may take to name the build dir before the run goes on without the lease.
 const METADATA_WITHIN: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -66,10 +71,22 @@ fn target_held(target: &Path, build: &Path) -> Option<File> {
     if canonical_or(target) == canonical_or(build) {
         return None;
     }
-    match hold_at(target) {
-        Ok(file) => {
+    match take(target, SWEEP_WAIT, Some(OPENED_AFTER)) {
+        Ok(Take::Held(file)) => {
             eprintln!("prova: holding the target dir's lease at {}", target.join(LEASE).display());
             Some(file)
+        }
+        Ok(Take::Opened) => {
+            // Herald's gate at 9fc0efc (and every main since 20ff71d): the gate opens its warm target as a space, and
+            // `space::host::open` holds the lease exclusively for the gate's life. Waiting on it held every prova in
+            // the gate, nested ones too, for SWEEP_WAIT, so proofs with a 60 s bound timed out.
+            eprintln!(
+                "prova: the target dir {} is held open by its producer (its lease stayed in place, held, for {}ms): \
+                 no sweep can delete it while it's open, so this run goes on without its own lease on it",
+                target.display(),
+                OPENED_AFTER.as_millis()
+            );
+            None
         }
         Err(e) => {
             eprintln!(
@@ -118,14 +135,34 @@ pub(crate) fn hold_at(dir: &Path) -> std::io::Result<File> {
 /// takes it and deletes the dir under the run. So each round opens the path afresh, and a lock whose file is no longer
 /// the path's is dropped and taken again, all within `wait`.
 fn hold_within(dir: &Path, wait: std::time::Duration) -> std::io::Result<File> {
+    match take(dir, wait, None)? {
+        Take::Held(file) => Ok(file),
+        // Unreached: with no `opened_after`, a lease held in place is waited out to `wait`.
+        Take::Opened => Err(std::io::Error::other("held open by its producer")),
+    }
+}
+
+/// What a take of a lease came to.
+enum Take {
+    /// The lease, shared, at the path.
+    Held(File),
+    /// Held exclusively and in place for `opened_after`: the dir's producer holds it open, and no delete can take it.
+    Opened,
+}
+
+/// [`hold_within`], and with `opened_after`, a lease held in place (the same file at the path) that long reads as
+/// [`Take::Opened`] rather than being waited out to `wait`.
+fn take(dir: &Path, wait: std::time::Duration, opened_after: Option<std::time::Duration>) -> std::io::Result<Take> {
     let started = std::time::Instant::now();
     let mut waiting = false;
+    // The held file at the path, and since when it has been seen held there.
+    let mut held_since: Option<(FileId, std::time::Instant)> = None;
     loop {
         std::fs::create_dir_all(dir)?;
         let path = dir.join(LEASE);
         let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
         match file.try_lock_shared() {
-            Ok(()) if is_the_path(&file, &path) => return Ok(file),
+            Ok(()) if is_the_path(&file, &path) => return Ok(Take::Held(file)),
             Ok(()) => eprintln!(
                 "prova: the lease at {} moved away as it was granted (the sweep took the old dir); taking the new one",
                 path.display()
@@ -134,12 +171,31 @@ fn hold_within(dir: &Path, wait: std::time::Duration) -> std::io::Result<File> {
                 waiting = true;
                 // Rule 4: the wait is bounded. A sweep deletes one dir in seconds; past SWEEP_WAIT the run goes on
                 // unprotected, said, never waits for good.
-                eprintln!("prova: the build volume's sweep holds {} now; waiting for it", dir.display());
+                if opened_after.is_some() {
+                    eprintln!(
+                        "prova: {} is held now, by the volume's sweep deleting it or by its producer holding it open; \
+                         looking which",
+                        dir.display()
+                    );
+                } else {
+                    eprintln!("prova: the build volume's sweep holds {} now; waiting for it", dir.display());
+                }
                 #[cfg(test)]
                 tests::waiting_now();
             }
             Err(std::fs::TryLockError::WouldBlock) => {}
             Err(std::fs::TryLockError::Error(e)) => return Err(e),
+        }
+        if let Some(after) = opened_after {
+            let id = file_id(&file);
+            match held_since {
+                Some((seen, since)) if Some(seen) == id && since.elapsed() >= after => {
+                    return Ok(Take::Opened);
+                }
+                Some((seen, _)) if Some(seen) == id => {}
+                // Moved, or first seen held: (re)start the look from now.
+                _ => held_since = id.map(|id| (id, std::time::Instant::now())),
+            }
         }
         if started.elapsed() >= wait {
             return Err(std::io::Error::new(
@@ -149,6 +205,22 @@ fn hold_within(dir: &Path, wait: std::time::Duration) -> std::io::Result<File> {
         }
         std::thread::sleep(POLL);
     }
+}
+
+/// A file's identity: its device and inode.
+type FileId = (u64, u64);
+
+/// `file`'s identity, when its metadata reads.
+#[cfg(unix)]
+fn file_id(file: &File) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt as _;
+    file.metadata().ok().map(|m| (m.dev(), m.ino()))
+}
+
+/// Off unix (Windows is parked) a file in use can't be renamed away: one identity.
+#[cfg(not(unix))]
+fn file_id(_: &File) -> Option<FileId> {
+    Some((0, 0))
 }
 
 /// Whether `file` is still the file at `path`: the same device and inode. A file renamed away (into the sweep's trash)
@@ -328,35 +400,53 @@ mod tests {
         }
     }
 
+    /// An exclusive flock on `dir`'s lease, kept until dropped: the sweep's take, or a producer's open
+    /// (`space::strategy::Generic::hold`, blocking here so a row knows it holds).
+    fn held_exclusively(dir: &Path) -> File {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join(LEASE))
+            .unwrap_or_else(|e| panic!("{e}"));
+        file.lock().unwrap_or_else(|e| panic!("{e}"));
+        file
+    }
+
+    /// The sweep's delete while a run waits on the lease: the sweep holds it, `wait` starts on its own thread, and once
+    /// the run says it's waiting (by value, never a sleep) the dir is renamed into the trash and the hold let go. Hands
+    /// back what `wait` came to and the dir's path; `name` keeps each row's scratch its own.
+    fn moved_while_waiting<T: Send + 'static>(
+        name: &str,
+        wait: impl FnOnce(PathBuf) -> T + Send + 'static,
+    ) -> (T, PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("prova-build-lease-{name}-{}", std::process::id()));
+        let (dir, trash) = (root.join("unit"), root.join("trash"));
+        drop(std::fs::remove_dir_all(&root));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let sweep = held_exclusively(&dir);
+        let (tx, rx) = std::sync::mpsc::channel();
+        *WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tx);
+        let waiter = {
+            let dir = dir.clone();
+            std::thread::spawn(move || wait(dir))
+        };
+        rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|e| panic!("the run never waited: {e}"));
+        std::fs::rename(&dir, &trash).unwrap_or_else(|e| panic!("{e}"));
+        drop(sweep);
+        let got = waiter.join().unwrap_or_else(|_| panic!("the waiter panicked"));
+        (got, dir, root)
+    }
+
     /// L m/34435: the sweep holds the lease exclusively, renames the dir into its trash, and lets go. A run that was
     /// waiting ends holding the lease at the PATH, the dir cargo recreates, never the trashed file, so the sweep's next
     /// take of that dir is refused. The dir moves once the run says it's waiting (by value). Red with the old wait,
     /// whose lock landed on the trashed inode.
     #[test]
     fn a_run_waiting_while_the_sweep_moves_the_dir_holds_the_new_lease() {
-        let root = std::env::temp_dir().join(format!("prova-build-lease-moved-{}", std::process::id()));
-        let (dir, trash) = (root.join("unit"), root.join("trash"));
-        drop(std::fs::remove_dir_all(&root));
-        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-        let sweep = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(dir.join(LEASE))
-            .unwrap_or_else(|e| panic!("{e}"));
-        sweep.lock().unwrap_or_else(|e| panic!("{e}"));
-        let (tx, rx) = std::sync::mpsc::channel();
-        *WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tx);
-        let waiter = {
-            let dir = dir.clone();
-            std::thread::spawn(move || hold_within(&dir, std::time::Duration::from_secs(20)))
-        };
-        // The run is in its wait on the held lease (it said so): the sweep moves the dir away while it holds it, then
-        // lets go.
-        rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|e| panic!("the run never waited: {e}"));
-        std::fs::rename(&dir, &trash).unwrap_or_else(|e| panic!("{e}"));
-        drop(sweep);
-        let held = waiter.join().unwrap_or_else(|_| panic!("the waiter panicked")).unwrap_or_else(|e| panic!("{e}"));
+        let (held, dir, root) =
+            moved_while_waiting("moved", |dir| hold_within(&dir, std::time::Duration::from_secs(20)));
+        let held = held.unwrap_or_else(|e| panic!("{e}"));
         let on_path = is_the_path(&held, &dir.join(LEASE));
         let swept_again = dir.exists() && sweep_takes(&dir);
         drop(held);
@@ -423,6 +513,45 @@ mod tests {
         assert_eq!(named_one, Some(one.display().to_string()), "the first run names its own");
         assert_eq!(named_two, Some(two.display().to_string()), "the second names its own, never the first's");
         assert_eq!(named_none, None, "a lease not held names no dir");
+    }
+
+    /// Herald's gate at 9fc0efc (red on every prova main since 20ff71d): the gate opens its warm target as a space, and
+    /// `space::host::open` holds its lease exclusively, in place, for the gate's life. A split target held that way is
+    /// gone on from at once, said, never waited on as a sweep for SWEEP_WAIT (which held every nested prova in the gate
+    /// past its proof's 60 s bound). Red with the target taken by `hold_at`, which waits the full 120 s.
+    #[test]
+    fn a_target_its_producer_holds_open_is_gone_on_from_without_waiting() {
+        let root = std::env::temp_dir().join(format!("prova-build-lease-opened-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&root));
+        let (target, build) = (root.join("target"), root.join("build"));
+        std::fs::create_dir_all(&target).unwrap_or_else(|e| panic!("{e}"));
+        // The producer's open: an exclusive flock on the lease, kept for its life.
+        let producer = held_exclusively(&target);
+        let started = std::time::Instant::now();
+        let held = target_held(&target, &build);
+        let took = started.elapsed();
+        let still_the_producers = !sweep_takes(&target);
+        drop((held.is_some(), producer));
+        drop(std::fs::remove_dir_all(&root));
+        assert!(took < SWEEP_WAIT / 4, "gone on from in {took:?}, never waited out as a sweep's ({SWEEP_WAIT:?})");
+        assert!(took >= OPENED_AFTER, "only once its lease stayed in place for {OPENED_AFTER:?}: {took:?}");
+        assert!(still_the_producers, "the producer's hold is left as it was");
+    }
+
+    /// The other side of the opener's reading: a sweep that moves the dir away while a run waits on its lease, with an
+    /// opener's bound set, still ends with the run holding the new lease at the path, never read as held open. The bound
+    /// is long here, so only the move ends the wait; the dir moves once the run says it's waiting (by value).
+    #[test]
+    fn a_sweep_moving_the_target_is_never_read_as_its_producer_holding_it() {
+        let (took, dir, root) = moved_while_waiting("moved-open", |dir| {
+            take(&dir, std::time::Duration::from_secs(40), Some(std::time::Duration::from_secs(20)))
+        });
+        let on_path = match took.unwrap_or_else(|e| panic!("{e}")) {
+            Take::Held(file) => is_the_path(&file, &dir.join(LEASE)),
+            Take::Opened => false,
+        };
+        drop(std::fs::remove_dir_all(&root));
+        assert!(on_path, "the run holds the new lease at the path, never reads the move as an open");
     }
 
     /// L m/28480, rule 4: while the sweep holds the lease, a run's wait for it ends at its bound with TimedOut, said,
