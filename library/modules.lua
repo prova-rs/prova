@@ -917,10 +917,12 @@ function junit.ingest(report) end
 ---@return prova.JunitReport
 function junit.verify(t, opts) end
 --- A claim discharged by named cases in a deputy's account (the one home of a repo's `spoken_for`).
---- A named case that passed discharges it; a missing case or any other outcome is red, naming the
---- case; a case that never had its capacity slot is infra by its own outcome, so with no red
---- beside it the claim fails as infra and a gate holds it. Cases are named whole or by their
---- trailing path (`mod::test`). Returns the report.
+--- A named case that passed discharges it, and so does one that flaked (passed on a retry, said in
+--- the log; the run's account marks it FLAKY). A missing case or any other outcome is red, naming
+--- the case; a case that never had its capacity slot is infra by its own outcome, so with no red
+--- beside it the claim fails as infra and a gate holds it. Name cases module-qualified, whole or by
+--- their trailing path (`mod::test`): a bare name matches any module's case of that name. Returns
+--- the report.
 --- ```lua
 --- prova.test("claim the-wire-is-pinned — spoken for by its unit tests", {}, function(t)
 ---   junit.claim(t, t:use(deputy), { "wire::tests::a_newer_frame_is_refused_by_name" })

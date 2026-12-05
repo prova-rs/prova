@@ -78,8 +78,9 @@ acceptable age.
 <!-- claim: claim-discharged-by-cases -->
 A prose claim discharged by named unit tests reads them from the same account through
 `junit.claim(t, results, cases)`, never a hand-rolled loop. `results` is a path, a glob or a loaded
-report, and each case is named whole or by its trailing path (`mod::test`). A case that passed
-discharges the claim. A case missing from the account, or any other outcome, is red and names the
+report, and each case is named module-qualified, whole or by its trailing path (`mod::test`). A case
+that passed discharges the claim, and so does one that flaked: it passed on a retry, the claim's log
+says so, and the run's account marks it FLAKY, so the owner hears of it without the claim failing. A case missing from the account, or any other outcome, is red and names the
 case, so a renamed test never silently orphans its claim. A case that never had its capacity slot
 is infra by its own outcome: with no red beside it, the claim fails as infra too, so a gate holds
 the run rather than bouncing it. Whether a case was infra is read from the case's outcome, never

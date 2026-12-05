@@ -513,7 +513,8 @@ end
 
 -- A claim discharged by named cases in a deputy's account (D's ruling on ergon:E/infra-reaches-claim-rows; it was
 -- hand-rolled as each repo's spoken_for). `results` is a path or glob, or a report junit.load returned; `cases` names
--- each case, whole or by its trailing path (`mod::test`). A named case that passed discharges it. One that never had
+-- each case module-qualified, whole or by its trailing path (`mod::test`): a bare `test` would match any module's.
+-- A named case that passed discharges it, and so does one that flaked (passed on a retry), said in the claim's log. One that never had
 -- its capacity slot is infra by its own outcome, so with no red beside it the claim fails as infra and a gate holds it.
 -- Any other outcome, or a case missing from the account, is red with the case named: a renamed test never orphans its
 -- claim silently.
@@ -523,13 +524,17 @@ function junit.claim(t, results, cases, opts)
     error("junit.claim: cases = { \"mod::test\", ... } is required: the unit tests that discharge the claim")
   end
   local report = type(results) == "table" and results or junit.load(results, { cwd = opts.cwd })
-  local seen, red, infra = {}, {}, {}
+  local seen, red, infra, flaky = {}, {}, {}, {}
   for _, c in ipairs(report.cases) do
     for _, wanted in ipairs(cases) do
       if c.name == wanted or c.name:sub(-#wanted - 2) == "::" .. wanted then
         seen[wanted] = true
         if c.outcome == "infra" then
           infra[#infra + 1] = c.name .. " — " .. (c.message or "it never ran")
+        elseif c.outcome == "flaky" then
+          -- It passed, on a retry: it discharges the claim, said here, while the run's own account marks it FLAKY
+          -- and the gate's flaky verdict tells its owner (D's should flaky-says-what-it-proves).
+          flaky[#flaky + 1] = c.name .. " — " .. (c.message or "failed, then passed")
         elseif c.outcome ~= "passed" then
           red[#red + 1] = c.name .. " — " .. c.outcome .. (c.message and (": " .. c.message) or "")
         end
@@ -540,6 +545,9 @@ function junit.claim(t, results, cases, opts)
     if not seen[wanted] then
       red[#red + 1] = wanted .. " is missing from the account"
     end
+  end
+  if #flaky > 0 then
+    t:log("junit.claim: " .. #flaky .. " case(s) discharge it FLAKY, passing on a retry:\n  " .. table.concat(flaky, "\n  "))
   end
   if #infra > 0 then
     local said = #infra .. " case(s) discharging this claim never ran:\n  " .. table.concat(infra, "\n  ")

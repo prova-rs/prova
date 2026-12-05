@@ -94,6 +94,32 @@ end)
   t:expect(r.stdout, "the count says what it counts"):contains("the count of deputed failures")
 end)
 
+-- A nextest account: `a::flakes` failed once and passed on its retry, `a::breaks` failed.
+local CLAIM_XML = [[<testsuites><testsuite name="k">
+  <testcase name="a::flakes" classname="k"><flakyFailure message="first try"/></testcase>
+  <testcase name="a::breaks" classname="k"><failure message="boom"/></testcase>
+</testsuite></testsuites>]]
+
+prova.test("junit.claim: a flaked case discharges its claim, said FLAKY; a failed one stays red", {
+  covers = "docs/design/verifiers.md#claim-discharged-by-cases",
+  proves = "D's should flaky-says-what-it-proves: a case that passed on a retry discharges, never silently, and only a red fails the claim. Seen red with flaky read as not passed",
+}, function(t)
+  local root = t:use(scratch)
+  local proj = root .. "/claims"
+  fs.mkdir(proj .. "/proofs")
+  fs.write(proj .. "/out.xml", CLAIM_XML)
+  fs.write(proj .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(proj .. "/proofs/claims_test.lua", [=[
+prova.test("claim flakes", function(t) junit.claim(t, prova.root .. "/out.xml", { "a::flakes" }) end)
+prova.test("claim breaks", function(t) junit.claim(t, prova.root .. "/out.xml", { "a::breaks" }) end)
+]=])
+  local r = shell.run({ prova.bin, "--format", "json" }, { cwd = proj, merge_stderr = true })
+  t:expect(r.stdout, "the flaked case's claim holds"):contains('"outcome":"passed","path":"claim flakes"')
+  t:expect(r.stdout, "and says it flaked"):contains("discharge it FLAKY")
+  t:expect(r.stdout, "the failed case's claim is red"):contains('"outcome":"failed","path":"claim breaks"')
+  t:expect(r.stdout, "naming its case"):contains("a::breaks — failed")
+end)
+
 prova.test("deputed cases are never nodes: one conducting proof, not N test-shaped impostors", {
   covers = "docs/design/verifiers.md#deputed-not-nodes",
   proves = "the deputy owns selection and re-runs; prova owns the account — the same separate-account lesson reminders taught",
