@@ -16,14 +16,12 @@ jobs:
 
     runs-on: ${{ matrix.os }}
 
-    # Windows still builds, tests, and proves on every push — but it cannot redden the run. It
-    # carries 12 known failures (issue #2) that predate this gate and were invisible until the leg
-    # got far enough to report them; blocking on them would stall every unrelated change.
-    #
-    # The cost is real and worth stating: while this is set, a NEW Windows regression is as quiet as
-    # the twelve. Read the leg's log, not its badge. Delete this line the moment issue #2 closes —
-    # that is what restores Windows to a gate rather than a report.
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    # Windows must BUILD on every push: a compile break there is red here, never quiet (v0.30.16 never published because
+    # an unguarded libc call broke the Windows build, and this leg, then continue-on-error whole, said it only in its log;
+    # ergon:E/windows-compile-gates). Its TESTS and PROOFS still can't redden the run: they carry known failures (issue
+    # #2) that predate this gate, so those two steps alone are continue-on-error on Windows. While that is set, a new
+    # Windows test regression is as quiet as the known ones: read the leg's log. Delete those two step lines the moment
+    # issue #2 closes.
 
     steps:
       - name: Checkout
@@ -63,6 +61,7 @@ jobs:
       # conductor is a copy, so the build can replace the original; the subject nested proofs
       # reach is still the manifest's [runner] bin, this commit's build.
       - name: Unit tests (prova run ut)
+        continue-on-error: ${{ runner.os == 'Windows' }}
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
@@ -99,6 +98,7 @@ jobs:
       # `prova.bin`, so the inner prova is the outer one by construction.
       - name: Proofs (prova, proven by prova)
         if: runner.os == 'Linux' || runner.os == 'macOS' || runner.os == 'Windows'
+        continue-on-error: ${{ runner.os == 'Windows' }}
         shell: bash
         run: ./target/debug/prova
 
