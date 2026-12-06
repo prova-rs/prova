@@ -70,7 +70,21 @@ cargo.BUILD_TIMEOUT = "600s"
 
 --- The file a conduct writes in its target dir once a build there finishes: the target is warm, so a later build past
 --- its bound is the change's (D's must warm-overrun-is-the-changes). Inside the target, so a swept target is cold.
+--- It holds [warm_key]'s value, and reads warm only while that still matches.
 cargo.WARM_MARK = ".prova-conduct-built"
+
+--- What makes a target cold besides being empty (D m/76197): the toolchain and the dependency graph. A rustc or
+--- Cargo.lock change rebuilds everything, so a mark written under another one reads cold, never blaming whoever lands
+--- first after a bump. `rustc -vV`'s commit-hash (in the conduct's cwd, so rust-toolchain.toml holds) and Cargo.lock's
+--- SHA-256; a rustc that doesn't answer is said as such, the same each time.
+local function warm_key(opts)
+  local cwd = opts.cwd or prova.root
+  local ok, r = pcall(shell.run, { "rustc", "-vV" }, { cwd = cwd, env = opts.env, timeout = "30s" })
+  local commit = ok and r.code == 0 and (r.stdout or ""):match("commit%-hash:%s*(%S+)") or "unanswered"
+  local lock = cwd .. "/Cargo.lock"
+  local digest = hash.sha256(fs.exists(lock) and fs.read(lock) or "")
+  return "rustc " .. commit .. "\nCargo.lock " .. digest .. "\n"
+end
 
 --- The target dir a conduct's cargo builds into: `opts.env`'s CARGO_TARGET_DIR, else the process's, else `<cwd>/target`.
 local function target_of(opts)
@@ -125,7 +139,8 @@ function cargo.conduct(argv, opts, extra)
   build_opts.timeout = extra.build_timeout or (opts.timeout and cargo.BUILD_TIMEOUT) or nil
   -- Read before the build, by value: whether a build has finished in this target before.
   local mark = target_of(opts) .. "/" .. cargo.WARM_MARK
-  local warm = fs.exists(mark)
+  local key = warm_key(opts)
+  local warm = fs.exists(mark) and fs.read(mark) == key
   local ok, built = pcall(shell.run, build, build_opts)
   if not ok then
     if tostring(built):find("shell.run timed out after", 1, true) then
@@ -137,13 +152,14 @@ function cargo.conduct(argv, opts, extra)
         -- Warm, and still past its bound: the change made its own build slow (a heavy expansion, a build script that
         -- hangs), on every host alike, so it is the author's red. Called infra it would be gated again and again,
         -- never told (D's must warm-overrun-is-the-changes).
-        error(string.format("%s, on a warm target (%s: a build has finished there before), so this change's build is "
-          .. "the slow one; %s.\n%s", over, mark, fix, tail(tostring(built), 20)), 0)
+        error(string.format("%s, on a warm target (%s: a build finished there under this rustc and Cargo.lock), "
+          .. "so this change's build is the slow one; %s.\n%s", over, mark, fix, tail(tostring(built), 20)), 0)
       end
       -- Cold: the host's, as a hold with no capacity is (L's should cold-build-is-the-hosts). A lent sweep or a new
       -- worker builds from nothing, and nothing of the change ran, so it is infra kind host, taken back or tried again.
-      local why = string.format("%s (no verdict on the change): its target was cold (no %s), so the host's first build "
-        .. "is the cause; %s.\n%s", over, cargo.WARM_MARK, fix, tail(tostring(built), 20))
+      local why = string.format("%s (no verdict on the change): its target was cold (no %s for this rustc and "
+        .. "Cargo.lock), so the host's first build is the cause; %s.\n%s", over, cargo.WARM_MARK, fix,
+        tail(tostring(built), 20))
       if extra.on_no_capacity then extra.on_no_capacity() end
       prova.infra(why, { kind = "host" })
       return { code = 124, stdout = "", stderr = why }
@@ -153,7 +169,7 @@ function cargo.conduct(argv, opts, extra)
   if built.code ~= 0 then return built end
   -- A finished build makes the target warm. Best effort: a mark that can't be written leaves the next overrun read
   -- as cold, the host's, as today.
-  pcall(fs.write, mark, "")
+  pcall(fs.write, mark, key)
   -- The conduct's own wall bound, handed to the hold (D's should the-holds-wait-sits-inside-the-conducts-bound), so its
   -- wait for capacity ends, exit 75, well inside it: never killed mid-wait with no junit, read as red.
   local bound = opts.timeout

@@ -484,11 +484,11 @@ end
 --- A held leg's two phases are bounded apart, so the leg's whole is their sum (H's should phases-sum-to-the-ceiling,
 --- ergon:E/conduct-build-bound): the unheld `--no-run` build by `extra.build_timeout`, the held run by `opts.timeout`.
 --- A stand-in cargo sleeps on its build, into a target of the row's own. Past the build's bound the conduct ends, and
---- the hold is never handed the run. On a cold target (no build has finished there) the overrun is the host's, infra
---- kind host (L's should cold-build-is-the-hosts); on a warm one it is the change's, red for its author, never infra,
---- or a slow build would be gated as infra forever (D's must warm-overrun-is-the-changes). Inside the bound the run is
---- held as before, and the finished build marks its target warm. Seen red with the build given the leg's bound, then
---- with every overrun read as infra.
+--- the hold is never handed the run. On a cold target the overrun is the host's, infra kind host (L's should
+--- cold-build-is-the-hosts); on a warm one it is the change's, red for its author, never infra, or a slow build would be
+--- gated as infra forever (D's must warm-overrun-is-the-changes). Warm is read by value: a build finished in this target
+--- under this rustc and Cargo.lock (D m/76197), so a dependency bump reads cold. Each row reaches warm the reader's
+--- way, by a first conduct that finishes. Seen red with every overrun read as infra, and with a bare mark.
 local BOUNDED_BUILD = [=[
 local cargo = require("prova.cargo")
 cargo.configure{ hold = { os.getenv("PROVA_TEST_HOLD"), "--" } }
@@ -501,38 +501,45 @@ end)
 ]=]
 
 for _, case in ipairs({
-  { case = "a cold build past its own bound is the host's, infra, and nothing is held",
-    build = 20, bound = "2s", warm = false, verdict = "infra" },
-  { case = "a warm build past its own bound is the change's, red, never infra",
-    build = 20, bound = "2s", warm = true, verdict = "red" },
-  { case = "a build inside its own bound goes on to the held run, and marks its target warm",
-    build = 0, bound = "30s", warm = false, verdict = "pass" },
+  { case = "a cold build past its own bound is the host's, infra, and nothing is held", first = false, verdict = "infra" },
+  { case = "a warm build past its own bound is the change's, red, never infra", first = true, verdict = "red" },
+  { case = "a Cargo.lock moved since the target's last build reads cold, the host's", first = true, moved = true,
+    verdict = "infra" },
+  { case = "a build inside its own bound goes on to the held run", first = false, verdict = "pass" },
 }) do
 prova.test("cargo.conduct's build bound: " .. case.case, {
-  requires = { "sh" },
+  requires = { "sh", "rustc" },
   covers = "docs/plans/module-proofs.md#2-the-adapter-answers-one-question",
   timeout = "120s",
 }, function(t)
   local root = t:tempdir() .. "/leg"
   fs.mkdir(root .. "/proofs")
   fs.write(root .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(root .. "/Cargo.lock", "# version = 3\n")
   fs.write(root .. "/proofs/ut_test.lua", BOUNDED_BUILD)
   local dir = t:tempdir()
   local stub, hold, log, target = dir .. "/cargo", dir .. "/hold", dir .. "/held.log", dir .. "/target"
   fs.mkdir(target)
-  local mark = target .. "/.prova-conduct-built" -- cargo.WARM_MARK, as the subject writes it
-  if case.warm then fs.write(mark, "") end
-  fs.write(stub, string.format('#!/bin/sh\nfor a in "$@"; do [ "$a" = --no-run ] && { sleep %d; exit 0; }; done\nexit 0\n',
-    case.build))
+  fs.write(stub, '#!/bin/sh\nfor a in "$@"; do [ "$a" = --no-run ] && { sleep "$PROVA_TEST_SLEEP"; exit 0; }; done\nexit 0\n')
   fs.write(hold, string.format('#!/bin/sh\necho "bound=$PROVA_CONDUCT_TIMEOUT_SECS $*" >> %q\n[ "$1" = -- ] && shift\nexec "$@"\n', log))
   shell.run({ "chmod", "+x", stub, hold }, { check = true })
-  local r = run(root, "--format json", { PROVA_TEST_HOLD = hold, PROVA_TEST_STUB = stub, PROVA_TEST_BUILD_TIMEOUT = case.bound,
-    PROVA_TEST_TARGET = target })
+  local function conduct(sleep, bound)
+    fs.remove_all(log)
+    return run(root, "--format json", { PROVA_TEST_HOLD = hold, PROVA_TEST_STUB = stub, PROVA_TEST_TARGET = target,
+      PROVA_TEST_SLEEP = tostring(sleep), PROVA_TEST_BUILD_TIMEOUT = bound })
+  end
+  if case.first then
+    local first = conduct(0, "30s")
+    t:expect(first.code, "the first conduct finishes, so its target is warm:\n" .. first.stdout):equals(0)
+  end
+  if case.moved then
+    fs.write(root .. "/Cargo.lock", "# version = 3\n# a dependency moved\n")
+  end
+  local r = case.verdict == "pass" and conduct(0, "30s") or conduct(20, "2s")
   local held = fs.exists(log) and fs.read(log) or ""
   if case.verdict == "pass" then
     t:expect(r.code, "the held leg passes:\n" .. r.stdout):equals(0)
     t:expect(held, "the run is held, with the leg's bound"):contains("bound=60 ")
-    t:expect(fs.exists(mark), "the finished build marked its target warm"):is_true()
     return
   end
   t:expect(r.code, "not green:\n" .. r.stdout):never():equals(0)
