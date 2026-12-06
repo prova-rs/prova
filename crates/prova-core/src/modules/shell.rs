@@ -1084,8 +1084,14 @@ static NOT_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// exit alone is ambiguous, since `horai run` passes its child's own 75 through, so it counts only
 /// when horai's refusal record for this run's session says so (`horai refused <session>` exits 0;
 /// D m/8928). Anything else stays an ordinary failure, said as such.
+///
+/// A refusal can also come from inside the conduct: a horai run under a nextest case inherits the
+/// session, is refused, and the conduct then fails with its own code (typhon d570db0, 12-05: nextest
+/// exited 100 and the gate bounced for the host's disk). So every failed wrapped conduct asks, once a
+/// run, and a refusal recorded under its session makes the run not-now
+/// (ergon:E/nested-not-now-is-not-now). Only a 75 with no refusal recorded is said.
 fn note_refusal(cmd: &CommandSpec, code: i32) {
-    if code != HORAI_NOT_NOW {
+    if code == 0 || admission_refused() {
         return;
     }
     let CommandSpec::Argv(argv) = cmd else { return };
@@ -1103,7 +1109,7 @@ fn note_refusal(cmd: &CommandSpec, code: i32) {
     });
     if refused {
         NOT_NOW.store(true, std::sync::atomic::Ordering::SeqCst);
-    } else {
+    } else if code == HORAI_NOT_NOW {
         eprintln!("prova: exit 75 without a horai refusal: {cmd} failed");
     }
 }
