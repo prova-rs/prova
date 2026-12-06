@@ -91,11 +91,23 @@ fn reap_dead(root: &Path) {
         let name = entry.file_name();
         let pid = name.to_str().and_then(|n| n.strip_prefix(PREFIX)).and_then(|n| i32::from_str_radix(n, 16).ok());
         let Some(pid) = pid else { continue };
-        // SAFETY: kill with signal 0 only asks whether the pid exists; nothing is sent.
-        let gone =
-            unsafe { libc::kill(pid, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
-        if gone {
+        if gone(pid) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
+}
+
+/// Whether no process holds `pid`: signal 0 is refused with ESRCH. Any other answer keeps the dir.
+#[cfg(unix)]
+fn gone(pid: i32) -> bool {
+    // SAFETY: kill with signal 0 only asks whether the pid exists; nothing is sent.
+    let refused = unsafe { libc::kill(pid, 0) } != 0;
+    refused && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+/// Off unix (Windows is parked) no pid is checked, so no run's dir is ever read as gone: the reap takes nothing, the
+/// safe side, as `build_lease::holder` trusts no line there.
+#[cfg(not(unix))]
+fn gone(_: i32) -> bool {
+    false
 }
