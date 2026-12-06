@@ -20,6 +20,7 @@
 
 mod annotations;
 mod broker;
+mod gate_tmpdir;
 // `claims` moved to prova-core (`prova_core::ledger::claims`) so an embedding host can
 // read what a project owes; the CLI is one renderer over that ledger, not its owner.
 use prova_core::ledger::claims;
@@ -467,6 +468,15 @@ fn main_body() -> ExitCode {
         return crate::exit::config();
     }
     var::announce();
+
+    // A gate's scratch where its host says (gate_tmpdir): settled before any thread of the run's own, refused by name.
+    let _gate_dir = match gate_tmpdir::settle() {
+        Ok(dir) => dir,
+        Err(why) => {
+            eprintln!("prova: infra: {why}");
+            return crate::exit::host();
+        }
+    };
 
     // Reap the scratch of runs whose owners are gone, once, before anything else
     // (docs/design/agent-ergonomics.md#scope-tempdirs-outlive-a-run-that-never-tears-down).
