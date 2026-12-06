@@ -70,6 +70,8 @@ function cargo.host_fault(stdout, stderr) end
 --- (`--no-run`), and a failed build is returned; then `hold .. argv` runs, handed `opts.timeout` in whole seconds as
 --- PROVA_CONDUCT_TIMEOUT_SECS. A hold that exits 75 (no capacity) while `extra.artifact` is absent is `prova.infra`
 --- kind "host". Name a hold only once its tool is placed on every host that runs the leg, or the leg exits 127.
+--- `opts.timeout` bounds each phase, not the leg: the unheld build and the held run each get it whole, so a held leg
+--- can take up to twice it. Size it, and the window above it, knowing that.
 --- ```lua
 --- local cargo = require("prova.cargo")
 --- cargo.configure{ hold = { "anemnez-swarm-slot", "hold", "--" } }

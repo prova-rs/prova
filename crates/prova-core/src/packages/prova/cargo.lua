@@ -84,6 +84,9 @@ end
 --- The hold's command must be on the host's PATH: a host that doesn't have it placed exits 127, "couldn't run", a red
 --- (H's nit hold-before-placed). Name a hold only once its tool is placed on every host that runs the leg
 --- (`fabric placed --product <tool>`).
+---
+--- `opts.timeout` bounds each phase, not the leg: the unheld build and the held run each get it whole, so a held leg
+--- can take up to twice it (D's note on e-cargo-conduct). Size it, and the gate's window above it, knowing that.
 function cargo.conduct(argv, opts, extra)
   opts = opts or {}
   extra = extra or {}

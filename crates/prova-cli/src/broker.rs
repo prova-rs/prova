@@ -138,7 +138,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
     }
     // A proof's hook only: hold right after the bind, so a stop landing the instant the address
     // exists is proven, never left to timing (graceful_stop_test).
-    if let Some(ms) = std::env::var("PROVA_BROKER_BIND_PAUSE_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
+    if let Some(ms) = std::env::var("PROVA_PROOF_BROKER_BIND_PAUSE_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
         std::thread::sleep(std::time::Duration::from_millis(ms));
     }
 
