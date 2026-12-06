@@ -64,6 +64,69 @@ end
 
 --- The host's sign in a failed command's output, or nil: the first of `infra_signs` that `stdout` or `stderr`
 --- carries. One reader for every path that runs cargo, so a build and a conduct judge a host fault alike.
+
+--- Conduct `cargo nextest run …` (`argv`, with `shell.run` options `opts`) under the configured hold, the one
+--- implementation of a held conduct (ergon:E/real-swarm-slot-per-leg). A suite whose unit-test leg runs nextest by
+--- hand calls it in place of `shell.run`, so its leg is held as prova.cargo's own conduct is:
+---
+---   local cargo = require("prova.cargo")
+---   cargo.configure{ hold = { "anemnez-swarm-slot", "hold", "--" } }
+---   cargo.conduct({ "cargo", "nextest", "run", "--workspace", "--profile", "prova" }, { cwd = prova.root, timeout = "1800s" })
+---
+--- With no hold configured it is `shell.run(argv, opts)`. With one, the tests are built first, unheld (the same argv
+--- less `--no-fail-fast`, plus `--no-run`), so no hold is spent on a compile, and a failed build is returned as the
+--- conduct's result. Then `hold .. argv` runs, handed the conduct's wall bound (`opts.timeout`) in whole seconds as
+--- PROVA_CONDUCT_TIMEOUT_SECS, so the hold's own wait ends inside it. A hold that exits 75 (EX_TEMPFAIL) had no
+--- capacity, so nothing ran: it is said by prova.infra, kind "host", never the change's red. `extra.artifact`, when
+--- given, is the junit the run writes, and the 75 is read as the hold's only while that file is absent;
+--- `extra.on_no_capacity` runs just before the infra is said.
+---
+--- The hold's command must be on the host's PATH: a host that doesn't have it placed exits 127, "couldn't run", a red
+--- (H's nit hold-before-placed). Name a hold only once its tool is placed on every host that runs the leg
+--- (`fabric placed --product <tool>`).
+function cargo.conduct(argv, opts, extra)
+  opts = opts or {}
+  extra = extra or {}
+  if #settings.hold == 0 then
+    return shell.run(argv, opts)
+  end
+  local build = {}
+  -- nextest refuses --no-fail-fast beside --no-run (a run-phase flag, with nothing to run).
+  for _, a in ipairs(argv) do
+    if a ~= "--no-fail-fast" then build[#build + 1] = a end
+  end
+  build[#build + 1] = "--no-run"
+  local built = shell.run(build, opts)
+  if built.code ~= 0 then return built end
+  -- The conduct's own wall bound, handed to the hold (D's should the-holds-wait-sits-inside-the-conducts-bound), so its
+  -- wait for capacity ends, exit 75, well inside it: never killed mid-wait with no junit, read as red.
+  local bound = opts.timeout
+  if type(bound) == "string" then
+    local n, unit = bound:match("^(%d+)([smh]?)$")
+    bound = n and tonumber(n) * ({ s = 1, m = 60, h = 3600, [""] = 1 })[unit] or nil
+  end
+  local held_opts = {}
+  for k, v in pairs(opts) do held_opts[k] = v end
+  local env = {}
+  for k, v in pairs(opts.env or {}) do env[k] = v end
+  if type(bound) == "number" then
+    env.PROVA_CONDUCT_TIMEOUT_SECS = tostring(math.floor(bound))
+  end
+  held_opts.env = env
+  local held = {}
+  for _, a in ipairs(settings.hold) do held[#held + 1] = a end
+  for _, a in ipairs(argv) do held[#held + 1] = a end
+  local ran = shell.run(held, held_opts)
+  if ran.code == 75 and not (extra.artifact and fs.exists(extra.artifact)) then
+    if extra.on_no_capacity then extra.on_no_capacity() end
+    local said = (ran.stderr and ran.stderr ~= "") and ran.stderr or (ran.stdout or "")
+    prova.infra(string.format("prova.cargo: the conduct's hold (%s) exited 75, EX_TEMPFAIL: it had no capacity, "
+      .. "so nothing ran (no verdict on the change):\n%s", table.concat(settings.hold, " "), tail(said, 20)),
+      { kind = "host" })
+  end
+  return ran
+end
+
 function cargo.host_fault(stdout, stderr)
   for _, sign in ipairs(settings.infra_signs) do
     if (stdout or ""):find(sign, 1, true) or (stderr or ""):find(sign, 1, true) then return sign end
@@ -333,42 +396,9 @@ cargo.accounts = prova.fixture("prova.cargo.accounts", Scope.Run, function()
     -- The two streams apart: a merge appends stderr after all of stdout, so nextest's build error (on
     -- stderr) could never be told from a wrapper's later lines. Each is cut at the wrapper's line on its own.
     opts.merge_stderr = false
-    -- With a hold, built unheld first, so the hold covers the run phase alone and a compile never spends a host's
-    -- capacity. A build that fails is this conduct's output, read below as any no-junit conduct is.
-    local ran
-    if #settings.hold > 0 then
-      local build = {}
-      -- nextest refuses --no-fail-fast beside --no-run (a run-phase flag, with nothing to run).
-      for _, a in ipairs(argv) do
-        if a ~= "--no-fail-fast" then build[#build + 1] = a end
-      end
-      build[#build + 1] = "--no-run"
-      local built = shell.run(build, opts)
-      if built.code ~= 0 then ran = built end
-      -- The conduct's own wall bound, handed to the hold (D's should the-holds-wait-sits-inside-the-conducts-bound),
-      -- so its wait for capacity ends, exit 75, well inside it: never killed mid-wait with no junit, read as red.
-      local bound = opts.timeout
-      if type(bound) == "string" then
-        local n, unit = bound:match("^(%d+)([smh]?)$")
-        bound = n and tonumber(n) * ({ s = 1, m = 60, h = 3600, [""] = 1 })[unit] or nil
-      end
-      if type(bound) == "number" then
-        opts.env.PROVA_CONDUCT_TIMEOUT_SECS = tostring(math.floor(bound))
-      end
-      local held = {}
-      for _, a in ipairs(settings.hold) do held[#held + 1] = a end
-      for _, a in ipairs(argv) do held[#held + 1] = a end
-      argv = held
-    end
-    if not ran then
-      ran = shell.run(argv, opts)
-      if not fs.exists(artifact) and #settings.hold > 0 and ran.code == 75 then
-        for _, s in ipairs(stale) do junit.load(scratch .. "/" .. s.name .. ".xml") end
-        prova.infra(string.format("prova.cargo: the conduct's hold (%s) exited 75, EX_TEMPFAIL: it had no capacity, "
-          .. "so nothing ran (no verdict on the change):\n%s", table.concat(settings.hold, " "), tail(ran.stderr, 20)),
-          { kind = "host" })
-      end
-    end
+    local ran = cargo.conduct(argv, opts, { artifact = artifact, on_no_capacity = function()
+      for _, s in ipairs(stale) do junit.load(scratch .. "/" .. s.name .. ".xml") end
+    end })
     if not fs.exists(artifact) then
       -- The whole of it, kept beside the run's accounts: the excerpt below is only nextest's last lines.
       local whole_output = scratch .. "/nextest-output.log"

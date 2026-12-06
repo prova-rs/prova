@@ -11,6 +11,7 @@
 ---@field args? string[]      # extra `cargo nextest run` arguments (features, --test-threads, …)
 ---@field run? table          # extra `shell.run` options for the conduct: `env`, `sample`, `idle_timeout`
 ---@field infra_signs? string[] # words in a failed build's or conduct's output that make it the host's (prova.infra kind "host")
+---@field hold? string[]       # an argv prefix ending in `--` the conduct's run phase is held under (a host's capacity hold)
 
 ---@class prova.CargoBuildOpts
 ---@field args? string[]      # arguments after `cargo build --workspace`
@@ -63,5 +64,22 @@ function cargo.build(opts) end
 ---@param stderr? string
 ---@return string?
 function cargo.host_fault(stdout, stderr) end
+
+--- Conduct `cargo nextest run …` under the configured `hold`, the one held conduct: a repo's own nextest leg calls it in
+--- place of `shell.run`. With no hold it is `shell.run(argv, opts)`. With one, the tests are built first, unheld
+--- (`--no-run`), and a failed build is returned; then `hold .. argv` runs, handed `opts.timeout` in whole seconds as
+--- PROVA_CONDUCT_TIMEOUT_SECS. A hold that exits 75 (no capacity) while `extra.artifact` is absent is `prova.infra`
+--- kind "host". Name a hold only once its tool is placed on every host that runs the leg, or the leg exits 127.
+--- ```lua
+--- local cargo = require("prova.cargo")
+--- cargo.configure{ hold = { "anemnez-swarm-slot", "hold", "--" } }
+--- cargo.conduct({ "cargo", "nextest", "run", "--workspace", "--profile", "prova" },
+---   { cwd = prova.root, timeout = "1800s" }, { artifact = prova.root .. "/target/nextest/prova/junit.xml" })
+--- ```
+---@param argv string[]
+---@param opts? table             # `shell.run` options
+---@param extra? { artifact?: string, on_no_capacity?: fun() }
+---@return prova.ShellResult
+function cargo.conduct(argv, opts, extra) end
 
 return cargo
