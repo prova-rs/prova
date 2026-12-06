@@ -100,3 +100,20 @@ prova.test("the reference broker removes its socket and exits cleanly on SIGTERM
   t:expect(code, "a normal exit, not a death by signal"):equals(0)
   t:expect(fs.exists(sock), "its socket is removed"):is_false()
 end)
+
+prova.test("a broker stopped the instant its socket is bound still ends as a normal exit", {
+  proves = "the stop hook is armed before the socket is bound, so a broker whose address exists is always stoppable as a normal exit: Horai's sweep of prova 5a528f473ceb (12-06) saw the row above end by signal when SIGTERM landed between bind and arm (product-race). PROVA_BROKER_BIND_PAUSE_MS holds the broker right after its bind, so the gap is there every time",
+}, function(t)
+  local sock = "/tmp/prova-g-" .. uuid.v4():sub(1, 8) .. ".sock"
+  local broker = shell.spawn({ prova.bin, "broker", "--socket", sock, "--offer", "prova-conformance-slot" },
+    { env = { PROVA_BROKER_BIND_PAUSE_MS = "2000" } })
+  t:defer(function()
+    pcall(function() broker:stop() end)
+    pcall(function() fs.remove_all(sock) end)
+  end)
+  t:expect(wait_until(function() return fs.exists(sock) end, 15), "the broker bound its socket"):is_true()
+  shell.run("kill -TERM " .. broker.pid)
+  local code = broker:wait()
+  t:expect(code, "a normal exit, not a death by signal"):equals(0)
+  t:expect(fs.exists(sock), "its socket is removed"):is_false()
+end)

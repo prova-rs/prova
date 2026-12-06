@@ -103,17 +103,12 @@ pub fn run(args: Vec<String>) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let listener = match UnixListener::bind(&socket) {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("prova broker: cannot bind {}: {e}", socket.display());
-            return ExitCode::FAILURE;
-        }
-    };
-
     // A stop signal (a supervisor's SIGTERM, a proof's `proc:stop{ grace }`) ends the broker as a
     // normal exit: its socket is removed and its atexit runs, so nothing is left at the address and
     // an instrumented build writes its coverage. A SIGKILL still ends it, with nothing of this run.
+    // Armed BEFORE the bind: armed after it, a SIGTERM landing between the two found the default
+    // action and killed the broker where it stood, its socket left behind (Horai's sweep of prova
+    // 5a528f473ceb, 12-06: graceful_stop_test's broker row ended by signal).
     match crate::interrupt::wake() {
         Ok(mut woken) => {
             let socket = socket.clone();
@@ -126,6 +121,25 @@ pub fn run(args: Vec<String>) -> ExitCode {
             });
         }
         Err(e) => eprintln!("prova broker: a stop signal will end this broker without its teardown ({e})"),
+    }
+
+    let listener = match UnixListener::bind(&socket) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("prova broker: cannot bind {}: {e}", socket.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    // A stop that came while the bind was being made: the waker may have removed the address before
+    // it existed, so say it again now that it does, and end as the waker would.
+    if crate::interrupt::raised() {
+        let _ = std::fs::remove_file(&socket);
+        return ExitCode::SUCCESS;
+    }
+    // A proof's hook only: hold right after the bind, so a stop landing the instant the address
+    // exists is proven, never left to timing (graceful_stop_test).
+    if let Some(ms) = std::env::var("PROVA_BROKER_BIND_PAUSE_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
     }
 
     let state = Arc::new(Broker::new(offers));
