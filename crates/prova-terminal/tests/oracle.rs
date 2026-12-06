@@ -441,3 +441,24 @@ fn the_kernel_disagrees_with_termlens_only_where_the_baseline_admits() {
         },
     );
 }
+
+/// A program whose first byte comes late: the shell is slow to start, as on a loaded gate host.
+const LATE: Fixture = Fixture {
+    name: "late_first_byte",
+    shell: "sh",
+    script: r"sleep 1; printf 'late'; sleep 5",
+    probes: &[Text],
+    until: "late",
+};
+
+/// D's should [the-sleep-1-case-is-the-red] on e-oracle-sentinels: the class proven by value. Before a program's first
+/// byte the screen is blank and silent, so an oracle that reads after QUIET alone compares two blank screens and agrees
+/// with itself, proving nothing (prova 1b62dee's gate, 12-06, read one side blank). Each side must have read what the
+/// program drew. Red with the sentinel skipped: both texts read "".
+#[test]
+fn each_side_reads_what_a_late_program_drew() {
+    let lens = lens_probe(&lens_screen(&LATE), Text).unwrap_or_default();
+    let kernel = kernel_probe(&kernel_screen(&LATE), Text).unwrap_or_default();
+    assert!(lens.contains("late"), "termlens read the screen before the program drew: {lens:?}");
+    assert!(kernel.contains("late"), "the kernel read the screen before the program drew: {kernel:?}");
+}
