@@ -140,3 +140,59 @@ end)
   t:expect(second.verdict, "the pass after a refusal is green, not a flake"):equals("green")
   t:expect(second.summary.flaky):equals(0)
 end)
+
+--- A horai whose wrapped command fails with `code` (not 75): with `records`, something nested inside the conduct (a
+--- horai run under a nextest case, typhon's upgrade.prova.lua) was refused admission and recorded it under the session
+--- the conduct inherited, as horai does.
+local function nested(ctx, code, records)
+  local root = ctx:tempdir()
+  local bin = root .. "/bin"
+  fs.mkdir(bin)
+  fs.mkdir(root .. "/refusals")
+  fs.write(bin .. "/horai", ([[#!/bin/sh
+R=%s/refusals
+if [ "$1" = run ] && [ $# -eq 1 ]; then
+  echo "run: usage: horai run -- <command> (HORAI_SESSION)" >&2
+  exit 2
+fi
+if [ "$1" = refused ]; then
+  test -f "$R/$2"
+  exit $?
+fi
+if [ %s = yes ]; then
+  : > "$R/$HORAI_SESSION"
+  echo "horai: admission refused: needs 320.0 GB floor, 264.7 GB free (not now: retry later)" >&2
+fi
+exit %d
+]]):format(root, records and "yes" or "no", code))
+  shell.run({ "chmod", "+x", bin .. "/horai" }, { check = true })
+  local proj = root .. "/pkg"
+  fs.mkdir(proj .. "/proofs")
+  fs.write(proj .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(proj .. "/proofs/build_test.lua", [[
+prova.test("conducts", function(t)
+  local r = shell.run({ "cargo", "nextest", "run" }, { merge_stderr = true })
+  t:expect(r.code):equals(0)
+end)
+]])
+  return proj, bin
+end
+
+prova.test("a refusal nested inside a failing conduct ends the run not-now", {
+  proves = "typhon d570db0 (12-05) bounced for the host's disk: a horai run inside a nextest case was refused admission, nextest exited 100, and only a conduct ending 75 was asked about. A conduct that fails while its session holds a refusal judged nothing, so the run is not-now, never red (ergon:E/nested-not-now-is-not-now)",
+}, function(t)
+  local proj, bin = nested(t, 100, true)
+  local r, record = run(proj, bin)
+  t:expect(r.code, r.stdout):equals(75)
+  t:expect(r.stdout):contains("not now")
+  t:expect(record.verdict):equals("not-now")
+end)
+
+prova.test("a conduct failing with no refusal in its session is still red", {
+  proves = "asking horai after any failed conduct launders nothing: with no refusal recorded under the session, a failure is the change's",
+}, function(t)
+  local proj, bin = nested(t, 100, false)
+  local r, record = run(proj, bin)
+  t:expect(r.code, r.stdout):equals(1)
+  t:expect(record.verdict):equals("red")
+end)
