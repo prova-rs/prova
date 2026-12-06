@@ -21,6 +21,11 @@ local settings = {
   junit = "junit.xml", -- that profile's junit file name, under <target>/nextest/<profile>/
   args = {},           -- extra `cargo nextest run` arguments (features, --test-threads, …)
   run = {},            -- extra `shell.run` options for the conduct: `env`, `sample`, `idle_timeout`
+  -- A command the conduct's RUN phase is held under, as an argv prefix ending in its own `--` (a host's capacity
+  -- hold, e.g. `{ "anemnez-swarm-slot", "hold", "--" }`): set, prova builds the tests first (`nextest run --no-run`,
+  -- unheld, so no hold is spent on a compile), then runs `hold .. nextest run`. A hold that exits 75 (EX_TEMPFAIL) with
+  -- no junit had no capacity, so the conduct is infra kind "host", never the change's red (ergon:E/real-swarm-slot-per-leg).
+  hold = {},
   -- A conduct that writes no junit and whose own output carries one of these is the host's, never the change's: said
   -- by prova.infra (kind "host"), so a gate asks again rather than calling it red (ergon:E/prova-eintr-fixture-infra).
   -- The default is the operating system's own words for an interrupted call (ld's "errno=4 (Interrupted system call)",
@@ -39,7 +44,7 @@ local settings = {
 function cargo.configure(opts)
   for k, v in pairs(opts or {}) do
     if settings[k] == nil then
-      error("prova.cargo.configure: unknown option " .. tostring(k) .. " (profile, junit, args, run, infra_signs)", 2)
+      error("prova.cargo.configure: unknown option " .. tostring(k) .. " (profile, junit, args, run, hold, infra_signs)", 2)
     end
     settings[k] = v
   end
@@ -326,7 +331,32 @@ cargo.accounts = prova.fixture("prova.cargo.accounts", Scope.Run, function()
     -- The two streams apart: a merge appends stderr after all of stdout, so nextest's build error (on
     -- stderr) could never be told from a wrapper's later lines. Each is cut at the wrapper's line on its own.
     opts.merge_stderr = false
-    local ran = shell.run(argv, opts)
+    -- With a hold, built unheld first, so the hold covers the run phase alone and a compile never spends a host's
+    -- capacity. A build that fails is this conduct's output, read below as any no-junit conduct is.
+    local ran
+    if #settings.hold > 0 then
+      local build = {}
+      -- nextest refuses --no-fail-fast beside --no-run (a run-phase flag, with nothing to run).
+      for _, a in ipairs(argv) do
+        if a ~= "--no-fail-fast" then build[#build + 1] = a end
+      end
+      build[#build + 1] = "--no-run"
+      local built = shell.run(build, opts)
+      if built.code ~= 0 then ran = built end
+      local held = {}
+      for _, a in ipairs(settings.hold) do held[#held + 1] = a end
+      for _, a in ipairs(argv) do held[#held + 1] = a end
+      argv = held
+    end
+    if not ran then
+      ran = shell.run(argv, opts)
+      if not fs.exists(artifact) and #settings.hold > 0 and ran.code == 75 then
+        for _, s in ipairs(stale) do junit.load(scratch .. "/" .. s.name .. ".xml") end
+        prova.infra(string.format("prova.cargo: the conduct's hold (%s) exited 75, EX_TEMPFAIL: it had no capacity, "
+          .. "so nothing ran (no verdict on the change):\n%s", table.concat(settings.hold, " "), tail(ran.stderr, 20)),
+          { kind = "host" })
+      end
+    end
     if not fs.exists(artifact) then
       -- The whole of it, kept beside the run's accounts: the excerpt below is only nextest's last lines.
       local whole_output = scratch .. "/nextest-output.log"

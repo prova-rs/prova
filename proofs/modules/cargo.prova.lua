@@ -19,7 +19,8 @@ local function crate(root, name, dep, body, test)
   fs.write(root .. "/" .. name .. "/src/lib.rs", body .. "\n#[cfg(test)]\nmod tests {\n" .. test .. "\n}\n")
   fs.write(root .. "/" .. name .. "/proofs/" .. name .. "_test.lua", string.format([[
 local cargo = require("prova.cargo")
-cargo.configure{ profile = "prova", run = { env = { PROVA_CARGO_MARK = "through" } } }
+local hold = os.getenv("PROVA_TEST_HOLD")
+cargo.configure{ profile = "prova", run = { env = { PROVA_CARGO_MARK = "through" } }, hold = hold and { hold, "--" } }
 prova.test("%s's cases pass", { locks = { prova.writes("cargo") } }, function(t) cargo.verify(t) end)
 ]], name))
 end
@@ -381,6 +382,43 @@ prova.test("a repo's own nextest conduct, a row that never had its capacity slot
     t:expect(r.stdout, "never infra"):never():contains('"cause":"infra"')
     t:expect(r.stdout, "the claim is red, naming its case"):contains("tests::takes_a_slot")
     t:expect(r.stdout, "by the claim's own count"):contains("the count not passed")
+  end
+end)
+end
+
+--- A conduct held under a host's capacity hold (cargo.configure's `hold`, an argv prefix; ergon:E/real-swarm-slot-per-leg)
+--- builds first, unheld, so the hold covers the run phase alone: the stand-in hold logs each argv it is handed and
+--- runs it, and is handed exactly one, the run, never the `--no-run` build. A hold that exits 75 (EX_TEMPFAIL) with no
+--- junit had no capacity: every module proof is infra kind host, never the change's red.
+for _, case in ipairs({
+  { case = "a hold covers the run phase alone", busy = false },
+  { case = "a hold with no capacity is infra, kind host", busy = true },
+}) do
+prova.test("prova.cargo's hold: " .. case.case, {
+  requires = { "cargo", "cargo-nextest", "git", "sh" },
+  covers = "docs/plans/module-proofs.md#2-the-adapter-answers-one-question",
+  timeout = "900s",
+}, function(t)
+  local ws = t:use(workspace)
+  local dir = t:tempdir()
+  local hold, log = dir .. "/hold", dir .. "/held.log"
+  fs.write(hold, string.format('#!/bin/sh\necho "$*" >> %q\n%s\n[ "$1" = -- ] && shift\nexec "$@"\n', log,
+    case.busy and "echo 'infra: no slot came free' >&2; exit 75" or ":"))
+  shell.run({ "chmod", "+x", hold }, { check = true })
+  local r = run(ws, "--format json", { PROVA_TEST_HOLD = hold })
+  local held = fs.exists(log) and fs.read(log) or ""
+  local _, runs = held:gsub("\n", "")
+  t:expect(runs, "the hold is handed one command, the run:\n" .. held .. "\n--- the run:\n" .. r.stdout):equals(1)
+  t:expect(held, "the run, held"):contains("nextest run")
+  t:expect(held, "never the build"):never():contains("--no-run")
+  if case.busy then
+    t:expect(r.code, "red, as infra:\n" .. r.stdout):never():equals(0)
+    t:expect(r.stdout, "the cause is infra, by value"):contains('"cause":"infra"')
+    t:expect(r.stdout, "of kind host"):contains('"host"')
+    local _, infra = r.stdout:gsub('"cause":"infra"', "")
+    t:expect(infra, "each of the workspace's three module proofs is infra:\n" .. r.stdout):gte(3)
+  else
+    t:expect(r.code, "the held run passes:\n" .. r.stdout):equals(0)
   end
 end)
 end
