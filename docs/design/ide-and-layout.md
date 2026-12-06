@@ -103,6 +103,24 @@ hide the very files a nested-layout package commits. Two properties follow:
   the property an "append to the root `.gitignore`" approach cannot have: at depth it would need to
   enumerate every nested package and maintain an entry per package.
 
+#### `PROVA_GATE_TMPDIR` — a gate's scratch, where its host says
+
+A gate host can keep its gates' scratch off a drive it must protect. The Studio's hermetic swarms flushed on
+`/var/folders`, the live fabricd log's own drive (ergon:E/gate-tmpdir-on-aiml, D's ruling m/55563). The host names
+a root in `PROVA_GATE_TMPDIR` (Herald's `[env]`). Each run then gets its own short dir inside the root, named by its
+pid so a socket path stays under macOS's 104 bytes, as `TMPDIR` for every child. It is env-only for the same reasons
+as `PROVA_VAR_DIR`: it is a host's fact, never a project's. Four rules, proven in
+`proofs/hermeticity/gate_tmpdir_test.lua`:
+
+1. **The root must already be there.** An unmounted volume's mount point is never created on the drive under it.
+2. **Probed before anything runs.** A write and an fsync, with their own 10 s deadline. A root that isn't there or
+   doesn't answer (an unmounted volume, or a TCC prompt stalling every open) ends the run as host infra (exit 2),
+   naming the variable, the path and the fix. It never falls back to `/var/folders` silently.
+3. **The run's dir is the run's own.** It is removed when the run ends. A killed run's dir is reaped by the next run
+   on that root, by its pid being gone.
+4. **Location only.** Durability rows still flush for real there, so their timings are that volume's. A cost model
+   takes its numbers from the live measurement, never from gate rows.
+
 #### `PROVA_VAR_DIR` — an escape hatch, not a preference
 
 Some source trees cannot be written to at all: read-only checkouts, Nix and Bazel sandboxes. For those,
