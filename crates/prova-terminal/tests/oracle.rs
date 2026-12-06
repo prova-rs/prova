@@ -88,8 +88,11 @@ struct Fixture {
     /// silent while it waits for its answer, and under load that silence outlasted `QUIET` and
     /// the screen was read before the reply was printed (a responder fixture read `""` on a
     /// correct terminal). A terminal that never answers still prints the sentinel once the
-    /// program's own read times out, so the comparison stays honest.
-    until: Option<&'static str>,
+    /// program's own read times out, so the comparison stays honest. Required of every fixture,
+    /// not only a query's: before the shell's first byte the screen is blank and silent too, so
+    /// a host slow to start `sh` read `clear_and_home` as "" on termlens's side (prova 1b62dee's
+    /// gate, 12-06: kernel "clean", termlens ""). The sentinel is the last text the script draws.
+    until: &'static str,
 }
 
 use Attr::*;
@@ -102,28 +105,28 @@ const FIXTURES: &[Fixture] = &[
         shell: "sh",
         script: r"printf 'hello\nworld'; sleep 5",
         probes: &[Text, Cursor],
-        until: None,
+        until: "world",
     },
     Fixture {
         name: "wrap",
         shell: "sh",
         script: r"printf '%0100d' 0 | tr 0 x; sleep 5",
         probes: &[Text, Cursor],
-        until: None,
+        until: "x",
     },
     Fixture {
         name: "clear_and_home",
         shell: "sh",
-        script: r"printf 'junk\033[2J\033[Hclean'; sleep 5",
+        script: r"sleep 1; printf 'junk\033[2J\033[Hclean'; sleep 5",
         probes: &[Text, Cursor],
-        until: None,
+        until: "clean",
     },
     Fixture {
         name: "sgr_colors",
         shell: "sh",
         script: r"printf '\033[31mred\033[0m \033[42mgreenbg\033[0m \033[38;5;208midx\033[0m \033[38;2;255;0;16mrgb\033[0m'; sleep 5",
         probes: &[Text, Cell(0, 0, Fg), Cell(0, 4, Bg), Cell(0, 12, Fg), Cell(0, 16, Fg), Cell(0, 3, Fg)],
-        until: None,
+        until: "rgb",
     },
     Fixture {
         // Colon-form extended colours (ITU T.416), which vt100 does not read on its own.
@@ -131,7 +134,7 @@ const FIXTURES: &[Fixture] = &[
         shell: "sh",
         script: r"printf '\033[38:2::255:0:16mA\033[0m\033[38:5:208mB\033[0m\033[48:2::1:2:3mC\033[0m'; sleep 5",
         probes: &[Text, Cell(0, 0, Fg), Cell(0, 1, Fg), Cell(0, 2, Bg)],
-        until: None,
+        until: "C",
     },
     Fixture {
         // An extended colour whose sub-parameters look like the dropped attributes: the 5 in
@@ -141,7 +144,7 @@ const FIXTURES: &[Fixture] = &[
         shell: "sh",
         script: r"printf '\033[38;5;9mA\033[0m\033[38;2;8;9;5mB\033[0m'; sleep 5",
         probes: &[Cell(0, 0, Blink), Cell(0, 0, Strikethrough), Cell(0, 1, Conceal), Cell(0, 1, Blink), Cell(0, 1, Fg)],
-        until: None,
+        until: "B",
     },
     Fixture {
         name: "sgr_attrs",
@@ -158,56 +161,56 @@ const FIXTURES: &[Fixture] = &[
             Cell(0, 7, Strikethrough),
             Cell(0, 8, Bold),
         ],
-        until: None,
+        until: "S",
     },
     Fixture {
         name: "cursor_position",
         shell: "sh",
         script: r"printf '\033[5;10Hx'; sleep 5",
         probes: &[Text, Cursor],
-        until: None,
+        until: "x",
     },
     Fixture {
         name: "cursor_hidden",
         shell: "sh",
         script: r"printf 'h\033[?25l'; sleep 5",
         probes: &[CursorVisible],
-        until: None,
+        until: "h",
     },
     Fixture {
         name: "cursor_shape_bar",
         shell: "sh",
         script: r"printf 'b\033[6 q'; sleep 5",
         probes: &[CursorShape],
-        until: None,
+        until: "b",
     },
     Fixture {
         name: "cursor_shape_block",
         shell: "sh",
         script: r"printf 'b\033[2 q'; sleep 5",
         probes: &[CursorShape],
-        until: None,
+        until: "b",
     },
     Fixture {
         name: "title",
         shell: "sh",
         script: r"printf 't\033]0;oracle-title\007'; sleep 5",
         probes: &[Title],
-        until: None,
+        until: "t",
     },
     Fixture {
         name: "alternate_screen",
         shell: "sh",
         script: r"printf 'main'; printf '\033[?1049h\033[Halt'; sleep 5",
         probes: &[Text, AlternateScreen],
-        until: None,
+        until: "alt",
     },
     Fixture {
         name: "input_modes",
         shell: "sh",
         script: r"printf 'm\033[?2004h\033[?1h\033[?1000h'; sleep 5",
         probes: &[BracketedPaste, ApplicationCursor, MouseReporting],
-        until: None,
+        until: "m",
     },
     Fixture {
         // A capability probe: primary device attributes. A terminal that never answers leaves the
@@ -218,21 +221,21 @@ const FIXTURES: &[Fixture] = &[
         // still echoes, and the screen then shows it twice or once depending on a race.
         script: r#"stty -echo; printf '\033[c'; IFS= read -r -t 2 -d c reply; printf 'reply:%s' "${reply#?}"; sleep 5"#,
         probes: &[Text],
-        until: Some("reply:"),
+        until: "reply:",
     },
     Fixture {
         name: "query_secondary_da",
         shell: "bash",
         script: r#"stty -echo; printf '\033[>c'; IFS= read -r -t 2 -d c reply; printf 'reply:%s' "${reply#?}"; sleep 5"#,
         probes: &[Text],
-        until: Some("reply:"),
+        until: "reply:",
     },
     Fixture {
         name: "query_operating_status",
         shell: "bash",
         script: r#"stty -echo; printf '\033[5n'; IFS= read -r -t 2 -d n reply; printf 'reply:%s' "${reply#?}"; sleep 5"#,
         probes: &[Text],
-        until: Some("reply:"),
+        until: "reply:",
     },
     Fixture {
         // The cursor stands at row 3, column 5 when it asks; the answer is 1-based.
@@ -240,14 +243,14 @@ const FIXTURES: &[Fixture] = &[
         shell: "bash",
         script: r#"stty -echo; printf '\033[3;5H\033[6n'; IFS= read -r -t 2 -d R reply; printf '\033[Hreply:%s' "${reply#?}"; sleep 5"#,
         probes: &[Text],
-        until: Some("reply:"),
+        until: "reply:",
     },
     Fixture {
         name: "query_text_area_size",
         shell: "bash",
         script: r#"stty -echo; printf '\033[18t'; IFS= read -r -t 2 -d t reply; printf 'reply:%s' "${reply#?}"; sleep 5"#,
         probes: &[Text],
-        until: Some("reply:"),
+        until: "reply:",
     },
 ];
 
@@ -355,10 +358,9 @@ fn lens_screen(f: &Fixture) -> termlens::Screen {
         .args(["-c", f.script])
         .spawn(f.shell)
         .unwrap_or_else(|e| panic!("{}: termlens spawn: {e}", f.name));
-    if let Some(sentinel) = f.until {
-        t.wait_until(|s| s.contains(sentinel))
-            .unwrap_or_else(|e| panic!("{}: termlens never showed {sentinel:?}: {e}", f.name));
-    }
+    let sentinel = f.until;
+    t.wait_until(|s| s.contains(sentinel))
+        .unwrap_or_else(|e| panic!("{}: termlens never showed {sentinel:?}: {e}", f.name));
     t.wait_stable(QUIET).unwrap_or_else(|e| panic!("{}: termlens never settled: {e}", f.name))
 }
 
@@ -370,13 +372,12 @@ fn kernel_screen(f: &Fixture) -> prova_terminal::Screen {
     // The host's loop, as prova's `wait_stable` runs it: settled after QUIET with no new bytes.
     // The host's loop, woken by the kernel on output (`wait_output`), never a fixed poll.
     let deadline = Instant::now() + BOUND;
-    if let Some(sentinel) = f.until {
-        // wait_until orders count / check / wait itself. A hand-rolled loop that checked the
-        // screen before reading the count lost the reply's wakeup and sat out each query
-        // program's 5 s life (the oracle took 40 s instead of 16).
-        s.wait_until(BOUND, |frame| frame.contains(sentinel))
-            .unwrap_or_else(|| panic!("{}: kernel never showed {sentinel:?}", f.name));
-    }
+    // wait_until orders count / check / wait itself. A hand-rolled loop that checked the
+    // screen before reading the count lost the reply's wakeup and sat out each query
+    // program's 5 s life (the oracle took 40 s instead of 16).
+    let sentinel = f.until;
+    s.wait_until(BOUND, |frame| frame.contains(sentinel))
+        .unwrap_or_else(|| panic!("{}: kernel never showed {sentinel:?}", f.name));
     // Settled: a whole QUIET window passes with no new bytes (or the stream ended).
     loop {
         let before = s.activity();
