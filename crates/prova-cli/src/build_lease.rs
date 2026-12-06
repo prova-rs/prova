@@ -21,7 +21,10 @@ const SWEEP_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// How long a lease may stay held, exclusively and in place at its path, before the holder reads as the dir's producer
 /// holding it open (`space::host::open` holds a space's lease for the producer's life) rather than a sweep deleting it:
-/// a delete holds the lease only while it renames the dir into its trash, so the lease moves away within this.
+/// a delete holds the lease only while it renames the dir into its trash, so the lease moves away within this. Only the
+/// fallback (ergon:E/opened-is-read-by-value): a lease that says its live holder (`open` or `sweep`, [`holder`]) is
+/// read by that, so a sweep stalled past this is never read as an open. A lease with no line (an older writer) or a
+/// line whose holder is gone is timed.
 const OPENED_AFTER: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// How long `cargo metadata` may take to name the build dir before the run goes on without the lease.
@@ -81,8 +84,9 @@ fn target_held(target: &Path, build: &Path) -> Option<File> {
             // `space::host::open` holds the lease exclusively for the gate's life. Waiting on it held every prova in
             // the gate, nested ones too, for SWEEP_WAIT, so proofs with a 60 s bound timed out.
             eprintln!(
-                "prova: the target dir {} is held open by its producer (its lease stayed in place, held, for {}ms): \
-                 no sweep can delete it while it's open, so this run goes on without its own lease on it",
+                "prova: the target dir {} is held open by its producer (its lease says so, or, with no line, stayed in \
+                 place, held, for {}ms): no sweep can delete it while it's open, so this run goes on without its own \
+                 lease on it",
                 target.display(),
                 OPENED_AFTER.as_millis()
             );
@@ -155,8 +159,8 @@ enum Take {
 fn take(dir: &Path, wait: std::time::Duration, opened_after: Option<std::time::Duration>) -> std::io::Result<Take> {
     let started = std::time::Instant::now();
     let mut waiting = false;
-    // The held file at the path, and since when it has been seen held there.
-    let mut held_since: Option<(FileId, std::time::Instant)> = None;
+    // The held file at the path, since when it has been seen held there, and what its lease said at the last look.
+    let mut held_since: Option<(FileId, std::time::Instant, Option<Holder>)> = None;
     loop {
         std::fs::create_dir_all(dir)?;
         let path = dir.join(LEASE);
@@ -181,21 +185,34 @@ fn take(dir: &Path, wait: std::time::Duration, opened_after: Option<std::time::D
                     eprintln!("prova: the build volume's sweep holds {} now; waiting for it", dir.display());
                 }
                 #[cfg(test)]
-                tests::waiting_now();
+                tests::waiting_now(dir);
             }
             Err(std::fs::TryLockError::WouldBlock) => {}
             Err(std::fs::TryLockError::Error(e)) => return Err(e),
         }
         if let Some(after) = opened_after {
             let id = file_id(&file);
+            let said = holder(&path);
             match held_since {
-                Some((seen, since)) if Some(seen) == id && since.elapsed() >= after => {
+                // By value first (rule 5): a live sweep is waited on, whatever its time; a live producer's open that
+                // reads the same on two looks is gone on from. Two looks, because a sweep writes its line just after
+                // its flock, so for that instant the lease still reads as the producer that let it go.
+                _ if said == Some(Holder::Sweep) => {}
+                Some((seen, _, Some(Holder::Open))) if Some(seen) == id && said == Some(Holder::Open) => {
                     return Ok(Take::Opened);
                 }
-                Some((seen, _)) if Some(seen) == id => {}
+                // A lease with no line (an older writer), or one whose holder is gone: the time rule decides.
+                Some((seen, since, _)) if Some(seen) == id && said.is_none() && since.elapsed() >= after => {
+                    return Ok(Take::Opened);
+                }
+                Some((seen, _, _)) if Some(seen) == id => {}
                 // Moved, or first seen held: (re)start the look from now.
-                _ => held_since = id.map(|id| (id, std::time::Instant::now())),
+                _ => {}
             }
+            held_since = match held_since {
+                Some((seen, since, _)) if Some(seen) == id => Some((seen, since, said)),
+                _ => id.map(|id| (id, std::time::Instant::now(), said)),
+            };
         }
         if started.elapsed() >= wait {
             return Err(std::io::Error::new(
@@ -205,6 +222,49 @@ fn take(dir: &Path, wait: std::time::Duration, opened_after: Option<std::time::D
         }
         std::thread::sleep(POLL);
     }
+}
+
+/// What a held lease says holds it, by value (anemnez-ecosystem `space::strategy::Held::says`: one line,
+/// `<open|sweep> <pid>`; ergon:E/opened-is-read-by-value).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Holder {
+    /// A producer's `space::host::open`, held for its life.
+    Open,
+    /// A sweep's hold: a delete, trim, rename or move-in, acting now.
+    Sweep,
+}
+
+/// What the lease at `path` says holds it, when it says so of a live process; `None` for a lease with no line (one
+/// written before it), a line this build doesn't know, or a pid no process holds (its holder is gone, so the line is
+/// stale): then the caller's time rule decides.
+#[cfg(unix)]
+fn holder(path: &Path) -> Option<Holder> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut words = text.split_whitespace();
+    let what = match words.next()? {
+        "open" => Holder::Open,
+        "sweep" => Holder::Sweep,
+        _ => return None,
+    };
+    let pid: libc::pid_t = words.next()?.parse().ok()?;
+    alive(pid).then_some(what)
+}
+
+/// Off unix (Windows is parked) no pid is checked, so no line is trusted: the time rule decides.
+#[cfg(not(unix))]
+fn holder(_: &Path) -> Option<Holder> {
+    None
+}
+
+/// Whether `pid` is a live process: signal 0 is delivered, or refused for permission (it exists, another user's).
+#[cfg(unix)]
+fn alive(pid: libc::pid_t) -> bool {
+    if pid <= 0 {
+        return false;
+    }
+    // SAFETY: kill with signal 0 sends nothing; it only checks the pid.
+    let sent = unsafe { libc::kill(pid, 0) };
+    sent == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 /// A file's identity: its device and inode.
@@ -302,6 +362,18 @@ mod tests {
         file.try_lock().is_ok()
     }
 
+    /// [`sweep_takes`] within a second: a child another test thread forks mid-spawn holds a copy of every fd until its
+    /// exec (machine_slot's retake, E m/14323), so a just-dropped lock may still read held for that moment: a few
+    /// looks, never one.
+    fn sweep_takes_soon(dir: &Path) -> bool {
+        (0..50).any(|_| {
+            sweep_takes(dir) || {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                false
+            }
+        })
+    }
+
     /// E m/33453: a cargo project whose metadata can't be read gives its reason, never a silent None, so a run with
     /// no lease says so (Herald's gate at 091bc3e lost its test binaries to the sweep, and nothing said whether the
     /// lease was ever held). Outside a cargo project there is nothing to hold, and nothing is said. nextest runs each
@@ -339,7 +411,7 @@ mod tests {
         assert!(held.is_some(), "a split target is leased");
         assert!(!sweep_takes(&target), "the sweep can't take a leased target");
         drop(held);
-        assert!(sweep_takes(&target), "once the run ends, it can");
+        assert!(sweep_takes_soon(&target), "once the run ends, it can");
         assert!(target_held(&build, &build).is_none(), "the build dir's own lease is held once");
         drop(std::fs::remove_dir_all(&root));
     }
@@ -355,15 +427,7 @@ mod tests {
         drop(one);
         assert!(!sweep_takes(&dir), "still busy while the second run holds it");
         drop(two);
-        // A child another test thread forks mid-spawn holds a copy of every fd until its exec (machine_slot's retake,
-        // E m/14323), so a just-dropped lock may still read held for that moment: a few looks, never one.
-        assert!(
-            (0..50).any(|_| sweep_takes(&dir) || {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                false
-            }),
-            "free once every run has let go"
-        );
+        assert!(sweep_takes_soon(&dir), "free once every run has let go");
         drop(std::fs::remove_dir_all(&dir));
     }
 
@@ -391,11 +455,13 @@ mod tests {
     }
 
     /// A row's seam, by value (D m/34459): the waiting run says it's waiting here, so a row moves the dir only once the
-    /// run is in its wait, never after a sleep that hopes it is.
-    static WAITING: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>> = std::sync::Mutex::new(None);
+    /// run is in its wait, never after a sleep that hopes it is. Keyed by the dir waited on: rows run in parallel, and
+    /// one global sender let a second row replace the first's, which then read "the run never waited".
+    static WAITING: std::sync::Mutex<Vec<(PathBuf, std::sync::mpsc::Sender<()>)>> = std::sync::Mutex::new(Vec::new());
 
-    pub(super) fn waiting_now() {
-        if let Some(tx) = WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
+    pub(super) fn waiting_now(dir: &Path) {
+        let waiting = WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (_, tx) in waiting.iter().filter(|(d, _)| d == dir) {
             let _ = tx.send(());
         }
     }
@@ -426,12 +492,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
         let sweep = held_exclusively(&dir);
         let (tx, rx) = std::sync::mpsc::channel();
-        *WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tx);
+        WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((dir.clone(), tx));
         let waiter = {
             let dir = dir.clone();
             std::thread::spawn(move || wait(dir))
         };
         rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|e| panic!("the run never waited: {e}"));
+        WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(d, _)| d != &dir);
         std::fs::rename(&dir, &trash).unwrap_or_else(|e| panic!("{e}"));
         drop(sweep);
         let got = waiter.join().unwrap_or_else(|_| panic!("the waiter panicked"));
@@ -552,6 +619,58 @@ mod tests {
         };
         drop(std::fs::remove_dir_all(&root));
         assert!(on_path, "the run holds the new lease at the path, never reads the move as an open");
+    }
+
+    /// The lease held exclusively in place, saying `line` as anemnez-ecosystem's `Held::says` writes it.
+    fn held_saying(dir: &Path, line: &str) -> File {
+        use std::io::Write as _;
+        std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{e}"));
+        let mut file = held_exclusively(dir);
+        file.write_all(line.as_bytes()).unwrap_or_else(|e| panic!("{e}"));
+        file
+    }
+
+    /// What `take` with the opener's bound comes to on a lease held saying `line`, and how long it took.
+    fn take_saying(name: &str, line: &str, wait: std::time::Duration) -> (std::io::Result<Take>, std::time::Duration) {
+        let dir = std::env::temp_dir().join(format!("prova-build-lease-{name}-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
+        let holder = held_saying(&dir, line);
+        let started = std::time::Instant::now();
+        let took = take(&dir, wait, Some(OPENED_AFTER));
+        let elapsed = started.elapsed();
+        drop(holder);
+        drop(std::fs::remove_dir_all(&dir));
+        (took, elapsed)
+    }
+
+    /// ergon:E/opened-is-read-by-value (D's ruling on da9736b, rule 5): a sweep stalled past OPENED_AFTER before its
+    /// rename (a busy volume, a TCC prompt on AIML) said its lease was a sweep's, so it is waited on, never read as an
+    /// open and gone on from while the dir is deleted under the run. Red by time: read as opened at 500 ms.
+    #[test]
+    fn a_lease_saying_sweep_is_waited_on_past_the_opened_bound() {
+        let line = format!("sweep {}\n", std::process::id());
+        let (took, _) = take_saying("says-sweep", &line, OPENED_AFTER * 3);
+        let timed_out = took.err().map(|e| e.kind()) == Some(std::io::ErrorKind::TimedOut);
+        assert!(timed_out, "a live sweep is waited on to the bound, never read as opened");
+    }
+
+    /// The same by value: a lease saying its live producer opened it is gone on from as soon as the line reads twice,
+    /// never after waiting OPENED_AFTER.
+    #[test]
+    fn a_lease_saying_open_is_read_as_opened_without_waiting_its_time() {
+        let line = format!("open {}\n", std::process::id());
+        let (took, elapsed) = take_saying("says-open", &line, SWEEP_WAIT);
+        assert!(matches!(took, Ok(Take::Opened)), "read as opened");
+        assert!(elapsed < OPENED_AFTER, "by its line, not its time: {elapsed:?}");
+    }
+
+    /// A line whose holder is gone (its pid no process) says nothing: the time rule decides, as for a lease written
+    /// before the line, so a stale `open` never lets a run past a sweep that took the lease after it.
+    #[test]
+    fn a_lease_whose_holder_is_gone_falls_back_to_time() {
+        let (took, elapsed) = take_saying("says-gone", "open 2147483646\n", SWEEP_WAIT);
+        assert!(matches!(took, Ok(Take::Opened)), "read as opened by time");
+        assert!(elapsed >= OPENED_AFTER, "only after OPENED_AFTER: {elapsed:?}");
     }
 
     /// L m/28480, rule 4: while the sweep holds the lease, a run's wait for it ends at its bound with TimedOut, said,
