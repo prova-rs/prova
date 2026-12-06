@@ -65,6 +65,9 @@ end
 --- The host's sign in a failed command's output, or nil: the first of `infra_signs` that `stdout` or `stderr`
 --- carries. One reader for every path that runs cargo, so a build and a conduct judge a host fault alike.
 
+--- The unheld build's bound in a bounded leg when `extra.build_timeout` doesn't say one (ergon:E/conduct-build-bound).
+cargo.BUILD_TIMEOUT = "600s"
+
 --- Conduct `cargo nextest run …` (`argv`, with `shell.run` options `opts`) under the configured hold, the one
 --- implementation of a held conduct (ergon:E/real-swarm-slot-per-leg). A suite whose unit-test leg runs nextest by
 --- hand calls it in place of `shell.run`, so its leg is held as prova.cargo's own conduct is:
@@ -85,8 +88,11 @@ end
 --- (H's nit hold-before-placed). Name a hold only once its tool is placed on every host that runs the leg
 --- (`fabric placed --product <tool>`).
 ---
---- `opts.timeout` bounds each phase, not the leg: the unheld build and the held run each get it whole, so a held leg
---- can take up to twice it (D's note on e-cargo-conduct). Size it, and the gate's window above it, knowing that.
+--- The two phases are bounded apart, so the leg's whole is their sum (H's should phases-sum-to-the-ceiling,
+--- ergon:E/conduct-build-bound): the unheld build by `extra.build_timeout` (default "600s" when `opts.timeout` is set;
+--- a gate's build is warm), and the held run by `opts.timeout`. A build that outruns its bound ends there, said as the
+--- conduct's build with its fix, never as the run's. Size the sum (600 s plus the run's) inside the gate's window above
+--- it, and say it beside the leg.
 function cargo.conduct(argv, opts, extra)
   opts = opts or {}
   extra = extra or {}
@@ -99,7 +105,21 @@ function cargo.conduct(argv, opts, extra)
     if a ~= "--no-fail-fast" then build[#build + 1] = a end
   end
   build[#build + 1] = "--no-run"
-  local built = shell.run(build, opts)
+  local build_opts = {}
+  for k, v in pairs(opts) do build_opts[k] = v end
+  -- A leg with no wall bound (prova.cargo's own verify, bounded by idle progress) has no sum to keep, so its build
+  -- stays as its run is; a bounded leg's build gets its own bound.
+  build_opts.timeout = extra.build_timeout or (opts.timeout and cargo.BUILD_TIMEOUT) or nil
+  local ok, built = pcall(shell.run, build, build_opts)
+  if not ok then
+    if tostring(built):find("shell.run timed out after", 1, true) then
+      error(string.format("prova.cargo: the conduct's build (unheld, --no-run) outran its build_timeout %s, so the held "
+        .. "run never began. A gate's build is warm, so look first at what made this one cold; a leg whose build is "
+        .. "honestly longer says cargo.conduct(argv, opts, { build_timeout = \"…\" }), its sum with the run's timeout "
+        .. "inside the gate's window.\n%s", build_opts.timeout, tostring(built)), 0)
+    end
+    error(built, 0)
+  end
   if built.code ~= 0 then return built end
   -- The conduct's own wall bound, handed to the hold (D's should the-holds-wait-sits-inside-the-conducts-bound), so its
   -- wait for capacity ends, exit 75, well inside it: never killed mid-wait with no junit, read as red.
