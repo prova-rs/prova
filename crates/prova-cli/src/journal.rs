@@ -108,10 +108,9 @@ impl Journal {
         let mut out = std::collections::BTreeMap::new();
         for r in &self.rows {
             match r.outcome.as_str() {
-                // An infra failure lends nothing: the leaf never judged the test, so a later pass is no flake.
-                "failed" if r.cause.as_deref() == Some(prova_core::ledger::CAUSE_INFRA) => {
-                    out.remove(&r.path);
-                }
+                // An infra failure judged nothing (D's should infra-is-neutral): it lends no failure of its own, and it
+                // leaves the path's lending as the row before left it, so a real red before it is still lent.
+                "failed" if r.cause.as_deref() == Some(prova_core::ledger::CAUSE_INFRA) => {}
                 "failed" => {
                     out.insert(r.path.clone(), (self.header.run_id.clone(), r.first_failure.clone()));
                 }
@@ -334,7 +333,8 @@ mod tests {
     }
 
     /// ergon:E/prova-infra-leaf-never-lends: a failure whose cause is infra never judged the test, so it lends no
-    /// failure to the next run's flake check; one with no cause (as an older build wrote it) still does.
+    /// failure to the next run's flake check, and leaves a real red before it lent (D's should infra-is-neutral). One
+    /// with no cause (as an older build wrote it) still lends.
     #[test]
     fn an_infra_failure_lends_nothing() {
         let mut starved = row("f › starved", "failed", None);
@@ -343,12 +343,17 @@ mod tests {
         red.cause = Some("assertion".into());
         let j = Journal {
             header: header("all", "run-2"),
-            rows: vec![row("f › starved", "failed", None), starved, red, row("f › old", "failed", None)],
+            rows: vec![starved.clone(), red, row("f › old", "failed", None), row("f › real", "failed", None), {
+                let mut infra = starved;
+                infra.path = "f › real".into();
+                infra
+            }],
             end: Some(Some("jj:abc".into())),
         };
         let f = j.failures();
-        assert!(!f.contains_key("f › starved"), "an infra failure, the last row, lends nothing");
+        assert!(!f.contains_key("f › starved"), "an infra failure lends nothing of its own");
         assert!(f.contains_key("f › red") && f.contains_key("f › old"), "every other failure is lent: {f:?}");
+        assert!(f.contains_key("f › real"), "an infra row after a real red leaves the red lent (D's infra-is-neutral)");
     }
 
     /// Keys never collide on disk: `ut` and `all` each keep their own journal.
