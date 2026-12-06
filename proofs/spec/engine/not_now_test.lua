@@ -141,9 +141,11 @@ end)
   t:expect(second.summary.flaky):equals(0)
 end)
 
---- A horai whose wrapped command fails with `code` (not 75): with `records`, something nested inside the conduct (a
---- horai run under a nextest case, typhon's upgrade.prova.lua) was refused admission and recorded it under the session
---- the conduct inherited, as horai does.
+--- A horai whose wrapped conduct (`cargo nextest run`) fails with `code` (not 75), nesting as Horai does (horai
+--- l-nested-refusal, L m/75661): `horai run` strips HORAI_SESSION from its child and hands it HORAI_PARENT_SESSION, the
+--- session it consumed. With `records`, a horai run inside the conduct (a test that builds, typhon's upgrade.prova.lua)
+--- is refused admission and records the refusal under its own session (it has none) and its parent, as horai's
+--- refusals::sessions does; it never sees HORAI_SESSION.
 local function nested(ctx, code, records)
   local root = ctx:tempdir()
   local bin = root .. "/bin"
@@ -159,9 +161,18 @@ if [ "$1" = refused ]; then
   test -f "$R/$2"
   exit $?
 fi
-if [ %s = yes ]; then
-  : > "$R/$HORAI_SESSION"
+if [ "$1" = nested ]; then
+  # The refused build inside the conduct: no session of its own, only the parent it was handed.
+  test -z "$HORAI_SESSION" || { echo "nested run saw HORAI_SESSION: horai strips it" >&2; exit 3; }
+  : > "$R/$HORAI_PARENT_SESSION"
   echo "horai: admission refused: needs 320.0 GB floor, 264.7 GB free (not now: retry later)" >&2
+  exit 75
+fi
+# `horai run -- <conduct>`: the child is handed the consumed session as its parent, never the session itself.
+export HORAI_PARENT_SESSION="$HORAI_SESSION"
+unset HORAI_SESSION
+if [ %s = yes ]; then
+  "$0" nested
 fi
 exit %d
 ]]):format(root, records and "yes" or "no", code))
