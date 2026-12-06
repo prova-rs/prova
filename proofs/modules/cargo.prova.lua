@@ -20,7 +20,8 @@ local function crate(root, name, dep, body, test)
   fs.write(root .. "/" .. name .. "/proofs/" .. name .. "_test.lua", string.format([[
 local cargo = require("prova.cargo")
 local hold = os.getenv("PROVA_TEST_HOLD")
-cargo.configure{ profile = "prova", run = { env = { PROVA_CARGO_MARK = "through" } }, hold = hold and { hold, "--" } }
+cargo.configure{ profile = "prova", run = { env = { PROVA_CARGO_MARK = "through" }, timeout = hold and "30m" or nil },
+  hold = hold and { hold, "--" } }
 prova.test("%s's cases pass", { locks = { prova.writes("cargo") } }, function(t) cargo.verify(t) end)
 ]], name))
 end
@@ -389,7 +390,8 @@ end
 --- A conduct held under a host's capacity hold (cargo.configure's `hold`, an argv prefix; ergon:E/real-swarm-slot-per-leg)
 --- builds first, unheld, so the hold covers the run phase alone: the stand-in hold logs each argv it is handed and
 --- runs it, and is handed exactly one, the run, never the `--no-run` build. A hold that exits 75 (EX_TEMPFAIL) with no
---- junit had no capacity: every module proof is infra kind host, never the change's red.
+--- junit had no capacity: every module proof is infra kind host, never the change's red. The hold is handed the
+--- conduct's wall bound in seconds (PROVA_CONDUCT_TIMEOUT_SECS), so its own wait can end inside it.
 for _, case in ipairs({
   { case = "a hold covers the run phase alone", busy = false },
   { case = "a hold with no capacity is infra, kind host", busy = true },
@@ -402,7 +404,7 @@ prova.test("prova.cargo's hold: " .. case.case, {
   local ws = t:use(workspace)
   local dir = t:tempdir()
   local hold, log = dir .. "/hold", dir .. "/held.log"
-  fs.write(hold, string.format('#!/bin/sh\necho "$*" >> %q\n%s\n[ "$1" = -- ] && shift\nexec "$@"\n', log,
+  fs.write(hold, string.format('#!/bin/sh\necho "bound=$PROVA_CONDUCT_TIMEOUT_SECS $*" >> %q\n%s\n[ "$1" = -- ] && shift\nexec "$@"\n', log,
     case.busy and "echo 'infra: no slot came free' >&2; exit 75" or ":"))
   shell.run({ "chmod", "+x", hold }, { check = true })
   local r = run(ws, "--format json", { PROVA_TEST_HOLD = hold })
@@ -411,6 +413,7 @@ prova.test("prova.cargo's hold: " .. case.case, {
   t:expect(runs, "the hold is handed one command, the run:\n" .. held .. "\n--- the run:\n" .. r.stdout):equals(1)
   t:expect(held, "the run, held"):contains("nextest run")
   t:expect(held, "never the build"):never():contains("--no-run")
+  t:expect(held, "handed the conduct's wall bound, so its wait ends inside it"):contains("bound=1800 ")
   if case.busy then
     t:expect(r.code, "red, as infra:\n" .. r.stdout):never():equals(0)
     t:expect(r.stdout, "the cause is infra, by value"):contains('"cause":"infra"')

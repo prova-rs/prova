@@ -25,6 +25,8 @@ local settings = {
   -- hold, e.g. `{ "anemnez-swarm-slot", "hold", "--" }`): set, prova builds the tests first (`nextest run --no-run`,
   -- unheld, so no hold is spent on a compile), then runs `hold .. nextest run`. A hold that exits 75 (EX_TEMPFAIL) with
   -- no junit had no capacity, so the conduct is infra kind "host", never the change's red (ergon:E/real-swarm-slot-per-leg).
+  -- The hold is handed the conduct's wall bound (`run.timeout`), in whole seconds, as PROVA_CONDUCT_TIMEOUT_SECS, so its
+  -- own wait can end inside it.
   hold = {},
   -- A conduct that writes no junit and whose own output carries one of these is the host's, never the change's: said
   -- by prova.infra (kind "host"), so a gate asks again rather than calling it red (ergon:E/prova-eintr-fixture-infra).
@@ -343,6 +345,16 @@ cargo.accounts = prova.fixture("prova.cargo.accounts", Scope.Run, function()
       build[#build + 1] = "--no-run"
       local built = shell.run(build, opts)
       if built.code ~= 0 then ran = built end
+      -- The conduct's own wall bound, handed to the hold (D's should the-holds-wait-sits-inside-the-conducts-bound),
+      -- so its wait for capacity ends, exit 75, well inside it: never killed mid-wait with no junit, read as red.
+      local bound = opts.timeout
+      if type(bound) == "string" then
+        local n, unit = bound:match("^(%d+)([smh]?)$")
+        bound = n and tonumber(n) * ({ s = 1, m = 60, h = 3600, [""] = 1 })[unit] or nil
+      end
+      if type(bound) == "number" then
+        opts.env.PROVA_CONDUCT_TIMEOUT_SECS = tostring(math.floor(bound))
+      end
       local held = {}
       for _, a in ipairs(settings.hold) do held[#held + 1] = a end
       for _, a in ipairs(argv) do held[#held + 1] = a end
