@@ -42,6 +42,13 @@ const THRESHOLD: Duration = Duration::from_millis(400);
 /// How often the reaper looks for activities that have crossed the threshold.
 const SWEEP: Duration = Duration::from_millis(250);
 
+/// How often an announced activity that is still running says so again (ergon:E/prova-non-tty-progress-lines).
+/// One long conduct (a cold workspace build under load, a deputed nextest whose rows queue on a host slot) once said
+/// its start and then nothing for twenty minutes, and a watcher bounded by progress (Horai's sweep quiet window, 20 min
+/// by default) read a working run as a wedged one. Five minutes sits well inside any such window, and a line every five
+/// minutes is no noise.
+const STILL: Duration = Duration::from_secs(5 * 60);
+
 /// When to render activity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -77,6 +84,8 @@ struct Live {
     announced: bool,
     /// The most recent detail from `update`, shown when the start line is finally emitted.
     detail: Option<String>,
+    /// How long it had run when it last said a line (its start, or a [`STILL`] line): the next is due [`STILL`] after.
+    said_at: Duration,
 }
 
 /// The stderr renderer.
@@ -99,17 +108,24 @@ impl StderrProgress {
     /// accumulate.
     pub fn spawn_reaper(self: &Arc<Self>) {
         let me: Weak<Self> = Arc::downgrade(self);
-        std::thread::spawn(move || loop {
-            std::thread::sleep(SWEEP);
-            let Some(me) = me.upgrade() else {
-                return; // the run is over
-            };
-            let Ok(mut live) = me.live.lock() else {
-                return;
-            };
-            for entry in live.values_mut() {
-                if !entry.announced && entry.started.elapsed() >= THRESHOLD {
-                    announce(entry);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(SWEEP);
+                let Some(me) = me.upgrade() else {
+                    return; // the run is over
+                };
+                let Ok(mut live) = me.live.lock() else {
+                    return;
+                };
+                for entry in live.values_mut() {
+                    let elapsed = entry.started.elapsed();
+                    if !entry.announced && elapsed >= THRESHOLD {
+                        announce(entry);
+                        entry.said_at = elapsed;
+                    } else if let Some(line) = still_line(entry, elapsed) {
+                        let _ = writeln!(std::io::stderr(), "{line}");
+                        entry.said_at = elapsed;
+                    }
                 }
             }
         });
@@ -121,6 +137,16 @@ impl StderrProgress {
     fn find(live: &mut BTreeMap<u64, Live>, kind: Kind, subject: &str) -> Option<u64> {
         live.iter().find(|(_, e)| e.kind == kind && e.subject == subject).map(|(id, _)| *id)
     }
+}
+
+/// The line an announced activity says when [`STILL`] has passed since its last one, `elapsed` into its run; none
+/// otherwise. Pure: the reaper hands in the time, so a row needs no sleep.
+fn still_line(entry: &Live, elapsed: Duration) -> Option<String> {
+    if !entry.announced || elapsed.saturating_sub(entry.said_at) < STILL {
+        return None;
+    }
+    let detail = entry.detail.as_deref().map(|d| format!(" ({d})")).unwrap_or_default();
+    Some(format!("prova: still {} {}{} — {}m so far", entry.kind.verb(), entry.subject, detail, elapsed.as_secs() / 60))
 }
 
 /// Emit the retroactive start line for an activity that has proven slow enough to matter.
@@ -137,7 +163,14 @@ impl Progress for StderrProgress {
         if let Ok(mut live) = self.live.lock() {
             live.insert(
                 id,
-                Live { kind, subject: subject.to_string(), started: Instant::now(), announced: false, detail: None },
+                Live {
+                    kind,
+                    subject: subject.to_string(),
+                    started: Instant::now(),
+                    announced: false,
+                    detail: None,
+                    said_at: Duration::ZERO,
+                },
             );
         }
     }
@@ -155,8 +188,10 @@ impl Progress for StderrProgress {
             return;
         };
         entry.detail = Some(detail.to_string());
-        if !entry.announced && entry.started.elapsed() >= THRESHOLD {
+        let elapsed = entry.started.elapsed();
+        if !entry.announced && elapsed >= THRESHOLD {
             announce(entry);
+            entry.said_at = elapsed;
         }
     }
 
@@ -251,6 +286,31 @@ mod tests {
         assert_eq!(p.live.lock().unwrap().len(), 1);
         p.finish(Kind::Pull, "postgres:16", Duration::from_secs(3), Some("5 layers"));
         assert!(p.live.lock().unwrap().is_empty());
+    }
+
+    /// ergon:E/prova-non-tty-progress-lines: an announced activity still running says so every STILL, naming itself
+    /// and how long it has run, so a watcher bounded by progress never reads one long conduct as a wedge. Red with no
+    /// still line: the start was the last word for twenty minutes.
+    #[test]
+    fn a_long_announced_activity_says_it_is_still_running() {
+        let mut entry = Live {
+            kind: Kind::Command,
+            subject: "cargo nextest run".into(),
+            started: Instant::now(),
+            announced: false,
+            detail: None,
+            said_at: Duration::ZERO,
+        };
+        let min = Duration::from_secs(60);
+        assert_eq!(still_line(&entry, 30 * min), None, "an unannounced activity says nothing yet");
+        entry.announced = true;
+        entry.said_at = Duration::from_millis(400);
+        assert_eq!(still_line(&entry, 4 * min), None, "inside STILL of its start: quiet");
+        let line = still_line(&entry, 5 * min + Duration::from_secs(1)).expect("STILL after its start: a line");
+        assert_eq!(line, "prova: still running cargo nextest run — 5m so far");
+        entry.said_at = 5 * min;
+        assert_eq!(still_line(&entry, 9 * min), None, "the next is due STILL after the last, not after the start");
+        assert!(still_line(&entry, 10 * min).is_some());
     }
 
     // Concurrent provisioning is normal (parallel workers), so two activities of the same kind must
