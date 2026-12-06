@@ -68,6 +68,18 @@ end
 --- The unheld build's bound in a bounded leg when `extra.build_timeout` doesn't say one (ergon:E/conduct-build-bound).
 cargo.BUILD_TIMEOUT = "600s"
 
+--- The file a conduct writes in its target dir once a build there finishes: the target is warm, so a later build past
+--- its bound is the change's (D's must warm-overrun-is-the-changes). Inside the target, so a swept target is cold.
+cargo.WARM_MARK = ".prova-conduct-built"
+
+--- The target dir a conduct's cargo builds into: `opts.env`'s CARGO_TARGET_DIR, else the process's, else `<cwd>/target`.
+local function target_of(opts)
+  local env = opts.env or {}
+  local dir = env.CARGO_TARGET_DIR or os.getenv("CARGO_TARGET_DIR")
+  if dir and dir ~= "" then return dir end
+  return (opts.cwd or prova.root) .. "/target"
+end
+
 --- Conduct `cargo nextest run …` (`argv`, with `shell.run` options `opts`) under the configured hold, the one
 --- implementation of a held conduct (ergon:E/real-swarm-slot-per-leg). A suite whose unit-test leg runs nextest by
 --- hand calls it in place of `shell.run`, so its leg is held as prova.cargo's own conduct is:
@@ -90,9 +102,10 @@ cargo.BUILD_TIMEOUT = "600s"
 ---
 --- The two phases are bounded apart, so the leg's whole is their sum (H's should phases-sum-to-the-ceiling,
 --- ergon:E/conduct-build-bound): the unheld build by `extra.build_timeout` (default "600s" when `opts.timeout` is set;
---- a gate's build is warm), and the held run by `opts.timeout`. A build that outruns its bound ends there, said as the
---- conduct's build with its fix, never as the run's. Size the sum (600 s plus the run's) inside the gate's window above
---- it, and say it beside the leg.
+--- a gate's build is warm), and the held run by `opts.timeout`. A build that outruns its bound ends there, never as
+--- the run's: infra kind host on a cold target (no build has finished there, [cargo.WARM_MARK]: the host's), and red for
+--- the author on a warm one (the change's own build is the slow one). Size the sum (600 s plus the run's) inside the
+--- gate's window above it, and say it beside the leg.
 function cargo.conduct(argv, opts, extra)
   opts = opts or {}
   extra = extra or {}
@@ -110,16 +123,27 @@ function cargo.conduct(argv, opts, extra)
   -- A leg with no wall bound (prova.cargo's own verify, bounded by idle progress) has no sum to keep, so its build
   -- stays as its run is; a bounded leg's build gets its own bound.
   build_opts.timeout = extra.build_timeout or (opts.timeout and cargo.BUILD_TIMEOUT) or nil
+  -- Read before the build, by value: whether a build has finished in this target before.
+  local mark = target_of(opts) .. "/" .. cargo.WARM_MARK
+  local warm = fs.exists(mark)
   local ok, built = pcall(shell.run, build, build_opts)
   if not ok then
     if tostring(built):find("shell.run timed out after", 1, true) then
-      -- A build past its bound is the host's, as a hold with no capacity is (L's should cold-build-is-the-hosts): a
-      -- lent sweep or a new worker builds cold, and nothing of the change ran, so it is infra kind host, taken back or
-      -- tried again, never told to the author.
-      local why = string.format("prova.cargo: the conduct's build (unheld, --no-run) outran its build_timeout %s, so "
-        .. "the held run never began (no verdict on the change). A cold target on a loaded host is the usual cause; a "
-        .. "leg whose warm build is honestly longer says cargo.conduct(argv, opts, { build_timeout = \"…\" }), its "
-        .. "sum with the run's timeout inside the gate's window.\n%s", build_opts.timeout, tail(tostring(built), 20))
+      local over = string.format("prova.cargo: the conduct's build (unheld, --no-run) outran its build_timeout %s, so "
+        .. "the held run never began", build_opts.timeout)
+      local fix = "a leg whose warm build is honestly longer says cargo.conduct(argv, opts, { build_timeout = \"…\" }), "
+        .. "its sum with the run's timeout inside the gate's window"
+      if warm then
+        -- Warm, and still past its bound: the change made its own build slow (a heavy expansion, a build script that
+        -- hangs), on every host alike, so it is the author's red. Called infra it would be gated again and again,
+        -- never told (D's must warm-overrun-is-the-changes).
+        error(string.format("%s, on a warm target (%s: a build has finished there before), so this change's build is "
+          .. "the slow one; %s.\n%s", over, mark, fix, tail(tostring(built), 20)), 0)
+      end
+      -- Cold: the host's, as a hold with no capacity is (L's should cold-build-is-the-hosts). A lent sweep or a new
+      -- worker builds from nothing, and nothing of the change ran, so it is infra kind host, taken back or tried again.
+      local why = string.format("%s (no verdict on the change): its target was cold (no %s), so the host's first build "
+        .. "is the cause; %s.\n%s", over, cargo.WARM_MARK, fix, tail(tostring(built), 20))
       if extra.on_no_capacity then extra.on_no_capacity() end
       prova.infra(why, { kind = "host" })
       return { code = 124, stdout = "", stderr = why }
@@ -127,6 +151,9 @@ function cargo.conduct(argv, opts, extra)
     error(built, 0)
   end
   if built.code ~= 0 then return built end
+  -- A finished build makes the target warm. Best effort: a mark that can't be written leaves the next overrun read
+  -- as cold, the host's, as today.
+  pcall(fs.write, mark, "")
   -- The conduct's own wall bound, handed to the hold (D's should the-holds-wait-sits-inside-the-conducts-bound), so its
   -- wait for capacity ends, exit 75, well inside it: never killed mid-wait with no junit, read as red.
   local bound = opts.timeout
