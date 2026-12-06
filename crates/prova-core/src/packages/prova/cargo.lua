@@ -113,10 +113,16 @@ function cargo.conduct(argv, opts, extra)
   local ok, built = pcall(shell.run, build, build_opts)
   if not ok then
     if tostring(built):find("shell.run timed out after", 1, true) then
-      error(string.format("prova.cargo: the conduct's build (unheld, --no-run) outran its build_timeout %s, so the held "
-        .. "run never began. A gate's build is warm, so look first at what made this one cold; a leg whose build is "
-        .. "honestly longer says cargo.conduct(argv, opts, { build_timeout = \"…\" }), its sum with the run's timeout "
-        .. "inside the gate's window.\n%s", build_opts.timeout, tostring(built)), 0)
+      -- A build past its bound is the host's, as a hold with no capacity is (L's should cold-build-is-the-hosts): a
+      -- lent sweep or a new worker builds cold, and nothing of the change ran, so it is infra kind host, taken back or
+      -- tried again, never told to the author.
+      local why = string.format("prova.cargo: the conduct's build (unheld, --no-run) outran its build_timeout %s, so "
+        .. "the held run never began (no verdict on the change). A cold target on a loaded host is the usual cause; a "
+        .. "leg whose warm build is honestly longer says cargo.conduct(argv, opts, { build_timeout = \"…\" }), its "
+        .. "sum with the run's timeout inside the gate's window.\n%s", build_opts.timeout, tail(tostring(built), 20))
+      if extra.on_no_capacity then extra.on_no_capacity() end
+      prova.infra(why, { kind = "host" })
+      return { code = 124, stdout = "", stderr = why }
     end
     error(built, 0)
   end

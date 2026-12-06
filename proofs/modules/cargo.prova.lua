@@ -483,8 +483,9 @@ end
 
 --- A held leg's two phases are bounded apart, so the leg's whole is their sum (H's should phases-sum-to-the-ceiling,
 --- ergon:E/conduct-build-bound): the unheld `--no-run` build by `extra.build_timeout`, the held run by `opts.timeout`.
---- A stand-in cargo sleeps on its build. Past the build's bound the conduct ends, said as its build with the fix, and
---- the hold is never handed the run; inside it, the run is held as before. Seen red with the build given the leg's
+--- A stand-in cargo sleeps on its build. Past the build's bound the conduct ends, said as its build, infra kind host
+--- (a cold target is the host's, L's should cold-build-is-the-hosts), and the hold is never handed the run; inside it,
+--- the run is held as before. Seen red with the build given the leg's
 --- bound (the build finished inside 60 s and the hold was handed the run).
 local BOUNDED_BUILD = [=[
 local cargo = require("prova.cargo")
@@ -515,11 +516,13 @@ prova.test("cargo.conduct's build bound: " .. case.case, {
     case.build))
   fs.write(hold, string.format('#!/bin/sh\necho "bound=$PROVA_CONDUCT_TIMEOUT_SECS $*" >> %q\n[ "$1" = -- ] && shift\nexec "$@"\n', log))
   shell.run({ "chmod", "+x", stub, hold }, { check = true })
-  local r = run(root, "", { PROVA_TEST_HOLD = hold, PROVA_TEST_STUB = stub, PROVA_TEST_BUILD_TIMEOUT = case.bound })
+  local r = run(root, "--format json", { PROVA_TEST_HOLD = hold, PROVA_TEST_STUB = stub, PROVA_TEST_BUILD_TIMEOUT = case.bound })
   local held = fs.exists(log) and fs.read(log) or ""
   if case.over then
     t:expect(r.code, "red:\n" .. r.stdout):never():equals(0)
     t:expect(r.stdout, "said as the conduct's build, with its bound"):contains("outran its build_timeout 2s")
+    t:expect(r.stdout, "the cause is infra, by value"):contains('"cause":"infra"')
+    t:expect(r.stdout, "of kind host"):contains('"host"')
     t:expect(held, "the hold is never handed the run"):equals("")
   else
     t:expect(r.code, "the held leg passes:\n" .. r.stdout):equals(0)
