@@ -174,6 +174,43 @@ prova.test("a pass on a DIFFERENT tree is no flake: the code changed, so did the
   t:expect(#ledger(sb.pkg), "nothing in the ledger"):equals(0)
 end)
 
+--- ergon:E/prova-infra-leaf-never-lends (herald 2fa305e, 12-06): a leaf that failed only as infra never judged
+--- the test (its claim's cases never had their capacity slot), so a pass on the same tree in the next run is a
+--- pass, never a flake. The sandbox's second proof calls `prova.infra` on its first execution only.
+prova.test("an infra failure and a later pass on one tree is no flake: the test was never judged", {
+  requires = { "git" },
+  covers = "docs/design/flakes.md#the-rule",
+}, function(t)
+  local root = t:tempdir()
+  local pkg, counts = root .. "/pkg", root .. "/counts"
+  fs.mkdir(pkg .. "/proofs")
+  fs.mkdir(counts)
+  fs.write(pkg .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(pkg .. "/proofs/widget_test.lua", string.format([[
+local path = %q .. "/starved"
+prova.test("starved", function(t)
+  local n = fs.exists(path) and tonumber(fs.read(path)) or 0
+  fs.write(path, tostring(n + 1))
+  if n == 0 then prova.infra("the host's real-swarm slot wasn't free within 120s") end
+  t:expect(1):equals(1)
+end)
+]], counts))
+  shell.run({ "git", "init", "-q" }, { cwd = pkg, check = true })
+  shell.run({ "git", "add", "-A" }, { cwd = pkg, check = true })
+
+  local first = run(pkg)
+  t:expect(first.code, first.stdout):equals(1)
+  t:expect(record(pkg).failures["widget_test › starved"].cause, "the first run's failure is infra"):equals("infra")
+
+  local r = run(pkg)
+  t:expect(r.code, "a pass after an infra failure is green:\n" .. r.stdout):equals(0)
+  t:expect(r.stdout):never():contains("FLAKY")
+  local rec = record(pkg)
+  t:expect(rec.verdict):equals("green")
+  t:expect(rec.executed["widget_test › starved"]):equals("passed")
+  t:expect(#ledger(pkg), "nothing in the ledger"):equals(0)
+end)
+
 --- A package whose one proof adopts a junit account: a nextest-style retry (`<flakyFailure>` and no
 --- `<failure>`) for one case. No VCS, so no history — the deputy's own mark is enough.
 prova.test("a deputed case nextest retried is FLAKY, never passed", {

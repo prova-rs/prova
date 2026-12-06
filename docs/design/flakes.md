@@ -19,7 +19,10 @@ verdicts come from does not matter:
 | `stress`      | copies of one `prova stress` run disagreed                                            |
 
 A different tree is a different question: a red on tree A followed by a green on tree B is a fix
-(or a change), not a flake. Once flaky on a tree, a test stays flaky for as long as that tree does —
+(or a change), not a flake. Nor is a failure whose cause is **infra** a failure of the test: a leaf
+that failed through `prova.infra` (or a claim whose cases never had their capacity slot) never judged
+it, so the journal keeps its cause and it lends nothing to the next run's check, and a pass after it
+is a pass. Once flaky on a tree, a test stays flaky for as long as that tree does —
 re-running until it happens to pass never clears it; changing the code does.
 
 An execution still passes or fails (`Outcome` is unchanged). Flakiness belongs to the **account**:
