@@ -37,3 +37,16 @@ prova.test("a named root that isn't there refuses the run by name, before anythi
   t:expect(r.stdout:find("ran", 1, true), "nothing ran: " .. r.stdout):is_nil()
   t:expect(fs.exists(root), "nothing was created in its place"):is_false()
 end)
+
+prova.test("a dead run's dir is reaped, and nothing else in the root is", {
+  proves = "a killed gate's dir goes with the next run on its root, by its pid being gone, while a dir prova didn't name ('cafe', a hash that parses as hex) is never read as a dead run's (L's should reap-root-is-host-local-and-prova's)",
+}, function(t)
+  local root = t:tempdir("gate-tmp-reap")
+  -- 7ffffffe is no live pid: a run that was killed there.
+  fs.mkdir(root .. "/prova-7ffffffe")
+  fs.mkdir(root .. "/cafe")
+  local r = eval_with(root, 'return "ran"')
+  t:expect(r.code, r.stderr):equals(0)
+  t:expect(fs.exists(root .. "/prova-7ffffffe"), "the dead run's dir is reaped"):is_false()
+  t:expect(fs.exists(root .. "/cafe"), "a name prova didn't give is left"):is_true()
+end)

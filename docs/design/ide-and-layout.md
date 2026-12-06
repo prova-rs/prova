@@ -107,8 +107,10 @@ hide the very files a nested-layout package commits. Two properties follow:
 
 A gate host can keep its gates' scratch off a drive it must protect. The Studio's hermetic swarms flushed on
 `/var/folders`, the live fabricd log's own drive (ergon:E/gate-tmpdir-on-aiml, D's ruling m/55563). The host names
-a root in `PROVA_GATE_TMPDIR` (Herald's `[env]`). Each run then gets its own short dir inside the root, named by its
-pid so a socket path stays under macOS's 104 bytes, as `TMPDIR` for every child. It is env-only for the same reasons
+a root in `PROVA_GATE_TMPDIR` (Herald's `[env]`). Each run then gets its own short dir inside the root, named
+`prova-<pid hex>` so a socket path stays under macOS's 104 bytes, as `TMPDIR` for every child. The root must be on a
+volume this host alone writes, and be prova's alone: a dead run's dir is reaped by its pid being gone on this host, so
+another host's live run there would read as dead. Only `prova-` names are reaped. It is env-only for the same reasons
 as `PROVA_VAR_DIR`: it is a host's fact, never a project's. Four rules, proven in
 `proofs/hermeticity/gate_tmpdir_test.lua`:
 
