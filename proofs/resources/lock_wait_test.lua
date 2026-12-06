@@ -17,9 +17,22 @@ local function token(t, suffix)
 end
 
 --- Hold `tok` for `seconds` in a detached prova, and return a stopper. The wrapper verb IS seam 4.
+--- Returned only once the token IS held, by the event: the held command (which runs only under the
+--- lock) writes a marker first, and this waits for it, bounded. A fixed pause once stood here, and
+--- under a loaded sweep (prova 5c4bea28ce88, 12-06) the contender took the token before the holder
+--- had it, so nothing waited and nothing was narrated (flake class event-not-time).
 local function holder(tok, seconds)
-  local proc = shell.spawn({ prova.bin, "lock", tok, "--machine", "--", "sleep", tostring(seconds) })
-  shell.run("sleep 0.3") -- let it acquire before the contender starts
+  local marker = os.tmpname()
+  os.remove(marker)
+  local proc = shell.spawn({ prova.bin, "lock", tok, "--machine", "--", "sh", "-c",
+    'touch "$1"; exec sleep "$2"', "held", marker, tostring(seconds) })
+  local deadline = 30000
+  while not fs.exists(marker) and deadline > 0 do
+    prova.sleep(20)
+    deadline = deadline - 20
+  end
+  assert(fs.exists(marker), "the holder never held " .. tok .. " within 30s")
+  os.remove(marker)
   return proc
 end
 
