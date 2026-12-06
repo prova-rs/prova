@@ -304,7 +304,7 @@ impl BuildSpec {
                         return Err(mlua::Error::RuntimeError(format!(
                             "docker.build: buildarg `{k}` must be a scalar, got {}",
                             other.type_name()
-                        )))
+                        )));
                     }
                 };
                 buildargs.push((k, v));
@@ -339,7 +339,7 @@ impl BuildSpec {
                                 return Err(mlua::Error::RuntimeError(format!(
                                     "docker.build: secret `{id}` needs exactly one of \
                                      `env`, `file`, or `value`"
-                                )))
+                                )));
                             }
                         }
                     }
@@ -348,7 +348,7 @@ impl BuildSpec {
                             "docker.build: secret `{id}` must be a table with one of `env`, \
                              `file`, or `value`, got {}",
                             other.type_name()
-                        )))
+                        )));
                     }
                 };
                 secrets.push((id, src));
@@ -461,24 +461,25 @@ async fn build(spec: BuildSpec) -> mlua::Result<String> {
     // wedged builder into a named failure in seconds, and routing through the supervisor also puts
     // the build in its own process group under prova's lease — so `kill -9 prova` no longer leaves
     // a `docker build` running.
-    let output = match super::shell::run_supervised(cmd, None, None, None, spec.first_byte, None).await.map_err(derr)? {
-        super::shell::Supervised::Finished(output) => output,
-        super::shell::Supervised::Mute => {
-            let bound = spec.first_byte.unwrap_or(DEFAULT_BUILD_FIRST_BYTE);
-            return Err(derr(format!(
-                "docker.build: the builder produced no output at all within {bound:?} — BuildKit \
+    let output =
+        match super::shell::run_supervised(cmd, None, None, None, spec.first_byte, None, None).await.map_err(derr)? {
+            super::shell::Supervised::Finished(output) => output,
+            super::shell::Supervised::Mute => {
+                let bound = spec.first_byte.unwrap_or(DEFAULT_BUILD_FIRST_BYTE);
+                return Err(derr(format!(
+                    "docker.build: the builder produced no output at all within {bound:?} — BuildKit \
                  prints `load build definition` within seconds on a healthy builder, so this is a \
                  wedged builder, not a slow build. Restart it (Docker Desktop: restart the app or \
                  `docker buildx rm`), then re-run. Other daemon ops (`docker pull`, `docker ps`) \
                  can stay healthy while buildkitd is wedged, so a green capability probe does not \
                  clear it. Pass `first_byte = \"0s\"` to build unbounded."
-            )));
-        }
-        // No idle or wall bound is set here, so the supervisor cannot answer with either.
-        super::shell::Supervised::Idle { .. } | super::shell::Supervised::Wall { .. } => {
-            return Err(derr("docker.build: unreachable supervision verdict"))
-        }
-    };
+                )));
+            }
+            // No idle or wall bound is set here, so the supervisor cannot answer with either.
+            super::shell::Supervised::Idle { .. } | super::shell::Supervised::Wall { .. } => {
+                return Err(derr("docker.build: unreachable supervision verdict"));
+            }
+        };
     if !output.status.success() {
         // Carry the builder's own log. BuildKit writes progress and errors to stderr, but a
         // failing `RUN` prints the command's own output to stdout, so the diagnosis is usually
@@ -651,7 +652,7 @@ impl Spec {
                     _ => {
                         return Err(mlua::Error::RuntimeError(
                             "docker.run ports entries must be integers or { container, host } tables".into(),
-                        ))
+                        ));
                     }
                 }
             }
@@ -1084,7 +1085,7 @@ fn parse_run_cmd(cmd: Value, opts: Option<Table>) -> mlua::Result<(Vec<String>, 
             return Err(mlua::Error::RuntimeError(format!(
                 "container:run expects a string or an argv table, got {}",
                 other.type_name()
-            )))
+            )));
         }
     };
     let stdin = match opts {

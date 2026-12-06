@@ -100,6 +100,13 @@ impl Activity {
         self.progress.update(self.kind, &self.subject, detail);
     }
 
+    /// Report that the activity moved since its last report: `bytes` of output read, and whether its process did
+    /// `working` (CPU advanced). A renderer's "still running" line says only what moved, so a wedged conduct goes
+    /// quiet (D's must still-says-progress-not-time): the conduct's watcher, bounded by progress, still catches it.
+    pub fn moved(&self, bytes: u64, working: bool) {
+        self.progress.moved(self.kind, &self.subject, bytes, working);
+    }
+
     /// How long this activity has been running — for a caller that wants to threshold on its own.
     pub fn elapsed(&self) -> Duration {
         self.started.elapsed()
@@ -127,6 +134,10 @@ pub trait Progress: Send + Sync {
 
     /// Intermediate detail on a running activity.
     fn update(&self, kind: Kind, subject: &str, detail: &str);
+
+    /// The running activity moved: `bytes` of output since its last report, and whether its process did `working`
+    /// (CPU advanced). Only a conduct that watches its child reports it; a renderer never says movement it wasn't told.
+    fn moved(&self, _kind: Kind, _subject: &str, _bytes: u64, _working: bool) {}
 
     /// The region ended, having taken `elapsed`.
     fn finish(&self, kind: Kind, subject: &str, elapsed: Duration, note: Option<&str>);

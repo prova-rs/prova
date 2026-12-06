@@ -595,6 +595,9 @@ pub(super) enum Supervised {
     Mute,
 }
 
+/// How often a supervised conduct tells its activity what moved: well inside the renderer's still-line period.
+const MOVE_LOOK: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Drive a child under supervision — every bounded conduct routes here, so every bound's kill
 /// is explicit code that can reap the whole GROUP (never a dropped future's child-only kill).
 /// The idle clock (docs/design/verifiers.md#conduct-heartbeat-not-deadline) re-arms on any byte
@@ -610,6 +613,7 @@ pub(super) async fn run_supervised(
     wall: Option<std::time::Duration>,
     first_byte: Option<std::time::Duration>,
     sample: Option<sampler::SampleOpts>,
+    activity: Option<&crate::progress::Activity>,
 ) -> std::io::Result<Supervised> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     command
@@ -644,12 +648,17 @@ pub(super) async fn run_supervised(
     let (mut out_done, mut err_done) = (false, false);
     let (mut buf_o, mut buf_e) = ([0u8; 8192], [0u8; 8192]);
     let mut sampling = sampler::Sampling::new(sample);
+    // What moved since the last look, told to the activity (D's must still-says-progress-not-time): its own CPU sample,
+    // so the idle bound's comparison above is never disturbed by the look.
+    let (mut moved_bytes, mut look_cpu) = (0u64, pid.and_then(child_cpu_ticks));
+    let mut look_at = tokio::time::Instant::now() + MOVE_LOOK;
     while !(out_done && err_done) {
         tokio::select! {
             r = out.read(&mut buf_o), if !out_done => match r? {
                 0 => out_done = true,
                 n => {
                     mute_until = None;
+                    moved_bytes += n as u64;
                     stdout.extend_from_slice(&buf_o[..n]);
                 }
             },
@@ -657,6 +666,7 @@ pub(super) async fn run_supervised(
                 0 => err_done = true,
                 n => {
                     mute_until = None;
+                    moved_bytes += n as u64;
                     stderr.extend_from_slice(&buf_e[..n]);
                 }
             },
@@ -688,6 +698,14 @@ pub(super) async fn run_supervised(
             }
             // The sampler's look: evidence only, it never ends the conduct.
             () = tokio::time::sleep_until(sampling.at()), if sampling.armed(pid) => sampling.look(pid).await,
+            // The movement look: what moved since the last, told to the activity; nothing moved says nothing.
+            () = tokio::time::sleep_until(look_at), if activity.is_some() => {
+                let working = cpu_advanced(pid, &mut look_cpu);
+                if let Some(activity) = activity.filter(|_| moved_bytes > 0 || working) {
+                    activity.moved(std::mem::take(&mut moved_bytes), working);
+                }
+                look_at = tokio::time::Instant::now() + MOVE_LOOK;
+            }
         }
     }
     // Streams closed, exit pending: the same clocks and the same evidence bound the wait — a
@@ -744,10 +762,17 @@ async fn run_command(cmd: &CommandSpec, o: &RunOpts, progress: &Arc<dyn Progress
     // last-resort child-only kill for an externally-cancelled future.
     command.kill_on_drop(true);
     let output = if o.idle_timeout.is_some() || o.timeout.is_some() || o.first_byte.is_some() || o.sample.is_some() {
-        let supervised =
-            run_supervised(command, o.stdin.clone(), o.idle_timeout, o.timeout, o.first_byte, o.sample.clone())
-                .await
-                .map_err(|e| spawn_failed(cmd, &e))?;
+        let supervised = run_supervised(
+            command,
+            o.stdin.clone(),
+            o.idle_timeout,
+            o.timeout,
+            o.first_byte,
+            o.sample.clone(),
+            Some(&activity),
+        )
+        .await
+        .map_err(|e| spawn_failed(cmd, &e))?;
         match supervised {
             Supervised::Finished(output) => output,
             Supervised::Idle { stdout, stderr } => {
@@ -1304,7 +1329,7 @@ pub(super) fn env_value(key: &str, v: Value) -> mlua::Result<String> {
             return Err(mlua::Error::RuntimeError(format!(
                 "env.{key}: expected string/number/boolean, got {}",
                 other.type_name()
-            )))
+            )));
         }
     })
 }

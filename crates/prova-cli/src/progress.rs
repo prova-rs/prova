@@ -86,6 +86,38 @@ struct Live {
     detail: Option<String>,
     /// How long it had run when it last said a line (its start, or a [`STILL`] line): the next is due [`STILL`] after.
     said_at: Duration,
+    /// What moved since its last line: output bytes, whether its process worked, whether its detail changed. A still
+    /// line says only this, and with nothing moved says nothing (D's must still-says-progress-not-time).
+    moved: Moved,
+}
+
+/// What moved in an activity since its last line.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Moved {
+    bytes: u64,
+    working: bool,
+    detail: bool,
+}
+
+impl Moved {
+    /// What the still line says moved, or None when nothing did.
+    fn said(self) -> Option<String> {
+        match (self.bytes, self.working, self.detail) {
+            (0, false, false) => None,
+            (0, true, _) => Some("working, no output since the last line".to_string()),
+            (0, false, true) => Some("its detail moved".to_string()),
+            (b, _, _) => Some(format!("{} of output since the last line", bytes(b))),
+        }
+    }
+}
+
+/// Bytes as a reader counts them.
+fn bytes(b: u64) -> String {
+    match b {
+        b if b >= 1 << 20 => format!("{:.1} MB", b as f64 / (1u64 << 20) as f64),
+        b if b >= 1 << 10 => format!("{} KB", b >> 10),
+        b => format!("{b} B"),
+    }
 }
 
 /// The stderr renderer.
@@ -125,6 +157,7 @@ impl StderrProgress {
                     } else if let Some(line) = still_line(entry, elapsed) {
                         let _ = writeln!(std::io::stderr(), "{line}");
                         entry.said_at = elapsed;
+                        entry.moved = Moved::default();
                     }
                 }
             }
@@ -139,14 +172,23 @@ impl StderrProgress {
     }
 }
 
-/// The line an announced activity says when [`STILL`] has passed since its last one, `elapsed` into its run; none
-/// otherwise. Pure: the reaper hands in the time, so a row needs no sleep.
+/// The line an announced activity says when [`STILL`] has passed since its last one and something moved, `elapsed`
+/// into its run, naming what moved; none otherwise. Never time alone (D's must still-says-progress-not-time): a wedged
+/// conduct moves nothing and goes quiet, so a watcher bounded by progress still catches it. Pure: the reaper hands in
+/// the time, so a row needs no sleep.
 fn still_line(entry: &Live, elapsed: Duration) -> Option<String> {
     if !entry.announced || elapsed.saturating_sub(entry.said_at) < STILL {
         return None;
     }
+    let moved = entry.moved.said()?;
     let detail = entry.detail.as_deref().map(|d| format!(" ({d})")).unwrap_or_default();
-    Some(format!("prova: still {} {}{} — {}m so far", entry.kind.verb(), entry.subject, detail, elapsed.as_secs() / 60))
+    Some(format!(
+        "prova: still {} {}{} — {}m so far, {moved}",
+        entry.kind.verb(),
+        entry.subject,
+        detail,
+        elapsed.as_secs() / 60
+    ))
 }
 
 /// Emit the retroactive start line for an activity that has proven slow enough to matter.
@@ -170,6 +212,7 @@ impl Progress for StderrProgress {
                     announced: false,
                     detail: None,
                     said_at: Duration::ZERO,
+                    moved: Moved::default(),
                 },
             );
         }
@@ -187,12 +230,24 @@ impl Progress for StderrProgress {
         let Some(entry) = live.get_mut(&id) else {
             return;
         };
+        entry.moved.detail |= entry.detail.as_deref() != Some(detail);
         entry.detail = Some(detail.to_string());
         let elapsed = entry.started.elapsed();
         if !entry.announced && elapsed >= THRESHOLD {
             announce(entry);
             entry.said_at = elapsed;
         }
+    }
+
+    fn moved(&self, kind: Kind, subject: &str, bytes: u64, working: bool) {
+        let Ok(mut live) = self.live.lock() else {
+            return;
+        };
+        let Some(entry) = Self::find(&mut live, kind, subject).and_then(|id| live.get_mut(&id)) else {
+            return;
+        };
+        entry.moved.bytes += bytes;
+        entry.moved.working |= working;
     }
 
     fn finish(&self, kind: Kind, subject: &str, elapsed: Duration, note: Option<&str>) {
@@ -288,11 +343,11 @@ mod tests {
         assert!(p.live.lock().unwrap().is_empty());
     }
 
-    /// ergon:E/prova-non-tty-progress-lines: an announced activity still running says so every STILL, naming itself
-    /// and how long it has run, so a watcher bounded by progress never reads one long conduct as a wedge. Red with no
-    /// still line: the start was the last word for twenty minutes.
+    /// ergon:E/prova-non-tty-progress-lines, with D's must still-says-progress-not-time: an announced activity still
+    /// running says so every STILL, naming what moved since its last line, and says nothing when nothing moved, so a
+    /// wedged conduct goes quiet for its watcher bounded by progress. Red with a line on time alone.
     #[test]
-    fn a_long_announced_activity_says_it_is_still_running() {
+    fn a_long_announced_activity_says_what_moved_and_a_still_one_says_nothing() {
         let mut entry = Live {
             kind: Kind::Command,
             subject: "cargo nextest run".into(),
@@ -300,17 +355,44 @@ mod tests {
             announced: false,
             detail: None,
             said_at: Duration::ZERO,
+            moved: Moved { bytes: 4096, ..Moved::default() },
         };
         let min = Duration::from_secs(60);
         assert_eq!(still_line(&entry, 30 * min), None, "an unannounced activity says nothing yet");
         entry.announced = true;
         entry.said_at = Duration::from_millis(400);
         assert_eq!(still_line(&entry, 4 * min), None, "inside STILL of its start: quiet");
-        let line = still_line(&entry, 5 * min + Duration::from_secs(1)).expect("STILL after its start: a line");
-        assert_eq!(line, "prova: still running cargo nextest run — 5m so far");
+        let line = still_line(&entry, 5 * min + Duration::from_secs(1)).expect("moved, STILL after its start: a line");
+        assert_eq!(line, "prova: still running cargo nextest run — 5m so far, 4 KB of output since the last line");
+
+        // Said: the next is due STILL after the last, and only if something moved since.
         entry.said_at = 5 * min;
+        entry.moved = Moved::default();
         assert_eq!(still_line(&entry, 9 * min), None, "the next is due STILL after the last, not after the start");
-        assert!(still_line(&entry, 10 * min).is_some());
+        assert_eq!(still_line(&entry, 30 * min), None, "nothing moved: a wedge says nothing, however long");
+
+        entry.moved.working = true;
+        let line = still_line(&entry, 30 * min).expect("its process worked: a line");
+        assert!(line.ends_with("30m so far, working, no output since the last line"), "{line}");
+    }
+
+    /// A conduct's report reaches the live entry: bytes add up, working sticks, and a changed detail is movement while
+    /// the same detail again isn't.
+    #[test]
+    fn movement_reported_reaches_the_activity() {
+        let p = StderrProgress::new();
+        p.begin(Kind::Command, "cargo build");
+        p.moved(Kind::Command, "cargo build", 100, false);
+        p.moved(Kind::Command, "cargo build", 50, true);
+        p.moved(Kind::Command, "no such activity", 9, true);
+        p.update(Kind::Command, "cargo build", "linking");
+        let moved = |p: &StderrProgress| p.live.lock().map(|l| l.values().next().map(|e| e.moved)).ok().flatten();
+        assert_eq!(moved(&p), Some(Moved { bytes: 150, working: true, detail: true }));
+        if let Ok(mut live) = p.live.lock() {
+            live.values_mut().for_each(|e| e.moved = Moved::default());
+        }
+        p.update(Kind::Command, "cargo build", "linking");
+        assert_eq!(moved(&p), Some(Moved::default()), "the same detail again moved nothing");
     }
 
     // Concurrent provisioning is normal (parallel workers), so two activities of the same kind must

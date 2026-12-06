@@ -99,7 +99,7 @@ pub(super) fn parse(opts: &Table) -> mlua::Result<Vec<FileEntry>> {
             _ => {
                 return Err(mlua::Error::RuntimeError(format!(
                     "docker.run `files`: {path:?} needs exactly one of `text`, `file`, or `dir`"
-                )))
+                )));
             }
         };
 
