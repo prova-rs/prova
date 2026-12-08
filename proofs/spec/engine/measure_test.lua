@@ -49,6 +49,27 @@ prova.test("ratchet refuses to pass with no committed baseline", function(t)
   t:expect(r.stdout):contains("prova --update-baseline=demo.size")
 end)
 
+-- G (themis 91ba8fc), N (anemnez-secret 57b92f05) and M hand-wrote a rust.locks total beside its parts: a body's first
+-- unbaselined ratchet stopped it, so its later ones never recorded and --update-baseline wrote only the first
+-- (ergon:E/ratchet-writes-total-key).
+prova.test("every ratchet in a body records before a missing baseline fails it, so one --update-baseline writes them all", function(t)
+  local dir = workspace(t, nil, [[
+    prova.test("parts and total", function(t)
+      measure.ratchet(t, "demo.locks.a", 2)
+      measure.ratchet(t, "demo.locks", 2)
+    end)
+  ]])
+  local r = shell.run({ prova.bin }, { cwd = dir, merge_stderr = true })
+  t:expect(r.code, r.stdout):never():equals(0)
+  t:expect(r.stdout, "both missing, said once"):contains("prova --update-baseline=demo.locks.a,demo.locks")
+  local banked = shell.run({ prova.bin, "--update-baseline" }, { cwd = dir, merge_stderr = true })
+  local written = json.decode(fs.read(dir .. "/.prova/baselines/default.json")).metrics
+  t:expect(written["demo.locks.a"], banked.stdout):never():is_nil()
+  t:expect(written["demo.locks"], "the total beside its part: " .. banked.stdout):never():is_nil()
+  local again = shell.run({ prova.bin }, { cwd = dir, merge_stderr = true })
+  t:expect(again.code, again.stdout):equals(0)
+end)
+
 prova.test("higher-is-better ratchet fails below the floor, passes at or above it", function(t)
   local base = { schema = 1, metrics = { ["demo.cov"] = { value = 90, direction = "higher_is_better" } } }
   local below = workspace(t, base, [[

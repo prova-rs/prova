@@ -31,6 +31,11 @@ fn parse_direction(s: Option<String>) -> Direction {
 /// value, load the committed baseline, and fail loudly on a regression (or on a missing baseline —
 /// a metric with no floor passes nothing until `--update-baseline` establishes it).
 const RATCHET_RECIPE: &str = r##"
+-- Per test: the metrics ratcheted with no committed baseline yet, said together once the body ends. A missing baseline
+-- fails the test, but only after every ratchet in it has recorded, so one `--update-baseline` run establishes them
+-- all (a body's second ratchet used to be lost behind its first, so a total beside its parts was never written).
+local unbaselined = setmetatable({}, { __mode = "k" })
+
 function measure.ratchet(t, name, value, opts)
   opts = opts or {}
   local dir = opts.direction or "lower_is_better"
@@ -48,8 +53,18 @@ function measure.ratchet(t, name, value, opts)
   if m == nil then
     -- No committed baseline for this metric. Refuse to pass vacuously (mirrors matches_snapshot on a
     -- missing snapshot): establish it with `prova --update-baseline`, then this becomes a ratchet.
-    t:expect(false, "measure.ratchet: no baseline for '" .. name .. "' in set '" .. set ..
-      "' — run `prova --update-baseline=" .. name .. "` to establish it"):is_true()
+    local missing = unbaselined[t]
+    if not missing then
+      missing = { said = {}, names = {} }
+      unbaselined[t] = missing
+      t:defer(function()
+        t:expect(false, "measure.ratchet: no baseline for " .. table.concat(missing.said, ", ") ..
+          " — run `prova --update-baseline=" .. table.concat(missing.names, ",") .. "` to establish " ..
+          (#missing.names == 1 and "it" or "them")):is_true()
+      end)
+    end
+    missing.said[#missing.said + 1] = "'" .. name .. "' in set '" .. set .. "'"
+    missing.names[#missing.names + 1] = name
     return value
   end
 
