@@ -77,7 +77,11 @@ pub const SKIP_SENTINEL: &str = "__prova_skip__";
 /// `t:skip(reason)`, `t:expect_all(fn)` — added to the host's own context type, so prova's engine
 /// and an embedding host give a proof exactly the same `t`. `run_of` reaches the test's record.
 pub fn add_expect_methods<T: UserData + 'static, M: UserDataMethods<T>>(methods: &mut M, run_of: fn(&T) -> &RunHandle) {
-    methods.add_method("expect", move |lua, this, (subject, label): (Value, Option<String>)| {
+    // A label is only ever reported, so it is taken as bytes and read lossily: one built from a byte slice of a tool's
+    // output can start inside a multibyte glyph, and that must never fail the proof it describes (archetype gate
+    // c9a0012d4124: `out:sub(-2000)` cut swift test's ✔).
+    methods.add_method("expect", move |lua, this, (subject, label): (Value, Option<mlua::String>)| {
+        let label = label.map(|l| l.to_string_lossy().to_string());
         lua.create_userdata(Matcher { subject, label, negated: false, run: run_of(this).clone(), probe: None })
     });
 
@@ -98,8 +102,9 @@ pub fn add_expect_methods<T: UserData + 'static, M: UserDataMethods<T>>(methods:
         Ok(())
     });
 
-    methods.add_method("skip", move |_, this, reason: String| -> mlua::Result<()> {
-        lock(run_of(this)).skip = Some(reason);
+    // A skip's reason is only ever reported too: read lossily, as the expect label is.
+    methods.add_method("skip", move |_, this, reason: mlua::String| -> mlua::Result<()> {
+        lock(run_of(this)).skip = Some(reason.to_string_lossy().to_string());
         Err(mlua::Error::RuntimeError(SKIP_SENTINEL.into()))
     });
 
