@@ -9,4 +9,4 @@ steward = "E"
 # two products that run every gate and sweep through it. A train E authors needs one of them.
 [[paths]]
 glob = "**"
-reviewers = ["D", "L"]
+reviewers = ["L", "H"]
