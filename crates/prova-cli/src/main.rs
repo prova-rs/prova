@@ -52,6 +52,7 @@ mod registry;
 mod relay;
 mod report;
 mod runstate;
+mod spec_sources;
 mod tree;
 mod var;
 

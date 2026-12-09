@@ -53,11 +53,10 @@ pub(crate) fn owed_subcommand(args: Vec<String>) -> ExitCode {
     // The manifest entry IS the opt-in. No `[specs]` means no scan, no cost, and no lecture about
     // a subsystem this package never asked for — but open promises are still owed, so the ledger still
     // has something to say.
-    let docs = spec_scan_roots(&manifest);
-
     // A malformed anchor or a duplicate id is a MALFORMED row, never a refusal of the whole
-    // ledger: one bad line must not leave every other claim unanswered.
-    let (claims, malformed) = match claims::scan_reporting(&home.dir, &docs) {
+    // ledger: one bad line must not leave every other claim unanswered. Package sources' claims
+    // come in addressed by their package (docs/plans/package-spec-sources.md).
+    let (claims, malformed) = match crate::spec_sources::scan_reporting(&home.dir, &manifest, &packages_resolved) {
         Ok(scanned) => scanned,
         Err(e) => {
             eprintln!("prova: {e}");
@@ -99,6 +98,9 @@ pub(crate) fn owed_subcommand(args: Vec<String>) -> ExitCode {
 
     let mut owed = malformed;
     owed.extend(claims::reconcile(&claims, &proofs));
+    if let Ok(read) = crate::spec_sources::package_sources(&manifest, &packages_resolved) {
+        crate::spec_sources::hint_undeclared(&mut owed, &read);
+    }
 
     // DUE reminders join the narrowing (docs/design/reminders.md): an arriving agent asks ONE
     // question — what is owed here? — and attention owed is part of the answer. Read from the run
@@ -348,6 +350,15 @@ pub(crate) fn promote_claim(id: Option<String>) -> ExitCode {
         Ok(m) => m,
         Err(code) => return code,
     };
+    // A package's claim (`<package>:<path>#<id>`) is that package's prose: changed in its own
+    // repository, never rewritten from a consumer (docs/plans/package-spec-sources.md).
+    if let Some((package, _)) = id.split_once('#').and_then(|(path, _)| path.split_once(':')) {
+        eprintln!(
+            "prova: promote {id} — that item is package `{package}`'s, read from a read-only package source: \
+             promote it in `{package}`'s own repository"
+        );
+        return crate::exit::config();
+    }
     let docs = spec_scan_roots(&manifest);
     let scanned = match claims::scan(&home.dir, &docs) {
         Ok(c) => c,
