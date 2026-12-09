@@ -576,7 +576,7 @@ end)
 
 for _, case in ipairs({
   { case = "no extra.hold is the configured one", over = "", configured = 1, other = 0 },
-  { case = "extra.hold = {} holds nothing", over = "none", configured = 0, other = 0 },
+  { case = "extra.hold = {} holds nothing, and keeps the build phase", over = "none", configured = 0, other = 0 },
   { case = "another extra.hold is this call's alone", over = "other", configured = 0, other = 1 },
 }) do
 prova.test("cargo.conduct's per-call hold: " .. case.case, {
@@ -590,8 +590,8 @@ prova.test("cargo.conduct's per-call hold: " .. case.case, {
   fs.write(root .. "/proofs/ut_test.lua", PER_CALL)
   local dir = t:tempdir()
   local stub, hold, other = dir .. "/cargo", dir .. "/hold", dir .. "/other"
-  local held, otherlog = dir .. "/held.log", dir .. "/other.log"
-  fs.write(stub, "#!/bin/sh\nexit 0\n")
+  local held, otherlog, calls = dir .. "/held.log", dir .. "/other.log", dir .. "/cargo.log"
+  fs.write(stub, string.format('#!/bin/sh\necho "$*" >> %q\nexit 0\n', calls))
   for _, h in ipairs({ { hold, held }, { other, otherlog } }) do
     fs.write(h[1], string.format('#!/bin/sh\necho "$*" >> %q\n[ "$1" = -- ] && shift\nexec "$@"\n', h[2]))
   end
@@ -605,5 +605,8 @@ prova.test("cargo.conduct's per-call hold: " .. case.case, {
   end
   t:expect(count(held), "the configured hold is handed the run this many times"):equals(case.configured)
   t:expect(count(otherlog), "this call's own hold is handed it this many times"):equals(case.other)
+  -- H's should empty-hold-keeps-the-build-phase: a given hold, {} too, keeps the unheld --no-run build with its own
+  -- bound and its cold/warm typing; only a file with no hold configured is plain shell.run.
+  t:expect(fs.exists(calls) and fs.read(calls) or "", "the build phase ran, unheld"):contains("--no-run")
 end)
 end

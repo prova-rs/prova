@@ -71,7 +71,7 @@ function cargo.host_fault(stdout, stderr) end
 --- PROVA_CONDUCT_TIMEOUT_SECS. A hold that exits 75 (no capacity) while `extra.artifact` is absent is `prova.infra`
 --- kind "host". Name a hold only once its tool is placed on every host that runs the leg, or the leg exits 127.
 --- `extra.hold` is this call's hold in place of the configured one, `{}` for none, so a leg that runs no swarm in a
---- held file holds nothing.
+--- held file holds nothing; a hold given, `{}` too, keeps the unheld build phase and its typing.
 --- `opts.timeout` bounds each phase, not the leg: the unheld build and the held run each get it whole, so a held leg
 --- can take up to twice it. Size it, and the window above it, knowing that.
 --- ```lua
