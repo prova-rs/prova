@@ -7,7 +7,10 @@ local SCRIPT = prova.root .. "/scripts/release-notes.sh"
 local function repo(t, messages)
   local dir = t:tempdir() .. "/repo"
   fs.mkdir(dir)
-  local function git(args) return shell.run("git " .. args, { cwd = dir, merge_stderr = true }) end
+  -- The host's global git config (commit.gpgsign, tag.gpgSign) must not reach the fixture.
+  local function git(args)
+    return shell.run("GIT_CONFIG_GLOBAL=/dev/null git " .. args, { cwd = dir, merge_stderr = true })
+  end
   git("init -q -b main")
   git("-c user.name=p -c user.email=p@example.invalid commit -q --allow-empty -m 'Release 1.0.0: before'")
   git("tag v1.0.0")
@@ -24,7 +27,7 @@ local MESSAGES = {
   "attest reads several records\n\nFixes #8",
   "a docs change with no issue",
   "windows paths\n\ncloses #6, and resolved #2 too",
-  "mentions #9 without closing it",
+  "mentions #9 without closing it, and a prefix #10 is no fix either",
 }
 
 prova.test("the notes list each change since the last tag and the issues it fixes", function(t)
