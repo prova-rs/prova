@@ -1081,6 +1081,58 @@ function date.days_until(v) end
 ---@return boolean
 function date.past(v) end
 
+------------------------------------------------------------------------------------------
+-- semver — compare versions and test one against a requirement. A leading `v` is dropped and a
+-- short version padded (`v1` is 1.0.0); anything else that doesn't parse raises. Requirements
+-- are the grammar capability expressions use (`"^1.2"`, `">= 1.0, < 3.0"`).
+------------------------------------------------------------------------------------------
+
+---@class prova.semver
+semver = {}
+--- The parts of a version: `{ major, minor, patch, pre, text }`.
+---@param v string
+---@return { major: integer, minor: integer, patch: integer, pre: string, text: string }
+function semver.parse(v) end
+--- Whether `v` parses as a version.
+---@param v string
+---@return boolean
+function semver.valid(v) end
+--- -1, 0 or 1 as `a` is older than, equal to or newer than `b`.
+---@param a string
+---@param b string
+---@return integer
+function semver.compare(a, b) end
+--- `a` is newer than `b`.
+---@param a string
+---@param b string
+---@return boolean
+function semver.gt(a, b) end
+--- `a` is `b` or newer.
+---@param a string
+---@param b string
+---@return boolean
+function semver.gte(a, b) end
+--- `a` is older than `b`.
+---@param a string
+---@param b string
+---@return boolean
+function semver.lt(a, b) end
+--- `a` is `b` or older.
+---@param a string
+---@param b string
+---@return boolean
+function semver.lte(a, b) end
+--- `a` and `b` are the same version.
+---@param a string
+---@param b string
+---@return boolean
+function semver.eq(a, b) end
+--- `v` meets requirement `req` (`"^1.2"`, `">= 1.0, < 3.0"`).
+---@param v string
+---@param req string
+---@return boolean
+function semver.satisfies(v, req) end
+
 ---@class prova.ReportOpts
 ---@field name string        # REQUIRED: the address — `prova reports <name>`, stable across runs
 ---@field summary string     # REQUIRED: one line saying what the artifact shows. The only thing

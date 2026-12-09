@@ -46,7 +46,7 @@ for k, v in pairs(_G) do
     end
   end
 end
-for _, m in ipairs({ "prova.workspace", "prova.double", "prova.cargo" }) do
+for _, m in ipairs({ "prova.workspace", "prova.double", "prova.cargo", "prova.github" }) do
   local ok, mod = pcall(require, m)
   if ok and type(mod) == "table" then walk(m .. ".", mod) end
 end

@@ -134,6 +134,7 @@ impl Topic {
         ("tripwire", Topic::Reminders),
         ("upstream", Topic::Reminders),
         ("workaround", Topic::Reminders),
+        ("github", Topic::Reminders),
         ("reverse-checklist", Topic::Reminders),
         ("verifier", Topic::Verifiers),
         ("junit", Topic::Verifiers),

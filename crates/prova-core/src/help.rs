@@ -30,6 +30,7 @@ pub const CORE_STUBS: &[(&str, &str)] = &[
     ("double.lua", include_str!("../../../library/double.lua")),
     ("workspace.lua", include_str!("../../../library/workspace.lua")),
     ("cargo.lua", include_str!("../../../library/cargo.lua")),
+    ("github.lua", include_str!("../../../library/github.lua")),
 ];
 
 /// One documented thing: a function, a method, or a class (a value shape).

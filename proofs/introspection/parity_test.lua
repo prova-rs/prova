@@ -38,11 +38,13 @@ local roots = {
   archetect = archetect,
   suite = suite,
   Double = require("prova.double"),
+  semver = semver,
+  date = date,
 }
 
 -- The bundled `require` modules are named in help() by their real path (`prova.workspace.create`,
 -- `prova.cargo.verify`), since that is what a proof requires. Their entries resolve through require.
-local bundled = { "prova.workspace", "prova.cargo", "prova.double" }
+local bundled = { "prova.workspace", "prova.cargo", "prova.double", "prova.github" }
 local function bundled_root(name)
   for _, m in ipairs(bundled) do
     if name:sub(1, #m + 1) == m .. "." then
@@ -142,6 +144,8 @@ prova.test("every function the core globals carry is in help()",
     socket = socket, terminal = terminal, websocket = websocket,
     ["prova.workspace"] = require("prova.workspace"),
     ["prova.cargo"] = require("prova.cargo"),
+    ["prova.github"] = require("prova.github"),
+    semver = semver,
   }
   local undocumented = {}
   for surface_name, surface in pairs(surfaces) do
