@@ -110,7 +110,7 @@ not under ~/work/.)
 Issues live on GitHub (prova-rs/prova). E triages (the steward, REVIEW.toml), but nothing yet
 delivers a new issue to E's lane as an event (rule 14: a lane never watches GitHub); until
 something does, triage happens when someone looks. Triage: `needs-triage` comes off,
-`accepted` or `wontfix` goes on. The labels are `.github/labels.tsv`; change them there, never in
+`accepted` or `wontfix` goes on, and `workaround-in-place` when the reporter says they carry one. The labels are `.github/labels.tsv`; change them there, never in
 GitHub's UI. A commit that fixes an issue says so in its message (`Fixes #8`): pushed to main it closes
 the issue, and the release that carries it lists it in the notes, comments on the issue and labels
 it `released`. That comment is what an adopter's upstream reminder and an issue subscriber wait on

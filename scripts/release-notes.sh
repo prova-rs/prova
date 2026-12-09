@@ -12,7 +12,7 @@ range="$1..$2"
 
 issues() {
   git log --format=%B "$range" \
-    | grep -oiE '(fix(e[sd])?|close[sd]?|resolve[sd]?):? +#[0-9]+' \
+    | grep -oiE '(^|[^[:alnum:]_])(fix(e[sd])?|close[sd]?|resolve[sd]?):? +#[0-9]+' \
     | grep -oE '[0-9]+$' | sort -un || true
 }
 
