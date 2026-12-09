@@ -524,6 +524,11 @@ pub struct Record {
     /// judged when it was not the manifest's. Defaulted so records from before it existed parse.
     #[serde(default)]
     pub dependency_overrides: Vec<String>,
+    /// The sources this run rendered from local checkouts (`prova --local`, `local = true`). A run
+    /// that has any proves code on one machine that no one pushed: it records no tree, and attest
+    /// refuses it as evidence, naming these. Defaulted so records from before it existed parse.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_renders: Vec<String>,
     /// The report account: every artifact a conduct published this run, in custody. Defaulted so
     /// records written before reports existed still parse.
     #[serde(default)]
@@ -930,6 +935,7 @@ mod tests {
             measurements: Vec::new(),
             attached: Vec::new(),
             dependency_overrides: Vec::new(),
+            local_renders: Vec::new(),
             reports: Vec::new(),
         }
     }

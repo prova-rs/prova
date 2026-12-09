@@ -391,6 +391,7 @@ pub struct RunConfig {
     /// (the deputed-registry pattern), so the caller can announce it and file it into the run
     /// record as provenance: an attached run's evidence is live-state, not hermetic.
     attached_registry: Option<AttachedRegistry>,
+    local_renders: Option<LocalRenderRegistry>,
     /// The run-wide topology pool's worker handle (docs/design/topologies.md#run-wide-topology-is-provisioned-once):
     /// the names declared `scope = "run"` and the line to the holder that provisions each ONCE for
     /// the whole run. Absent — the default, and every package that declares nothing — leaves every
@@ -418,6 +419,14 @@ pub struct AttachedTopology {
 /// Names of held topologies that actually bound a run — shared with the caller, the same shape as
 /// the deputed/measurement registries.
 pub type AttachedRegistry = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+/// The sources this run rendered from local checkouts (archetect's `-l`, `prova --local`): code no
+/// one pushed, so the record names them and attest refuses the run as evidence. Run-scoped, never a
+/// process static: a second run in one process must not read the first's.
+pub type LocalRenderRegistry = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+/// A Lua state's handle on the run's [`LocalRenderRegistry`], for a render module to note into.
+pub struct LocalRenders(pub LocalRenderRegistry);
 
 /// One `Scope.Run` fixture's run-wide slot (docs/plans/shared-deputies.md): claimed before the
 /// factory runs, settled to its outcome after. `Conducting` is what a second worker blocks on;
@@ -483,6 +492,7 @@ impl Default for RunConfig {
             prova_bin: None,
             attached: Vec::new(),
             attached_registry: None,
+            local_renders: None,
             interned: None,
         }
     }
@@ -753,6 +763,17 @@ impl RunConfig {
     pub fn with_attached_tracking(mut self, registry: AttachedRegistry) -> Self {
         self.attached_registry = Some(registry);
         self
+    }
+
+    /// Collect the sources this run renders from local checkouts (see [`LocalRenderRegistry`]).
+    pub fn with_local_render_tracking(mut self, registry: LocalRenderRegistry) -> Self {
+        self.local_renders = Some(registry);
+        self
+    }
+
+    /// The run's local-render account, for the Lua states to carry.
+    pub fn local_render_registry(&self) -> Option<&LocalRenderRegistry> {
+        self.local_renders.as_ref()
     }
 
     /// Make this run's run-wide topologies (`[topologies] … scope = "run"`) resolve through

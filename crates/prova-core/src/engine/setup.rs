@@ -912,6 +912,10 @@ pub(super) fn build_lua(root_name: String, config: &RunConfig) -> mlua::Result<(
         config.report_custody.clone(),
     )?;
 
+    // A render module notes a local render into the run's account through this (engine.rs).
+    if let Some(registry) = config.local_render_registry() {
+        lua.set_app_data(crate::engine::LocalRenders(registry.clone()));
+    }
     // Host-provided plugin modules (e.g. `archetect`), installed into every Lua state.
     for install in &config.modules {
         install(&lua)?;

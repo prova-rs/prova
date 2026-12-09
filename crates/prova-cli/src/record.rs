@@ -451,6 +451,7 @@ mod tests {
             measurements: vec![],
             attached: vec![],
             dependency_overrides: Vec::new(),
+            local_renders: Vec::new(),
             reports: Vec::new(),
             reminders: vec![],
             deputed: vec![],

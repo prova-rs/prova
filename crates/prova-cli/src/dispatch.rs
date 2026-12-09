@@ -371,7 +371,8 @@ impl Cli {
             // archetect's `-l` for every render in this run: ARCHETECT_LOCAL is what archetect's own
             // flag sets, so one switch means the same in both tools. Set before any render thread
             // starts; archetect.render refuses it under CI.
-            "--local" => std::env::set_var("ARCHETECT_LOCAL", "1"),
+            // `--local` reads as "run locally" to a cold reader (E m/81625): kept one release as an alias.
+            "--archetect-local" | "--local" => std::env::set_var("ARCHETECT_LOCAL", "1"),
             "--last-failed" => self.last_failed = true,
             "--resume" => self.resume = true,
             "--reuse" => self.reuse = true,
@@ -994,6 +995,7 @@ struct Accounts {
     // artifact a conduct publishes accumulates here, drained into the run record.
     reports: prova_core::ReportRegistry,
     attached: prova_core::AttachedRegistry,
+    local_renders: prova_core::LocalRenderRegistry,
     // The run-scoped dependency overrides this run applied (`--dep`, `PROVA_DEP_<NAME>`), carried
     // into the run record so the evidence names the version judged.
     dependency_overrides: Vec<String>,
@@ -1046,6 +1048,9 @@ fn store_run_record(
     crate::flakes::append_ledger(home.as_ref(), &flakes);
     // The record's output is bounded as a whole, not only per case (D m/21985).
     let mut deputed = record::deputed_rows(&drain(&accounts.deputed));
+    let mut local_renders = drain(&accounts.local_renders);
+    local_renders.sort();
+    local_renders.dedup();
     let deputed_output_unkept = prova_core::ledger::bound_deputed_output(&mut deputed);
     let rec = record::Record {
         // 4: `reused_inputs` (input-keyed reuse). 3: `run_id`, `tree`, `reused_from` and the
@@ -1056,7 +1061,9 @@ fn store_run_record(
         version: env!("CARGO_PKG_VERSION").to_string(),
         binary: record::binary_fingerprint(),
         run_id: settled.run_id,
-        tree: settled.tree,
+        // A run that rendered a local checkout proved code no one pushed: it names no tree, so no
+        // join, resume or reuse keyed on the tree can take its passes for the pushed tree's.
+        tree: if local_renders.is_empty() { settled.tree } else { None },
         reused_from: settled.reused_from,
         reused_inputs: settled.reused_inputs,
         selection: spell_selection(config),
@@ -1092,6 +1099,7 @@ fn store_run_record(
         reports: record::report_rows(&drain(&accounts.reports)),
         attached: accounts.attached.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
         dependency_overrides: accounts.dependency_overrides.clone(),
+        local_renders,
     };
     record::store(home, &rec, cli.record_to.as_deref());
     // The skip-cliff fold (crate::cliffs): a plant's or a falsify's rows are not the tree's own, and a
@@ -1330,6 +1338,10 @@ fn run_with(cli_args: Vec<String>, plant: Option<crate::plant::PlantRun>) -> Exi
         }
         Err(code) => return code,
     };
+    // Which sources this run renders from local checkouts (archetect's `-l`): named on the record,
+    // which then carries no tree and attest refuses as evidence.
+    let local_render_registry = prova_core::LocalRenderRegistry::default();
+    config = config.with_local_render_tracking(local_render_registry.clone());
 
     // The journal and `--resume` (docs/plans/resume.md), planned before snapshot tracking, which
     // has to know whether this run carries anything forward.
@@ -1369,6 +1381,7 @@ fn run_with(cli_args: Vec<String>, plant: Option<crate::plant::PlantRun>) -> Exi
         measurements: measurement_registry,
         reports: report_registry,
         attached: attached_registry,
+        local_renders: local_render_registry,
         dependency_overrides: env.env.dependency_overrides.clone(),
         snapshots: snapshot_registry,
     };
