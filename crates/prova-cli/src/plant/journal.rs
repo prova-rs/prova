@@ -78,6 +78,11 @@ pub(crate) struct Journal {
     pub pid: u32,
     pub patch_sha256: String,
     pub files: Vec<Entry>,
+    /// Directories the plant made to hold a file it created, root-relative, shallowest first. A
+    /// restore removes them, deepest first, when empty: git tracks no empty directory, so one left
+    /// behind reads clean while the tree differs. Absent in a journal from before it was kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub created_dirs: Vec<String>,
 }
 
 /// A journal this process holds: its path, the open file carrying the flock, and what it says.
@@ -128,7 +133,31 @@ pub(crate) fn journal_for(root: &Path, id: &str, patch: &[u8], changes: &[Change
             after_sha256: c.after.as_deref().map(sha256_hex),
         })
         .collect();
-    Journal { schema: SCHEMA, id: id.to_string(), pid: std::process::id(), patch_sha256: sha256_hex(patch), files }
+    Journal {
+        schema: SCHEMA,
+        id: id.to_string(),
+        pid: std::process::id(),
+        patch_sha256: sha256_hex(patch),
+        files,
+        created_dirs: dirs_to_create(root, changes),
+    }
+}
+
+/// The directories applying `changes` will make: each missing ancestor of a file the plant creates,
+/// shallowest first, once each.
+fn dirs_to_create(root: &Path, changes: &[Change]) -> Vec<String> {
+    let mut dirs: Vec<String> = Vec::new();
+    for c in changes.iter().filter(|c| c.before.is_none() && c.after.is_some()) {
+        let mut ancestors: Vec<&Path> = c.path.ancestors().skip(1).filter(|a| !a.as_os_str().is_empty()).collect();
+        ancestors.reverse();
+        for dir in ancestors {
+            let rel = dir.to_string_lossy().into_owned();
+            if !root.join(dir).exists() && !dirs.contains(&rel) {
+                dirs.push(rel);
+            }
+        }
+    }
+    dirs
 }
 
 /// Write `journal` under `root` and hold it: written to a `.tmp` name, flocked, fsynced, then renamed
@@ -235,9 +264,21 @@ fn digest_of(path: &Path) -> Result<Option<String>, String> {
 pub(crate) fn restore_files(root: &Path, journal: &Journal, at: &Path) -> Result<(), String> {
     let refused: Vec<String> = journal.files.iter().filter_map(|e| restore_one(root, journal, at, e).err()).collect();
     if refused.is_empty() {
+        remove_created_dirs(root, journal);
         Ok(())
     } else {
         Err(refused.join("; "))
+    }
+}
+
+/// Remove the directories the plant made, deepest first. One that is no longer empty now holds
+/// something that isn't the plant's, so it stays; so does one already gone.
+fn remove_created_dirs(root: &Path, journal: &Journal) {
+    for dir in journal.created_dirs.iter().rev() {
+        let abs = root.join(dir);
+        if std::fs::remove_dir(&abs).is_ok() {
+            let _ = sync_parent(&abs);
+        }
     }
 }
 
