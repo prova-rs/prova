@@ -132,15 +132,29 @@ function M.approved(s)
     local latest = {}
     for _, r in ipairs(all_pages("repos/" .. repo .. "/pulls/" .. n .. "/reviews")) do
       local who = r.user and r.user.login
-      if who and r.state ~= "COMMENTED" and r.state ~= "PENDING" then latest[who] = r.state end
+      if who and r.state ~= "COMMENTED" and r.state ~= "PENDING" then latest[who] = r end
     end
-    local approvers = {}
-    for who, state in pairs(latest) do
-      if state == "CHANGES_REQUESTED" then return false end
-      if state == "APPROVED" then approvers[#approvers + 1] = who end
+    -- GitHub keeps an approval across pushes unless branch protection dismisses stale reviews, so
+    -- an approval of an earlier head is said as one, never read as the current head's (E m/81624).
+    local head = pr.head and pr.head.sha
+    local current, earlier = {}, {}
+    for who, r in pairs(latest) do
+      if r.state == "CHANGES_REQUESTED" then return false end
+      if r.state == "APPROVED" then
+        local stale = head ~= nil and r.commit_id ~= nil and r.commit_id ~= head
+        local list = stale and earlier or current
+        list[#list + 1] = who
+      end
     end
-    table.sort(approvers)
-    return #approvers > 0 and (s .. " approved by " .. table.concat(approvers, ", "))
+    table.sort(current)
+    table.sort(earlier)
+    if #current > 0 then
+      local also = #earlier > 0 and ("; " .. table.concat(earlier, ", ") .. " approved an earlier head") or ""
+      return s .. " approved by " .. table.concat(current, ", ") .. also
+    end
+    return #earlier > 0
+      and (s .. " was approved by " .. table.concat(earlier, ", ") .. " on an earlier head, not its current "
+        .. head:sub(1, 12) .. ": ask for a fresh approval")
   end
 end
 
