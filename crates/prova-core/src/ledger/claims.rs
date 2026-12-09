@@ -682,6 +682,7 @@ mod tests {
             path: path.to_string(),
             promises: None,
             covers: covers.iter().map(|c| c.to_string()).collect(),
+            package: None,
         }
     }
 

@@ -280,14 +280,14 @@ pub struct SpecsSection {
     pub docs: Vec<String>,
 }
 
-/// One spec source. A `type`-tagged entry, open to `jira`/`github`/… later; today only a local
-/// `directory`. See docs/plans/spec-sources.md.
+/// One spec source, `type`-tagged and open to more types (docs/plans/spec-sources.md).
 #[derive(Debug, Deserialize, Clone, PartialEq)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum SpecSource {
-    /// A local path — a directory scanned for anchors, or a single markdown file. Read/write, which
-    /// is what lets `prova backlog promote` rewrite an anchor in place.
+    /// A local directory or markdown file, read/write: `prova backlog promote` rewrites in place.
     Directory { path: String },
+    /// A dependency's docs, read-only (crate::spec_sources, docs/plans/package-spec-sources.md).
+    Package { package: String, path: String },
 }
 
 impl SpecsSection {
@@ -296,8 +296,9 @@ impl SpecsSection {
         let mut roots: Vec<String> = self
             .source
             .iter()
-            .map(|s| match s {
-                SpecSource::Directory { path } => path.clone(),
+            .filter_map(|s| match s {
+                SpecSource::Directory { path } => Some(path.clone()),
+                SpecSource::Package { .. } => None,
             })
             .collect();
         roots.extend(self.docs.iter().cloned());

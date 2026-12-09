@@ -91,6 +91,9 @@ pub struct ProofObligation {
     pub promises: Option<String>,
     /// Obligation addresses this proof claims to discharge.
     pub covers: Vec<String>,
+    /// The dependency package whose code declared this proof, by canonical name (a standards
+    /// package's `check {}`); `None` for the project's own. A host qualifies its plain `covers`.
+    pub package: Option<String>,
 }
 
 /// Collect every proof's obligations for a suite, without executing them.
@@ -110,6 +113,7 @@ pub fn obligations_for_suite(
             path: leaf.unit.leaf_paths().first().map(|s| s.to_string()).unwrap_or_default(),
             promises: leaf.promises.clone(),
             covers: leaf.covers.clone(),
+            package: leaf.package.clone(),
         })
         .collect())
 }

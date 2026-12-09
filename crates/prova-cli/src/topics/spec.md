@@ -7,14 +7,20 @@ the proofs. A spec is not a leg you run; it is the medium the legs live in.
 
 ## The manifest entry
 
-`[specs]` declares where your spec prose lives — its **sources**. Each source is explicit; today the
-one type is a local `directory` (a folder scanned for anchors, or a single markdown file):
+`[specs]` declares where your spec prose lives — its **sources**. Each source is explicit: a local
+`directory` (a folder scanned for anchors, or a single markdown file, read/write), or a declared
+dependency's docs (`package`, read-only):
 
 ```toml
 [[specs.source]]
 type = "directory"
 path = "docs/design"
 ```
+
+A `package` source answers for a standards package's claims in your repository: `type = "package"`,
+`package = "<dependency>"`, `path = "docs"`. Its claims are addressed `<package>:docs/x.md#id`, and the
+package's own proofs back them with no change, so `prova attest` and `prova owed` see them here.
+Promote or reword them in the package's repository.
 
 Add a `[[specs.source]]` per source — more than one is fine. **Absent by default**, and absence is
 the whole point: no `[specs]`, no scan, and no feature you did not ask for. prova favors

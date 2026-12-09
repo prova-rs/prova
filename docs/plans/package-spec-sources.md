@@ -47,11 +47,24 @@ path = "docs"             # relative to that package's root; a directory or one 
 4. Backlog promotion of a package claim is refused, naming the package's repository.
 5. A `pkg:` address for an undeclared package is dangling, naming the source entry to add.
 6. Two packages with a same-named doc and anchor don't collide: their addresses differ by package.
+7. A consumer test made through a package's helper, with plain `covers` naming the consumer's own
+   claim, binds to the consumer's claim, not the package's.
+8. A package source named like an external scheme (`jira`) is refused, naming the clash.
 
-## Questions for review
+## Settled in review
 
-- **The address prefix.** I propose the canonical name, the one `require` and attribution already
-  use, so it's stable whatever the consumer aliases the dependency as. The alternative is the
-  consumer's alias. It's shorter, but it changes when someone renames the dependency.
-- **Qualifying only package-declared proofs.** A consumer's own proof naming a package claim writes
-  the `pkg:` prefix explicitly. Is that the right asymmetry?
+- **The prefix is the canonical name** (H, E). An alias is the consumer's spelling, and a claim's
+  address must survive a rename on either side.
+- **Qualifying a package's proof (H).** Attribution follows the code that made the declaration, so a
+  consumer test made through P's helper is attributed to P. Its plain `covers` is qualified as `P:`
+  only when the address doesn't resolve among the consumer's own claims. A consumer's own address
+  always wins, so a helper-made consumer test keeps binding to the consumer's doc. Proof 7 covers it.
+- **A pin bump shows up in the consumer (H).** A package source reads the resolved checkout at the
+  pinned version. A bump that drops a claim shows as dangling `covers` in the consumer, which is the
+  right signal.
+- **A changed claim is re-owed (E, should).** A package claim is attested against the package's prose
+  at its pinned version. A pin bump that changes a claim's text re-owes it, as a changed claim's text
+  does today through its digest pin.
+- **A package can't share a scheme's name (E).** A package source whose package name is an external
+  scheme prova reads (`jira`, `junit`, `http`, `https`) is refused, naming the clash. `jira:PROVA-142#x`
+  is then never read as a package's address.

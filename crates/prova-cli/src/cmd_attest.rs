@@ -441,8 +441,7 @@ pub(crate) fn evaluate_run_reminders(
     let reconciled = (|| -> Result<(usize, Vec<prova_core::SpecItem>), String> {
         let (manifest, packages_resolved) =
             resolve_for_obligations(home, cli_packages).map_err(|_| "could not resolve the package".to_string())?;
-        let docs = spec_scan_roots(&manifest);
-        let claims = claims::scan(&home.dir, &docs).map_err(|e| e.to_string())?;
+        let claims = crate::spec_sources::scan(&home.dir, &manifest, &packages_resolved)?;
         let proofs = collect_obligations(home, &manifest, &packages_resolved)?;
         let owed = claims::reconcile(&claims, &proofs).len();
         let specs = claims
@@ -545,8 +544,7 @@ pub(crate) fn attest_all(
     manifest: &Manifest,
     packages_resolved: &packages::ResolvedPackages,
 ) -> ExitCode {
-    let docs = spec_scan_roots(manifest);
-    let scanned = match claims::scan(&home.dir, &docs) {
+    let scanned = match crate::spec_sources::scan(&home.dir, manifest, packages_resolved) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("prova: {e}");
@@ -656,7 +654,12 @@ fn load_named_records(paths: &[PathBuf]) -> Result<Vec<prova_core::ledger::Recor
 
 /// The claim addresses `attest --record` answers for: the one addressed, or every anchored claim.
 /// `Ok(empty)` means no claims are declared, which is said and exits 0, as `attest_all` does.
-fn joint_addresses(home: &home::Home, manifest: &Manifest, address: Option<String>) -> Result<Vec<String>, ExitCode> {
+fn joint_addresses(
+    home: &home::Home,
+    manifest: &Manifest,
+    packages_resolved: &packages::ResolvedPackages,
+    address: Option<String>,
+) -> Result<Vec<String>, ExitCode> {
     match address {
         Some(a) if a.starts_with("junit:") => {
             println!("prova: attest — a deputed address (junit:…) reads the last run only; --record joins claims");
@@ -664,8 +667,7 @@ fn joint_addresses(home: &home::Home, manifest: &Manifest, address: Option<Strin
         }
         Some(a) => resolve_claim_address(home, manifest, a).map(|a| vec![a]),
         None => {
-            let docs = spec_scan_roots(manifest);
-            let scanned = claims::scan(&home.dir, &docs).map_err(|e| {
+            let scanned = crate::spec_sources::scan(&home.dir, manifest, packages_resolved).map_err(|e| {
                 eprintln!("prova: {e}");
                 ExitCode::FAILURE
             })?;
@@ -684,7 +686,7 @@ fn attest_over_records(
     records: &[prova_core::ledger::Record],
 ) -> ExitCode {
     use prova_core::ledger::JointAttested;
-    let addresses = match joint_addresses(home, manifest, address) {
+    let addresses = match joint_addresses(home, manifest, packages_resolved, address) {
         Ok(a) => a,
         Err(code) => return code,
     };
@@ -748,9 +750,8 @@ pub(crate) fn evidence_account(
     manifest: &Manifest,
     packages_resolved: &packages::ResolvedPackages,
 ) -> Result<prova_core::ledger::Account, String> {
-    let docs = spec_scan_roots(manifest);
     // A report, so a malformed anchor is a MALFORMED debt, never a refusal of the whole account.
-    let (claims, malformed) = claims::scan_reporting(&home.dir, &docs).map_err(|e| e.to_string())?;
+    let (claims, malformed) = crate::spec_sources::scan_reporting(&home.dir, manifest, packages_resolved)?;
     let proofs = collect_obligations(home, manifest, packages_resolved)?;
     // Tolerant on purpose, and `.ok()` is the whole of it: a missing record and an unreadable one
     // both mean "no evidence of a run", which the account already renders as an absence rather than
@@ -918,6 +919,12 @@ pub(crate) fn collect_obligations(
             out.extend(found);
         }
     }
+    // A dependency package's own proofs keep plain `covers`, qualified here by the package that
+    // declared them, unless the address is one of this package's own claims.
+    let local = claims::scan(&home.dir, &spec_scan_roots(manifest))
+        .map(|cs| cs.into_iter().map(|c| c.address).collect())
+        .unwrap_or_default();
+    crate::spec_sources::qualify(&mut out, &local);
     Ok(out)
 }
 
