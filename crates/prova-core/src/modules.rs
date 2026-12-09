@@ -57,6 +57,7 @@ mod junit;
 mod measure;
 mod report;
 mod sarif;
+mod semver;
 mod shellproxy;
 mod socket;
 /// The conversational process transport — `stdio.spawn` and its siblings.
@@ -219,6 +220,8 @@ pub(crate) fn install(
     // The `date` convenience over os.time/os.date — ergonomic time qualifiers for reminder `when`
     // conditions (date.past/days_since/…). A utility, not a scheduling mechanism.
     lua.globals().set("date", date::make(lua)?)?;
+    // Version comparison and requirements, the grammar capability expressions use (`"^1.2"`).
+    lua.globals().set("semver", semver::make(lua)?)?;
     lua.globals().set("base64", formats::make_base64(lua)?)?;
     lua.globals().set("hash", formats::make_hash(lua)?)?;
     lua.globals().set("uuid", formats::make_uuid(lua)?)?;

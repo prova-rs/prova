@@ -1,0 +1,126 @@
+-- prova.github — read GitHub from a condition: is this issue fixed in a release yet, is a newer
+-- release out than the one we pin, has that pull request merged. `local github = require("prova.github")`.
+--
+-- Shaped for reminders (`prova learn reminders`): each builder returns a ready-made `when`, falsy
+-- while the world holds still and a "why" string once it moves. Not a client for GitHub's whole
+-- API: `github.api(path)` reads anything else, and the builders are built on it.
+--
+-- Pure Lua over `http` and `semver` (prova's "a recipe, not a primitive"). It reads
+-- GITHUB_API_URL (GitHub Actions sets it; GitHub Enterprise and tests point it elsewhere) and
+-- GITHUB_TOKEN or GH_TOKEN, which lifts the 60-an-hour anonymous limit and reaches private repos.
+
+local M = {}
+
+local function base()
+  return (os.getenv("GITHUB_API_URL") or "https://api.github.com"):gsub("/+$", "")
+end
+
+local function token()
+  local t = os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN")
+  if t and t ~= "" then return t end
+end
+
+--- GET one API path ("repos/o/r/issues/8") and decode it. A refusal raises, naming the fix.
+function M.api(path)
+  local headers = { Accept = "application/vnd.github+json" }
+  local tok = token()
+  if tok then headers.Authorization = "Bearer " .. tok end
+  local r = http.get(base() .. "/" .. path:gsub("^/+", ""), { headers = headers })
+  if r.status == 200 then return r:json() end
+  local hint = ""
+  if (r.status == 403 or r.status == 429) and not tok then
+    hint = ": rate-limited without a token; set GITHUB_TOKEN"
+  elseif r.status == 404 and not tok then
+    hint = ": not found, or private; set GITHUB_TOKEN if it is private"
+  end
+  error("github: " .. path .. " answered " .. r.status .. hint, 0)
+end
+
+-- "owner/repo#8" → "owner/repo", 8
+local function ref(s)
+  local repo, n = tostring(s):match("^([%w%-%._]+/[%w%-%._]+)#(%d+)$")
+  if not repo then error("github: expected \"owner/repo#N\", got " .. tostring(s), 0) end
+  return repo, tonumber(n)
+end
+
+local function check_repo(repo)
+  if not tostring(repo):match("^[%w%-%._]+/[%w%-%._]+$") then
+    error("github: expected \"owner/repo\", got " .. tostring(repo), 0)
+  end
+  return repo
+end
+
+--- An issue or pull request by "owner/repo#N".
+function M.issue(s)
+  local repo, n = ref(s)
+  return M.api("repos/" .. repo .. "/issues/" .. n)
+end
+
+--- The latest published release (not a draft or pre-release) of "owner/repo".
+function M.latest_release(repo)
+  return M.api("repos/" .. check_repo(repo) .. "/releases/latest")
+end
+
+--- Does `tag` contain commit `sha`? (GitHub's compare: the commit is behind the tag, or is it.)
+function M.contains(repo, tag, sha)
+  local c = M.api("repos/" .. check_repo(repo) .. "/compare/" .. tag .. "..." .. sha)
+  return c.status == "behind" or c.status == "identical"
+end
+
+-- The commit that closed an issue: the last "closed" event that names one.
+local function closing_commit(repo, n)
+  local sha
+  for _, e in ipairs(M.api("repos/" .. repo .. "/issues/" .. n .. "/events?per_page=100")) do
+    if e.event == "closed" then sha = e.commit_id end
+  end
+  return sha
+end
+
+--- Due once the issue or PR is closed: "owner/repo#8 closed (completed)".
+function M.closed(s)
+  ref(s)
+  return function()
+    local i = M.issue(s)
+    return i.state == "closed" and (s .. " closed (" .. (i.state_reason or "merged or closed") .. ")")
+  end
+end
+
+--- Due once the pull request "owner/repo#N" has merged.
+function M.merged(s)
+  local repo, n = ref(s)
+  return function()
+    local pr = M.api("repos/" .. repo .. "/pulls/" .. n)
+    return pr.merged_at ~= nil and pr.merged_at ~= json.null and (s .. " merged")
+  end
+end
+
+--- Due once a published release carries the fix for "owner/repo#N": the latest release's tag
+--- contains the commit that closed it. Also due if it was closed as not planned. An issue closed
+--- by hand, with no commit, can't be placed in a release, so it says that instead of guessing.
+function M.fixed(s)
+  local repo, n = ref(s)
+  return function()
+    local i = M.issue(s)
+    if i.state ~= "closed" then return false end
+    if i.state_reason == "not_planned" then return s .. " was closed as not planned" end
+    local sha = closing_commit(repo, n)
+    if not sha or sha == json.null then
+      return s .. " was closed with no commit: check which release carries it"
+    end
+    local rel = M.latest_release(repo)
+    return M.contains(repo, rel.tag_name, sha) and (s .. " is fixed in " .. rel.tag_name)
+  end
+end
+
+--- Due once "owner/repo"'s latest release is newer than `version`: "v0.30.22 is out (you have v0.30.18)".
+--- `version` is a string, or a function returning one (read your pin where it lives).
+function M.released_after(repo, version)
+  check_repo(repo)
+  return function()
+    local mine = type(version) == "function" and version() or version
+    local latest = M.latest_release(repo).tag_name
+    return semver.gt(latest, mine) and (latest .. " is out (you have " .. tostring(mine) .. ")")
+  end
+end
+
+return M

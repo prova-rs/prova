@@ -7,7 +7,7 @@ tripwire: WATCHING while the world holds still, **DUE** the moment it moves — 
 release you wait on, a dependency drifts past your pin, a checklist's last real item graduates.
 
 The condition is plain Lua over `shell`/`http`/`fs`: falsy is watching, truthy is due, and a string
-becomes the report's "why". A worked one is under *Waiting on an upstream fix* below.
+becomes the report's "why". Ready-made ones for GitHub are under *Waiting on an upstream fix* below.
 
 - The **message is the instruction** — what to DO when it fires, because the discharge is an
 act, not an assertion. Nothing about a reminder graduates.
@@ -43,28 +43,26 @@ and a.failed == 0 end`, due exactly once, when deletion is the only thing left).
 ## Waiting on an upstream fix — the workaround you must not forget
 
 File the issue upstream, and in the change that adds the workaround, declare the reminder that
-retires it. It fires once a release carries the fix, naming what to undo:
+retires it. `prova.github`'s builders return a ready-made `when`:
 
 ```lua
+local github = require("prova.github")
 prova.remind("upstream prova#8", { tags = { "upstream" }, requires = { "network" },
-  when = function()
-    local function gh(p)   -- GITHUB_TOKEN, when set, lifts the 60/hour anonymous limit
-      local tok = os.getenv("GITHUB_TOKEN")
-      local r = http.get("https://api.github.com/repos/" .. p, { headers = tok and { Authorization = "Bearer " .. tok } or {} })
-      if r.status ~= 200 then error("GitHub answered " .. r.status .. " for " .. p) end
-      return r:json()
-    end
-    local issue = gh("prova-rs/prova/issues/8")
-    if issue.state ~= "closed" then return false end
-    if issue.state_reason == "not_planned" then return "closed as not planned: keep it" end
-    local rel = gh("prova-rs/prova/releases/latest")   -- closed is merged; released is usable
-    return rel.published_at > issue.closed_at and ("fixed in " .. rel.tag_name)
-  end,
+  when = github.fixed("prova-rs/prova#8"),
 }, "drop the backfill text filter, bump prova to the release named, delete this reminder")
 ```
 
-prova's own releases comment on each issue they fix. One-shot: DUE until you act and delete it. `prova reminders --tags upstream` lists every bandage you
-hold. (Draw-down policies over `account.specs`: `prova learn backlog`.)
+| Builder | Due once |
+|---|---|
+| `github.fixed("o/r#N")` | the latest release's tag contains the commit that closed it (or it closed as not planned) |
+| `github.closed("o/r#N")` / `github.merged("o/r#N")` | the issue or PR closes / the PR merges |
+| `github.released_after("o/r", pin)` | a newer release than `pin` is out (`pin` may be a function that reads it) |
+
+Anything else is `github.api("repos/o/r/…")` in your own condition. GITHUB_TOKEN (or GH_TOKEN)
+lifts the anonymous rate limit; a refusal raises, naming it. Versions compare with `semver`
+(`semver.gt("v0.30.22", pin)`, `semver.satisfies(v, "^1.2")`), the grammar `requires` uses.
+`prova reminders --tags upstream` lists every bandage you hold; delete each once you've acted.
+(Draw-down policies over `account.specs`: `prova learn backlog`.)
 
 ## Reading the account
 

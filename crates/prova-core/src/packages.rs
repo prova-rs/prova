@@ -78,6 +78,9 @@ const BUNDLED: &[(&str, &str)] = &[
     // The Cargo module adapter (docs/plans/module-proofs.md): per-module accounts from one batched
     // nextest, cached by each module's build closure.
     ("prova.cargo", include_str!("packages/prova/cargo.lua")),
+    // Reading GitHub from a condition (is an issue fixed in a release, is a newer release out): the
+    // reminder builders, pure Lua over http and semver.
+    ("prova.github", include_str!("packages/prova/github.lua")),
 ];
 
 /// Install the plugin searcher into `lua`'s `package.searchers`.

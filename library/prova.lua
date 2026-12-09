@@ -420,11 +420,10 @@ function prova.topology(name, scope, factory) end
 ---under test); a lane that promises attention opts in with `heed_reminders = true` in prova.toml
 ---(or `--heed` for one invocation).
 ---```lua
+---local github = require("prova.github")
 ---prova.remind("stay current with prova-redis", {
----  when = function(account)
----    local latest = releases.latest("prova-rs/prova-redis")
----    return semver.gt(latest, "v1") and (latest .. " is out; we pin v1")
----  end,
+---  requires = { "network" },
+---  when = github.released_after("prova-rs/prova-redis", "v1"),  -- or a function(account) of your own
 ---}, "integrate the new release and bump [dependencies]")
 ---```
 ---@param name string
