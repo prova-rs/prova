@@ -146,10 +146,12 @@ pub(super) fn list_plan(col: &Collector, config: &RunConfig) -> mlua::Result<Vec
             let promised = leaf.promises.is_some();
             let backed = !leaf.covers.is_empty();
             let package = leaf.package.clone();
-            leaf.unit
-                .leaf_paths()
-                .into_iter()
-                .map(move |p| ListNode { path: p.to_string(), promised, backed, package: package.clone() })
+            leaf.unit.leaf_paths().into_iter().map(move |p| ListNode {
+                path: p.to_string(),
+                promised,
+                backed,
+                package: package.clone(),
+            })
         })
         .collect())
 }

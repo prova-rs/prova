@@ -830,9 +830,7 @@ fn backfill_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig
     }
     let left_out = |out: &mut dyn FnMut(String)| {
         for (pkg, n) in &by_package {
-            out(format!(
-                "  {n} declared by dependency package `{pkg}` — backed by its own spec, not listed"
-            ));
+            out(format!("  {n} declared by dependency package `{pkg}` — backed by its own spec, not listed"));
         }
     };
     if unbacked.is_empty() {

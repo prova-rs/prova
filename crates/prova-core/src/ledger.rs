@@ -716,7 +716,9 @@ pub fn one_tree(records: &[Record]) -> Result<(), String> {
                     first.run_id, r.run_id
                 ))
             }
-            None => return Err(format!("run {} recorded no tree, so it can't be joined with another record", r.run_id)),
+            None => {
+                return Err(format!("run {} recorded no tree, so it can't be joined with another record", r.run_id))
+            }
         }
     }
     Ok(())
@@ -777,7 +779,9 @@ fn attest_one_over(records: &[Record], binding: &str) -> JointAttested {
     match (red, passed) {
         (Some((outcome, run)), passed_in) => JointAttested::Red { path, outcome, run, passed_in },
         (None, Some(run)) => JointAttested::Yes { path, run },
-        (None, None) if !infra.is_empty() => JointAttested::NoEvidence { path, why: format!("infra in {}", infra.join(", ")) },
+        (None, None) if !infra.is_empty() => {
+            JointAttested::NoEvidence { path, why: format!("infra in {}", infra.join(", ")) }
+        }
         (None, None) => JointAttested::NoEvidence { path, why: absent.join("; ") },
     }
 }
