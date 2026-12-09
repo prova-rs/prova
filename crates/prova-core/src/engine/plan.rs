@@ -192,7 +192,12 @@ pub(super) fn collect_leaves(
             vec![id]
         }
         NodeKind::Test => {
-            let id = push_leaf(leaves, PlanUnit::Test(plan_item(node, ancestors, (inherited.timeout, inherited.idle_timeout))), node, inherited);
+            let id = push_leaf(
+                leaves,
+                PlanUnit::Test(plan_item(node, ancestors, (inherited.timeout, inherited.idle_timeout))),
+                node,
+                inherited,
+            );
             vec![id]
         }
     };
