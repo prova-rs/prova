@@ -21,8 +21,8 @@ function github.fixed(ref) end
 function github.closed(ref) end
 
 --- Due once the pull request "owner/repo#N" is approved: a reviewer's latest review approves and
---- none requests changes. An approval of an earlier head than the PR's current one is said as
---- such, never as current. A merged or closed PR is due too, saying which.
+--- none requests changes, on the PR's current head. An approval only of an earlier head keeps it
+--- watching; beside a current one, it is named as earlier. A merged or closed PR is due, saying which.
 ---@param ref string
 ---@return fun(): string|false
 function github.approved(ref) end

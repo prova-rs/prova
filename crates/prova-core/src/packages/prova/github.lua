@@ -152,9 +152,9 @@ function M.approved(s)
       local also = #earlier > 0 and ("; " .. table.concat(earlier, ", ") .. " approved an earlier head") or ""
       return s .. " approved by " .. table.concat(current, ", ") .. also
     end
-    return #earlier > 0
-      and (s .. " was approved by " .. table.concat(earlier, ", ") .. " on an earlier head, not its current "
-        .. head:sub(1, 12) .. ": ask for a fresh approval")
+    -- An approval only of an earlier head keeps it watching: a lane that acts on DUE would
+    -- otherwise act on a head no one reviewed (H m/81677). The next approval of this head fires it.
+    return false
   end
 end
 

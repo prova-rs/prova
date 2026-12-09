@@ -55,7 +55,7 @@ prova.remind("upstream prova#8", { tags = { "upstream" }, requires = { "network"
 | Builder | Due once |
 |---|---|
 | `github.fixed("o/r#N")` | the latest release's tag contains the commit that closed it (or it closed as not planned) |
-| `github.closed("o/r#N")` / `github.approved(…)` / `github.merged(…)` | it closes / the PR is approved / it merges |
+| `github.closed("o/r#N")` / `github.approved(…)` / `github.merged(…)` | it closes / the PR's current head is approved (an earlier head's approval waits) / it merges |
 | `github.released_after("o/r", pin)` | a newer release than `pin` is out (`pin` may be a function that reads it) |
 
 Anything else is `github.api("repos/o/r/…")` in your own condition. GITHUB_TOKEN (or GH_TOKEN)
