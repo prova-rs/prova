@@ -57,6 +57,11 @@ Bare `attest` fails on any claim that is unbound, or whose covering proof was sk
 deselected, red, still promised, or absent from the recorded run — "0 failed" is not evidence,
 and neither is a proof that never executed. A package with no claims exits 0 and says so.
 
+**Several CI jobs, one gate.** Each job runs a profile with `--record <path>` and uploads it; the
+gating job runs `prova attest --record a.json --record b.json`. A proof that passed in any record is
+evidence, red in any wins, an infra case is neither, and every record must share one tree (a
+narrowed `--tags`/`--node` run records none). Write records outside the checkout.
+
 Note: prova's attestation is deliberately **unsigned** — the threat model is a careless agent,
 not a malicious one (unlike in-toto/sigstore attestations, which are signed statements).
 
