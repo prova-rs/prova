@@ -34,6 +34,12 @@ pub enum Line {
     End {
         tree: Option<String>,
     },
+    /// A source this run rendered from a local checkout (`local = true`): written before the next row,
+    /// so a journal killed after the render still says it. A journal with one never lends a resume:
+    /// its passes are of code no one pushed (H m/81663).
+    Local {
+        source: String,
+    },
 }
 
 /// Who ran, over what.
@@ -76,6 +82,8 @@ pub struct Journal {
     pub rows: Vec<Row>,
     /// `None`: never ended (killed). `Some(None)`: the tree moved during the run.
     pub end: Option<Option<String>>,
+    /// The sources the run rendered from local checkouts, in the order it noted them.
+    pub local: Vec<String>,
 }
 
 impl Journal {
@@ -165,6 +173,8 @@ pub fn new_run_id() -> String {
 /// warning.
 pub struct Writer {
     file: Option<std::fs::File>,
+    /// The run's local-render account, and how many of its sources are already written.
+    local: Option<(prova_core::LocalRenderRegistry, usize)>,
 }
 
 impl Writer {
@@ -175,12 +185,28 @@ impl Writer {
             std::fs::create_dir_all(&dir).ok()?;
             std::fs::File::create(dir.join(file_for(&header.key))).ok()
         });
-        let mut w = Writer { file };
+        let mut w = Writer { file, local: None };
         w.line(&Line::Header(header.clone()));
         w
     }
 
+    /// Write a `local` line for each source the run's account noted since the last row, then every row
+    /// after it: a leaf's row lands only once its render was noted, so the marker always precedes it.
+    pub fn watching_local(mut self, account: prova_core::LocalRenderRegistry) -> Writer {
+        self.local = Some((account, 0));
+        self
+    }
+
     pub fn row(&mut self, row: Row) {
+        let noted = self.local.as_mut().map(|(account, written)| {
+            let all = account.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let new = all[*written..].to_vec();
+            *written = all.len();
+            new
+        });
+        for source in noted.unwrap_or_default() {
+            self.line(&Line::Local { source });
+        }
         self.line(&Line::Row(row));
     }
 
@@ -210,14 +236,16 @@ pub fn load(home: &Home, key: &[String]) -> Option<Journal> {
     };
     let mut rows = Vec::new();
     let mut end = None;
+    let mut local = Vec::new();
     for raw in lines {
         match serde_json::from_str(raw) {
             Ok(Line::Row(r)) => rows.push(r),
             Ok(Line::End { tree }) => end = Some(tree),
+            Ok(Line::Local { source }) => local.push(source),
             Ok(Line::Header(_)) | Err(_) => break,
         }
     }
-    Some(Journal { header, rows, end })
+    Some(Journal { header, rows, end, local })
 }
 
 #[cfg(test)]
@@ -301,6 +329,7 @@ mod tests {
                 row("f › e", "failed", None),
             ],
             end: Some(Some("jj:abc".into())),
+            local: Vec::new(),
         };
         let p = j.passes();
         assert_eq!(p.len(), 2, "only passes are lent — a failure always runs again");
@@ -324,6 +353,7 @@ mod tests {
                 row("f › c", "passed", None),
             ],
             end: Some(Some("jj:abc".into())),
+            local: Vec::new(),
         };
         let f = j.failures();
         assert_eq!(f["f › a"], ("run-2".to_string(), Some("boom".to_string())));
@@ -349,6 +379,7 @@ mod tests {
                 infra
             }],
             end: Some(Some("jj:abc".into())),
+            local: Vec::new(),
         };
         let f = j.failures();
         assert!(!f.contains_key("f › starved"), "an infra failure lends nothing of its own");

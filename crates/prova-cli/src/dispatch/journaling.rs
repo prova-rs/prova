@@ -325,6 +325,12 @@ fn carried(
              bytes. Run the lane, or --last-failed for an inner loop that attests nothing"
         ));
     }
+    if !prior.local.is_empty() {
+        return nothing_to_resume(format!(
+            "{who} rendered local checkouts ({}), code no one pushed, so it lends nothing — run the lane",
+            prior.local.join(", ")
+        ));
+    }
     if prior.end == Some(None) {
         return nothing_to_resume(format!(
             "the tracked tree changed DURING {who}, so its verdicts belong to no single tree"
@@ -352,9 +358,13 @@ fn carried(
 /// end still lends them to the next resume; a leaf that executes after all (an executing leaf
 /// depended on it) is journaled again when it settles, and the later row is the one a reader
 /// believes.
-pub(super) fn open_journal(plan: Option<&JournalPlan>, home: &Option<Home>) -> Option<journal::Writer> {
+pub(super) fn open_journal(
+    plan: Option<&JournalPlan>,
+    home: &Option<Home>,
+    local: &prova_core::LocalRenderRegistry,
+) -> Option<journal::Writer> {
     let (plan, h) = (plan?, home.as_ref()?);
-    let mut writer = journal::Writer::create(h, &plan.header);
+    let mut writer = journal::Writer::create(h, &plan.header).watching_local(local.clone());
     for (path, from) in &plan.reuse {
         writer.row(journal::Row {
             path: path.clone(),
