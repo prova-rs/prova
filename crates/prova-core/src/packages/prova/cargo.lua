@@ -203,6 +203,50 @@ local function target_of(opts)
   return (opts.cwd or prova.root) .. "/target"
 end
 
+--- A shape's face, checked: { argv, cwd, env } as cargo.last and cargo.finished take it, refused by name otherwise.
+local function shape_of(site, shape)
+  if type(shape) ~= "table" or type(shape.argv) ~= "table" or #shape.argv == 0 then
+    error(site .. ": argv is the build's or run's argv, a non-empty list of strings", 3)
+  end
+  for i, a in ipairs(shape.argv) do
+    if type(a) ~= "string" then error(string.format("%s: argv[%d] is a %s, not a string", site, i, type(a)), 3) end
+  end
+  if shape.env ~= nil and type(shape.env) ~= "table" then
+    error(site .. ": env is the environment the shape runs with, a table of strings, not a " .. type(shape.env), 3)
+  end
+  local opts = { cwd = shape.cwd, env = shape.env }
+  return shape_record(target_of(opts), shape.argv, opts), warm_key(opts)
+end
+
+--- The seconds the last finished run of this shape took here, or nil when none has (cold): the one warm record
+--- cargo.conduct keeps (D m/81032), read as conduct reads it. A shape is `argv` and the environment cargo reads from
+--- `env` (CARGO_*, RUST*), in `cwd`'s target dir (`env`'s CARGO_TARGET_DIR, else the process's, else <cwd>/target), and
+--- a record reads only while the toolchain and Cargo.lock it was written under still hold. Hand the answer to
+--- cargo.overrun as `last`:
+---
+---   local last = cargo.last{ argv = build, cwd = root }
+---   local v = cargo.overrun{ bound = "1800s", last = last }
+---@param shape { argv: string[], cwd?: string, env?: table<string, string> }
+---@return number|nil
+function cargo.last(shape)
+  local record, key = shape_of("prova.cargo.last", shape)
+  return warm_seconds(record, key)
+end
+
+--- Record that a run of this shape finished here in `seconds`, so the next cargo.last of it is warm (D m/81032): the
+--- record cargo.conduct writes once its build finishes, written the same way. Call it only for a run that finished
+--- (exit 0); a run that overran or failed records nothing.
+---@param shape { argv: string[], cwd?: string, env?: table<string, string>, seconds: number }
+function cargo.finished(shape)
+  local record, key = shape_of("prova.cargo.finished", shape)
+  local seconds = shape.seconds
+  if type(seconds) ~= "number" or seconds < 0 or seconds ~= seconds or seconds == math.huge then
+    error("prova.cargo.finished: seconds is how long the run took, a number of seconds, not " .. tostring(seconds), 2)
+  end
+  fs.mkdir(record:match("^(.*)/[^/]+$"))
+  fs.write(record, string.format("%sseconds %.3f\n", key, seconds))
+end
+
 --- Conduct `cargo nextest run …` (`argv`, with `shell.run` options `opts`) under the configured hold, the one
 --- implementation of a held conduct (ergon:E/real-swarm-slot-per-leg). A suite whose unit-test leg runs nextest by
 --- hand calls it in place of `shell.run`, so its leg is held as prova.cargo's own conduct is:
@@ -271,8 +315,7 @@ function cargo.conduct(argv, opts, extra)
   -- Read before the build, by value: whether a build of this shape has finished in this target before, and how long
   -- it took.
   local mark = shape_record(target_of(opts), build, opts)
-  local key = warm_key(opts)
-  local last = warm_seconds(mark, key)
+  local last = cargo.last{ argv = build, cwd = opts.cwd, env = opts.env }
   local ok, built = pcall(shell.run, build, build_opts)
   if not ok then
     if tostring(built):find("shell.run timed out after", 1, true) then
@@ -312,10 +355,7 @@ function cargo.conduct(argv, opts, extra)
   if built.code ~= 0 then return built end
   -- A finished build makes the target warm for its shape, with how long it took. Best effort: a record that can't be
   -- written leaves the next overrun read as cold, the host's, as today.
-  pcall(function()
-    fs.mkdir(target_of(opts) .. "/" .. cargo.WARM_MARK)
-    fs.write(mark, string.format("%sseconds %.3f\n", key, built.duration or 0))
-  end)
+  pcall(cargo.finished, { argv = build, cwd = opts.cwd, env = opts.env, seconds = built.duration or 0 })
   -- The conduct's own wall bound, handed to the hold (D's should the-holds-wait-sits-inside-the-conducts-bound), so its
   -- wait for capacity ends, exit 75, well inside it: never killed mid-wait with no junit, read as red.
   local bound = seconds_of(opts.timeout)

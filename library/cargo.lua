@@ -106,4 +106,21 @@ function cargo.conduct(argv, opts, extra) end
 ---@return prova.CargoOverrun
 function cargo.overrun(opts) end
 
+--- The seconds the last finished run of this shape took here, or nil when none has (cold): the one warm record
+--- cargo.conduct keeps, for a leg that builds or runs outside conduct. A shape is `argv` and the CARGO_*/RUST*
+--- environment in `env`, recorded in `cwd`'s target dir, and it reads only while the toolchain and Cargo.lock it was
+--- written under still hold. Hand it to cargo.overrun as `last`.
+--- ```lua
+--- local build = { "cargo", "build", "--workspace", "--all-targets" }
+--- local v = cargo.overrun{ bound = "1800s", last = cargo.last{ argv = build, cwd = root } }
+--- ```
+---@param shape { argv: string[], cwd?: string, env?: table<string, string> }
+---@return number|nil
+function cargo.last(shape) end
+
+--- Record that a run of this shape finished here in `seconds`, so the next cargo.last of it is warm: the record
+--- cargo.conduct writes once its build finishes. Call it only for a run that finished; one that overran records nothing.
+---@param shape { argv: string[], cwd?: string, env?: table<string, string>, seconds: number }
+function cargo.finished(shape) end
+
 return cargo

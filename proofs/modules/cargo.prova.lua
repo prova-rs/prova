@@ -732,3 +732,62 @@ return require("prova.cargo").conduct({ "/bin/sh", "-c", "touch %s" }, {}, { hol
     'extra.build_timeout is the unheld build\'s bound, as "600s", "1.5m", "10m" or seconds, not soon')
   t:expect(fs.exists(mark), "nothing ran"):equals(false)
 end)
+
+--- cargo.last and cargo.finished, the face of conduct's one warm record (D m/81032): a gold run that builds and runs
+--- outside conduct reads and writes the same record, never a copy. Each case runs through prova.bin eval in a temp
+--- checkout, its target dir handed in env, so the subject answers and the host's targets are never touched.
+local function warm_eval(t, body)
+  local dir = t:tempdir()
+  fs.write(dir .. "/Cargo.lock", "# version = 3\n")
+  local code = string.format([[
+local cargo = require("prova.cargo")
+local cwd, env = %q, { CARGO_TARGET_DIR = %q }
+local function last(argv, e) return tostring(cargo.last{ argv = argv, cwd = cwd, env = e or env }) end
+%s]], dir, dir .. "/target", body)
+  local r = shell.run({ prova.bin, "eval", code }, { timeout = "60s" })
+  return r, dir
+end
+
+prova.test("cargo.last is nil for a shape that never finished, and the seconds once cargo.finished records it", function(t)
+  local r = warm_eval(t, [[
+local build = { "cargo", "build", "--workspace" }
+local before = last(build)
+cargo.finished{ argv = build, cwd = cwd, env = env, seconds = 41.5 }
+return before .. " | " .. last(build) .. " | " .. last({ "cargo", "build" }) .. " | "
+  .. last(build, { CARGO_TARGET_DIR = env.CARGO_TARGET_DIR, CARGO_PROFILE_DEV_DEBUG = "0" })]])
+  t:expect(r.code, "prova eval: " .. r.stderr):equals(0)
+  t:expect(r.stdout, "cold, then warm for its own shape only"):contains("nil | 41.5 | nil | nil")
+end)
+
+prova.test("cargo.last reads cold once Cargo.lock changes, as conduct's record does", function(t)
+  local r = warm_eval(t, [[
+local build = { "cargo", "build" }
+cargo.finished{ argv = build, cwd = cwd, env = env, seconds = 12 }
+local warm = last(build)
+local f = io.open(cwd .. "/Cargo.lock", "a"); f:write("# moved\n"); f:close()
+return warm .. " | " .. last(build)]])
+  t:expect(r.code, "prova eval: " .. r.stderr):equals(0)
+  t:expect(r.stdout, "warm, then cold under another lock"):contains("12.0 | nil")
+end)
+
+--- One record: a build cargo.conduct finished is warm to cargo.last, by the build's own argv. Red with conduct keeping
+--- its record anywhere or in any form but the face's.
+prova.test("a build cargo.conduct finished is warm to cargo.last: one record", function(t)
+  local r = warm_eval(t, [[
+local built = cargo.conduct({ "/bin/sh", "-c", "exit 0" }, { cwd = cwd, env = env }, { hold = {} })
+return tostring(built.code) .. " | " .. (cargo.last{ argv = { "/bin/sh", "-c", "exit 0", "--no-run" }, cwd = cwd, env = env } and "warm" or "cold")]])
+  t:expect(r.code, "prova eval: " .. r.stderr):equals(0)
+  t:expect(r.stdout, "conduct's build recorded where the face reads"):contains("0 | warm")
+end)
+
+prova.test("cargo.last and cargo.finished refuse a shape that isn't one, by name", function(t)
+  for _, case in ipairs({
+    { code = 'return require("prova.cargo").last{ argv = {} }', says = "argv is the build's or run's argv" },
+    { code = 'return require("prova.cargo").last{ argv = { "cargo", 7 } }', says = "argv[2] is a number, not a string" },
+    { code = 'return require("prova.cargo").finished{ argv = { "cargo" }, seconds = "fast" }', says = "seconds is how long the run took" },
+  }) do
+    local r = shell.run({ prova.bin, "eval", case.code }, { timeout = "60s" })
+    t:expect(r.code, "refused: " .. case.code):never():equals(0)
+    t:expect(r.stdout .. r.stderr, "names what a shape is"):contains(case.says)
+  end
+end)
