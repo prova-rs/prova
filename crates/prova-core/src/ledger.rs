@@ -672,6 +672,115 @@ pub fn attest(record: &Record, bindings: &[String]) -> Attested {
     }
     Attested::Yes { path: bindings[0].clone() }
 }
+
+/// The verdict for one obligation over several records — one per CI job or leg
+/// (docs/plans/attest-across-records.md). Each variant names the run it speaks for, so a reader can
+/// find the job.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JointAttested {
+    /// Every covering proof passed in at least one record and was red in none. `run` is the run
+    /// that executed the first binding: for a reused pass, the run it was reused FROM.
+    Yes { path: String, run: String },
+    /// A covering proof was red in some record. `passed_in` names a record it passed in, when one
+    /// did: two legs disagreeing is a platform failure, said with both outcomes.
+    Red { path: String, outcome: Executed, run: String, passed_in: Option<String> },
+    /// A covering proof executed in no record. `why` gives each record's own reason, or the runs an
+    /// infra case came from.
+    NoEvidence { path: String, why: String },
+    /// Nothing claims to discharge this address at all.
+    Unbound,
+}
+
+impl JointAttested {
+    pub fn is_attested(&self) -> bool {
+        matches!(self, JointAttested::Yes { .. })
+    }
+}
+
+/// Every record must have run on one tree: a pass on another tree is not evidence for this one. `Err`
+/// names the first record that differs, or the first with no tree at all.
+pub fn one_tree(records: &[Record]) -> Result<(), String> {
+    let Some(first) = records.first() else { return Ok(()) };
+    if records.len() == 1 {
+        return Ok(());
+    }
+    let Some(tree) = first.tree.as_deref() else {
+        return Err(format!("run {} recorded no tree, so it can't be joined with another record", first.run_id));
+    };
+    for r in &records[1..] {
+        match r.tree.as_deref() {
+            Some(t) if t == tree => {}
+            Some(t) => {
+                return Err(format!(
+                    "the records ran on different trees: run {} on {tree}, run {} on {t}",
+                    first.run_id, r.run_id
+                ))
+            }
+            None => return Err(format!("run {} recorded no tree, so it can't be joined with another record", r.run_id)),
+        }
+    }
+    Ok(())
+}
+
+/// Reconcile one obligation address over several records (the callers check [`one_tree`] first).
+///
+/// Per covering proof: red in ANY record wins; otherwise a pass (or reuse) in any record is evidence,
+/// and a skip or deselection elsewhere doesn't veto it. An infra failure (`cause = "infra"`: a missed
+/// slot, a host errno, an unmet `requires` under strict) is neither red nor evidence: the host could
+/// not judge. Across proofs it stays worst-first, as [`attest`] is: two covering proofs are two
+/// things that must hold.
+pub fn attest_over(records: &[Record], bindings: &[String]) -> JointAttested {
+    let mut first_yes: Option<JointAttested> = None;
+    for binding in bindings {
+        let verdict = attest_one_over(records, binding);
+        if !verdict.is_attested() {
+            return verdict;
+        }
+        first_yes.get_or_insert(verdict);
+    }
+    first_yes.unwrap_or(JointAttested::Unbound)
+}
+
+/// One covering proof over every record: red anywhere wins, then a pass anywhere, then infra, then
+/// each record's own reason it did not execute.
+fn attest_one_over(records: &[Record], binding: &str) -> JointAttested {
+    let mut passed: Option<String> = None;
+    let mut red: Option<(Executed, String)> = None;
+    let mut infra: Vec<String> = Vec::new();
+    let mut absent: Vec<String> = Vec::new();
+    for r in records {
+        if let Some(s) = r.skipped.iter().find(|s| s.path == binding) {
+            absent.push(format!("skipped in {}: {}", r.run_id, s.reason));
+            continue;
+        }
+        if r.deselected.iter().any(|d| d == binding) {
+            absent.push(format!("deselected in {}", r.run_id));
+            continue;
+        }
+        match r.executed.get(binding) {
+            Some(Executed::Passed) => {
+                passed.get_or_insert_with(|| r.run_id.clone());
+            }
+            Some(Executed::Reused) => {
+                passed.get_or_insert_with(|| r.reused_from.get(binding).cloned().unwrap_or_else(|| r.run_id.clone()));
+            }
+            Some(Executed::Failed) if r.failures.get(binding).and_then(|f| f.cause.as_deref()) == Some(CAUSE_INFRA) => {
+                infra.push(r.run_id.clone());
+            }
+            Some(&outcome) => {
+                red.get_or_insert_with(|| (outcome, r.run_id.clone()));
+            }
+            None => absent.push(format!("not present in {}", r.run_id)),
+        }
+    }
+    let path = binding.to_string();
+    match (red, passed) {
+        (Some((outcome, run)), passed_in) => JointAttested::Red { path, outcome, run, passed_in },
+        (None, Some(run)) => JointAttested::Yes { path, run },
+        (None, None) if !infra.is_empty() => JointAttested::NoEvidence { path, why: format!("infra in {}", infra.join(", ")) },
+        (None, None) => JointAttested::NoEvidence { path, why: absent.join("; ") },
+    }
+}
 /// The whole account, computed once — every stage of the lifecycle with its count, plus the
 /// debts. The stages, statically: a claim is BOUND when at least one proof covers it. PROMISED is
 /// the open surface across every origin (claim-covering or not — an open promise is owed either

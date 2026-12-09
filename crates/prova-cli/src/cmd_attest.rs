@@ -150,30 +150,59 @@ pub(crate) fn list_reminders(
 ///
 /// Exit 1 when the obligation is not attested; exit 2 for a usage error. The distinction matters in
 /// CI: a missing argument is a broken pipeline, an unattested claim is a real finding.
-pub(crate) fn attest_subcommand(args: Vec<String>) -> ExitCode {
+/// `prova attest`'s arguments: the address, if any, and every `--record` path. `Err` carries the exit
+/// for `--help` (success) or a usage error (config).
+fn attest_args(args: Vec<String>) -> Result<(Option<String>, Vec<PathBuf>), ExitCode> {
     let mut address: Option<String> = None;
-    for arg in args {
+    let mut record_paths: Vec<PathBuf> = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if let Some(path) = arg.strip_prefix("--record=") {
+            record_paths.push(PathBuf::from(path));
+            continue;
+        }
+        if arg == "--record" {
+            match args.next() {
+                Some(path) => record_paths.push(PathBuf::from(path)),
+                None => {
+                    eprintln!("prova: attest: --record needs a path (a record a run emitted with `--record <path>`)");
+                    return Err(crate::exit::config());
+                }
+            }
+            continue;
+        }
         match arg.as_str() {
             "-h" | "--help" => {
                 println!(
-                    "usage: prova attest [<doc.md#claim-id> | <claim-id>]\n\n\
+                    "usage: prova attest [<doc.md#claim-id> | <claim-id>] [--record <path>]...\n\n\
                      Reports whether the proof covering an obligation actually executed in the last\n\
                      recorded run. A skipped, deselected or absent proof attests nothing.\n\n\
                      A bare claim id resolves when exactly one claim carries it; an ambiguous id\n\
                      lists the candidates. With no address at all: reconcile EVERY anchored claim\n\
-                     and exit non-zero unless each one is attested — the CI gate."
+                     and exit non-zero unless each one is attested — the CI gate.\n\n\
+                     --record <path> (repeatable) reads the records runs emitted with `--record`, one\n\
+                     per CI job, instead of the last run: a proof that ran in any of them is evidence,\n\
+                     red in any wins, an infra case is neither, and every record must share one tree."
                 );
-                return ExitCode::SUCCESS;
+                return Err(ExitCode::SUCCESS);
             }
             other if !other.starts_with('-') && address.is_none() => {
                 address = Some(other.to_string());
             }
             other => {
                 eprintln!("prova: attest: unexpected argument {other:?}\nusage: prova attest [<doc.md#claim-id>]");
-                return crate::exit::config();
+                return Err(crate::exit::config());
             }
         }
     }
+    Ok((address, record_paths))
+}
+
+pub(crate) fn attest_subcommand(args: Vec<String>) -> ExitCode {
+    let (address, record_paths) = match attest_args(args) {
+        Ok(parsed) => parsed,
+        Err(code) => return code,
+    };
 
     let home = match resolve_home(None) {
         Ok(h) => h,
@@ -185,6 +214,15 @@ pub(crate) fn attest_subcommand(args: Vec<String>) -> ExitCode {
         Ok(pair) => pair,
         Err(code) => return code,
     };
+
+    // Named records: the gate's evidence is exactly what the command line names — never the last run
+    // mixed in silently, never a record quietly dropped (docs/plans/attest-across-records.md).
+    if !record_paths.is_empty() {
+        return match load_named_records(&record_paths) {
+            Ok(records) => attest_over_records(&home, &manifest, &packages_resolved, address, &records),
+            Err(code) => code,
+        };
+    }
 
     // No address: the pipeline's question. Reconcile the whole account into one exit code.
     let Some(address) = address else {
@@ -559,6 +597,116 @@ pub(crate) fn attest_all(
     }
     println!("\n  {attested} of {} attested", claims.len());
     if attested == claims.len() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// Read every record `--record` named, refusing (config) on one that can't be read and on records of
+/// different trees: a job that failed to emit its record must not shrink the evidence, and a pass on
+/// another tree is not evidence for this one.
+fn load_named_records(paths: &[PathBuf]) -> Result<Vec<prova_core::ledger::Record>, ExitCode> {
+    let mut records = Vec::new();
+    for path in paths {
+        match prova_core::ledger::read_record(path) {
+            Ok(r) => records.push(r),
+            Err(e) => {
+                println!("prova: attest — {e}");
+                println!("  a named record that can't be read is refused, not skipped: a job that failed to emit its record must not shrink the evidence");
+                return Err(crate::exit::config());
+            }
+        }
+    }
+    if let Err(e) = prova_core::ledger::one_tree(&records) {
+        println!("prova: attest — {e}");
+        println!("  records are joined only over one tree: a pass on another tree is not evidence for this one");
+        return Err(crate::exit::config());
+    }
+    Ok(records)
+}
+
+/// The claim addresses `attest --record` answers for: the one addressed, or every anchored claim.
+/// `Ok(empty)` means no claims are declared, which is said and exits 0, as `attest_all` does.
+fn joint_addresses(home: &home::Home, manifest: &Manifest, address: Option<String>) -> Result<Vec<String>, ExitCode> {
+    match address {
+        Some(a) if a.starts_with("junit:") => {
+            println!("prova: attest — a deputed address (junit:…) reads the last run only; --record joins claims");
+            Err(crate::exit::config())
+        }
+        Some(a) => resolve_claim_address(home, manifest, a).map(|a| vec![a]),
+        None => {
+            let docs = spec_scan_roots(manifest);
+            let scanned = claims::scan(&home.dir, &docs).map_err(|e| {
+                eprintln!("prova: {e}");
+                ExitCode::FAILURE
+            })?;
+            Ok(scanned.iter().filter(|c| c.kind == claims::Kind::Claim).map(|c| c.address.clone()).collect())
+        }
+    }
+}
+
+/// `prova attest [--address] --record <path>...`: the claims (all of them, or the one addressed) over
+/// several records, joined by `ledger::attest_over`. One line per claim, naming the run that speaks.
+fn attest_over_records(
+    home: &home::Home,
+    manifest: &Manifest,
+    packages_resolved: &packages::ResolvedPackages,
+    address: Option<String>,
+    records: &[prova_core::ledger::Record],
+) -> ExitCode {
+    use prova_core::ledger::JointAttested;
+    let addresses = match joint_addresses(home, manifest, address) {
+        Ok(a) => a,
+        Err(code) => return code,
+    };
+    if addresses.is_empty() {
+        println!(
+            "prova: attest — no claims declared here (no `[specs]` docs, or no `<!-- claim: id -->` anchors); nothing to gate on"
+        );
+        return ExitCode::SUCCESS;
+    }
+    let proofs = match collect_obligations(home, manifest, packages_resolved) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("prova: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("prova: attest — {} claim(s) over {} record(s)", addresses.len(), records.len());
+    let mut attested = 0usize;
+    for address in &addresses {
+        let bindings: Vec<String> = proofs
+            .iter()
+            .filter(|p| p.covers.iter().any(|c| claims::split_pin(c).0 == *address))
+            .map(|p| p.path.clone())
+            .collect();
+        match prova_core::ledger::attest_over(records, &bindings) {
+            JointAttested::Yes { path, run } => {
+                attested += 1;
+                println!("  ATTESTED  {address}  — {path} ({run})");
+            }
+            JointAttested::Red { path, outcome, run, passed_in } => {
+                let what = match outcome {
+                    prova_core::ledger::Executed::Promised => "is an open promise",
+                    prova_core::ledger::Executed::Flaky => "is flaky",
+                    _ => "failed",
+                };
+                match passed_in {
+                    Some(ok) => println!("  NOT       {address}  — {path} passed in {ok}, {what} in {run}"),
+                    None => println!("  NOT       {address}  — {path} {what} in {run}"),
+                }
+            }
+            JointAttested::NoEvidence { path, why } => {
+                println!("  NOT       {address}  — {path} did not execute ({why})");
+            }
+            JointAttested::Unbound => {
+                println!("  NOT       {address}  — no proof declares `covers` for it");
+            }
+        }
+    }
+    println!("\n  {attested} of {} attested", addresses.len());
+    if attested == addresses.len() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
