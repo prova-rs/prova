@@ -83,8 +83,8 @@ out of `owed` entirely until you `prova specs promote` it. See `prova learn back
 
 ## The other direction — backfill
 
-The mirror of `owed` (claim → proof) runs proof → claim: `prova specs backfill` lists every proof no
-claim backs (empty `covers`) and gates — a red→green worklist for full spec-coverage. It names the
-proof; you anchor the claim that means something (never auto-stubbed — that would be vacuous prose).
+The mirror of `owed` runs proof → claim: `prova specs backfill` lists every proof no claim backs
+(empty `covers`) and gates. It names the proof; you anchor the claim (never auto-stubbed). Proofs a
+dependency package declares (a standards package's rules) are counted by package, not listed or gated.
 
 See also: `prova learn spec` (the prose layer) · `prova learn evidence` (the account they roll into)

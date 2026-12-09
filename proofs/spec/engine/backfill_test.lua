@@ -49,3 +49,48 @@ prova.test("bare", function(t) t:expect(1):equals(1) end)
   t:expect(fs.exists(proj .. "/.prova/var"), "backfill records no run state"):equals(false)
   t:expect(fs.exists(proj .. "/docs"), "backfill fabricates no spec doc"):equals(false)
 end)
+
+-- A dependency package that declares proofs on the consumer's behalf (a standards package's
+-- `require("standards").check {}`) answers for its rules in its own repository, against its own
+-- spec. Its rows are not the consumer's to back: listing them made every adopter's backfill red
+-- until it text-matched the package's group name away, which breaks when the group is renamed.
+local function mkconsumer(ctx)
+  local proj = ctx:tempdir() .. "/consumer"
+  fs.mkdir(proj .. "/proofs")
+  fs.mkdir(proj .. "/standards")
+  fs.write(proj .. "/prova.toml", '[run]\nproofs = ["proofs"]\n\n[dependencies]\nstandards = "./standards"\n')
+  fs.write(proj .. "/standards/init.lua", [[
+return {
+  check = function()
+    prova.group("the standards", function(g)
+      g:test("a rule the package owns", function(t) t:expect(1):equals(1) end)
+    end)
+  end,
+}
+]])
+  fs.write(proj .. "/proofs/repo_test.lua", [[
+require("standards").check()
+prova.test("the consumer's own proof", function(t) t:expect(1):equals(1) end)
+]])
+  return proj
+end
+
+prova.test("backfill leaves out the proofs a dependency package declares, and says how many", function(t)
+  local proj = mkconsumer(t)
+  local r = shell.run(prova.bin .. " specs backfill", { cwd = proj, merge_stderr = true })
+  t:expect(r.code, "the consumer's own unbacked proof still gates"):equals(1)
+  t:expect(r.stdout, "the consumer's own proof is named"):contains("the consumer's own proof")
+  t:expect(r.stdout, "a package's rule is not the consumer's to back"):never():contains("UNBACKED  the standards")
+  t:expect(r.stdout, "what was left out is said, by package"):contains("1 declared by dependency package `standards`")
+end)
+
+prova.test("backfill is complete when only a dependency package's proofs are unbacked", function(t)
+  local proj = mkconsumer(t)
+  fs.write(proj .. "/proofs/repo_test.lua", [[
+require("standards").check()
+prova.test("the consumer's own proof", { covers = "docs/x.md#a" }, function(t) t:expect(1):equals(1) end)
+]])
+  local r = shell.run(prova.bin .. " specs backfill", { cwd = proj, merge_stderr = true })
+  t:expect(r.code, "a package's rows alone do not gate"):equals(0)
+  t:expect(r.stdout):contains("every proof is backed")
+end)

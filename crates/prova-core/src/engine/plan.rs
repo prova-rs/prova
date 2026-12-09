@@ -110,6 +110,9 @@ pub(super) struct Leaf {
     pub(super) inputs: Vec<String>,
     /// Effective `tools` (own + every enclosing group's): command lines whose stdout joins the key.
     pub(super) tools: Vec<String>,
+    /// The dependency package that declared this leaf (see `Node::package`); `None` for the
+    /// project's own. Backfill leaves a package's leaves out: they answer to its own spec.
+    pub(super) package: Option<String>,
 }
 
 /// Group-level options that flow down to every contained leaf: `depends_on`, `locks`, `serial`,
@@ -236,6 +239,7 @@ pub(super) fn push_leaf(leaves: &mut Vec<Leaf>, unit: PlanUnit, node: &Node, inh
         promises: node.opts.promises.clone(),
         inputs,
         tools,
+        package: node.package.clone(),
     });
     id
 }
