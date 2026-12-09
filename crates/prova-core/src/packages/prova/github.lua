@@ -69,21 +69,28 @@ end
 
 -- The commit that closed an issue: the last "closed" event that names one, across every page of
 -- events (a long-lived issue has more than one), so a reopen and a later close are both seen.
--- Bounded: GitHub serves an issue's events up to page 30 (3000 events); past that it refuses, so a
--- page that is still full there is said, never looped on.
-local EVENT_PAGES = 30
+-- Every item of a paged list, in order. Bounded: GitHub serves a list up to page 30 (3000 items);
+-- past that it refuses, so a page still full there is said, never looped on.
+local PAGES = 30
 
+local function all_pages(path)
+  local items = {}
+  for page = 1, PAGES do
+    local batch = M.api(path .. "?per_page=100&page=" .. page)
+    for _, x in ipairs(batch) do items[#items + 1] = x end
+    if #batch < 100 then return items end
+  end
+  error("github: " .. path .. " has more than " .. PAGES * 100 .. " entries; it can't be read whole", 0)
+end
+
+-- The commit that closed an issue: the last "closed" event that names one, across every page of
+-- events, so a reopen and a later close are both seen.
 local function closing_commit(repo, n)
   local sha
-  for page = 1, EVENT_PAGES do
-    local events = M.api("repos/" .. repo .. "/issues/" .. n .. "/events?per_page=100&page=" .. page)
-    for _, e in ipairs(events) do
-      if e.event == "closed" then sha = e.commit_id end
-    end
-    if #events < 100 then return sha end
+  for _, e in ipairs(all_pages("repos/" .. repo .. "/issues/" .. n .. "/events")) do
+    if e.event == "closed" then sha = e.commit_id end
   end
-  error("github: " .. repo .. "#" .. n .. " has more than " .. EVENT_PAGES * 100
-    .. " events; its closing commit can't be read", 0)
+  return sha
 end
 
 -- Like M.contains, but a commit the repository doesn't have (a fork's, or another repository's
@@ -110,6 +117,32 @@ function M.merged(s)
   return function()
     local pr = M.api("repos/" .. repo .. "/pulls/" .. n)
     return pr.merged_at ~= nil and pr.merged_at ~= json.null and (s .. " merged")
+  end
+end
+
+--- Due once the pull request "owner/repo#N" is approved: some reviewer's latest review approves
+--- and no reviewer's latest review requests changes (a dismissed review counts for neither). A
+--- merged or closed PR is due too, saying so, since there is nothing left to approve.
+function M.approved(s)
+  local repo, n = ref(s)
+  return function()
+    local pr = M.api("repos/" .. repo .. "/pulls/" .. n)
+    if pr.state == "closed" then
+      local merged = pr.merged_at ~= nil and pr.merged_at ~= json.null
+      return s .. (merged and " merged" or " was closed unmerged")
+    end
+    local latest = {}
+    for _, r in ipairs(all_pages("repos/" .. repo .. "/pulls/" .. n .. "/reviews")) do
+      local who = r.user and r.user.login
+      if who and r.state ~= "COMMENTED" and r.state ~= "PENDING" then latest[who] = r.state end
+    end
+    local approvers = {}
+    for who, state in pairs(latest) do
+      if state == "CHANGES_REQUESTED" then return false end
+      if state == "APPROVED" then approvers[#approvers + 1] = who end
+    end
+    table.sort(approvers)
+    return #approvers > 0 and (s .. " approved by " .. table.concat(approvers, ", "))
   end
 end
 
