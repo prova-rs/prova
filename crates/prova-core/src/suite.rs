@@ -74,6 +74,7 @@ enum OwnedEvent {
         line: Option<u32>,
         promise_reason: Option<String>,
         infra: Option<crate::ledger::Infra>,
+        tags: Vec<String>,
     },
 }
 
@@ -90,19 +91,29 @@ impl Reporter for ChannelReporter {
             Event::Advised { path, family, was, now } => {
                 OwnedEvent::Advised { path: (*path).to_string(), family: (*family).to_string(), was: *was, now: *now }
             }
-            Event::NodeFinished { path, outcome, duration, assertions, message, file, line, promise_reason, infra } => {
-                OwnedEvent::NodeFinished {
-                    path: (*path).to_string(),
-                    outcome: *outcome,
-                    duration: *duration,
-                    assertions: *assertions,
-                    message: message.map(str::to_string),
-                    file: file.map(str::to_string),
-                    line: *line,
-                    promise_reason: promise_reason.map(str::to_string),
-                    infra: infra.cloned(),
-                }
-            }
+            Event::NodeFinished {
+                path,
+                outcome,
+                duration,
+                assertions,
+                message,
+                file,
+                line,
+                promise_reason,
+                infra,
+                tags,
+            } => OwnedEvent::NodeFinished {
+                path: (*path).to_string(),
+                outcome: *outcome,
+                duration: *duration,
+                assertions: *assertions,
+                message: message.map(str::to_string),
+                file: file.map(str::to_string),
+                line: *line,
+                promise_reason: promise_reason.map(str::to_string),
+                infra: infra.cloned(),
+                tags: tags.to_vec(),
+            },
             Event::RunStarted | Event::RunFinished { .. } => return,
         };
         // A closed receiver only happens if the coordinator has already torn down; drop silently.
@@ -333,6 +344,7 @@ fn run_pooled(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunConfig)
                             line: None,
                             promise_reason: None,
                             infra: None,
+                            tags: &[],
                         });
                     }
                 }
@@ -403,6 +415,7 @@ fn forward(reporter: &mut dyn Reporter, summary: &mut Summary, event: OwnedEvent
             line,
             promise_reason,
             infra,
+            tags,
         } => {
             summary.tally(outcome);
             reporter.event(&Event::NodeFinished {
@@ -415,6 +428,7 @@ fn forward(reporter: &mut dyn Reporter, summary: &mut Summary, event: OwnedEvent
                 line,
                 promise_reason: promise_reason.as_deref(),
                 infra: infra.as_ref(),
+                tags: &tags,
             });
         }
     }
@@ -434,5 +448,6 @@ fn report_suite_error(reporter: &mut dyn Reporter, summary: &mut Summary, suite:
         line: None,
         promise_reason: None,
         infra: None,
+        tags: &[],
     });
 }

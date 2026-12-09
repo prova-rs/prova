@@ -451,6 +451,9 @@ pub enum Event<'a> {
         /// The first line of a `prova.infra(msg)` failure: its cause is the environment's, typed by
         /// the error itself, never inferred from a message (E m/11669, D m/11771). `None` otherwise.
         infra: Option<&'a crate::ledger::Infra>,
+        /// The leaf's effective tags (its own and its groups'), as `--tags` selects by them, so a reader of the
+        /// stream counts a row by its tag: the gold run's `claim:<id>` (D m/80582). Empty for a synthetic node.
+        tags: &'a [String],
     },
     RunFinished {
         summary: &'a Summary,
@@ -594,7 +597,18 @@ pub fn event_to_json(event: &Event) -> serde_json::Value {
         Event::Advised { path, family, was, now } => {
             json!({ "type": "advice", "path": path, "family": family, "was": was, "now": now })
         }
-        Event::NodeFinished { path, outcome, duration, assertions, message, file, line, promise_reason, infra } => {
+        Event::NodeFinished {
+            path,
+            outcome,
+            duration,
+            assertions,
+            message,
+            file,
+            line,
+            promise_reason,
+            infra,
+            tags,
+        } => {
             let cause_line = infra.map(|i| i.line.as_str());
             let infra_kind = infra.and_then(|i| i.kind.as_deref());
             json!({
@@ -610,6 +624,7 @@ pub fn event_to_json(event: &Event) -> serde_json::Value {
                 "cause": cause_line.as_ref().map(|_| "infra"),
                 "cause_line": cause_line,
                 "infra_kind": infra_kind,
+                "tags": tags,
             })
         }
         Event::RunFinished { summary } => json!({
@@ -975,6 +990,7 @@ mod tests {
             line: Some(12),
             promise_reason: None,
             infra: None,
+            tags: &[],
         });
         reporter.event(&Event::NodeFinished {
             path: "orders › rejects <bad> & \"quoted\"",
@@ -986,6 +1002,7 @@ mod tests {
             line: Some(31),
             promise_reason: None,
             infra: None,
+            tags: &[],
         });
         reporter.event(&Event::NodeFinished {
             path: "top-level check",
@@ -997,6 +1014,7 @@ mod tests {
             line: None,
             promise_reason: None,
             infra: None,
+            tags: &[],
         });
         reporter.event(&Event::NodeFinished {
             path: "formats › json round-trips",
@@ -1008,6 +1026,7 @@ mod tests {
             line: Some(7),
             promise_reason: Some("api-freeze §1"),
             infra: None,
+            tags: &[],
         });
         let summary = Summary {
             passed: 1,
