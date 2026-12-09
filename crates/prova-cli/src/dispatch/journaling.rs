@@ -148,6 +148,13 @@ pub(super) fn plan_journal(
         }
         return Ok(None);
     }
+    if archetect_local() {
+        if cli.resume {
+            return refuse("--archetect-local (ARCHETECT_LOCAL) renders checkouts no one pushed: a run under it neither resumes nor lends");
+        }
+        untreed("--archetect-local renders checkouts no one pushed, so it keeps no journal");
+        return Ok(None);
+    }
     if cli.resume && cli.update_baseline.is_some() {
         return refuse(
             "--update-baseline banks this run's measurements, and a reused test took none — bank \
@@ -268,6 +275,8 @@ fn plan_input_reuse(
         Some("--dep judges against a dependency version no declared input can see — run without it")
     } else if cli.update_baseline.is_some() {
         Some("--update-baseline banks this run's measurements, and a reused test took none")
+    } else if archetect_local() {
+        Some("--archetect-local (ARCHETECT_LOCAL) renders checkouts no one pushed, which no declared input can see")
     } else {
         None
     };
@@ -397,6 +406,13 @@ pub(super) fn settle(
     // belong to no tree: ended without one, it never lends a failure to the next run's flake watch,
     // and a refused attempt can never pair with a later pass to make a flake (L, 2026-11-11).
     let tree = tree.filter(|_| !prova_core::admission_refused());
+    // A `local = true` render, known only once it ran, proved code no one pushed: the journal ends
+    // with no tree, so no resume lends its passes, and none is filed for --reuse (H m/81652).
+    let local = !config.local_render_registry().lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty();
+    if local && tree.is_some() {
+        untreed("it rendered local checkouts (`local = true`), which no one pushed");
+    }
+    let tree = tree.filter(|_| !local);
     // A planted run's tree is the clean tree's fingerprint plus the patch's digest (crate::plant): never
     // the clean tree's own, so it is no reuse key for --resume, --reuse or the flake ledger.
     let tree = match &cli.plant {
@@ -445,6 +461,9 @@ fn file_input_passes(
     if cli.update_snapshots {
         return;
     }
+    if !config.local_render_registry().lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty() {
+        return; // it rendered unpushed checkouts: no later run may carry its passes (H m/81652)
+    }
     let passed: std::collections::BTreeSet<String> =
         executed.iter().filter(|(_, e)| **e == record::Executed::Passed).map(|(p, _)| p.clone()).collect();
     // When the run began, handed to the dep-info expansion (rule 3): its duration back from now,
@@ -462,6 +481,12 @@ fn file_input_passes(
         let at = ir.store.location(prova_core::StateKind::Reuse);
         eprintln!("prova: --reuse store {at} could not be written ({e}); passes not filed");
     }
+}
+
+/// Whether the run asked archetect for local checkouts for every render (`--archetect-local` sets
+/// it), read as archetect reads it.
+fn archetect_local() -> bool {
+    std::env::var("ARCHETECT_LOCAL").is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes"))
 }
 
 /// Said once on stderr when a run will record no tree, with why: a reader of the run (Themis's red
