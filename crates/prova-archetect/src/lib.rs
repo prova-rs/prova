@@ -68,6 +68,23 @@ function archetect.verify(a, b)
   local label = spec.name or "archetype"
   local timeout = spec.timeout or "600s"
 
+  -- `covers` lets a render-shape check back a claim, like any test's. A string or a list covers
+  -- every check this call registers; a table keyed by check names each one's own.
+  local CHECKS = { layout = true, fully_rendered = true, yaml = true, build = true }
+  local covers = spec.covers
+  local per_check = type(covers) == "table" and covers[1] == nil and next(covers) ~= nil
+  if per_check then
+    for k in pairs(covers) do
+      assert(CHECKS[k], "archetect.verify: covers." .. tostring(k)
+        .. " names no check; the checks are layout, fully_rendered, yaml and build")
+    end
+  end
+  local function opts(check, extra)
+    local o = extra or {}
+    if per_check then o.covers = covers[check] else o.covers = covers end
+    return o
+  end
+
   -- One-shot form: render once (headless by default); every check below shares this output.
   if rendered == nil then
     rendered = prova.fixture(label .. ":render", spec.scope or Scope.File, function(ctx)
@@ -76,6 +93,7 @@ function archetect.verify(a, b)
         answers = spec.answers,
         switches = spec.switches,
         defaults = spec.defaults ~= false,
+        ["local"] = spec["local"],
         destination = ctx:tempdir(),
       }
     end)
@@ -91,7 +109,7 @@ function archetect.verify(a, b)
   prova.describe(label, function()
     if (spec.expected_files and #spec.expected_files > 0)
        or (spec.absent_files and #spec.absent_files > 0) then
-      prova.test("layout", function(t)
+      prova.test("layout", opts("layout"), function(t)
         local p = project(t)
         t:expect_all(function()
           for _, f in ipairs(spec.expected_files or {}) do
@@ -105,13 +123,13 @@ function archetect.verify(a, b)
     end
 
     if spec.fully_rendered ~= false then
-      prova.test("fully rendered", function(t)
+      prova.test("fully rendered", opts("fully_rendered"), function(t)
         t:expect(project(t)):is_fully_rendered()
       end)
     end
 
     if spec.yaml_globs and #spec.yaml_globs > 0 then
-      prova.test("yaml manifests parse", function(t)
+      prova.test("yaml manifests parse", opts("yaml"), function(t)
         local root = project(t).path
         for _, g in ipairs(spec.yaml_globs) do
           local matches = fs.glob(root, g)
@@ -124,7 +142,7 @@ function archetect.verify(a, b)
     end
 
     if spec.build_steps and #spec.build_steps > 0 then
-      prova.test("build", { requires = spec.requires or {}, tags = { "build" }, timeout = timeout }, function(t)
+      prova.test("build", opts("build", { requires = spec.requires or {}, tags = { "build" }, timeout = timeout }), function(t)
         local p = project(t)
         for _, step in ipairs(spec.build_steps) do
           local cmd = type(step) == "table" and table.concat(step, " ") or step
@@ -152,8 +170,10 @@ fn render(lua: &Lua, opts: Table) -> mlua::Result<Table> {
         Some(d) => PathBuf::from(d),
         None => temp_destination().map_err(|e| mlua::Error::RuntimeError(format!("archetect.render tempdir: {e}")))?,
     };
+    let local =
+        local_mode(opts.get::<Option<bool>>("local")?, |k| std::env::var(k).ok()).map_err(mlua::Error::RuntimeError)?;
 
-    let writes = render_on_thread(source, destination.clone(), answers, switches, use_defaults)
+    let writes = render_on_thread(source, destination.clone(), answers, switches, use_defaults, local)
         .map_err(mlua::Error::RuntimeError)?;
 
     let handle = path_handle(lua, destination.to_string_lossy().into_owned())?;
@@ -205,9 +225,10 @@ fn render_on_thread(
     answers: ContextMap,
     switches: Vec<String>,
     use_defaults: bool,
+    local: bool,
 ) -> Result<Vec<String>, String> {
     std::thread::spawn(move || {
-        render_headless(&source, &destination, answers, switches, use_defaults).map_err(|e| e.to_string())
+        render_headless_with(&source, &destination, answers, switches, use_defaults, local).map_err(|e| e.to_string())
     })
     .join()
     .map_err(|_| "archetect render thread panicked".to_string())?
@@ -229,6 +250,88 @@ pub fn render_headless(
     switches: Vec<String>,
     use_defaults: bool,
 ) -> Result<Vec<String>, ArchetectError> {
+    render_headless_with(source, destination, answers, switches, use_defaults, false)
+}
+
+/// Whether a render uses the author's local checkouts, archetect's `-l`: the call's `local` when it
+/// says, else `ARCHETECT_LOCAL` (what `-l` and `prova --local` set). Never in CI: a CI run that
+/// rendered a checkout on someone's disk would prove code no one pushed.
+fn local_mode(asked: Option<bool>, env: impl Fn(&str) -> Option<String>) -> Result<bool, String> {
+    let truthy = |v: Option<String>| v.is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes"));
+    let local = asked.unwrap_or_else(|| truthy(env("ARCHETECT_LOCAL")));
+    if local && truthy(env("CI")) {
+        return Err("archetect.render: local mode is refused in CI (CI is set): it renders checkouts on \
+                    this machine, not the sources CI fetched. Drop `local = true`, `--local` or \
+                    ARCHETECT_LOCAL from the CI run"
+            .into());
+    }
+    Ok(local)
+}
+
+/// The `locals.paths` archetect's own `-l` would use: the user configuration file, then each
+/// `etc.d/*.yaml` in name order, the last that sets them winning (archetect's precedence). Only
+/// `locals` is read: the rest of the user's configuration (answers, switches, catalogs) stays out
+/// of a proof's render, as it always has.
+fn user_locals(config_file: &Path, etc_d: &Path) -> Result<Vec<String>, String> {
+    let mut files = vec![config_file.to_path_buf()];
+    if let Ok(entries) = std::fs::read_dir(etc_d) {
+        let mut more: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| matches!(p.extension().and_then(|x| x.to_str()), Some("yaml" | "yml")))
+            .collect();
+        more.sort();
+        files.extend(more);
+    }
+    let mut paths = None;
+    for file in &files {
+        let Ok(text) = std::fs::read_to_string(file) else { continue };
+        let doc: serde_yaml::Value = serde_yaml::from_str(&text)
+            .map_err(|e| format!("archetect.render: {} is not YAML: {e}", file.display()))?;
+        if let Some(list) = doc.get("locals").and_then(|l| l.get("paths")).and_then(|p| p.as_sequence()) {
+            paths = Some(list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect::<Vec<_>>());
+        }
+    }
+    match paths {
+        Some(p) if !p.is_empty() => Ok(p),
+        _ => Err(format!(
+            "archetect.render: local mode found no `locals.paths` in {} or {}/*.yaml; set them as for \
+             `archetect -l` (locals: {{ paths: [~/src] }})",
+            config_file.display(),
+            etc_d.display()
+        )),
+    }
+}
+
+/// A headless configuration, with locals switched on from the user's own when `local`.
+fn configuration(local: bool, layout: &XdgSystemLayout) -> Result<Configuration, ArchetectError> {
+    use archetect_core::system::SystemLayout;
+    if !local {
+        return Ok(Configuration::default().with_headless(true));
+    }
+    let paths = user_locals(layout.configuration_path().as_std_path(), layout.etc_d_dir().as_std_path())
+        .map_err(ArchetectError::GeneralError)?;
+    let mut doc = serde_yaml::to_value(Configuration::default())
+        .map_err(|e| ArchetectError::GeneralError(format!("archetect configuration: {e}")))?;
+    let mut locals = serde_yaml::Mapping::new();
+    locals.insert("enabled".into(), true.into());
+    locals.insert("paths".into(), paths.into_iter().map(serde_yaml::Value::from).collect::<Vec<_>>().into());
+    if let Some(map) = doc.as_mapping_mut() {
+        map.insert("locals".into(), locals.into());
+    }
+    let configuration: Configuration = serde_yaml::from_value(doc)
+        .map_err(|e| ArchetectError::GeneralError(format!("archetect configuration: {e}")))?;
+    Ok(configuration.with_headless(true))
+}
+
+/// `render_headless`, optionally in local mode (`local_mode`).
+pub fn render_headless_with(
+    source: &str,
+    destination: &Path,
+    answers: ContextMap,
+    switches: Vec<String>,
+    use_defaults: bool,
+    local: bool,
+) -> Result<Vec<String>, ArchetectError> {
     let dest = Utf8PathBuf::from_path_buf(destination.to_path_buf())
         .map_err(|_| ArchetectError::GeneralError("non-UTF-8 destination".into()))?;
 
@@ -243,8 +346,6 @@ pub fn render_headless(
         last_diag: diag.clone(),
     };
 
-    let configuration = Configuration::default().with_headless(true);
-
     // Archetect's real XDG layout, so archetype sources + catalog libraries fetch and cache where a
     // normal archetect install keeps them — and the shared TTL + remote-hash freshness gate persists
     // across runs instead of re-cloning every invocation. Matches `render_interactive`; a fixed XDG
@@ -252,6 +353,7 @@ pub fn render_headless(
     // so a test that isolates the cache gets an isolated archetype cache.)
     let layout =
         XdgSystemLayout::new().map_err(|e| ArchetectError::GeneralError(format!("archetect system layout: {e}")))?;
+    let configuration = configuration(local, &layout)?;
 
     let archetect = Archetect::builder()
         .with_driver(handle)
@@ -547,4 +649,40 @@ fn temp_destination() -> std::io::Result<PathBuf> {
     path.push(format!("prova-render-{}-{}-{}", std::process::id(), nanos, n));
     std::fs::create_dir_all(&path)?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod local_mode_tests {
+    use super::{local_mode, user_locals};
+
+    fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        move |k| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
+    }
+
+    #[test]
+    fn local_mode_is_asked_or_read_from_archetect_local_and_refused_in_ci() {
+        assert_eq!(local_mode(None, env(&[])), Ok(false));
+        assert_eq!(local_mode(Some(true), env(&[])), Ok(true));
+        assert_eq!(local_mode(None, env(&[("ARCHETECT_LOCAL", "1")])), Ok(true));
+        assert_eq!(local_mode(Some(false), env(&[("ARCHETECT_LOCAL", "1")])), Ok(false));
+        assert!(local_mode(Some(true), env(&[("CI", "true")])).unwrap_err().contains("refused in CI"));
+        assert_eq!(local_mode(None, env(&[("CI", "true")])), Ok(false), "CI alone never refuses");
+    }
+
+    #[test]
+    fn locals_come_from_the_user_config_and_etc_d_the_last_winning() {
+        let dir = std::env::temp_dir().join(format!("prova-locals-{}", std::process::id()));
+        let etc = dir.join("etc.d");
+        std::fs::create_dir_all(&etc).unwrap();
+        let cfg = dir.join("archetect.yaml");
+        std::fs::write(&cfg, "locals:\n  paths: [~/a]\nanswers: { x: 1 }\n").unwrap();
+        assert_eq!(user_locals(&cfg, &etc), Ok(vec!["~/a".to_string()]));
+        std::fs::write(etc.join("20-mine.yaml"), "locals:\n  paths: [~/b, ~/c]\n").unwrap();
+        std::fs::write(etc.join("10-team.yaml"), "locals:\n  paths: [~/z]\n").unwrap();
+        assert_eq!(user_locals(&cfg, &etc), Ok(vec!["~/b".to_string(), "~/c".to_string()]));
+        std::fs::write(&cfg, "answers: { x: 1 }\n").unwrap();
+        std::fs::remove_dir_all(&etc).unwrap();
+        assert!(user_locals(&cfg, &etc).unwrap_err().contains("no `locals.paths`"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

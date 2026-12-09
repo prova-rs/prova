@@ -367,6 +367,8 @@ options:
   -q, --quiet               only print failures, the recap, and the summary
       --heed[=SEL,...]      fail the run on DUE reminders — bare heeds all; =SEL heeds only those
                             matching a reminder name/tag. Ad-hoc form of a profile's `heed`
+      --local               archetect renders use your local checkouts (archetect's -l, from your
+                            archetect config's locals.paths); refused under CI
       --junit PATH          also write a JUnit XML report to PATH (for CI; composes with --format)
       --gha auto|on|off     GitHub Actions annotations + step summary (default auto: when in GHA)
   -j, --jobs N              run up to N units concurrently — tests contending on one tool

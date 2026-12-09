@@ -368,6 +368,10 @@ impl Cli {
             // Promote this one invocation to heed the attention account — the ad-hoc form of the
             // manifest's `heed`; like every guarantee it can only tighten (All absorbs).
             "--heed" => self.heed = crate::manifest::Heed::All,
+            // archetect's `-l` for every render in this run: ARCHETECT_LOCAL is what archetect's own
+            // flag sets, so one switch means the same in both tools. Set before any render thread
+            // starts; archetect.render refuses it under CI.
+            "--local" => std::env::set_var("ARCHETECT_LOCAL", "1"),
             "--last-failed" => self.last_failed = true,
             "--resume" => self.resume = true,
             "--reuse" => self.reuse = true,

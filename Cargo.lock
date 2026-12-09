@@ -3018,6 +3018,7 @@ dependencies = [
  "camino",
  "mlua",
  "prova-core",
+ "serde_yaml",
 ]
 
 [[package]]

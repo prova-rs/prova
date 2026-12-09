@@ -456,6 +456,7 @@ function archetect.render(opts) end
 ---@field build_steps? (string|string[])[]   # commands run sequentially in project_dir
 ---@field env? table<string,string>          # extra environment for build_steps
 ---@field timeout? string                    # per build step (default "600s")
+---@field covers? string|string[]|{ layout?: string|string[], fully_rendered?: string|string[], yaml?: string|string[], build?: string|string[] } # claims the checks back: one for all, or per check
 
 --- The one-shot form's spec: the checks plus the render itself. Anything a prompt needs and the
 --- answers omit falls back to its default; a prompt with no default and no answer errors (headless
