@@ -196,13 +196,13 @@ prova.test("approved holds while any reviewer's latest review requests changes",
   t:expect(r.stdout, "bo's latest review approves"):contains("o/r#9 approved by bo")
 end)
 
-prova.test("an approval of an earlier head is said as one, never as the current head's", {
+prova.test("an approval of an earlier head never fires it, and is named as earlier beside a current one", {
   proves = "GitHub keeps an approval across pushes, so a reminder that read it as current would report an unreviewed head approved",
 }, function(t)
   local HEAD = { state = "open", merged_at = json.null, head = { sha = "c0ffee000000000000000000000000000000beef" } }
   local r = child(t, pr(t, HEAD, { { user = { login = "ana" }, state = "APPROVED", commit_id = "0ld000000000000000000000000000000000000a" } }),
     remind('github.approved("o/r#9")'))
-  t:expect(r.stdout):contains("o/r#9 was approved by ana on an earlier head, not its current c0ffee000000")
+  t:expect(r.stdout, "a lane acting on DUE must not act on an unreviewed head"):contains("WATCHING")
   t:expect(r.stdout):never():contains("o/r#9 approved by")
   r = child(t, pr(t, HEAD, {
     { user = { login = "ana" }, state = "APPROVED", commit_id = "0ld000000000000000000000000000000000000a" },
