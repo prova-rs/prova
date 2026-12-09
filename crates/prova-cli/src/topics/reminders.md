@@ -6,19 +6,12 @@ not specification. Where a promise is an executable spec an agent implements, a 
 tripwire: WATCHING while the world holds still, **DUE** the moment it moves — an upstream cuts the
 release you wait on, a dependency drifts past your pin, a checklist's last real item graduates.
 
-```lua
-prova.remind("stay current with prova-redis", {
-  when = function(account)
-    local latest = latest_tag("prova-rs/prova-redis")   -- plain Lua over shell/http/fs
-    -- Falsy = watching. Truthy = due; a string becomes the report's "why".
-    return semver_gt(latest, PINNED) and (latest .. " is out; we pin " .. PINNED)
-  end,
-}, "integrate the new release and bump [dependencies]")
-```
+The condition is plain Lua over `shell`/`http`/`fs`: falsy is watching, truthy is due, and a string
+becomes the report's "why". A worked one is under *Waiting on an upstream fix* below.
 
 - The **message is the instruction** — what to DO when it fires, because the discharge is an
 act, not an assertion. Nothing about a reminder graduates.
-- The **standing** form (compare two observables, as above) silences itself when you act. The
+- The **standing** form (compare two observables: latest release vs your pin) silences itself when you act. The
   **one-shot** form ("v1 exists") stays due until you act and delete or rewrite it. One rule
 covers both: a reminder is due whenever its condition holds. No latching, no event log.
 - `requires = { "network" }` gates evaluation like a test's — but unmet means **UNEVALUATED**,
@@ -47,26 +40,31 @@ are one-liners. It carries **no reminder state**: reminders cannot observe remin
 what makes an ephemeral checklist's terminal item honest (`when = function(a) return a.owed == 0
 and a.failed == 0 end`, due exactly once, when deletion is the only thing left).
 
-## Drawing down the spec lane
+## Waiting on an upstream fix — the workaround you must not forget
 
-`account.specs` is every claim/backlog anchor with its `key=value` properties (`prova learn
-backlog`): `address`, `kind`, blessed `recorded`/`due` flattened on, the full map as `props`. A
-draw-down policy is whatever the condition composes:
+File the issue upstream, and in the change that adds the workaround, declare the reminder that
+retires it. It fires once a release carries the fix, naming what to undo:
 
 ```lua
-prova.remind("backlog-drawdown", { when = function(a)
-  local late = {}
-  for _, o in ipairs(a.specs) do
-    if o.kind == "backlog" and ((o.due and date.past(o.due))
-      or (o.recorded and date.days_since(o.recorded) > 30)) then late[#late + 1] = o.address end
-  end
-  if #late > 0 then return #late .. " item(s) owed attention" end
-end }, "promote, remove, or reschedule (`prova specs --backlog`)")
+prova.remind("upstream prova#8", { tags = { "upstream" }, requires = { "network" },
+  when = function()
+    local function gh(p)   -- GITHUB_TOKEN, when set, lifts the 60/hour anonymous limit
+      local tok = os.getenv("GITHUB_TOKEN")
+      local r = http.get("https://api.github.com/repos/" .. p, { headers = tok and { Authorization = "Bearer " .. tok } or {} })
+      if r.status ~= 200 then error("GitHub answered " .. r.status .. " for " .. p) end
+      return r:json()
+    end
+    local issue = gh("prova-rs/prova/issues/8")
+    if issue.state ~= "closed" then return false end
+    if issue.state_reason == "not_planned" then return "closed as not planned: keep it" end
+    local rel = gh("prova-rs/prova/releases/latest")   -- closed is merged; released is usable
+    return rel.published_at > issue.closed_at and ("fixed in " .. rel.tag_name)
+  end,
+}, "drop the backfill text filter, bump prova to the release named, delete this reminder")
 ```
 
-WATCHING while every policy holds, DUE once one trips, fatal under `--heed`. The sliding window
-(`days_since(o.recorded)`) is the default posture — every captured item gets a deadline for free,
-slid for the whole lane by one number; `due=` is the hard external commitment.
+One-shot: DUE until you act and delete it. `prova reminders --tags upstream` lists every bandage you
+hold. (Draw-down policies over `account.specs`: `prova learn backlog`.)
 
 ## Reading the account
 
