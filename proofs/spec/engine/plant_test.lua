@@ -123,3 +123,20 @@ prova.test("a row already red on the clean tree is refused before any plant", {
   t:expect(r.stdout):contains("not green on the clean tree, so nothing was planted")
   t:expect(fs.read(p.pkg .. "/value.lua"), "nothing was planted"):equals("return 1\n")
 end)
+
+prova.test("a plant that creates a file in a new directory leaves no directory behind", {
+  proves = "git tracks no empty directory, so `git status` read clean while the tree still differed: the \
+restore removes every directory the plant made, and only those",
+}, function(t)
+  local p = t:use(project)
+  -- A pre-existing empty directory the plant must not touch: it was the user's, not the plant's.
+  fs.mkdir(p.pkg .. "/mine")
+  local nested = p.pkg .. "/../nested.diff"
+  fs.write(nested, "--- /dev/null\n+++ b/pkg2/deep/new.lua\n@@ -0,0 +1 @@\n+return 2\n"
+    .. "--- a/value.lua\n+++ b/value.lua\n@@ -1 +1 @@\n-return 1\n+return 2\n")
+  local r = plant(p.pkg, { "--patch", nested, "-k", "value is one" })
+  t:expect(r.code, r.stdout):equals(0)
+  restored(t, p)
+  t:expect(fs.exists(p.pkg .. "/pkg2"), "the directories the plant made are gone"):equals(false)
+  t:expect(fs.exists(p.pkg .. "/mine"), "a directory the plant didn't make stays"):equals(true)
+end)
