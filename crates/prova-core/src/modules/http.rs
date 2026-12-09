@@ -330,6 +330,11 @@ fn build_prepared(
     // Checked once, here, for every verb and every client — so `https` in a build without the
     // feature says so instead of surfacing reqwest's "invalid URL, scheme is not http".
     super::tls::Tls::require_for_url("http", &url)?;
+    // A request names its client unless the author did: some APIs refuse one that doesn't (GitHub's
+    // answers 403 with no User-Agent), and a reminder watching a release or an issue tripped on it.
+    if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("user-agent")) {
+        headers.push(("user-agent".into(), concat!("prova/", env!("CARGO_PKG_VERSION")).into()));
+    }
     Ok(Prepared { method, url, headers, body, timeout, redirects, tls })
 }
 

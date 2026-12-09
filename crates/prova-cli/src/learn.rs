@@ -132,6 +132,8 @@ impl Topic {
         ("attention", Topic::Reminders),
         ("due", Topic::Reminders),
         ("tripwire", Topic::Reminders),
+        ("upstream", Topic::Reminders),
+        ("workaround", Topic::Reminders),
         ("reverse-checklist", Topic::Reminders),
         ("verifier", Topic::Verifiers),
         ("junit", Topic::Verifiers),
