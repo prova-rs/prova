@@ -244,6 +244,23 @@ pub(super) fn push_leaf(leaves: &mut Vec<Leaf>, unit: PlanUnit, node: &Node, inh
     id
 }
 
+/// The paths a selection may name a leaf by: each reported path, and for a member of a multi-file
+/// suite (file index > 0) the same path without its file group, so `--node "<name>"` selects a test by
+/// the name it was declared with whether or not its directory has a `suite.lua`. A single-file suite's
+/// paths carry no file group, so nothing is stripped there.
+fn selectable_paths(unit: &PlanUnit) -> Vec<String> {
+    let mut paths = Vec::new();
+    for item in unit.items() {
+        paths.push(item.path.clone());
+        if item.file > 0 {
+            if let Some((_file_group, within)) = item.path.split_once(" › ") {
+                paths.push(within.to_string());
+            }
+        }
+    }
+    paths
+}
+
 /// Narrow a plan to the selection, pulling in the dependencies of every selected leaf (an outcome
 /// gate can't be evaluated against a node that never ran) and remapping leaf-id edges. Returns the
 /// surviving plan and how many leaves were deselected. Flows are atomic: a flow is selected if ANY
@@ -254,7 +271,9 @@ pub(super) fn apply_selection(plan: Plan, sel: &Selection) -> (Plan, usize, Vec<
     }
     let mut keep = vec![false; plan.leaves.len()];
     for (i, leaf) in plan.leaves.iter().enumerate() {
-        if sel.selects(&leaf.unit.leaf_paths(), &leaf.tags, &leaf.covers) {
+        let paths = selectable_paths(&leaf.unit);
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        if sel.selects(&paths, &leaf.tags, &leaf.covers) {
             keep[i] = true;
         }
     }
