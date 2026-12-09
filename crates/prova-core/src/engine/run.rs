@@ -24,6 +24,8 @@ pub(super) struct NodeResult {
     /// makes that structural rather than positional — the first proof written here caught the
     /// alternative (keying on "any failed result") skipping a flow's remaining steps.
     pub(super) teardown: bool,
+    /// The leaf's effective tags, reported on its `NodeFinished` (D m/80582). Empty for a teardown row.
+    pub(super) tags: Vec<String>,
     /// The spec flag's reason for an `Outcome::Promised` result (set by the inversion, threaded into
     /// `Event::NodeFinished::promise_reason`). `None` for every other outcome.
     pub(super) promises: Option<String>,
@@ -292,6 +294,7 @@ pub(super) async fn run_one(
             return vec![NodeResult {
                 advice: Vec::new(),
                 path: item.path.clone(),
+                tags: item.tags.clone(),
                 outcome: Outcome::Failed,
                 duration: std::time::Duration::ZERO,
                 assertions: 0,
@@ -322,6 +325,7 @@ pub(super) async fn run_one(
             let mut out = vec![NodeResult {
                 advice: Vec::new(),
                 path: item.path.clone(),
+                tags: item.tags.clone(),
                 outcome: Outcome::Failed,
                 duration: start.elapsed(),
                 assertions,
@@ -371,6 +375,7 @@ pub(super) async fn run_one(
 
     let mut out = vec![NodeResult {
         path: item.path.clone(),
+        tags: item.tags.clone(),
         advice,
         outcome,
         duration,
@@ -400,6 +405,7 @@ pub(super) async fn run_flow(lua: &Lua, steps: &[PlanItem], state: &Rc<RunState>
             results.push(NodeResult {
                 advice: Vec::new(),
                 path: step.path.clone(),
+                tags: step.tags.clone(),
                 outcome: Outcome::Skipped,
                 duration: Duration::ZERO,
                 assertions: 0,
@@ -475,6 +481,7 @@ pub(super) fn skip_leaf(unit: &PlanUnit, reason: &str, state: &RunState) -> Vec<
         .map(|item| NodeResult {
             advice: Vec::new(),
             path: item.path.clone(),
+            tags: item.tags.clone(),
             outcome: Outcome::Skipped,
             duration: Duration::ZERO,
             assertions: 0,
@@ -508,6 +515,7 @@ fn infra_leaf(unit: &PlanUnit, state: &RunState, kind: &str, line: impl Fn(&str)
             NodeResult {
                 advice: Vec::new(),
                 path: item.path.clone(),
+                tags: item.tags.clone(),
                 outcome: Outcome::Failed,
                 duration: Duration::ZERO,
                 assertions: 0,
@@ -538,6 +546,7 @@ pub(super) fn emit_finished(reporter: &mut dyn Reporter, summary: &mut Summary, 
             line: result.line,
             promise_reason: result.promises.as_deref(),
             infra: result.cause.as_ref(),
+            tags: &result.tags,
         });
     }
 }
@@ -941,6 +950,7 @@ mod tests {
         NodeResult {
             advice: Vec::new(),
             path: path.to_string(),
+            tags: Vec::new(),
             outcome,
             duration: std::time::Duration::ZERO,
             assertions: 0,

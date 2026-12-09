@@ -19,6 +19,9 @@ pub(super) struct PlanItem {
     pub(super) file: usize,
     /// Declaration line in that file (captured at registration), for reported source locations.
     pub(super) line: Option<u32>,
+    /// Its effective tags (its own, then its flow's and groups', as selection reads them), reported on its
+    /// `node_finished` so a reader can count a passed row by its tag (D m/80582: `claim:<id>`).
+    pub(super) tags: Vec<String>,
 }
 
 /// A scheduling atom. Independent units may run concurrently (`buffer_unordered`); a flow's steps
@@ -64,6 +67,7 @@ pub(super) fn plan_item(node: &Node, ancestors: &[String]) -> PlanItem {
         case: node.case.clone(),
         file: node.file,
         line: node.line,
+        tags: node.opts.tags.clone(),
     }
 }
 
@@ -193,6 +197,21 @@ pub(super) fn push_leaf(leaves: &mut Vec<Leaf>, unit: PlanUnit, node: &Node, inh
     requires.extend(node.opts.requires.iter().cloned());
     let mut tags = inherited.tags.clone();
     tags.extend(node.opts.tags.iter().cloned());
+    let mut unit = unit;
+    // Each reported item carries the leaf's effective tags, then its own (a flow step's), once each.
+    let stamp = |item: &mut PlanItem| {
+        let own = std::mem::take(&mut item.tags);
+        item.tags = tags.clone();
+        for t in own {
+            if !item.tags.contains(&t) {
+                item.tags.push(t);
+            }
+        }
+    };
+    match &mut unit {
+        PlanUnit::Test(item) => stamp(item),
+        PlanUnit::Flow { steps } => steps.iter_mut().for_each(stamp),
+    }
     let mut switches = inherited.switches.clone();
     switches.extend(node.opts.switch.iter().cloned());
     let mut inputs = inherited.inputs.clone();
