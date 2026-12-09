@@ -250,7 +250,7 @@ function Matcher:matches_snapshot(opts) end
 ---@field resources? prova.ResourceRef[] # DEPRECATED spelling of `locks`: still honored, with a warning; retires at 1.0
 ---@field serial? boolean                # never run concurrently with anything else in THIS run (a rule binding other instances is a lock)
 ---@field switch? string                 # an opt-in class: off unless a lane's `switches` or `-s` throws it
----@field timeout? string                # e.g. "30s" — the WALL-CLOCK bound (enforced per test and per flow step)
+---@field timeout? string                # e.g. "30s" — the WALL-CLOCK bound (enforced per test and per flow step; on a group or flow, the default for each test and step under it)
 
 ---@class prova.TestOpts : prova.UnitOpts
 ---@field promises? string               # a proof authored AHEAD of its implementation; the value is the mandatory reason. Red reports PROMISED (CI green); green FAILS until it graduates to `proves` in the same commit (`prova learn promises`)
@@ -259,7 +259,7 @@ function Matcher:matches_snapshot(opts) end
 ---@field falsified_by? fun(t: prova.TestContext)  # a mutation the body must catch; applied only by `prova tests falsify`, which inverts the verdict (`prova learn falsify`)
 ---@field inputs? string[]               # package-relative paths or globs; `--reuse` carries a prior pass forward while they are byte-identical
 ---@field tools? string[]                # command lines whose stdout joins the reuse key ("rustc -vV"): the inputs that live outside the tree; one that fails or does not answer refuses reuse by name
----@field idle_timeout? string           # e.g. "60s" — the LIVENESS bound, spelled as `shell.run` spells it: fail only when a window passes with no sign of life (no assertion lands), never merely because the work is slow. Bounds death, never work — so it can be generous where a wall clock has to be a guess. Progress at test scope is ASSERTIONS (prova captures no test output), so a body doing real work without asserting looks wedged from here: that is why it is opt-in. Defaults ON under `prova tests falsify`, where a mutant that stops answering is the expected failure (`prova learn falsify`).
+---@field idle_timeout? string           # e.g. "60s" — the LIVENESS bound, spelled as `shell.run` spells it: fail only when a window passes with no sign of life (no assertion lands), never merely because the work is slow. Bounds death, never work — so it can be generous where a wall clock has to be a guess. Progress at test scope is ASSERTIONS (prova captures no test output), so a body doing real work without asserting looks wedged from here: that is why it is opt-in. Defaults ON under `prova tests falsify`, where a mutant that stops answering is the expected failure (`prova learn falsify`). On a group or flow, the default for each test and step under it; the nearest declaration wins.
 
 ---@class prova.FlowOpts : prova.UnitOpts
 ---@field promises? string               # an open flow — see prova.TestOpts.promises

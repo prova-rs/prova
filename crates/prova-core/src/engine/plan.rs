@@ -55,15 +55,16 @@ impl PlanUnit {
 // silently dropping the node would run the suite minus one proof and report green (the vacuous
 // pass this whole system exists to prevent).
 #[allow(clippy::expect_used)]
-pub(super) fn plan_item(node: &Node, ancestors: &[String]) -> PlanItem {
+/// `bounds` are the enclosing container's `(timeout, idle_timeout)`, taken where the leaf declares none.
+pub(super) fn plan_item(node: &Node, ancestors: &[String], bounds: (Option<Duration>, Option<Duration>)) -> PlanItem {
     let mut path = ancestors.to_vec();
     path.push(format!("{}{}", node.name, node.params.suffix()));
     PlanItem {
         path: path.join(" › "),
         body: node.body.clone().expect("test/step node has a body"),
         falsifier: node.falsifier.clone(),
-        timeout: node.opts.timeout,
-        idle_timeout: node.opts.idle_timeout,
+        timeout: node.opts.timeout.or(bounds.0),
+        idle_timeout: node.opts.idle_timeout.or(bounds.1),
         case: node.case.clone(),
         file: node.file,
         line: node.line,
@@ -131,6 +132,11 @@ pub(super) struct Inherited {
     pub(super) inputs: Vec<String>,
     /// `tools` declared on enclosing groups, inherited as `inputs` are.
     pub(super) tools: Vec<String>,
+    /// The nearest enclosing group's or flow's `timeout` / `idle_timeout`: the bound a leaf (a test, or
+    /// a flow's step) runs under when it declares none of its own. Advertised on every unit, so a
+    /// container's is honoured rather than dropped.
+    pub(super) timeout: Option<Duration>,
+    pub(super) idle_timeout: Option<Duration>,
 }
 
 /// The executable plan: a flat list of leaves plus the leaf-level dependency DAG.
@@ -166,6 +172,8 @@ pub(super) fn collect_leaves(
             child_inherited.switches.extend(node.opts.switch.iter().cloned());
             child_inherited.inputs.extend(node.opts.inputs.iter().cloned());
             child_inherited.tools.extend(node.opts.tools.iter().cloned());
+            child_inherited.timeout = node.opts.timeout.or(inherited.timeout);
+            child_inherited.idle_timeout = node.opts.idle_timeout.or(inherited.idle_timeout);
             let mut ids = Vec::new();
             for &child in &node.children {
                 ids.extend(collect_leaves(col, child, ancestors, &child_inherited, leaves, node_leaves));
@@ -177,13 +185,14 @@ pub(super) fn collect_leaves(
         }
         NodeKind::Flow => {
             ancestors.push(format!("{}{}", node.name, node.params.suffix()));
-            let steps = node.children.iter().map(|&c| plan_item(&col.nodes[c], ancestors)).collect();
+            let bounds = (node.opts.timeout.or(inherited.timeout), node.opts.idle_timeout.or(inherited.idle_timeout));
+            let steps = node.children.iter().map(|&c| plan_item(&col.nodes[c], ancestors, bounds)).collect();
             ancestors.pop();
             let id = push_leaf(leaves, PlanUnit::Flow { steps }, node, inherited);
             vec![id]
         }
         NodeKind::Test => {
-            let id = push_leaf(leaves, PlanUnit::Test(plan_item(node, ancestors)), node, inherited);
+            let id = push_leaf(leaves, PlanUnit::Test(plan_item(node, ancestors, (inherited.timeout, inherited.idle_timeout))), node, inherited);
             vec![id]
         }
     };
