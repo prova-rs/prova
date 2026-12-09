@@ -108,7 +108,8 @@ end
 --- PROVA_CONDUCT_TIMEOUT_SECS, so the hold's own wait ends inside it. A hold that exits 75 (EX_TEMPFAIL) had no
 --- capacity, so nothing ran: it is said by prova.infra, kind "host", never the change's red. `extra.artifact`, when
 --- given, is the junit the run writes, and the 75 is read as the hold's only while that file is absent;
---- `extra.on_no_capacity` runs just before the infra is said.
+--- `extra.on_no_capacity` runs just before the infra is said. `extra.hold` is this call's hold in place of the
+--- configured one, `{}` for none: a leg that runs no swarm, in a file whose deputy is held, passes `{ hold = {} }`.
 ---
 --- The hold's command must be on the host's PATH: a host that doesn't have it placed exits 127, "couldn't run", a red
 --- (H's nit hold-before-placed). Name a hold only once its tool is placed on every host that runs the leg
@@ -123,7 +124,18 @@ end
 function cargo.conduct(argv, opts, extra)
   opts = opts or {}
   extra = extra or {}
-  if #settings.hold == 0 then
+  -- `extra.hold`, when given, is this call's hold in place of the configured one, `{}` for none (J m/80178, G's should
+  -- no-swarm-no-slot): a leg in a file whose deputy needs the real-swarm slot, but which runs no swarm itself, holds
+  -- nothing, since slots are the gate's bottleneck.
+  local hold = settings.hold
+  if extra.hold ~= nil then
+    if type(extra.hold) ~= "table" then
+      error("prova.cargo.conduct: extra.hold is an argv prefix ending in `--`, or {} for none, not a "
+        .. type(extra.hold), 2)
+    end
+    hold = extra.hold
+  end
+  if #hold == 0 then
     return shell.run(argv, opts)
   end
   local build = {}
@@ -186,14 +198,14 @@ function cargo.conduct(argv, opts, extra)
   end
   held_opts.env = env
   local held = {}
-  for _, a in ipairs(settings.hold) do held[#held + 1] = a end
+  for _, a in ipairs(hold) do held[#held + 1] = a end
   for _, a in ipairs(argv) do held[#held + 1] = a end
   local ran = shell.run(held, held_opts)
   if ran.code == 75 and not (extra.artifact and fs.exists(extra.artifact)) then
     if extra.on_no_capacity then extra.on_no_capacity() end
     local said = (ran.stderr and ran.stderr ~= "") and ran.stderr or (ran.stdout or "")
     prova.infra(string.format("prova.cargo: the conduct's hold (%s) exited 75, EX_TEMPFAIL: it had no capacity, "
-      .. "so nothing ran (no verdict on the change):\n%s", table.concat(settings.hold, " "), tail(said, 20)),
+      .. "so nothing ran (no verdict on the change):\n%s", table.concat(hold, " "), tail(said, 20)),
       { kind = "host" })
   end
   return ran

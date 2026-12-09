@@ -554,3 +554,56 @@ prova.test("cargo.conduct's build bound: " .. case.case, {
   end
 end)
 end
+
+--- A per-call hold (J m/80178, G's should no-swarm-no-slot): `extra.hold` is this call's hold in place of the configured
+--- one, `{}` for none. In a file whose deputy is held, a leg that runs no swarm holds nothing, since slots are the gate's
+--- bottleneck. A stand-in cargo answers both phases; the configured hold and another each log what they're handed.
+--- Seen red with conduct reading only the configured hold.
+local PER_CALL = [=[
+local cargo = require("prova.cargo")
+cargo.configure{ hold = { os.getenv("PROVA_TEST_HOLD"), "--" } }
+prova.test("the leg", function(t)
+  local over, extra = os.getenv("PROVA_TEST_OVER"), {}
+  if over == "none" then
+    extra.hold = {}
+  elseif over == "other" then
+    extra.hold = { os.getenv("PROVA_TEST_OTHER"), "--" }
+  end
+  local r = cargo.conduct({ os.getenv("PROVA_TEST_STUB"), "nextest", "run" }, { timeout = "60s" }, extra)
+  t:expect(r.code, "the leg ran"):equals(0)
+end)
+]=]
+
+for _, case in ipairs({
+  { case = "no extra.hold is the configured one", over = "", configured = 1, other = 0 },
+  { case = "extra.hold = {} holds nothing", over = "none", configured = 0, other = 0 },
+  { case = "another extra.hold is this call's alone", over = "other", configured = 0, other = 1 },
+}) do
+prova.test("cargo.conduct's per-call hold: " .. case.case, {
+  requires = { "sh" },
+  covers = "docs/plans/module-proofs.md#2-the-adapter-answers-one-question",
+  timeout = "120s",
+}, function(t)
+  local root = t:tempdir() .. "/leg"
+  fs.mkdir(root .. "/proofs")
+  fs.write(root .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(root .. "/proofs/ut_test.lua", PER_CALL)
+  local dir = t:tempdir()
+  local stub, hold, other = dir .. "/cargo", dir .. "/hold", dir .. "/other"
+  local held, otherlog = dir .. "/held.log", dir .. "/other.log"
+  fs.write(stub, "#!/bin/sh\nexit 0\n")
+  for _, h in ipairs({ { hold, held }, { other, otherlog } }) do
+    fs.write(h[1], string.format('#!/bin/sh\necho "$*" >> %q\n[ "$1" = -- ] && shift\nexec "$@"\n', h[2]))
+  end
+  shell.run({ "chmod", "+x", stub, hold, other }, { check = true })
+  local r = run(root, "--format json",
+    { PROVA_TEST_HOLD = hold, PROVA_TEST_OTHER = other, PROVA_TEST_STUB = stub, PROVA_TEST_OVER = case.over })
+  t:expect(r.code, "the leg passes:\n" .. r.stdout):equals(0)
+  local function count(log)
+    local _, n = (fs.exists(log) and fs.read(log) or ""):gsub("\n", "")
+    return n
+  end
+  t:expect(count(held), "the configured hold is handed the run this many times"):equals(case.configured)
+  t:expect(count(otherlog), "this call's own hold is handed it this many times"):equals(case.other)
+end)
+end
