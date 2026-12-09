@@ -180,7 +180,10 @@ pub(crate) fn stray_proof_hint(root: &Path, patterns: &[String]) -> Option<Strin
     }
     let list = found
         .iter()
-        .map(|p| format!("  {}", p.strip_prefix(root).unwrap_or(p).display()))
+        .map(|p| {
+            let rel = prova_core::portable::relative(root, p).unwrap_or_else(|| prova_core::portable::from_relative(p));
+            format!("  {rel}")
+        })
         .collect::<Vec<_>>()
         .join("\n");
     Some(format!(
@@ -219,11 +222,11 @@ pub(crate) fn module_dirs(root: &Path, patterns: &[String]) -> BTreeMap<PathBuf,
         .into_iter()
         .filter_map(|proofs| {
             let module = proofs.parent()?;
-            let rel = module.strip_prefix(root).ok()?;
-            if rel.as_os_str().is_empty() {
+            let rel = prova_core::portable::relative(root, module)?;
+            if rel.as_str().is_empty() {
                 return None;
             }
-            Some((proofs.clone(), rel.to_string_lossy().replace('\\', "/")))
+            Some((proofs.clone(), rel.into_string()))
         })
         .collect()
 }
@@ -904,7 +907,8 @@ mod tests {
         touch(&root.join("plugin/prova.toml")); // makes plugin/ an independent package
 
         let found = find_proof_dirs(&root, &["proofs".to_string()]);
-        let rel: Vec<String> = found.iter().map(|p| p.strip_prefix(&root).unwrap().display().to_string()).collect();
+        let rel: Vec<String> =
+            found.iter().map(|p| prova_core::portable::relative(&root, p).unwrap().into_string()).collect();
         assert_eq!(rel, vec!["proofs", "src/deep/proofs"]);
 
         let flat = find_proof_dirs(&root, &[".".to_string()]);

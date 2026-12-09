@@ -422,11 +422,15 @@ fn leaf_tools(leaf: &Leaf) -> Vec<String> {
 /// `file` relative to `root`, `/`-separated — trying the canonical spellings too (a symlinked temp
 /// dir, a `./` in the manifest path), because an absolute fallback makes the key location-dependent.
 fn root_relative(file: &Path, root: &Path) -> String {
-    let rel = file.strip_prefix(root).ok().map(Path::to_path_buf).or_else(|| {
-        let (f, r) = (file.canonicalize().ok()?, root.canonicalize().ok()?);
-        f.strip_prefix(r).ok().map(Path::to_path_buf)
+    use crate::portable;
+    let rel = portable::relative(root, file).or_else(|| {
+        let (f, r) = (portable::canonicalize(file).ok()?, portable::canonicalize(root).ok()?);
+        portable::relative(&r, &f)
     });
-    crate::modules::emit_path(rel.as_deref().unwrap_or(file)).replace('\\', "/")
+    match rel {
+        Some(rel) => rel.into_string(),
+        None => crate::modules::emit_path(file),
+    }
 }
 
 /// Keep exactly the marked leaves plus the dependency closure of every one of them (an outcome

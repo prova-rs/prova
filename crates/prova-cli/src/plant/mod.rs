@@ -81,7 +81,7 @@ pub(crate) fn is_planted_tree(tree: &str) -> bool {
 
 /// The root of the tree `start` is in, as every plant and run there names it.
 fn root_of(start: &Path) -> Option<PathBuf> {
-    crate::tree::repo_root(&start.canonicalize().unwrap_or_else(|_| start.to_path_buf()))
+    crate::tree::repo_root(&prova_core::portable::canonicalize(start).unwrap_or_else(|_| start.to_path_buf()))
 }
 
 /// Why nothing may run in `root` now: a live plant (unless this process is that plant's own), or a

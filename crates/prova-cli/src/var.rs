@@ -113,7 +113,7 @@ pub fn path(home: &Home) -> PathBuf {
         Ok(Some(root)) => {
             // Key on the CANONICAL home so two spellings of one package (a symlinked checkout, a
             // trailing-slash argument) share one state dir rather than silently forking it.
-            let canonical = home.dir.canonicalize().unwrap_or_else(|_| home.dir.clone());
+            let canonical = prova_core::portable::canonicalize(&home.dir).unwrap_or_else(|_| home.dir.clone());
             root.join(path_key(&canonical))
         }
         // A relative override is refused up front by `check_env`; treat it as absent here rather

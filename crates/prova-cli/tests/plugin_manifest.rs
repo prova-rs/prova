@@ -49,7 +49,7 @@ fn manifest_entry_and_vendored_sibling_resolve_under_alias() {
         &project.join("prova.toml"),
         &format!(
             "[run]\nproofs = [\"tests\"]\n\n[dependencies]\ngreet = {{ path = \"{}\" }}\n",
-            plugin.to_string_lossy().replace('\\', "/")
+            prova_core::portable::emit_path(&plugin)
         ),
     );
     write(
@@ -87,7 +87,7 @@ fn incompatible_plugin_version_is_rejected() {
         &project.join("prova.toml"),
         &format!(
             "[run]\nproofs = [\"tests\"]\n\n[dependencies]\nfuture = {{ path = \"{}\" }}\n",
-            plugin.to_string_lossy().replace('\\', "/")
+            prova_core::portable::emit_path(&plugin)
         ),
     );
     write(&project.join("tests/x_test.lua"), "prova.test(\"never runs\", function(t) t:expect(1):equals(1) end)\n");

@@ -55,7 +55,7 @@ fn write_project(project: &Path, remote: &Path, expect: &str, updates_toml: &str
         project.join("prova.toml"),
         format!(
             "[run]\nproofs = [\"tests\"]\n\n[dependencies]\ngreet = {{ git = \"{}\" }}\n{updates_toml}",
-            remote.to_string_lossy().replace('\\', "/"),
+            prova_core::portable::emit_path(remote),
         ),
     )
     .unwrap();
@@ -223,7 +223,7 @@ fn moved_tag_pin_is_followed_past_ttl() {
         format!(
             "[run]\nproofs = [\"tests\"]\n\n[updates]\ninterval = \"0s\"\n\n\
              [dependencies]\ngreet = {{ git = \"{}\", tag = \"v1\" }}\n",
-            remote.to_string_lossy().replace('\\', "/"),
+            prova_core::portable::emit_path(&remote),
         ),
     )
     .unwrap();

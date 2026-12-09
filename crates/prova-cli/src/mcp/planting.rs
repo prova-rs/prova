@@ -41,7 +41,8 @@ pub(super) fn start_plant_blocking(env: &McpEnv, req: RunRequest) -> Result<(ser
     let home = job_home(env, package)?;
     let patch = patch_path(req.patch.as_deref().unwrap_or_default(), package)?;
     let argv = plant_argv(env, &home, &req, &patch)?;
-    let dir = crate::runstate::dir(&home).and_then(|d| d.canonicalize()).map_err(|e| e.to_string())?;
+    let dir =
+        crate::runstate::dir(&home).and_then(|d| prova_core::portable::canonicalize(&d)).map_err(|e| e.to_string())?;
     let job = crate::plant::job::start(&dir, &home.dir, argv)?;
     let log = crate::plant::job::log_path(&dir, &job);
     let said = format!("ask with {}", ask_call(&job, package));
@@ -72,7 +73,8 @@ fn patch_path(patch: &str, package: Option<&str>) -> Result<PathBuf, String> {
         None => Path::new("."),
     };
     let path = from.join(patch);
-    let found = path.canonicalize().map_err(|e| format!("patch: cannot read {}: {e}", path.display()))?;
+    let found =
+        prova_core::portable::canonicalize(&path).map_err(|e| format!("patch: cannot read {}: {e}", path.display()))?;
     if !found.is_file() {
         return Err(format!("patch: {} is not a file", found.display()));
     }
@@ -82,8 +84,8 @@ fn patch_path(patch: &str, package: Option<&str>) -> Result<PathBuf, String> {
 /// The CLI invocation `req` is: every field under the flag it mirrors, joined to its value so no value is
 /// ever read as a flag.
 fn plant_argv(env: &McpEnv, home: &Home, req: &RunRequest, patch: &Path) -> Result<Vec<String>, String> {
-    let manifest =
-        home.manifest.canonicalize().map_err(|e| format!("the manifest {}: {e}", home.manifest.display()))?;
+    let manifest = prova_core::portable::canonicalize(&home.manifest)
+        .map_err(|e| format!("the manifest {}: {e}", home.manifest.display()))?;
     let mut argv = vec!["tests".to_string(), "falsify".to_string()];
     argv.push(format!("--manifest={}", manifest.display()));
     argv.push(format!("--patch={}", patch.display()));

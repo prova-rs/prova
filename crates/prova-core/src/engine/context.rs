@@ -374,7 +374,7 @@ impl UserData for Ctx {
             let Some(path) = this
                 .file
                 .and_then(|f| this.state.file_paths.get(f))
-                .map(|p| crate::modules::emit_path(&p.canonicalize().unwrap_or_else(|_| p.clone())))
+                .map(|p| crate::modules::emit_path(&crate::portable::canonicalize(p).unwrap_or_else(|_| p.clone())))
             else {
                 return Ok(Value::Nil);
             };

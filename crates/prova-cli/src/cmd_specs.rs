@@ -310,7 +310,7 @@ pub(crate) fn capture_subcommand(args: Vec<String>) -> ExitCode {
                 "prova: captured {} — {} anchor at {}:{}",
                 landed.address,
                 landed.kind.keyword(),
-                landed.file.display(),
+                landed.file,
                 landed.line
             );
             match landed.kind {
@@ -553,7 +553,7 @@ pub(crate) fn specs_subcommand(args: Vec<String>) -> ExitCode {
             claims::Kind::Claim => "CLAIM",
             claims::Kind::Backlog => "BACKLOG",
         };
-        let loc = format!("{}:{}", c.file.display(), c.line);
+        let loc = format!("{}:{}", c.file, c.line);
         if c.props.is_empty() {
             println!("  {tag:<8} {:<40} {loc}", c.address);
         } else {
