@@ -1,0 +1,6 @@
+# Forms guide a person; an agent filing with `gh issue create --body` is still welcome.
+blank_issues_enabled: true
+contact_links:
+  - name: How prova works (prova learn)
+    url: https://github.com/prova-rs/prova#it-teaches-itself--to-you-and-to-your-agent
+    about: Every concept has a topic in the binary itself; `prova learn` lists them.

@@ -119,6 +119,15 @@ and philosophy. The core runner is **domain-agnostic**; archetype rendering is a
 is both the justifying use case and a dogfooding target: prova renders an archetype, boots
 the generated service against ephemeral containers, and holds it to its contract.
 
+## Issues and releases
+
+Found a bug, or carrying a workaround for something prova should do? [Open an
+issue](https://github.com/prova-rs/prova/issues/new/choose). Each
+[release](https://github.com/prova-rs/prova/releases) lists its changes and the issues it fixes, and
+comments on each of those issues, so subscribing to an issue tells you which release to move to. To
+have your own suite tell you instead, declare a reminder that watches the issue: `prova learn
+upstream`.
+
 ## License
 
 MIT

@@ -63,7 +63,7 @@ prova.remind("upstream prova#8", { tags = { "upstream" }, requires = { "network"
 }, "drop the backfill text filter, bump prova to the release named, delete this reminder")
 ```
 
-One-shot: DUE until you act and delete it. `prova reminders --tags upstream` lists every bandage you
+prova's own releases comment on each issue they fix. One-shot: DUE until you act and delete it. `prova reminders --tags upstream` lists every bandage you
 hold. (Draw-down policies over `account.specs`: `prova learn backlog`.)
 
 ## Reading the account

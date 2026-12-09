@@ -1,0 +1,30 @@
+name: Labels
+
+# The repository's labels are .github/labels.tsv: this makes GitHub match the file, creating a label
+# or updating its color and description. It never deletes one, so a label in use is never lost.
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/labels.tsv, .github/workflows/labels.yml]
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Make the labels match .github/labels.tsv
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          grep -v '^#' .github/labels.tsv | while IFS=$'\t' read -r name color description; do
+            [[ -n $name ]] || continue
+            gh label create "$name" --color "$color" --description "$description" --force
+          done

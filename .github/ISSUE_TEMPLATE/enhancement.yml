@@ -1,0 +1,31 @@
+name: Enhancement
+description: Something prova should do that it doesn't.
+labels: [enhancement, needs-triage]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What you're trying to do
+      description: The outcome, not the mechanism.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What you do today instead
+      description: The workaround you carry, if any, and where it lives.
+  - type: textarea
+    id: shape
+    attributes:
+      label: A shape that would work
+      description: Optional. A command, a config key, a Lua call.
+  - type: input
+    id: version
+    attributes:
+      label: prova version
+      description: The output of `prova --version`.
+  - type: markdown
+    attributes:
+      value: |
+        Carrying a workaround? Declare a reminder that watches this issue and fires once a release
+        carries the fix, so you remember to take the workaround out: `prova learn upstream`.
