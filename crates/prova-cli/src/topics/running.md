@@ -5,6 +5,7 @@ prova                        # the whole suite (manifest found by walking up)
 prova -k MySQL               # nodes whose path contains MySQL (repeatable; !PAT excludes)
 prova --tags '!build'        # by tag, own or inherited (repeatable; !tag excludes)
 prova --node "exact › path"  # precisely the node a report named (implies its switch, if any)
+prova --node "name"          # a suite member by its declared name: each member file's same-named test runs
 prova -s heavy               # throw an opt-in switch: run the `heavy` class too (repeatable, a,b)
 prova --last-failed          # exactly what was red last run — YOUR MAIN ITERATION VERB
 prova --list                 # discover without running (respects selection)

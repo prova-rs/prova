@@ -41,3 +41,16 @@ prova.test("the file-qualified path still selects, as reports print it", functio
   t:expect(r.code, r.stdout):equals(0)
   t:expect(r.stdout):contains("1 passed")
 end)
+
+prova.test("a bare name runs the same-named test in every member file", {
+  proves = "a bare name drops only the file group, so it is ambiguous across members by design: each match runs, as -k would, and the report's qualified path tells them apart",
+}, function(t)
+  local proj = mkpkg(t)
+  fs.write(proj .. "/proofs/quality/other.prova.lua", [[
+prova.test("something else", function(t) t:expect(1):equals(1) end)
+prova.test("the linter finds nothing", function(t) t:expect(1):equals(1) end)
+]])
+  local r = shell.run(prova.bin .. " --node 'the linter finds nothing'", { cwd = proj, merge_stderr = true })
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout, "both members' tests ran"):contains("2 passed")
+end)
