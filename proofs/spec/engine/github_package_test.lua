@@ -117,3 +117,46 @@ end)
 ]])
   t:expect(r.code, r.stdout):equals(0)
 end)
+
+prova.test("fixed reads every page of a long issue's events", {
+  proves = "a close after the first hundred events is still found, not read as closed with no commit",
+}, function(t)
+  local m = http.mock(t)
+  m:on{ method = "GET", path = "/repos/o/r/issues/8" }:reply{ status = 200, json = CLOSED }
+  m:on{ method = "GET", path = "/repos/o/r/issues/8/events" }:reply(function(req)
+    local page = tonumber(req.query.page) or 1
+    if page == 1 then
+      local full = {}
+      for i = 1, 100 do full[i] = { event = "labeled" } end
+      return { status = 200, json = full }
+    end
+    return { status = 200, json = { { event = "closed", commit_id = "abc123" } } }
+  end)
+  m:on{ method = "GET", path = "/repos/o/r/releases/latest" }:reply{ status = 200, json = { tag_name = "v2.0.0" } }
+  m:on{ method = "GET", path = "/repos/o/r/compare/v2.0.0...abc123" }:reply{ status = 200, json = { status = "behind" } }
+  t:expect(child(t, m, remind('github.fixed("o/r#8")')).stdout):contains("o/r#8 is fixed in v2.0.0")
+end)
+
+prova.test("fixed says so when another repository's commit closed the issue", {
+  proves = "a commit compare can't find reads as a reason, not a raised condition",
+}, function(t)
+  local m = gh(t, CLOSED, "f0rk99", true)
+  m:on{ method = "GET", path = "/repos/o/r/compare/v2.0.0...f0rk99" }:reply{ status = 404, json = { message = "Not Found" } }
+  local r = child(t, m, remind('github.fixed("o/r#8")'))
+  t:expect(r.stdout):contains("o/r#8 was closed by a commit outside o/r")
+  t:expect(r.stdout):never():contains("condition raised")
+end)
+
+prova.test("an issue whose events never end is refused, not looped on", {
+  proves = "the event walk is bounded: a page that is still full at GitHub's limit raises, naming it",
+}, function(t)
+  local m = http.mock(t)
+  m:on{ method = "GET", path = "/repos/o/r/issues/8" }:reply{ status = 200, json = CLOSED }
+  m:on{ method = "GET", path = "/repos/o/r/issues/8/events" }:reply(function()
+    local full = {}
+    for i = 1, 100 do full[i] = { event = "labeled" } end
+    return { status = 200, json = full }
+  end)
+  local r = child(t, m, remind('github.fixed("o/r#8")'))
+  t:expect(r.stdout):contains("more than 3000 events")
+end)
