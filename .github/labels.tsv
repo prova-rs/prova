@@ -1,0 +1,15 @@
+# name<TAB>color<TAB>description. The labels workflow makes GitHub match this file on every push to main.
+bug	d73a4a	prova did something wrong
+enhancement	a2eeef	Something prova should do that it doesn't
+documentation	0075ca	prova learn, the README or the docs
+question	d876e3	A question, not yet a bug or an enhancement
+duplicate	cfd3d7	Another issue already covers it
+invalid	e4e669	Not something prova should change
+wontfix	ffffff	Understood, and not planned
+good first issue	7057ff	A small, well-bounded change
+help wanted	008672	Open to anyone
+needs-triage	fbca04	New: the steward hasn't looked yet
+accepted	0e8a16	The steward agrees it should be built or fixed
+workaround-in-place	c5def5	An adopter carries a workaround until a release fixes this
+released	1d76db	A published release carries the fix (set by the release workflow)
+windows	bfd4f2	Windows only

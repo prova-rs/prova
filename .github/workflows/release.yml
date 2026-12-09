@@ -304,6 +304,22 @@ jobs:
     env:
       VERSION: ${{ needs.setup.outputs.tag }}
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+      # The notes are the commits since the previous tag and the issues they close
+      # (scripts/release-notes.sh, proven in proofs/quality/release_notes_test.lua).
+      - name: Write the release notes
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "${VERSION}^" 2>/dev/null || true)
+          if [[ -z $prev ]]; then echo "no earlier tag: the notes stay as they are"; exit 0; fi
+          scripts/release-notes.sh "$prev" "$VERSION" > "$RUNNER_TEMP/notes.md"
+          gh release edit "${VERSION}" --notes-file "$RUNNER_TEMP/notes.md"
+          scripts/release-notes.sh "$prev" "$VERSION" --issues > "$RUNNER_TEMP/issues.txt"
       - name: Finalize Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -319,6 +335,21 @@ jobs:
             # demote the current stable (GitHub otherwise auto-marks the newest).
             gh release edit "${VERSION}" --latest=false
           fi
+      # After the release is public, so the link in the comment works. A failure here is a warning:
+      # the release itself is whole, and an issue can be told by hand.
+      - name: Tell each fixed issue which release carries it
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          [[ -s "$RUNNER_TEMP/issues.txt" ]] || { echo "this release closes no issue"; exit 0; }
+          url="https://github.com/${GH_REPO}/releases/tag/${VERSION}"
+          while read -r n; do
+            gh issue comment "$n" --body "Released in [${VERSION}](${url})." \
+              && gh issue edit "$n" --add-label released \
+              || echo "::warning::could not tell #$n about ${VERSION}"
+          done < "$RUNNER_TEMP/issues.txt"
 
   update_run_action:
     name: Update run-action Default Version

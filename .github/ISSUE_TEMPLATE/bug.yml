@@ -1,0 +1,38 @@
+name: Bug
+description: prova did something wrong, or refused something it should have done.
+labels: [bug, needs-triage]
+body:
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: The command you ran and what it printed. Trim to the lines that matter.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Smallest reproduction
+      description: A prova.toml and a proof file is ideal.
+  - type: input
+    id: version
+    attributes:
+      label: prova version
+      description: The output of `prova --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: workaround
+    attributes:
+      label: Are you carrying a workaround?
+      description: If you are, we label it so the release that fixes it says so here.
+      options:
+        - "No"
+        - "Yes"

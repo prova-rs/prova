@@ -105,6 +105,16 @@ jj commit -m ""  # seal @ and start a fresh empty @ on top
 Do not push, move bookmarks, or squash without an explicit ask. (Signing is off here — this repo is
 not under ~/work/.)
 
+## Issues and releases
+
+Issues live on GitHub (prova-rs/prova). The steward (REVIEW.toml) triages: `needs-triage` comes off,
+`accepted` or `wontfix` goes on. The labels are `.github/labels.tsv`; change them there, never in
+GitHub's UI. A commit that fixes an issue says so in its message (`Fixes #8`): pushed to main it closes
+the issue, and the release that carries it lists it in the notes, comments on the issue and labels
+it `released`. That comment is what an adopter's upstream reminder and an issue subscriber wait on
+(`prova learn upstream`). Preview the next release's notes with
+`scripts/release-notes.sh "$(git describe --tags --abbrev=0)" HEAD`.
+
 ## Project Documentation
 
 - `docs/design/` — durable design docs (the north star, architecture, ecosystem).
