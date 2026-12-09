@@ -67,13 +67,32 @@ function M.contains(repo, tag, sha)
   return c.status == "behind" or c.status == "identical"
 end
 
--- The commit that closed an issue: the last "closed" event that names one.
+-- The commit that closed an issue: the last "closed" event that names one, across every page of
+-- events (a long-lived issue has more than one), so a reopen and a later close are both seen.
+-- Bounded: GitHub serves an issue's events up to page 30 (3000 events); past that it refuses, so a
+-- page that is still full there is said, never looped on.
+local EVENT_PAGES = 30
+
 local function closing_commit(repo, n)
   local sha
-  for _, e in ipairs(M.api("repos/" .. repo .. "/issues/" .. n .. "/events?per_page=100")) do
-    if e.event == "closed" then sha = e.commit_id end
+  for page = 1, EVENT_PAGES do
+    local events = M.api("repos/" .. repo .. "/issues/" .. n .. "/events?per_page=100&page=" .. page)
+    for _, e in ipairs(events) do
+      if e.event == "closed" then sha = e.commit_id end
+    end
+    if #events < 100 then return sha end
   end
-  return sha
+  error("github: " .. repo .. "#" .. n .. " has more than " .. EVENT_PAGES * 100
+    .. " events; its closing commit can't be read", 0)
+end
+
+-- Like M.contains, but a commit the repository doesn't have (a fork's, or another repository's
+-- "Fixes owner/repo#N") answers nil instead of raising: compare can't place it in a tag.
+local function contains_or_unknown(repo, tag, sha)
+  local ok, result = pcall(M.contains, repo, tag, sha)
+  if ok then return result end
+  if tostring(result):match(" answered 404") then return nil end
+  error(result, 0)
 end
 
 --- Due once the issue or PR is closed: "owner/repo#8 closed (completed)".
@@ -96,7 +115,8 @@ end
 
 --- Due once a published release carries the fix for "owner/repo#N": the latest release's tag
 --- contains the commit that closed it. Also due if it was closed as not planned. An issue closed
---- by hand, with no commit, can't be placed in a release, so it says that instead of guessing.
+--- by hand, with no commit, or by a commit outside the repository (a fork's, or another
+--- repository's "Fixes owner/repo#N"), can't be placed in a release, so it says that instead.
 function M.fixed(s)
   local repo, n = ref(s)
   return function()
@@ -108,7 +128,11 @@ function M.fixed(s)
       return s .. " was closed with no commit: check which release carries it"
     end
     local rel = M.latest_release(repo)
-    return M.contains(repo, rel.tag_name, sha) and (s .. " is fixed in " .. rel.tag_name)
+    local carried = contains_or_unknown(repo, rel.tag_name, sha)
+    if carried == nil then
+      return s .. " was closed by a commit outside " .. repo .. ": check which release carries it"
+    end
+    return carried and (s .. " is fixed in " .. rel.tag_name)
   end
 end
 

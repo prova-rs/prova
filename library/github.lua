@@ -9,8 +9,8 @@
 local github = {}
 
 --- Due once a published release carries the fix for "owner/repo#N": the latest release's tag
---- contains the commit that closed it. Also due, saying so, if it was closed as not planned or
---- closed with no commit.
+--- contains the commit that closed it. Also due, saying so, if it was closed as not planned,
+--- with no commit, or by a commit outside the repository (a fork's, or a cross-repository fix).
 ---@param ref string   # "owner/repo#N"
 ---@return fun(): string|false
 function github.fixed(ref) end
