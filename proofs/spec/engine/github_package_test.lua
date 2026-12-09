@@ -196,6 +196,21 @@ prova.test("approved holds while any reviewer's latest review requests changes",
   t:expect(r.stdout, "bo's latest review approves"):contains("o/r#9 approved by bo")
 end)
 
+prova.test("an approval of an earlier head is said as one, never as the current head's", {
+  proves = "GitHub keeps an approval across pushes, so a reminder that read it as current would report an unreviewed head approved",
+}, function(t)
+  local HEAD = { state = "open", merged_at = json.null, head = { sha = "c0ffee000000000000000000000000000000beef" } }
+  local r = child(t, pr(t, HEAD, { { user = { login = "ana" }, state = "APPROVED", commit_id = "0ld000000000000000000000000000000000000a" } }),
+    remind('github.approved("o/r#9")'))
+  t:expect(r.stdout):contains("o/r#9 was approved by ana on an earlier head, not its current c0ffee000000")
+  t:expect(r.stdout):never():contains("o/r#9 approved by")
+  r = child(t, pr(t, HEAD, {
+    { user = { login = "ana" }, state = "APPROVED", commit_id = "0ld000000000000000000000000000000000000a" },
+    { user = { login = "bo" }, state = "APPROVED", commit_id = HEAD.head.sha } }),
+    remind('github.approved("o/r#9")'))
+  t:expect(r.stdout, "bo approved the current head; ana's is named as earlier"):contains("o/r#9 approved by bo; ana approved an earlier head")
+end)
+
 prova.test("approved on a merged PR says it merged", function(t)
   local r = child(t, pr(t, { state = "closed", merged_at = "2026-12-09T00:00:00Z" }, {}), remind('github.approved("o/r#9")'))
   t:expect(r.stdout):contains("o/r#9 merged")
