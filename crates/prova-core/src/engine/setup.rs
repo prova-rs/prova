@@ -872,6 +872,11 @@ end"#,
 
 pub(super) fn build_lua(root_name: String, config: &RunConfig) -> mlua::Result<(Lua, SharedCollector)> {
     let col: SharedCollector = Rc::new(RefCell::new(Collector::new(root_name)));
+    col.borrow_mut().package_dirs = config
+        .package_namespaces
+        .iter()
+        .filter_map(|(name, dir)| std::fs::canonicalize(dir).ok().map(|d| (name.clone(), d)))
+        .collect();
     let lua = Lua::new();
     install_os_env(&lua)?;
     if config.print_to_stderr {
@@ -966,11 +971,16 @@ impl UserData for GroupBuilder {
 /// frame) attributes a declaration made *through a helper* to the test file's call site, not the
 /// helper's body. `None` when nothing matches (an `eval` snippet, a topology chunk, or a
 /// declaration driven entirely from foreign code).
+///
+/// The same walk attributes the declaration to a dependency package: when the innermost Lua frame
+/// lies under a package's root, that package made it (a standards package's `check {}`), and its
+/// canonical name is left in `declaring_package` for the `add` that registers the node.
 pub(super) fn caller_line(lua: &Lua, col: &SharedCollector) -> Option<u32> {
     let expect: Option<String> = {
         let c = col.borrow();
         c.file_paths.get(c.current_file).filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_string_lossy().into_owned())
     };
+    let mut innermost = true;
     for level in 0..=16 {
         let frame = lua.inspect_stack(level, |d| {
             let src = d.source().source.map(|s| s.into_owned());
@@ -981,6 +991,11 @@ pub(super) fn caller_line(lua: &Lua, col: &SharedCollector) -> Option<u32> {
         };
         // Strip Lua's chunk-name prefixes: '@' marks a file source (ours), '=' a synthetic one.
         let src = src.strip_prefix(['@', '=']).unwrap_or(&src);
+        if innermost {
+            innermost = false;
+            let mut c = col.borrow_mut();
+            c.declaring_package = declaring_package(&c.package_dirs, src);
+        }
         match &expect {
             Some(e) if src == e => return Some(line as u32),
             Some(_) => continue,
@@ -988,6 +1003,16 @@ pub(super) fn caller_line(lua: &Lua, col: &SharedCollector) -> Option<u32> {
         }
     }
     None
+}
+
+/// The dependency package whose root holds `src` (a chunk's file path), by canonical name. Paths
+/// compare canonicalized, so a package reached through a symlinked cache still matches.
+fn declaring_package(package_dirs: &[(String, std::path::PathBuf)], src: &str) -> Option<String> {
+    if package_dirs.is_empty() {
+        return None;
+    }
+    let src = std::fs::canonicalize(src).ok()?;
+    package_dirs.iter().find(|(_, dir)| src.starts_with(dir)).map(|(name, _)| name.clone())
 }
 
 /// Register a leaf `test`/`step` node under `parent`; returns its arena index (the unit handle id).
@@ -1016,6 +1041,7 @@ pub(super) fn register_test(
             case,
             file: 0,
             line,
+            package: None,
         },
     ))
 }
@@ -1118,6 +1144,7 @@ pub(super) fn register_group(
             case: None,
             file: 0,
             line,
+            package: None,
         },
     );
     let gb = lua.create_userdata(GroupBuilder { col: col.clone(), ix: gix })?;
@@ -1160,6 +1187,7 @@ pub(super) fn register_describe(lua: &Lua, col: &SharedCollector, label: String,
                 case: None,
                 file: 0,
                 line,
+                package: None,
             },
         )
     };
@@ -1198,6 +1226,7 @@ pub(super) fn register_flow(
             case: None,
             file: 0,
             line,
+            package: None,
         },
     );
     let fb = lua.create_userdata(FlowBuilder { col: col.clone(), ix: fix })?;
@@ -1243,6 +1272,7 @@ impl UserData for FlowBuilder {
                     case: None,
                     file: 0,
                     line,
+                    package: None,
                 },
             );
             Ok(())

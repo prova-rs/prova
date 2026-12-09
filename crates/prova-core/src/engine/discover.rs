@@ -16,6 +16,7 @@ pub(super) fn group_node(name: String) -> Node {
         case: None,
         file: 0,
         line: None,
+        package: None,
     }
 }
 
@@ -126,6 +127,10 @@ pub struct ListNode {
     /// backfill red condition: a proof tied to no documented claim (a dangling `covers` still counts
     /// as backed here — the missing claim is `owed`'s concern, not backfill's).
     pub backed: bool,
+    /// The dependency package that declared this node (a standards package's `check {}`), by
+    /// canonical name; `None` for the project's own. Its claims live in that package's repository,
+    /// so `prova specs backfill` counts it apart instead of asking the consumer to back it.
+    pub package: Option<String>,
 }
 
 /// The shared tail of discovery: build the plan (validations included), honor selection and the
@@ -140,7 +145,11 @@ pub(super) fn list_plan(col: &Collector, config: &RunConfig) -> mlua::Result<Vec
         .flat_map(|leaf| {
             let promised = leaf.promises.is_some();
             let backed = !leaf.covers.is_empty();
-            leaf.unit.leaf_paths().into_iter().map(move |p| ListNode { path: p.to_string(), promised, backed })
+            let package = leaf.package.clone();
+            leaf.unit
+                .leaf_paths()
+                .into_iter()
+                .map(move |p| ListNode { path: p.to_string(), promised, backed, package: package.clone() })
         })
         .collect())
 }

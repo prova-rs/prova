@@ -33,6 +33,11 @@ pub(super) struct Node {
     /// captured from the Lua stack at registration. `None` when no frame in the current file was
     /// on the stack (a synthetic node, or a declaration made entirely from a helper chunk).
     pub(super) line: Option<u32>,
+    /// The dependency package whose code made this declaration (a standards package's
+    /// `check {}`), by its canonical name: the innermost Lua frame at registration lies under that
+    /// package's root. `None` for the project's own declarations. Stamped by `Collector::add` from
+    /// `declaring_package`, which `caller_line` sets on the same stack walk.
+    pub(super) package: Option<String>,
 }
 
 /// One `prova.remind(name, { when = fn }, message)` declaration, as collected. Not a node: a
@@ -83,6 +88,12 @@ pub(super) struct Collector {
     /// Source path per file index (`file_paths[i]` is the file loaded as index `i`), so a snapshot
     /// assertion can colocate its `.snap` beside the test file it ran from. Grown as files load.
     pub(super) file_paths: Vec<PathBuf>,
+    /// Each dependency package's canonical name and root dir (the run's package namespaces), so a
+    /// declaration can be attributed to the package whose code made it.
+    pub(super) package_dirs: Vec<(String, PathBuf)>,
+    /// The package the declaration being registered right now came from, set by `caller_line`
+    /// and taken by the next `add`.
+    pub(super) declaring_package: Option<String>,
 }
 
 impl Collector {
@@ -99,6 +110,7 @@ impl Collector {
                 case: None,
                 file: 0,
                 line: None,
+                package: None,
             }],
             fixtures: vec![],
             reminders: vec![],
@@ -108,6 +120,8 @@ impl Collector {
             current_file: 0,
             singleton_suite: false,
             file_paths: Vec::new(),
+            package_dirs: Vec::new(),
+            declaring_package: None,
         }
     }
 
@@ -122,6 +136,7 @@ impl Collector {
 
     pub(super) fn add(&mut self, parent: NodeIx, mut node: Node) -> NodeIx {
         node.file = self.current_file; // stamp every node with the file being loaded
+        node.package = self.declaring_package.take();
         let ix = self.nodes.len();
         self.nodes.push(node);
         self.nodes[parent].children.push(ix);

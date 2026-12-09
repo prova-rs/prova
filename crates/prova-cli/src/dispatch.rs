@@ -805,19 +805,39 @@ fn switches_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig
 /// `covers`). A red→green worklist that GATES — exit non-zero while any proof is unbacked —
 /// so an agent can drive coverage to complete. It never writes a spec: it names the proof and
 /// the agent infers the claim (an auto-stubbed `<!-- claim -->` would be vacuous prose).
+///
+/// A proof a dependency package declared (a standards package's `check {}`) is not the
+/// consumer's to back: the package answers for it against its own spec, in its own repository.
+/// Those are counted by package and said, never listed or gated on.
 fn backfill_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig) -> ExitCode {
     let mut unbacked: Vec<String> = Vec::new();
+    let mut by_package: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     for suite in suites {
         match discover_suite(suite, config) {
-            Ok(nodes) => unbacked.extend(nodes.into_iter().filter(|n| !n.backed).map(|n| n.path)),
+            Ok(nodes) => {
+                for n in nodes.into_iter().filter(|n| !n.backed) {
+                    match n.package {
+                        Some(pkg) => *by_package.entry(pkg).or_default() += 1,
+                        None => unbacked.push(n.path),
+                    }
+                }
+            }
             Err(err) => {
                 eprintln!("prova: {}: {err}", suite.name);
                 return crate::exit::red();
             }
         }
     }
+    let left_out = |out: &mut dyn FnMut(String)| {
+        for (pkg, n) in &by_package {
+            out(format!(
+                "  {n} declared by dependency package `{pkg}` — backed by its own spec, not listed"
+            ));
+        }
+    };
     if unbacked.is_empty() {
         println!("prova: every proof is backed by a claim — nothing to backfill");
+        left_out(&mut |l| println!("{l}"));
         return ExitCode::SUCCESS;
     }
     println!("proofs no claim backs — write a `<!-- claim: id -->` in a [specs] doc, then add");
@@ -828,6 +848,7 @@ fn backfill_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig
     }
     println!();
     println!("  {} unbacked", unbacked.len());
+    left_out(&mut |l| println!("{l}"));
     ExitCode::from(1)
 }
 
