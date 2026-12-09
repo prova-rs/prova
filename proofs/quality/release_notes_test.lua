@@ -7,9 +7,9 @@ local SCRIPT = prova.root .. "/scripts/release-notes.sh"
 local function repo(t, messages)
   local dir = t:tempdir() .. "/repo"
   fs.mkdir(dir)
-  -- The host's global git config (commit.gpgsign, tag.gpgSign) must not reach the fixture.
+  -- The host's global and system git config (commit.gpgsign, tag.gpgSign) must not reach the fixture.
   local function git(args)
-    return shell.run("GIT_CONFIG_GLOBAL=/dev/null git " .. args, { cwd = dir, merge_stderr = true })
+    return shell.run("GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git " .. args, { cwd = dir, merge_stderr = true })
   end
   git("init -q -b main")
   git("-c user.name=p -c user.email=p@example.invalid commit -q --allow-empty -m 'Release 1.0.0: before'")
