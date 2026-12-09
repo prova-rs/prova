@@ -38,6 +38,11 @@ local settings = {
   -- must be said only when it is the failure: a build budget's "not now: retry later" is printed beside a build that
   -- goes on anyway, so it would make every real red on a full volume read as infra, and it is never one.
   infra_signs = { "Interrupted system call", "Too many open files" },
+  -- How busy the host is, for a warm build past its bound (ergon:E/conduct-warm-overrun-reads-load): a function that
+  -- answers the one-minute load average and the CPU count, or nil when they can't be read. The default reads them
+  -- from the host (`sysctl` on macOS, /proc on Linux). A row hands its own, so a proof judges by value, never by
+  -- whatever the machine it runs on is doing.
+  host_load = false,
 }
 
 --- Set the conduct's nextest profile, junit file name and extra arguments. Call it where the
@@ -46,7 +51,7 @@ local settings = {
 function cargo.configure(opts)
   for k, v in pairs(opts or {}) do
     if settings[k] == nil then
-      error("prova.cargo.configure: unknown option " .. tostring(k) .. " (profile, junit, args, run, hold, infra_signs)", 2)
+      error("prova.cargo.configure: unknown option " .. tostring(k) .. " (profile, junit, args, run, hold, infra_signs, host_load)", 2)
     end
     settings[k] = v
   end
@@ -68,10 +73,22 @@ end
 --- The unheld build's bound in a bounded leg when `extra.build_timeout` doesn't say one (ergon:E/conduct-build-bound).
 cargo.BUILD_TIMEOUT = "600s"
 
---- The file a conduct writes in its target dir once a build there finishes: the target is warm, so a later build past
---- its bound is the change's (D's must warm-overrun-is-the-changes). Inside the target, so a swept target is cold.
---- It holds [warm_key]'s value, and reads warm only while that still matches.
-cargo.WARM_MARK = ".prova-conduct-built"
+--- The directory a conduct writes in its target dir once a build there finishes, one record per build shape
+--- (ergon:E/conduct-warm-overrun-reads-load): the target is warm for that shape, so a later build of it past its bound
+--- may be the change's (D's must warm-overrun-is-the-changes). Inside the target, so a swept target is cold. Each record
+--- holds [warm_key]'s value and how long that build took, and reads warm only while the key still matches. A shape is
+--- the build's own argv and the environment cargo reads for it, so a leg whose build adds dev-dependencies, features
+--- or a profile another leg never built reads cold, the host's (herald 42994d2701fd: a "warm" target whose --no-run
+--- build of the tests compiled artichoke-server for the first time).
+cargo.WARM_MARK = ".prova-conduct-warm"
+
+--- A warm build past its bound is the change's only when its bound is at least this many times what the last warm
+--- build of the same shape took, there: anything nearer is a host running slow, not a change that made its build slow.
+cargo.WARM_FAR = 3
+
+--- A host whose one-minute load average is at least this many times its CPU count is over-committed: a warm build
+--- past its bound there is the host's, whatever its history says.
+cargo.LOADED = 1.0
 
 --- What makes a target cold besides being empty (D m/76197): the toolchain and the dependency graph. A rustc or
 --- Cargo.lock change rebuilds everything, so a mark written under another one reads cold, never blaming whoever lands
@@ -84,6 +101,57 @@ local function warm_key(opts)
   local lock = cwd .. "/Cargo.lock"
   local digest = hash.sha256(fs.exists(lock) and fs.read(lock) or "")
   return "rustc " .. commit .. "\nCargo.lock " .. digest .. "\n"
+end
+
+--- The record of this build's shape in `target`: [cargo.WARM_MARK]/<sha-256 of the argv and the environment cargo
+--- reads, cut to 16>. CARGO_TARGET_DIR is the target itself, so it is no part of the shape.
+local function shape_record(target, build, opts)
+  local parts = { table.concat(build, "\0") }
+  local env = {}
+  for k, v in pairs(opts.env or {}) do
+    if (k:match("^CARGO_") or k:match("^RUST")) and k ~= "CARGO_TARGET_DIR" then env[#env + 1] = k .. "=" .. v end
+  end
+  table.sort(env)
+  parts[#parts + 1] = table.concat(env, "\0")
+  parts[#parts + 1] = os.getenv("RUSTFLAGS") or ""
+  return target .. "/" .. cargo.WARM_MARK .. "/" .. hash.sha256(table.concat(parts, "\n")):sub(1, 16)
+end
+
+--- The seconds the last warm build of a shape took, from its record, when the record still holds `key`; else nil.
+local function warm_seconds(record, key)
+  if not fs.exists(record) then return nil end
+  local text = fs.read(record)
+  if text:sub(1, #key) ~= key then return nil end
+  return tonumber(text:sub(#key + 1):match("^seconds%s+([%d%.]+)"))
+end
+
+--- The host's one-minute load average and CPU count, or nil: by `sysctl` on macOS, /proc and nproc on Linux, each
+--- bounded, so an unanswering host says nil and the overrun is the host's.
+local function read_host_load()
+  local function run_ok(argv)
+    local ok, r = pcall(shell.run, argv, { timeout = "10s" })
+    return ok and r.code == 0 and r.stdout or nil
+  end
+  local avg = run_ok({ "sysctl", "-n", "vm.loadavg" })
+  if avg then
+    local load = tonumber(avg:match("([%d%.]+)"))
+    local ncpu = tonumber((run_ok({ "sysctl", "-n", "hw.ncpu" }) or ""):match("(%d+)"))
+    return load, ncpu
+  end
+  if fs.exists("/proc/loadavg") then
+    local load = tonumber(fs.read("/proc/loadavg"):match("^([%d%.]+)"))
+    local ncpu = tonumber((run_ok({ "nproc" }) or ""):match("(%d+)"))
+    return load, ncpu
+  end
+  return nil, nil
+end
+
+--- A bound like "600s", "10m" or a number of seconds, in seconds; nil when it isn't one.
+local function seconds_of(bound)
+  if type(bound) == "number" then return bound end
+  if type(bound) ~= "string" then return nil end
+  local n, unit = bound:match("^(%d+)([smh]?)$")
+  return n and tonumber(n) * ({ s = 1, m = 60, h = 3600, [""] = 1 })[unit] or nil
 end
 
 --- The target dir a conduct's cargo builds into: `opts.env`'s CARGO_TARGET_DIR, else the process's, else `<cwd>/target`.
@@ -154,10 +222,11 @@ function cargo.conduct(argv, opts, extra)
   -- A leg with no wall bound (prova.cargo's own verify, bounded by idle progress) has no sum to keep, so its build
   -- stays as its run is; a bounded leg's build gets its own bound.
   build_opts.timeout = extra.build_timeout or (opts.timeout and cargo.BUILD_TIMEOUT) or nil
-  -- Read before the build, by value: whether a build has finished in this target before.
-  local mark = target_of(opts) .. "/" .. cargo.WARM_MARK
+  -- Read before the build, by value: whether a build of this shape has finished in this target before, and how long
+  -- it took.
+  local mark = shape_record(target_of(opts), build, opts)
   local key = warm_key(opts)
-  local warm = fs.exists(mark) and fs.read(mark) == key
+  local last = warm_seconds(mark, key)
   local ok, built = pcall(shell.run, build, build_opts)
   if not ok then
     if tostring(built):find("shell.run timed out after", 1, true) then
@@ -165,17 +234,37 @@ function cargo.conduct(argv, opts, extra)
         .. "the held run never began", build_opts.timeout)
       local fix = "a leg whose warm build is honestly longer says cargo.conduct(argv, opts, { build_timeout = \"…\" }), "
         .. "its sum with the run's timeout inside the gate's window"
-      if warm then
-        -- Warm, and still past its bound: the change made its own build slow (a heavy expansion, a build script that
-        -- hangs), on every host alike, so it is the author's red. Called infra it would be gated again and again,
-        -- never told (D's must warm-overrun-is-the-changes).
-        error(string.format("%s, on a warm target (%s: a build finished there under this rustc and Cargo.lock), "
-          .. "so this change's build is the slow one; %s.\n%s", over, mark, fix, tail(tostring(built), 20)), 0)
+      local cause
+      if last then
+        -- Warm for this shape. The change's red only when the change made its own build slow (a heavy expansion, a
+        -- build script that hangs), which shows as a bound far past what this shape last took here, on a host with
+        -- room. Called infra that would be gated again and again, never told (D's must
+        -- warm-overrun-is-the-changes). A host running slow (a loaded Studio, a cache shared with a sweep) shows as
+        -- neither, so it is the host's (ergon:E/conduct-warm-overrun-reads-load, herald 42994d2701fd).
+        local bound = seconds_of(build_opts.timeout)
+        local load, ncpu
+        if settings.host_load then load, ncpu = settings.host_load() else load, ncpu = read_host_load() end
+        local far = bound and bound >= cargo.WARM_FAR * last
+        local room = load and ncpu and ncpu > 0 and load < cargo.LOADED * ncpu
+        local numbers = string.format("this shape's last warm build here took %.1f s, its bound is %s s (%s× is far); "
+          .. "the host's load is %s on %s CPUs", last, tostring(bound), tostring(cargo.WARM_FAR), tostring(load),
+          tostring(ncpu))
+        if far and room then
+          error(string.format("%s, on a warm target (%s: a build of this shape finished there under this rustc and "
+            .. "Cargo.lock), with the host not over-committed, so this change's build is the slow one (%s); %s.\n%s",
+            over, mark, numbers, fix, tail(tostring(built), 20)), 0)
+        end
+        cause = not far and "its bound is near what this shape's last warm build took, so the host is running slow"
+          or (load and ncpu) and "the host is over-committed" or "the host's load could not be read"
+        cause = cause .. " (" .. numbers .. ")"
+      else
+        -- Cold: the host's, as a hold with no capacity is (L's should cold-build-is-the-hosts). A lent sweep, a new
+        -- worker or a build shape this target never finished builds from nothing, and nothing of the change ran, so
+        -- it is infra kind host, taken back or tried again.
+        cause = string.format("its target was cold for this build (no record of its shape in %s under this rustc "
+          .. "and Cargo.lock), so the host's first build of it is the cause", cargo.WARM_MARK)
       end
-      -- Cold: the host's, as a hold with no capacity is (L's should cold-build-is-the-hosts). A lent sweep or a new
-      -- worker builds from nothing, and nothing of the change ran, so it is infra kind host, taken back or tried again.
-      local why = string.format("%s (no verdict on the change): its target was cold (no %s for this rustc and "
-        .. "Cargo.lock), so the host's first build is the cause; %s.\n%s", over, cargo.WARM_MARK, fix,
+      local why = string.format("%s (no verdict on the change): %s; %s.\n%s", over, cause, fix,
         tail(tostring(built), 20))
       if extra.on_no_capacity then extra.on_no_capacity() end
       prova.infra(why, { kind = "host" })
@@ -184,16 +273,15 @@ function cargo.conduct(argv, opts, extra)
     error(built, 0)
   end
   if built.code ~= 0 then return built end
-  -- A finished build makes the target warm. Best effort: a mark that can't be written leaves the next overrun read
-  -- as cold, the host's, as today.
-  pcall(fs.write, mark, key)
+  -- A finished build makes the target warm for its shape, with how long it took. Best effort: a record that can't be
+  -- written leaves the next overrun read as cold, the host's, as today.
+  pcall(function()
+    fs.mkdir(target_of(opts) .. "/" .. cargo.WARM_MARK)
+    fs.write(mark, string.format("%sseconds %.3f\n", key, built.duration or 0))
+  end)
   -- The conduct's own wall bound, handed to the hold (D's should the-holds-wait-sits-inside-the-conducts-bound), so its
   -- wait for capacity ends, exit 75, well inside it: never killed mid-wait with no junit, read as red.
-  local bound = opts.timeout
-  if type(bound) == "string" then
-    local n, unit = bound:match("^(%d+)([smh]?)$")
-    bound = n and tonumber(n) * ({ s = 1, m = 60, h = 3600, [""] = 1 })[unit] or nil
-  end
+  local bound = seconds_of(opts.timeout)
   local held_opts = {}
   for k, v in pairs(opts) do held_opts[k] = v end
   local env = {}
