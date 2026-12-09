@@ -169,3 +169,30 @@ prova.test("--archetect-local refuses --reuse and --resume by name", {
     t:expect(r.stdout, flag):contains("renders checkouts no one pushed")
   end
 end)
+
+prova.test("a local = true run killed before it ends still lends nothing to --resume", {
+  requires = { "git" },
+  proves = "the journal says a render was local the moment the next row lands, so a kill after it can't launder its passes through a resume (H m/81663)",
+}, function(t)
+  local proj, env = world(t, ", ['local'] = true")
+  tracked(proj)
+  -- A second file, run after the render, kills its own prova once the render's row is on disk: the
+  -- journal then has rows and no end line, as a laptop's crash would leave it.
+  fs.write(proj .. "/proofs/zz_kill_test.lua", [[
+prova.test("dies mid-run", function(t)
+  local deadline = os.time() + 20
+  repeat
+    local j = shell.run({ "sh", "-c", "cat .prova/var/journals/* 2>/dev/null" })
+    if j.stdout:find("renders the probe", 1, true) then break end
+  until os.time() > deadline
+  shell.run({ "sh", "-c", "kill -9 $PPID" })
+end)
+]])
+  shell.run({ "git", "add", "-A" }, { cwd = proj, check = true })
+  env = env .. "PROVA_VAR_DIR= "
+  local killed = run(proj, env, "-j 1")
+  t:expect(killed.code, killed.stdout):never():equals(0)
+  local r = run(proj, env, "--resume")
+  t:expect(r.stdout):never():contains("carried forward from")
+  t:expect(r.stdout, "the refusal names the local render"):contains("rendered local checkouts (" .. SOURCE .. ")")
+end)

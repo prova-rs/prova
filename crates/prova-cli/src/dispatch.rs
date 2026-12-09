@@ -1386,7 +1386,7 @@ fn run_with(cli_args: Vec<String>, plant: Option<crate::plant::PlantRun>) -> Exi
 
     let mut reporter = reporter;
     reporter.build_dir = lease.dir();
-    reporter.journal = open_journal(journal_plan.as_ref(), &home);
+    reporter.journal = open_journal(journal_plan.as_ref(), &home, config.local_render_registry());
     reporter.flakes = journaling::flake_watch(journal_plan.as_ref(), &cli, &accounts.deputed);
     let outcome = run_suites(&suites, &mut reporter, &config);
     // The run is over, so the run-wide instances are reaped here — before the summary, because a
