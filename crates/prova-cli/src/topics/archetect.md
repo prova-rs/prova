@@ -38,7 +38,7 @@ refused. So `prova attest` and `prova specs backfill` hold the render's shape to
 ## Local mode — archetect's `-l` in a proof
 
 While you change an archetype, or one it composes, render your checkout instead of the pushed
-source: `local = true` on a render (or on `verify`), or `prova --local` for every render in the run.
+source: `local = true` on a render (or on `verify`), or `prova --archetect-local` for every render in the run.
 A git source whose repository name matches a directory under `locals.paths` renders from there,
 never fetched. The paths are yours, read from archetect's own config (`archetect.yaml`, then
 `etc.d/*.yaml`, the last that sets them winning), exactly as `archetect -l` reads them:
@@ -51,6 +51,8 @@ locals:
 
 Off by default, and **refused under CI** (CI set): a CI run that rendered a checkout on someone's
 disk would prove code no one pushed. `ARCHETECT_LOCAL=1` is the same switch, the one `-l` sets.
+A local run's record names what it rendered locally and carries no tree, so `prova attest` refuses
+it as evidence. Run again without local mode before you attest.
 
 ## Renders are cached and serialized
 

@@ -244,6 +244,9 @@ pub(crate) fn attest_subcommand(args: Vec<String>) -> ExitCode {
         println!("  ↳ no run has been recorded here — run the suite first (`prova`)");
         return ExitCode::FAILURE;
     };
+    if let Err(code) = refuse_local(&recorded, &address) {
+        return code;
+    }
 
     let proofs = match collect_obligations(&home, &manifest, &packages_resolved) {
         Ok(p) => p,
@@ -320,6 +323,9 @@ fn attest_deputed(home: &home::Home, address: &str, rest: &str) -> ExitCode {
         println!("  ↳ no run has been recorded here — run the suite first (`prova`)");
         return ExitCode::FAILURE;
     };
+    if let Err(code) = refuse_local(&recorded, address) {
+        return code;
+    }
     println!("prova: attest {address}");
     let row = recorded.deputed.iter().find(|d| d.verifier == "junit" && d.suite == suite && d.name == name);
     match row {
@@ -562,6 +568,9 @@ pub(crate) fn attest_all(
         println!("  {} claim(s) declared, none attested", claims.len());
         return ExitCode::FAILURE;
     };
+    if let Err(code) = refuse_local(&recorded, "—") {
+        return code;
+    }
     let proofs = match collect_obligations(home, manifest, packages_resolved) {
         Ok(p) => p,
         Err(e) => {
@@ -606,6 +615,22 @@ pub(crate) fn attest_all(
 /// Read every record `--record` named, refusing (config) on one that can't be read and on records of
 /// different trees: a job that failed to emit its record must not shrink the evidence, and a pass on
 /// another tree is not evidence for this one.
+/// A run that rendered local checkouts (`prova --local`, `local = true`) proved code on one machine
+/// that no one pushed: it is never evidence. Refused by name, with the sources it rendered locally.
+fn refuse_local(recorded: &prova_core::ledger::Record, address: &str) -> Result<(), ExitCode> {
+    if recorded.local_renders.is_empty() {
+        return Ok(());
+    }
+    println!("prova: attest {address}");
+    println!(
+        "  ↳ run {} rendered local checkouts ({}): it proves code on this machine that no one pushed, so it is not evidence",
+        recorded.run_id,
+        recorded.local_renders.join(", ")
+    );
+    println!("  run the suite again without `--archetect-local` or `local = true`, then attest");
+    Err(crate::exit::config())
+}
+
 fn load_named_records(paths: &[PathBuf]) -> Result<Vec<prova_core::ledger::Record>, ExitCode> {
     let mut records = Vec::new();
     for path in paths {
@@ -617,6 +642,9 @@ fn load_named_records(paths: &[PathBuf]) -> Result<Vec<prova_core::ledger::Recor
                 return Err(crate::exit::config());
             }
         }
+    }
+    for r in &records {
+        refuse_local(r, "—")?;
     }
     if let Err(e) = prova_core::ledger::one_tree(&records) {
         println!("prova: attest — {e}");
@@ -997,6 +1025,7 @@ end)
                 measurements: vec![],
                 attached: vec![],
                 dependency_overrides: Vec::new(),
+                local_renders: Vec::new(),
                 reports: Vec::new(),
                 reminders: vec![],
                 deputed_narrowed: false,

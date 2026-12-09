@@ -173,8 +173,15 @@ fn render(lua: &Lua, opts: Table) -> mlua::Result<Table> {
     let local =
         local_mode(opts.get::<Option<bool>>("local")?, |k| std::env::var(k).ok()).map_err(mlua::Error::RuntimeError)?;
 
+    let noted = source.clone();
     let writes = render_on_thread(source, destination.clone(), answers, switches, use_defaults, local)
         .map_err(mlua::Error::RuntimeError)?;
+    if local {
+        // The run's record names what it rendered locally, and attest refuses it as evidence.
+        if let Some(account) = lua.app_data_ref::<prova_core::LocalRenders>() {
+            account.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(noted);
+        }
+    }
 
     let handle = path_handle(lua, destination.to_string_lossy().into_owned())?;
     handle.set("writes", lua.create_sequence_from(writes)?)?;
@@ -254,14 +261,14 @@ pub fn render_headless(
 }
 
 /// Whether a render uses the author's local checkouts, archetect's `-l`: the call's `local` when it
-/// says, else `ARCHETECT_LOCAL` (what `-l` and `prova --local` set). Never in CI: a CI run that
+/// says, else `ARCHETECT_LOCAL` (what `-l` and `prova --archetect-local` set). Never in CI: a CI run that
 /// rendered a checkout on someone's disk would prove code no one pushed.
 fn local_mode(asked: Option<bool>, env: impl Fn(&str) -> Option<String>) -> Result<bool, String> {
     let truthy = |v: Option<String>| v.is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes"));
     let local = asked.unwrap_or_else(|| truthy(env("ARCHETECT_LOCAL")));
     if local && truthy(env("CI")) {
         return Err("archetect.render: local mode is refused in CI (CI is set): it renders checkouts on \
-                    this machine, not the sources CI fetched. Drop `local = true`, `--local` or \
+                    this machine, not the sources CI fetched. Drop `local = true`, `--archetect-local` or \
                     ARCHETECT_LOCAL from the CI run"
             .into());
     }
