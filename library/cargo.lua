@@ -12,6 +12,7 @@
 ---@field run? table          # extra `shell.run` options for the conduct: `env`, `sample`, `idle_timeout`
 ---@field infra_signs? string[] # words in a failed build's or conduct's output that make it the host's (prova.infra kind "host")
 ---@field hold? string[]       # an argv prefix ending in `--` the conduct's run phase is held under (a host's capacity hold)
+---@field host_load? fun(): number?, number? # the host's one-minute load and CPU count, nil when unread; a row hands its own (default: read from the host)
 
 ---@class prova.CargoBuildOpts
 ---@field args? string[]      # arguments after `cargo build --workspace`
@@ -85,5 +86,24 @@ function cargo.host_fault(stdout, stderr) end
 ---@param extra? { artifact?: string, on_no_capacity?: fun(), build_timeout?: string, hold?: string[] }
 ---@return prova.ShellResult
 function cargo.conduct(argv, opts, extra) end
+
+---@class prova.CargoOverrun
+---@field whose "host"|"change" # whose the overrun is
+---@field why string             # its cause, with the history, the bound and the load
+---@field load? number           # the host's one-minute load average, nil when unread
+---@field ncpu? number           # the host's CPU count, nil when unread
+---@field far boolean            # the bound is at least cargo.WARM_FAR times the last run
+---@field room boolean           # the load is under cargo.LOADED times the CPUs
+
+--- Whose a run past its bound is: the one judgment of an overrun, which cargo.conduct's warm build reads and any leg
+--- may ask for its own bounded phase. The change's only when the phase finished here before (`last`), its bound is at
+--- least cargo.WARM_FAR times that run, and the host's load is under cargo.LOADED times its CPUs; otherwise the host's.
+--- ```lua
+--- local v = cargo.overrun{ bound = "1800s", last = 412.5 }
+--- if v.whose == "host" then prova.infra(v.why, { kind = "host" }) else error(v.why) end
+--- ```
+---@param opts { bound: string|number, last?: number } # the bound that passed; what the phase last took here, nil when it never finished
+---@return prova.CargoOverrun
+function cargo.overrun(opts) end
 
 return cargo

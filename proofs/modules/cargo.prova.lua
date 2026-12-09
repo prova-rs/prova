@@ -671,3 +671,36 @@ prova.test("cargo.conduct with extra.hold = {}: a build past its own bound is th
   t:expect(r.stdout, "cold, so the host's"):contains('"cause":"infra"')
   t:expect(fs.exists(log) and fs.read(log) or "", "no hold was handed anything"):equals("")
 end)
+
+--- cargo.overrun, the one judgment of a run past its bound (D m/80738): a gold run's suite asks it as a warm build
+--- does, through prova.bin so the subject answers. Each case hands its load by value (host_load), never the machine's.
+for _, case in ipairs({
+  { case = "a phase that never finished here is the host's", load = "4, 8", last = "nil", whose = "host", says = "cold" },
+  { case = "a bound far past its last run on a host with room is the change's", load = "4, 8", last = "100",
+    whose = "change", says = "last warm build here took 100.0 s" },
+  { case = "a bound near its last run is the host's", load = "4, 8", last = "300", whose = "host",
+    says = "bound is near" },
+  { case = "an over-committed host is the host's", load = "16, 8", last = "100", whose = "host",
+    says = "over-committed" },
+  { case = "a load that can't be read is the host's", load = "nil, nil", last = "100", whose = "host",
+    says = "could not be read" },
+}) do
+  prova.test("cargo.overrun: " .. case.case, function(t)
+    local code = string.format([[
+local cargo = require("prova.cargo")
+cargo.configure{ host_load = function() return %s end }
+local v = cargo.overrun{ bound = "600s", last = %s }
+return v.whose .. " | " .. v.why]], case.load, case.last)
+    local r = shell.run({ prova.bin, "eval", code }, { timeout = "60s" })
+    t:expect(r.code, "prova eval: " .. r.stderr):equals(0)
+    t:expect(r.stdout, "whose"):contains(case.whose .. " | ")
+    t:expect(r.stdout, "the cause, with its numbers"):contains(case.says)
+  end)
+end
+
+prova.test("cargo.overrun: a bound that isn't one is refused, naming its form", function(t)
+  local r = shell.run({ prova.bin, "eval", 'return require("prova.cargo").overrun{ bound = "soon" }.whose' },
+    { timeout = "60s" })
+  t:expect(r.code, "refused"):never():equals(0)
+  t:expect(r.stdout .. r.stderr, "names the form a bound takes"):contains('as "600s", "10m" or seconds, not soon')
+end)

@@ -154,6 +154,50 @@ local function seconds_of(bound)
   return n and tonumber(n) * ({ s = 1, m = 60, h = 3600, [""] = 1 })[unit] or nil
 end
 
+--- Whose a run past its bound is: the one judgment of an overrun (ergon:E/conduct-warm-overrun-reads-load), which
+--- cargo.conduct's warm build reads and any leg may call for its own bounded phase (D m/80738: a gold run's suite).
+---
+---   local v = cargo.overrun{ bound = "1800s", last = 412.5 }   -- last: what this phase last took here, or nil
+---   if v.whose == "host" then prova.infra(v.why, { kind = "host" }) else error(v.why) end
+---
+--- `bound` is the bound that passed ("600s", "10m" or seconds); `last` is the seconds the same phase last took on this
+--- host when it finished, nil when it never has (cold). It answers `whose` ("host" or "change"), `why` (the cause,
+--- with the numbers), `load`, `ncpu`, `far` and `room`. A phase is the change's only when it ran here before, its
+--- bound is at least cargo.WARM_FAR times that run, and the host's one-minute load is under cargo.LOADED times its CPU
+--- count. Cold, a bound near the history, an over-committed host, or a load that can't be read is the host's. The load
+--- is cargo.configure's host_load when given (a row's, by value), else read from the host, each read bounded.
+function cargo.overrun(opts)
+  opts = opts or {}
+  local bound = seconds_of(opts.bound)
+  if not bound then
+    error("prova.cargo.overrun: bound is the bound that passed, as \"600s\", \"10m\" or seconds, not "
+      .. tostring(opts.bound), 2)
+  end
+  local last = opts.last
+  if last ~= nil and type(last) ~= "number" then
+    error("prova.cargo.overrun: last is the seconds this phase last took here, or nil when it never finished, not a "
+      .. type(last), 2)
+  end
+  local load, ncpu
+  if settings.host_load then load, ncpu = settings.host_load() else load, ncpu = read_host_load() end
+  local room = (load and ncpu and ncpu > 0 and load < cargo.LOADED * ncpu) and true or false
+  if not last then
+    return { whose = "host", far = false, room = room, load = load, ncpu = ncpu,
+      why = string.format("cold: this phase never finished here, so nothing of the change can be judged by it "
+        .. "(its bound %s s; the host's load is %s on %s CPUs)", tostring(bound), tostring(load), tostring(ncpu)) }
+  end
+  local far = bound >= cargo.WARM_FAR * last
+  local numbers = string.format("this shape's last warm build here took %.1f s, its bound is %s s (%s× is far); "
+    .. "the host's load is %s on %s CPUs", last, tostring(bound), tostring(cargo.WARM_FAR), tostring(load),
+    tostring(ncpu))
+  if far and room then
+    return { whose = "change", far = far, room = room, load = load, ncpu = ncpu, why = numbers }
+  end
+  local cause = not far and "its bound is near what this shape's last warm build took, so the host is running slow"
+    or (load and ncpu) and "the host is over-committed" or "the host's load could not be read"
+  return { whose = "host", far = far, room = room, load = load, ncpu = ncpu, why = cause .. " (" .. numbers .. ")" }
+end
+
 --- The target dir a conduct's cargo builds into: `opts.env`'s CARGO_TARGET_DIR, else the process's, else `<cwd>/target`.
 local function target_of(opts)
   local env = opts.env or {}
@@ -241,22 +285,13 @@ function cargo.conduct(argv, opts, extra)
         -- room. Called infra that would be gated again and again, never told (D's must
         -- warm-overrun-is-the-changes). A host running slow (a loaded Studio, a cache shared with a sweep) shows as
         -- neither, so it is the host's (ergon:E/conduct-warm-overrun-reads-load, herald 42994d2701fd).
-        local bound = seconds_of(build_opts.timeout)
-        local load, ncpu
-        if settings.host_load then load, ncpu = settings.host_load() else load, ncpu = read_host_load() end
-        local far = bound and bound >= cargo.WARM_FAR * last
-        local room = load and ncpu and ncpu > 0 and load < cargo.LOADED * ncpu
-        local numbers = string.format("this shape's last warm build here took %.1f s, its bound is %s s (%s× is far); "
-          .. "the host's load is %s on %s CPUs", last, tostring(bound), tostring(cargo.WARM_FAR), tostring(load),
-          tostring(ncpu))
-        if far and room then
+        local judged = cargo.overrun{ bound = build_opts.timeout, last = last }
+        if judged.whose == "change" then
           error(string.format("%s, on a warm target (%s: a build of this shape finished there under this rustc and "
             .. "Cargo.lock), with the host not over-committed, so this change's build is the slow one (%s); %s.\n%s",
-            over, mark, numbers, fix, tail(tostring(built), 20)), 0)
+            over, mark, judged.why, fix, tail(tostring(built), 20)), 0)
         end
-        cause = not far and "its bound is near what this shape's last warm build took, so the host is running slow"
-          or (load and ncpu) and "the host is over-committed" or "the host's load could not be read"
-        cause = cause .. " (" .. numbers .. ")"
+        cause = judged.why
       else
         -- Cold: the host's, as a hold with no capacity is (L's should cold-build-is-the-hosts). A lent sweep, a new
         -- worker or a build shape this target never finished builds from nothing, and nothing of the change ran, so
