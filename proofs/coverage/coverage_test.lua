@@ -529,9 +529,13 @@ local BASIS = {
   --            regime the floors were banked in, never a first conduct after a wipe, which reads blackbox ~11 points
   --            high over ~33k lines). The 10-30 bank was 35685 for each; the source grew ~10.9k net lines since.
   --            Blackbox needed falsify --patch's own proofs (plant_test.lua) and the broker's graceful stop to clear.
-  unit     = 40558,
-  blackbox = 40722,
-  merged   = 40558,
+  --            Re-banked 2026-12-09 for 0.30.22: unit and merged read 41500 (+2.3%, past the tolerance) after the
+  --            adopter fixes added ~440 source lines (attest over records, backfill attribution, plant dirs); the
+  --            percentages held (unit 75.39%, merged 82.63%, blackbox 61.71% against its 62.4 floor with 1.0
+  --            tolerance, in the steady regime; the sweep's first conduct read blackbox 33805), so only the basis moves.
+  unit     = 41500,
+  blackbox = 41664,
+  merged   = 41500,
 }
 
 --- How far the basis may drift before the percentages stop being comparable. Small on purpose:
