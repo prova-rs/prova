@@ -309,17 +309,26 @@ jobs:
           fetch-depth: 0
       # The notes are the commits since the previous tag and the issues they close
       # (scripts/release-notes.sh, proven in proofs/quality/release_notes_test.lua).
+      # Notes are cosmetic and the release is not: nothing here may fail the job and leave the
+      # release a draft after the builds uploaded. Each failure is a warning naming what failed, and
+      # the issue list is written first, so the issue step still runs when the notes edit fails.
       - name: Write the release notes
+        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
           prev=$(git describe --tags --abbrev=0 --match 'v*' "${VERSION}^" 2>/dev/null || true)
-          if [[ -z $prev ]]; then echo "no earlier tag: the notes stay as they are"; exit 0; fi
-          scripts/release-notes.sh "$prev" "$VERSION" > "$RUNNER_TEMP/notes.md"
-          gh release edit "${VERSION}" --notes-file "$RUNNER_TEMP/notes.md"
-          scripts/release-notes.sh "$prev" "$VERSION" --issues > "$RUNNER_TEMP/issues.txt"
+          if [[ -z $prev ]]; then echo "::warning::no tag before ${VERSION}: no notes written"; exit 0; fi
+          scripts/release-notes.sh "$prev" "$VERSION" --issues > "$RUNNER_TEMP/issues.txt" \
+            || echo "::warning::could not list the issues ${prev}..${VERSION} closes"
+          if scripts/release-notes.sh "$prev" "$VERSION" > "$RUNNER_TEMP/notes.md"; then
+            gh release edit "${VERSION}" --notes-file "$RUNNER_TEMP/notes.md" \
+              || echo "::warning::could not set the notes on ${VERSION}"
+          else
+            echo "::warning::could not write the notes for ${prev}..${VERSION}"
+          fi
       - name: Finalize Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -338,6 +347,7 @@ jobs:
       # After the release is public, so the link in the comment works. A failure here is a warning:
       # the release itself is whole, and an issue can be told by hand.
       - name: Tell each fixed issue which release carries it
+        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}

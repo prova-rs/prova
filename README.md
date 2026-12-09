@@ -128,6 +128,9 @@ comments on each of those issues, so subscribing to an issue tells you which rel
 have your own suite tell you instead, declare a reminder that watches the issue: `prova learn
 upstream`.
 
+A new issue isn't seen automatically yet: nothing delivers it to the maintainer as it's
+filed, so expect a reply when it's next looked at, not at once.
+
 ## License
 
 MIT
