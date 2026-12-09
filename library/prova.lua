@@ -564,6 +564,13 @@ function prova.describe(label, body) end
 ---@param msg string
 function prova.infra(msg) end
 
+---A bound in seconds, read by the one duration grammar every timeout in prova rides ("250ms", "1.5s",
+---"10m", or a bare number of seconds), or nil when it isn't one. A package judging a bound reads it here,
+---so it never accepts or refuses what the runtime would not.
+---@param bound string|number
+---@return number|nil
+function prova.seconds(bound) end
+
 ---Await `millis` milliseconds without blocking the worker (cooperative async). A low-level timing
 ---primitive, mainly for tests and boot-then-probe waits; prefer `http.wait_for` for readiness polls.
 ---@param millis integer

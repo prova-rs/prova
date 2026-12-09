@@ -252,6 +252,11 @@ fn install_utilities(lua: &Lua, prova: &Table) -> mlua::Result<()> {
             Err(mlua::Error::external(InfraCause(msg, kind)))
         })?,
     )?;
+    // prova.seconds(bound) — a bound in seconds by the one duration grammar every timeout rides
+    // ("250ms", "1.5s", "10m", a bare number), or nil when it isn't one, so a Lua package judges a
+    // bound by the same rule the runtime enforces it, never a narrower copy (house rule 2).
+    prova.set("seconds", lua.create_function(|_, bound: Value| Ok(seconds(&bound)))?)?;
+
     prova.set(
         "sleep",
         lua.create_async_function(|_, millis: u64| async move {
@@ -1273,6 +1278,22 @@ pub(crate) fn infra_cause(err: &mlua::Error) -> Option<crate::ledger::Infra> {
         }),
         mlua::Error::CallbackError { cause, .. } => infra_cause(cause),
         mlua::Error::WithContext { cause, .. } => infra_cause(cause),
+        _ => None,
+    }
+}
+
+/// `prova.seconds(bound)`: a bound in seconds by [`crate::model::parse_duration`], the one grammar every
+/// timeout rides, or `None` when it isn't one. Not a boundary that drops what it can't read
+/// (proofs/quality/durations_test.lua): "is this a bound?" is the question, nil its documented "no",
+/// and each caller refuses that by name (prova.cargo's conduct and overrun).
+fn seconds(bound: &Value) -> Option<f64> {
+    match bound {
+        Value::Integer(n) if *n >= 0 => u32::try_from(*n).ok().map(f64::from),
+        Value::Number(n) if *n >= 0.0 && n.is_finite() => Some(*n),
+        Value::String(s) => match s.to_str() {
+            Ok(s) => crate::model::parse_duration(&s).map(|d| d.as_secs_f64()),
+            Err(_) => None,
+        },
         _ => None,
     }
 }

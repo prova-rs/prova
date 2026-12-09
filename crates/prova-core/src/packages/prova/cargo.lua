@@ -146,12 +146,9 @@ local function read_host_load()
   return nil, nil
 end
 
---- A bound like "600s", "10m" or a number of seconds, in seconds; nil when it isn't one.
+--- A bound in seconds by the runtime's own duration grammar (prova.seconds), nil when it isn't one.
 local function seconds_of(bound)
-  if type(bound) == "number" then return bound end
-  if type(bound) ~= "string" then return nil end
-  local n, unit = bound:match("^(%d+)([smh]?)$")
-  return n and tonumber(n) * ({ s = 1, m = 60, h = 3600, [""] = 1 })[unit] or nil
+  return prova.seconds(bound)
 end
 
 --- Whose a run past its bound is: the one judgment of an overrun (ergon:E/conduct-warm-overrun-reads-load), which
@@ -170,7 +167,7 @@ function cargo.overrun(opts)
   opts = opts or {}
   local bound = seconds_of(opts.bound)
   if not bound then
-    error("prova.cargo.overrun: bound is the bound that passed, as \"600s\", \"10m\" or seconds, not "
+    error("prova.cargo.overrun: bound is the bound that passed, as \"600s\", \"1.5m\", \"10m\" or seconds, not "
       .. tostring(opts.bound), 2)
   end
   local last = opts.last
@@ -184,11 +181,11 @@ function cargo.overrun(opts)
   if not last then
     return { whose = "host", far = false, room = room, load = load, ncpu = ncpu,
       why = string.format("cold: this phase never finished here, so nothing of the change can be judged by it "
-        .. "(its bound %s s; the host's load is %s on %s CPUs)", tostring(bound), tostring(load), tostring(ncpu)) }
+        .. "(its bound %s s; the host's load is %s on %s CPUs)", string.format("%g", bound), tostring(load), tostring(ncpu)) }
   end
   local far = bound >= cargo.WARM_FAR * last
   local numbers = string.format("this shape's last warm build here took %.1f s, its bound is %s s (%s× is far); "
-    .. "the host's load is %s on %s CPUs", last, tostring(bound), tostring(cargo.WARM_FAR), tostring(load),
+    .. "the host's load is %s on %s CPUs", last, string.format("%g", bound), tostring(cargo.WARM_FAR), tostring(load),
     tostring(ncpu))
   if far and room then
     return { whose = "change", far = far, room = room, load = load, ncpu = ncpu, why = numbers }
@@ -266,6 +263,11 @@ function cargo.conduct(argv, opts, extra)
   -- A leg with no wall bound (prova.cargo's own verify, bounded by idle progress) has no sum to keep, so its build
   -- stays as its run is; a bounded leg's build gets its own bound.
   build_opts.timeout = extra.build_timeout or (opts.timeout and cargo.BUILD_TIMEOUT) or nil
+  -- Refused here, before anything runs, never first met after the build overran (H's nit on e-cargo-overrun).
+  if build_opts.timeout ~= nil and seconds_of(build_opts.timeout) == nil then
+    error("prova.cargo.conduct: extra.build_timeout is the unheld build's bound, as \"600s\", \"1.5m\", \"10m\" or "
+      .. "seconds, not " .. tostring(build_opts.timeout), 2)
+  end
   -- Read before the build, by value: whether a build of this shape has finished in this target before, and how long
   -- it took.
   local mark = shape_record(target_of(opts), build, opts)

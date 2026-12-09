@@ -702,5 +702,33 @@ prova.test("cargo.overrun: a bound that isn't one is refused, naming its form", 
   local r = shell.run({ prova.bin, "eval", 'return require("prova.cargo").overrun{ bound = "soon" }.whose' },
     { timeout = "60s" })
   t:expect(r.code, "refused"):never():equals(0)
-  t:expect(r.stdout .. r.stderr, "names the form a bound takes"):contains('as "600s", "10m" or seconds, not soon')
+  t:expect(r.stdout .. r.stderr, "names the form a bound takes"):contains('as "600s", "1.5m", "10m" or seconds, not soon')
+end)
+
+--- A bound is read by the runtime's one duration grammar (prova.seconds), never a narrower copy: "1.5m" and "500ms"
+--- are bounds to cargo.overrun as they are to shell.run (H's nit on e-cargo-overrun). Red with the copy back.
+prova.test("cargo.overrun reads a bound by the runtime's own grammar", function(t)
+  for _, case in ipairs({ { bound = "1.5m", says = "its bound is 90 s" }, { bound = "500ms", says = "its bound is 0.5 s" } }) do
+    local code = string.format([[
+local cargo = require("prova.cargo")
+cargo.configure{ host_load = function() return 4, 8 end }
+return cargo.overrun{ bound = %q, last = 1 }.why]], case.bound)
+    local r = shell.run({ prova.bin, "eval", code }, { timeout = "60s" })
+    t:expect(r.code, case.bound .. " judged, never refused: " .. r.stderr):equals(0)
+    t:expect(r.stdout, case.bound .. " in seconds"):contains(case.says)
+  end
+end)
+
+--- conduct refuses a build_timeout that isn't a bound before anything runs, never first after its build overran (H's
+--- nit on e-cargo-overrun). Red with the check at conduct's start removed: the build runs and leaves its mark.
+prova.test("cargo.conduct refuses a build_timeout that isn't a bound before it runs anything", function(t)
+  local mark = t:tempdir() .. "/ran"
+  local code = string.format([[
+return require("prova.cargo").conduct({ "/bin/sh", "-c", "touch %s" }, {}, { hold = {}, build_timeout = "soon" }).code]],
+    mark)
+  local r = shell.run({ prova.bin, "eval", code }, { timeout = "60s" })
+  t:expect(r.code, "refused"):never():equals(0)
+  t:expect(r.stdout .. r.stderr, "names the option and the form"):contains(
+    'extra.build_timeout is the unheld build\'s bound, as "600s", "1.5m", "10m" or seconds, not soon')
+  t:expect(fs.exists(mark), "nothing ran"):equals(false)
 end)
