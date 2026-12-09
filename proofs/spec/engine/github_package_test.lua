@@ -143,7 +143,9 @@ prova.test("fixed says so when another repository's commit closed the issue", {
   local m = gh(t, CLOSED, "f0rk99", true)
   m:on{ method = "GET", path = "/repos/o/r/compare/v2.0.0...f0rk99" }:reply{ status = 404, json = { message = "Not Found" } }
   local r = child(t, m, remind('github.fixed("o/r#8")'))
-  t:expect(r.stdout):contains("o/r#8 was closed by a commit outside o/r")
+  t:expect(r.stdout):contains("o/r#8 was closed by a commit v2.0.0 can't be compared with")
+  t:expect(r.stdout, "GitHub's 404 is named, so a missing token or tag reads differently"):contains("answered 404")
+  t:expect(r.stdout):contains("likely outside o/r")
   t:expect(r.stdout):never():contains("condition raised")
 end)
 

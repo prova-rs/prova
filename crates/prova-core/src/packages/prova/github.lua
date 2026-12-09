@@ -67,8 +67,6 @@ function M.contains(repo, tag, sha)
   return c.status == "behind" or c.status == "identical"
 end
 
--- The commit that closed an issue: the last "closed" event that names one, across every page of
--- events (a long-lived issue has more than one), so a reopen and a later close are both seen.
 -- Every item of a paged list, in order. Bounded: GitHub serves a list up to page 30 (3000 items);
 -- past that it refuses, so a page still full there is said, never looped on.
 local PAGES = 30
@@ -97,8 +95,8 @@ end
 -- "Fixes owner/repo#N") answers nil instead of raising: compare can't place it in a tag.
 local function contains_or_unknown(repo, tag, sha)
   local ok, result = pcall(M.contains, repo, tag, sha)
-  if ok then return result end
-  if tostring(result):match(" answered 404") then return nil end
+  if ok then return result, nil end
+  if tostring(result):match(" answered 404") then return nil, tostring(result) end
   error(result, 0)
 end
 
@@ -161,9 +159,12 @@ function M.fixed(s)
       return s .. " was closed with no commit: check which release carries it"
     end
     local rel = M.latest_release(repo)
-    local carried = contains_or_unknown(repo, rel.tag_name, sha)
+    local carried, why = contains_or_unknown(repo, rel.tag_name, sha)
     if carried == nil then
-      return s .. " was closed by a commit outside " .. repo .. ": check which release carries it"
+      -- A 404 is usually a commit from another repository, but a deleted tag or a private
+      -- repository read without a token answers the same: GitHub's own words tell them apart.
+      return s .. " was closed by a commit " .. rel.tag_name .. " can't be compared with (" .. why
+        .. "); likely outside " .. repo .. ": check which release carries it"
     end
     return carried and (s .. " is fixed in " .. rel.tag_name)
   end
