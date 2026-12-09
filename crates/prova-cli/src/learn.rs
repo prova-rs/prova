@@ -108,6 +108,8 @@ impl Topic {
         ("falsifier", Topic::Falsify),
         // The conduct janitor (`prova reap`) is taught where conduct supervision is taught.
         ("reap", Topic::Verifiers),
+        // Where a run's cargo builds land is taught with conduct, whose warm record lives there.
+        ("dirs", Topic::Verifiers),
         ("reaper", Topic::Verifiers),
         ("falsifiers", Topic::Falsify),
         ("falsified_by", Topic::Falsify),

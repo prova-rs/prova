@@ -51,6 +51,12 @@ impl Held {
     }
 }
 
+/// The target and build dirs a run here builds into: cargo's resolved pair, settled for this checkout exactly as a run
+/// settles them (crate::checkout_dirs), so `prova dirs` and a run never answer two places. None outside a cargo project.
+pub(crate) fn settled_dirs() -> Result<Option<(PathBuf, PathBuf)>, String> {
+    Ok(cargo_dirs()?.map(|(here, target, build)| crate::checkout_dirs::settle_both(&here, target, build)))
+}
+
 /// Hold the build dir's lease for this run, if the run is in a cargo project. Never fails the run.
 pub(crate) fn hold() -> Held {
     let dir = match cargo_dirs() {

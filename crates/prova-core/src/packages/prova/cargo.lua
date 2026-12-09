@@ -90,12 +90,17 @@ cargo.WARM_FAR = 3
 --- past its bound there is the host's, whatever its history says.
 cargo.LOADED = 1.0
 
+--- This run's root: the suite's, or under `prova eval` (which has none) the process's directory.
+local function run_root()
+  return prova.root or os.getenv("PWD") or "."
+end
+
 --- What makes a target cold besides being empty (D m/76197): the toolchain and the dependency graph. A rustc or
 --- Cargo.lock change rebuilds everything, so a mark written under another one reads cold, never blaming whoever lands
 --- first after a bump. `rustc -vV`'s commit-hash (in the conduct's cwd, so rust-toolchain.toml holds) and Cargo.lock's
 --- SHA-256; a rustc that doesn't answer is said as such, the same each time.
 local function warm_key(opts)
-  local cwd = opts.cwd or prova.root
+  local cwd = opts.cwd or run_root()
   local ok, r = pcall(shell.run, { "rustc", "-vV" }, { cwd = cwd, env = opts.env, timeout = "30s" })
   local commit = ok and r.code == 0 and (r.stdout or ""):match("commit%-hash:%s*(%S+)") or "unanswered"
   local lock = cwd .. "/Cargo.lock"
@@ -195,12 +200,32 @@ function cargo.overrun(opts)
   return { whose = "host", far = far, room = room, load = load, ncpu = ncpu, why = cause .. " (" .. numbers .. ")" }
 end
 
---- The target dir a conduct's cargo builds into: `opts.env`'s CARGO_TARGET_DIR, else the process's, else `<cwd>/target`.
+--- Whether `path` is `root` or inside it, as spelled.
+local function within(path, root)
+  path, root = path:gsub("/+$", ""), root:gsub("/+$", "")
+  return path == root or path:sub(1, #root + 1) == root .. "/"
+end
+
+--- The target dir a run builds into, where its warm record lives (H's should the-record-sits-with-the-build):
+--- `opts.target` when given; else `opts.env`'s CARGO_TARGET_DIR (cargo run directly honours it, as conduct's is); else,
+--- for a cwd outside this run's checkout, the dir a run there settles into, asked of `prova dirs` (one resolution with
+--- every run's: another checkout's space is replaced by that checkout's own); else this run's own, settled at start
+--- into the process's CARGO_TARGET_DIR, else `<cwd>/target`. Nil when `prova dirs` couldn't answer, so a reader reads
+--- cold (the host's) and a writer writes nothing, never a record beside a build that isn't there.
 local function target_of(opts)
+  if opts.target and opts.target ~= "" then return opts.target end
   local env = opts.env or {}
-  local dir = env.CARGO_TARGET_DIR or os.getenv("CARGO_TARGET_DIR")
+  if env.CARGO_TARGET_DIR and env.CARGO_TARGET_DIR ~= "" then return env.CARGO_TARGET_DIR end
+  local cwd = opts.cwd or run_root()
+  if not within(cwd, run_root()) then
+    -- `prova dirs` bounds its own cargo metadata at 60 s; this call's bound sits outside it (rule 4).
+    local ok, r = pcall(shell.run, { prova.bin, "dirs", "--json" }, { cwd = cwd, env = opts.env, timeout = "90s" })
+    local said = ok and r.code == 0 and pcall(json.decode, r.stdout) and json.decode(r.stdout) or nil
+    return said and said.target or nil
+  end
+  local dir = os.getenv("CARGO_TARGET_DIR")
   if dir and dir ~= "" then return dir end
-  return (opts.cwd or prova.root) .. "/target"
+  return cwd .. "/target"
 end
 
 --- A shape's face, checked: { argv, cwd, env } as cargo.last and cargo.finished take it, refused by name otherwise.
@@ -214,35 +239,45 @@ local function shape_of(site, shape)
   if shape.env ~= nil and type(shape.env) ~= "table" then
     error(site .. ": env is the environment the shape runs with, a table of strings, not a " .. type(shape.env), 3)
   end
-  local opts = { cwd = shape.cwd, env = shape.env }
-  return shape_record(target_of(opts), shape.argv, opts), warm_key(opts)
+  if shape.target ~= nil and type(shape.target) ~= "string" then
+    error(site .. ": target is the cargo target dir the run builds into, a path, not a " .. type(shape.target), 3)
+  end
+  local opts = { cwd = shape.cwd, env = shape.env, target = shape.target }
+  local target = target_of(opts)
+  if not target then return nil, nil end
+  return shape_record(target, shape.argv, opts), warm_key(opts)
 end
 
 --- The seconds the last finished run of this shape took here, or nil when none has (cold): the one warm record
 --- cargo.conduct keeps (D m/81032), read as conduct reads it. A shape is `argv` and the environment cargo reads from
---- `env` (CARGO_*, RUST*), in `cwd`'s target dir (`env`'s CARGO_TARGET_DIR, else the process's, else <cwd>/target), and
---- a record reads only while the toolchain and Cargo.lock it was written under still hold. Hand the answer to
---- cargo.overrun as `last`:
+--- `env` (CARGO_*, RUST*), and a record reads only while the toolchain and Cargo.lock it was written under still hold.
+--- The record lives in the target dir the run builds into, so a swept target reads cold (H's should
+--- the-record-sits-with-the-build): `target` when given; else `env`'s CARGO_TARGET_DIR; else, for a `cwd` in another
+--- checkout (a render), the dir a run there settles into, as `prova dirs` answers it; else this run's own. Nil (cold)
+--- when that can't be read. Hand the answer to cargo.overrun as `last`:
 ---
 ---   local last = cargo.last{ argv = build, cwd = root }
 ---   local v = cargo.overrun{ bound = "1800s", last = last }
----@param shape { argv: string[], cwd?: string, env?: table<string, string> }
+---@param shape { argv: string[], cwd?: string, env?: table<string, string>, target?: string }
 ---@return number|nil
 function cargo.last(shape)
   local record, key = shape_of("prova.cargo.last", shape)
+  if not record then return nil end
   return warm_seconds(record, key)
 end
 
 --- Record that a run of this shape finished here in `seconds`, so the next cargo.last of it is warm (D m/81032): the
 --- record cargo.conduct writes once its build finishes, written the same way. Call it only for a run that finished
---- (exit 0); a run that overran or failed records nothing.
----@param shape { argv: string[], cwd?: string, env?: table<string, string>, seconds: number }
+--- (exit 0); a run that overran or failed records nothing. Its dir is resolved as cargo.last's, so the two meet; when
+--- it can't be read nothing is written.
+---@param shape { argv: string[], cwd?: string, env?: table<string, string>, target?: string, seconds: number }
 function cargo.finished(shape)
   local record, key = shape_of("prova.cargo.finished", shape)
   local seconds = shape.seconds
   if type(seconds) ~= "number" or seconds < 0 or seconds ~= seconds or seconds == math.huge then
     error("prova.cargo.finished: seconds is how long the run took, a number of seconds, not " .. tostring(seconds), 2)
   end
+  if not record then return end
   fs.mkdir(record:match("^(.*)/[^/]+$"))
   fs.write(record, string.format("%sseconds %.3f\n", key, seconds))
 end
@@ -314,7 +349,8 @@ function cargo.conduct(argv, opts, extra)
   end
   -- Read before the build, by value: whether a build of this shape has finished in this target before, and how long
   -- it took.
-  local mark = shape_record(target_of(opts), build, opts)
+  local target = target_of(opts)
+  local mark = target and shape_record(target, build, opts) or "(the run's target dir, unread)"
   local last = cargo.last{ argv = build, cwd = opts.cwd, env = opts.env }
   local ok, built = pcall(shell.run, build, build_opts)
   if not ok then

@@ -791,3 +791,49 @@ prova.test("cargo.last and cargo.finished refuse a shape that isn't one, by name
     t:expect(r.stdout .. r.stderr, "names what a shape is"):contains(case.says)
   end
 end)
+
+--- A cargo package at `dir`, its own checkout (a .git dir), built by nothing: what `prova dirs` and cargo.last read.
+local function checkout_crate(dir, name)
+  fs.mkdir(dir .. "/src")
+  fs.mkdir(dir .. "/.git")
+  fs.write(dir .. "/Cargo.toml", string.format('[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2021"\n', name))
+  fs.write(dir .. "/src/lib.rs", "")
+end
+
+prova.test("prova dirs answers where a run here builds, and says when there's no cargo project", function(t)
+  local root = t:tempdir()
+  local crate = root .. "/crate"
+  checkout_crate(crate, "dirs_probe")
+  local own = crate .. "/target"
+  local r = shell.run({ prova.bin, "dirs", "--json" }, { cwd = crate, timeout = "90s", env = { CARGO_TARGET_DIR = own, CARGO_BUILD_BUILD_DIR = own } })
+  t:expect(r.code, "prova dirs: " .. r.stderr):equals(0)
+  local said = json.decode(r.stdout)
+  t:expect(said.target, "a target inside the checkout is its own, kept"):contains("/crate/target")
+  local none = shell.run({ prova.bin, "dirs", "--json" }, { cwd = root, timeout = "90s" })
+  t:expect(none.code, "no project is said, never an error"):equals(0)
+  t:expect(none.stdout, "the empty state, said"):contains("not in a cargo project")
+end)
+
+--- H's should the-record-sits-with-the-build: a run whose CARGO_TARGET_DIR is checkout A's space records for a cwd in
+--- checkout B in the dir a run in B settles into (B's own space under the root's unregistered/), never in A's target,
+--- so a swept build reads cold and a fresh render's build never reads another's record warm. Red with the record's dir
+--- taken from the process's CARGO_TARGET_DIR.
+prova.test("cargo.finished for a cwd in another checkout records where a run there builds, never in this run's target", function(t)
+  local base = t:tempdir()
+  local a, b, space = base .. "/a", base .. "/b", base .. "/space"
+  checkout_crate(a, "probe_a")
+  checkout_crate(b, "probe_b")
+  fs.mkdir(space .. "/unregistered")
+  local a_target = space .. "/warm/a/target"
+  fs.mkdir(a_target)
+  fs.write(a_target .. "/.prova-checkout", a .. "\n")
+  local code = string.format([[
+local cargo = require("prova.cargo")
+cargo.finished{ argv = { "cargo", "build" }, cwd = %q, seconds = 5 }
+return tostring(cargo.last{ argv = { "cargo", "build" }, cwd = %q })]], b, b)
+  local r = shell.run({ prova.bin, "eval", code }, { cwd = a, timeout = "120s", env = { CARGO_TARGET_DIR = a_target, CARGO_BUILD_BUILD_DIR = a_target } })
+  t:expect(r.code, "prova eval: " .. r.stderr):equals(0)
+  t:expect(r.stdout, "warm for B, read where it was written"):contains("5.0")
+  t:expect(fs.exists(a_target .. "/" .. "." .. "prova-conduct-warm"), "nothing in A's target"):equals(false)
+  t:expect(#fs.glob(space .. "/unregistered", "checkout-*/target/.prova-conduct-warm/*"), "in B's own space"):equals(1)
+end)

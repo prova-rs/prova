@@ -205,6 +205,12 @@ const VERBS: &[Verb] = &[
         run: cmd_reports::reports_subcommand,
     },
     Verb {
+        name: "dirs",
+        help: "  prova dirs [--json]       the cargo target and build dirs a run here builds into, settled for\n\
+               \x20                           this checkout as a run settles them (a foreign one replaced, said)",
+        run: cmd_dirs::dirs_subcommand,
+    },
+    Verb {
         name: "capabilities",
         help: "  prova capabilities        what prova can detect on THIS host: the built-in capability\n\
                \x20                           vocabulary (docker, github, native clients…), each met or unmet",
@@ -546,6 +552,7 @@ mod cmd_run;
 use cmd_run::*;
 
 mod cmd_attest;
+mod cmd_dirs;
 mod cmd_flakes;
 mod cmd_reports;
 use cmd_attest::*;
