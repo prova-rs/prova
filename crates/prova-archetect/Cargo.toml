@@ -19,3 +19,5 @@ archetect-api = { git = "https://github.com/archetect/archetect.git", tag = "v3.
 # answers/switches/defaults don't cover, exactly as the archetect CLI does.
 archetect-terminal-io = { git = "https://github.com/archetect/archetect.git", tag = "v3.5.0" }
 camino = { version = "1.1", features = ["serde1"] }
+# The version archetect-core already uses, to read only `locals` from the user's archetect config.
+serde_yaml = "0.9"
