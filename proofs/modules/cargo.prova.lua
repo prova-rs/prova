@@ -610,3 +610,41 @@ prova.test("cargo.conduct's per-call hold: " .. case.case, {
   t:expect(fs.exists(calls) and fs.read(calls) or "", "the build phase ran, unheld"):contains("--no-run")
 end)
 end
+
+--- E's must no-hold-still-bounds-the-build (m/80228): a per-call `{}` keeps conduct's build phase, so a build that
+--- outruns build_timeout ends as that phase's overrun (cold here, so the host's infra), never as a timeout of the run.
+--- hydramq's committed-writer leg (bb7fad83b56e) bounced red when its rebuild ate the run's whole bound. Red with `{}`
+--- read as plain shell.run.
+local NO_HOLD_BOUNDED = [=[
+local cargo = require("prova.cargo")
+cargo.configure{ hold = { os.getenv("PROVA_TEST_HOLD"), "--" } }
+prova.test("the leg", function(t)
+  local r = cargo.conduct({ os.getenv("PROVA_TEST_STUB"), "nextest", "run" },
+    { timeout = "60s", env = { CARGO_TARGET_DIR = os.getenv("PROVA_TEST_TARGET") } },
+    { hold = {}, build_timeout = "2s" })
+  t:expect(r.code, "the held run"):equals(0)
+end)
+]=]
+
+prova.test("cargo.conduct with extra.hold = {}: a build past its own bound is that phase's overrun, never the run's", {
+  requires = { "sh", "rustc" },
+  covers = "docs/plans/module-proofs.md#2-the-adapter-answers-one-question",
+  timeout = "120s",
+}, function(t)
+  local root = t:tempdir() .. "/leg"
+  fs.mkdir(root .. "/proofs")
+  fs.write(root .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(root .. "/Cargo.lock", "# version = 3\n")
+  fs.write(root .. "/proofs/ut_test.lua", NO_HOLD_BOUNDED)
+  local dir = t:tempdir()
+  local stub, hold, log, target = dir .. "/cargo", dir .. "/hold", dir .. "/held.log", dir .. "/target"
+  fs.mkdir(target)
+  fs.write(stub, '#!/bin/sh\nfor a in "$@"; do [ "$a" = --no-run ] && { sleep 20; exit 0; }; done\nexit 0\n')
+  fs.write(hold, string.format('#!/bin/sh\necho "$*" >> %q\n[ "$1" = -- ] && shift\nexec "$@"\n', log))
+  shell.run({ "chmod", "+x", stub, hold }, { check = true })
+  local r = run(root, "--format json", { PROVA_TEST_HOLD = hold, PROVA_TEST_STUB = stub, PROVA_TEST_TARGET = target })
+  t:expect(r.code, "not green:\n" .. r.stdout):never():equals(0)
+  t:expect(r.stdout, "said as the build phase's overrun, with its bound"):contains("outran its build_timeout 2s")
+  t:expect(r.stdout, "cold, so the host's"):contains('"cause":"infra"')
+  t:expect(fs.exists(log) and fs.read(log) or "", "no hold was handed anything"):equals("")
+end)
