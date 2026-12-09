@@ -20,6 +20,12 @@ function github.fixed(ref) end
 ---@return fun(): string|false
 function github.closed(ref) end
 
+--- Due once the pull request "owner/repo#N" is approved: a reviewer's latest review approves and
+--- none requests changes. A merged or closed PR is due too, saying which.
+---@param ref string
+---@return fun(): string|false
+function github.approved(ref) end
+
 --- Due once the pull request "owner/repo#N" has merged.
 ---@param ref string
 ---@return fun(): string|false

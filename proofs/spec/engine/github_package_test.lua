@@ -158,5 +158,43 @@ prova.test("an issue whose events never end is refused, not looped on", {
     return { status = 200, json = full }
   end)
   local r = child(t, m, remind('github.fixed("o/r#8")'))
-  t:expect(r.stdout):contains("more than 3000 events")
+  t:expect(r.stdout):contains("events has more than 3000 entries")
+end)
+
+local function pr(t, state, reviews)
+  local m = http.mock(t)
+  m:on{ method = "GET", path = "/repos/o/r/pulls/9" }:reply{ status = 200, json = state }
+  m:on{ method = "GET", path = "/repos/o/r/pulls/9/reviews" }:reply{ status = 200, json = reviews }
+  return m
+end
+
+local OPEN_PR = { state = "open", merged_at = json.null }
+
+prova.test("approved waits for an approval and fires naming who gave it", {
+  proves = "a lane that merges on approval learns it from its suite, without polling GitHub",
+}, function(t)
+  local r = child(t, pr(t, OPEN_PR, { { user = { login = "ana" }, state = "COMMENTED" } }), remind('github.approved("o/r#9")'))
+  t:expect(r.stdout):contains("WATCHING")
+  r = child(t, pr(t, OPEN_PR, {
+    { user = { login = "ana" }, state = "APPROVED" }, { user = { login = "bo" }, state = "COMMENTED" } }),
+    remind('github.approved("o/r#9")'))
+  t:expect(r.stdout):contains("o/r#9 approved by ana")
+end)
+
+prova.test("approved holds while any reviewer's latest review requests changes", {
+  proves = "a reviewer's latest review is theirs: changes requested after an approval, or by another reviewer, blocks it",
+}, function(t)
+  local r = child(t, pr(t, OPEN_PR, {
+    { user = { login = "ana" }, state = "APPROVED" }, { user = { login = "bo" }, state = "CHANGES_REQUESTED" } }),
+    remind('github.approved("o/r#9")'))
+  t:expect(r.stdout):contains("WATCHING")
+  r = child(t, pr(t, OPEN_PR, {
+    { user = { login = "bo" }, state = "CHANGES_REQUESTED" }, { user = { login = "bo" }, state = "APPROVED" } }),
+    remind('github.approved("o/r#9")'))
+  t:expect(r.stdout, "bo's latest review approves"):contains("o/r#9 approved by bo")
+end)
+
+prova.test("approved on a merged PR says it merged", function(t)
+  local r = child(t, pr(t, { state = "closed", merged_at = "2026-12-09T00:00:00Z" }, {}), remind('github.approved("o/r#9")'))
+  t:expect(r.stdout):contains("o/r#9 merged")
 end)
