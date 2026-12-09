@@ -70,6 +70,12 @@ run, and one past its `ends` goes red again. Raising the bar is: add the rule, p
 release, move the floating major tag; every repository answers on its next run (`-U` refreshes a
 moved tag). Authoring one: `prova learn package-authoring`.
 
+**Adopting one means deleting your copies.** Each check has one home: once the package runs vet,
+fmt, lint, shellcheck or a chart lint, remove your own proofs that run the same tool, and keep only
+what is this repository's own. Two copies run twice, disagree on inputs, and leave a red with two
+possible sources. Its rules are the package's to back with claims: `prova specs backfill` counts
+them apart.
+
 A red quality lane means fix the code; rebaselining is a decision with its reason in the commit.
 Before pushing: `prova run all`.
 
