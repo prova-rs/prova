@@ -34,7 +34,8 @@ fn render_headless_writes_the_templated_file() {
 
 /// End-to-end through the whole prova stack: a `.lua` test file drives `archetect.render{...}` (the
 /// installed plugin module), then asserts on the tree handle with prova's fs matchers. Proves the
-/// module wiring, answers-as-data, and the `out:file(...):read()`/`out.writes` handle surface.
+/// module wiring, answers-as-data, and the `out:file(...):read()`/`out.writes`/`out.printed` handle
+/// surface.
 #[test]
 fn renders_through_the_archetect_module() {
     let src = greeting_fixture();
@@ -48,6 +49,13 @@ prova.test("renders with defaults", function(t)
   t:expect(out:file("demo.txt")):exists()
   t:expect(out:file("demo.txt"):read()):contains("Hello, demo!")
   t:expect(#out.writes):never():equals(0)
+end)
+
+prova.test("what the script printed is kept, line by line, in order", function(t)
+  local out = archetect.render{{ source = src, destination = fs.tempdir(), answers = {{ name = "widget" }}, defaults = true }}
+  t:expect(#out.printed):equals(2)
+  t:expect(out.printed[1]):equals("Rendered widget.")
+  t:expect(out.printed[2]):equals("  next: say hello")
 end)
 
 prova.test("answers override defaults", function(t)
@@ -75,7 +83,7 @@ end)
     let mut reporter = NullReporter;
     let summary = run_path_with(&path, &mut reporter, &config).expect("run render_test.lua");
 
-    assert_eq!(summary.passed, 2, "passed");
+    assert_eq!(summary.passed, 3, "passed");
     assert_eq!(summary.failed, 0, "failed");
 
     let _ = std::fs::remove_dir_all(&dir);

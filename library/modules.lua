@@ -435,6 +435,7 @@ function http.mock(ctx, opts) end
 ---A render result: a `Tree` plus the ordered IO-protocol write operations it intended.
 ---@class prova.RenderResult : prova.Tree
 ---@field writes table[]                   # ordered WriteFile/WriteDirectory ops
+---@field printed string[]                 # each line the script said through `output.print`, in order
 
 ---@class prova.archetect
 archetect = {}

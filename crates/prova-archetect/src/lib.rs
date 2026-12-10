@@ -158,7 +158,8 @@ end
 "#;
 
 /// `archetect.render{ source, answers?, switches?, defaults?, destination? }` → a tree handle
-/// rooted at the destination (`out.path`, `out:file(rel)`, `out:read()`, `out.writes`).
+/// rooted at the destination (`out.path`, `out:file(rel)`, `out:read()`, `out.writes`, and
+/// `out.printed`, each line the script said through `output.print`, in order).
 fn render(lua: &Lua, opts: Table) -> mlua::Result<Table> {
     let source: String = opts
         .get::<Option<String>>("source")?
@@ -174,8 +175,9 @@ fn render(lua: &Lua, opts: Table) -> mlua::Result<Table> {
         local_mode(opts.get::<Option<bool>>("local")?, |k| std::env::var(k).ok()).map_err(mlua::Error::RuntimeError)?;
 
     let noted = source.clone();
-    let writes = render_on_thread(source, destination.clone(), answers, switches, use_defaults, local)
-        .map_err(mlua::Error::RuntimeError)?;
+    let Rendered { writes, printed } =
+        render_on_thread(source, destination.clone(), answers, switches, use_defaults, local)
+            .map_err(mlua::Error::RuntimeError)?;
     if local {
         // The run's record names what it rendered locally, and attest refuses it as evidence.
         if let Some(account) = lua.app_data_ref::<prova_core::LocalRenders>() {
@@ -185,6 +187,7 @@ fn render(lua: &Lua, opts: Table) -> mlua::Result<Table> {
 
     let handle = path_handle(lua, destination.to_string_lossy().into_owned())?;
     handle.set("writes", lua.create_sequence_from(writes)?)?;
+    handle.set("printed", lua.create_sequence_from(printed)?)?;
     Ok(handle)
 }
 
@@ -233,9 +236,10 @@ fn render_on_thread(
     switches: Vec<String>,
     use_defaults: bool,
     local: bool,
-) -> Result<Vec<String>, String> {
+) -> Result<Rendered, String> {
     std::thread::spawn(move || {
-        render_headless_with(&source, &destination, answers, switches, use_defaults, local).map_err(|e| e.to_string())
+        render_headless_capturing(&source, &destination, answers, switches, use_defaults, local)
+            .map_err(|e| e.to_string())
     })
     .join()
     .map_err(|_| "archetect render thread panicked".to_string())?
@@ -339,15 +343,38 @@ pub fn render_headless_with(
     use_defaults: bool,
     local: bool,
 ) -> Result<Vec<String>, ArchetectError> {
+    render_headless_capturing(source, destination, answers, switches, use_defaults, local).map(|r| r.writes)
+}
+
+/// What a headless render did: the paths it wrote, in order, and each line its script said through
+/// `output.print`, in order. An in-test render never forwards a print to stdout (prova's reporters own
+/// it), so the lines are kept for the proof to read: what a render tells its user is its behaviour too.
+#[derive(Debug, Default)]
+pub struct Rendered {
+    pub writes: Vec<String>,
+    pub printed: Vec<String>,
+}
+
+/// [`render_headless_with`], keeping what the script printed beside what it wrote.
+pub fn render_headless_capturing(
+    source: &str,
+    destination: &Path,
+    answers: ContextMap,
+    switches: Vec<String>,
+    use_defaults: bool,
+    local: bool,
+) -> Result<Rendered, ArchetectError> {
     let dest = Utf8PathBuf::from_path_buf(destination.to_path_buf())
         .map_err(|_| ArchetectError::GeneralError("non-UTF-8 destination".into()))?;
 
     let _serialized = render_mutex().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
 
     let writes = Arc::new(Mutex::new(Vec::new()));
+    let printed = Arc::new(Mutex::new(Vec::new()));
     let diag = Arc::new(Mutex::new(None));
     let handle = CapturingIoHandle {
         writes: writes.clone(),
+        printed: printed.clone(),
         pending: Mutex::new(None),
         forward_print: false, // in-test render: stdout belongs to prova's reporters
         last_diag: diag.clone(),
@@ -380,9 +407,10 @@ pub fn render_headless_with(
 
     fold_diag(archetype.render(ctx), &diag)?;
 
-    let writes =
-        Arc::try_unwrap(writes).map(|m| m.into_inner().unwrap_or_default()).unwrap_or_else(|arc| lock(&arc).clone());
-    Ok(writes)
+    let take = |kept: Arc<Mutex<Vec<String>>>| {
+        Arc::try_unwrap(kept).map(|m| m.into_inner().unwrap_or_default()).unwrap_or_else(|arc| lock(&arc).clone())
+    };
+    Ok(Rendered { writes: take(writes), printed: take(printed) })
 }
 
 /// Build an archetect answer map from plain string key/values — what `prova init` collects from
@@ -454,6 +482,7 @@ pub fn render_interactive(
         let diag = Arc::new(Mutex::new(None));
         let handle = CapturingIoHandle {
             writes: writes.clone(),
+            printed: Arc::default(),
             pending: Mutex::new(None),
             forward_print: true, // `prova init --headless`: the archetype's announcement is UX
             last_diag: diag.clone(),
@@ -505,6 +534,9 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[derive(Debug)]
 struct CapturingIoHandle {
     writes: Arc<Mutex<Vec<String>>>,
+    /// Every `output.print` line, in order, whether or not it's forwarded: an in-test render's proof
+    /// reads what the archetype told its user (`out.printed`).
+    printed: Arc<Mutex<Vec<String>>>,
     pending: Mutex<Option<ClientMessage>>,
     /// Forward `ScriptMessage::Print` — the archetype's user-facing `output.print` — to stdout.
     /// On for `prova init` (the announcement is the scaffold's UX, same stream as init's own
@@ -592,6 +624,7 @@ impl ScriptIoHandle for CapturingIoHandle {
                 if self.forward_print {
                     println!("{m}");
                 }
+                lock(&self.printed).push(m);
             }
             // Diagnostics: to stderr, keeping stdout clean for prova's JSON protocol.
             ScriptMessage::LogWarn(m)
