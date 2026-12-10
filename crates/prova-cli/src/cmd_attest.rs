@@ -232,7 +232,7 @@ pub(crate) fn attest_subcommand(args: Vec<String>) -> ExitCode {
     if let Some(rest) = address.strip_prefix("junit:") {
         return attest_deputed(&home, &address, rest);
     }
-    let address = match resolve_claim_address(&home, &manifest, address) {
+    let address = match resolve_claim_address(&home, &manifest, &packages_resolved, address) {
         Ok(a) => a,
         Err(code) => return code,
     };
@@ -363,12 +363,18 @@ fn attest_deputed(home: &home::Home, address: &str, rest: &str) -> ExitCode {
 /// an agent has it in its buffer — but ids are the memorable half, and a human should not
 /// have to copy/paste a path to ask about one claim. Zero matches falls through untouched:
 /// a ticket address (`covers = "PROJ-123"`) has no `#` and no anchor, and must keep working.
-fn resolve_claim_address(home: &home::Home, manifest: &Manifest, address: String) -> Result<String, ExitCode> {
+fn resolve_claim_address(
+    home: &home::Home,
+    manifest: &Manifest,
+    packages_resolved: &packages::ResolvedPackages,
+    address: String,
+) -> Result<String, ExitCode> {
     if address.contains('#') {
         return Ok(address);
     }
-    let docs = spec_scan_roots(manifest);
-    let scanned = match claims::scan(&home.dir, &docs) {
+    // Every claim the package answers for, its package sources' too: a bare `go-vet` that only a
+    // package source carries resolves to `<package>:<path>#go-vet`, on every face (H m/82058).
+    let scanned = match crate::spec_sources::scan(&home.dir, manifest, packages_resolved) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("prova: {e}");
@@ -665,7 +671,7 @@ fn joint_addresses(
             println!("prova: attest — a deputed address (junit:…) reads the last run only; --record joins claims");
             Err(crate::exit::config())
         }
-        Some(a) => resolve_claim_address(home, manifest, a).map(|a| vec![a]),
+        Some(a) => resolve_claim_address(home, manifest, packages_resolved, a).map(|a| vec![a]),
         None => {
             let scanned = crate::spec_sources::scan(&home.dir, manifest, packages_resolved).map_err(|e| {
                 eprintln!("prova: {e}");
@@ -921,9 +927,13 @@ pub(crate) fn collect_obligations(
     }
     // A dependency package's own proofs keep plain `covers`, qualified here by the package that
     // declared them, unless the address is one of this package's own claims.
-    let local = claims::scan(&home.dir, &spec_scan_roots(manifest))
-        .map(|cs| cs.into_iter().map(|c| c.address).collect())
-        .unwrap_or_default();
+    // Read as the report verbs read it: a malformed anchor is its own MALFORMED row and every other
+    // claim still counts, while a doc that can't be read is said, never taken as no own claims: an
+    // empty set would qualify every package-declared cover, and a helper-made consumer test would
+    // dangle with nothing saying why (H m/82058).
+    let local = claims::scan_reporting(&home.dir, &spec_scan_roots(manifest))
+        .map(|(cs, _malformed)| cs.into_iter().map(|c| c.address).collect())
+        .map_err(|e| format!("this package's own claims: {e}"))?;
     crate::spec_sources::qualify(&mut out, &local);
     Ok(out)
 }

@@ -127,8 +127,7 @@ pub(super) fn attest_blocking(env: &McpEnv, req: AttestRequest) -> Result<(serde
     // two surfaces cannot disagree about what an address means. Zero matches falls through
     // untouched (a ticket address has no `#` and no anchor, and must keep working).
     let address = if !req.address.contains('#') {
-        let docs = manifest.specs.as_ref().map(|s| s.scan_roots()).unwrap_or_default();
-        let scanned = crate::claims::scan(&call.home.dir, &docs).map_err(|e| e.to_string())?;
+        let scanned = crate::spec_sources::scan(&call.home.dir, &manifest, &call.dependencies)?;
         let matches = crate::claims::matching_id(&scanned, &req.address);
         match matches.len() {
             1 => matches[0].address.clone(),
@@ -714,8 +713,8 @@ pub(super) fn specs_blocking(env: &McpEnv, req: SpecsRequest) -> Result<(serde_j
             _ => crate::claims::Kind::Backlog,
         }),
     };
-    let docs = manifest.specs.as_ref().map(|s| s.scan_roots()).unwrap_or_default();
-    let scanned = crate::claims::scan(&call.home.dir, &docs).map_err(|e| e.to_string())?;
+    // The one reader the CLI's `prova specs` uses: package sources' claims too (H m/82058).
+    let scanned = crate::spec_sources::scan(&call.home.dir, &manifest, &call.dependencies)?;
     let rows: Vec<serde_json::Value> = scanned
         .iter()
         .filter(|c| match want {
