@@ -144,8 +144,8 @@ end
 
 --- The LLVM tools rustc ships (`llvm-tools-preview`), which `cargo llvm-cov` itself drives.
 local function llvm_tool(name)
-  local sysroot = shell.run({ "rustc", "--print", "sysroot" }).stdout:gsub("%s+$", "")
-  local host = shell.run({ "rustc", "-vV" }).stdout:match("host: (%S+)")
+  local sysroot = shell.run({ "rustc", "--print", "sysroot" }, { timeout = "10s" }).stdout:gsub("%s+$", "")
+  local host = shell.run({ "rustc", "-vV" }, { timeout = "10s" }).stdout:match("host: (%S+)")
   return sysroot .. "/lib/rustlib/" .. host .. "/bin/" .. name
 end
 
@@ -172,7 +172,11 @@ local function shipping_report()
       COV_DIR .. "/debug/prova" },
     { cwd = prova.root, timeout = "600s" })
   fs.remove_all(profdata)
-  return json.decode(r.stdout or "{}")
+  if r.code ~= 0 then
+    -- A missing debug/prova or absent llvm-tools leaves stdout empty: said here, never decoded.
+    return { error = "llvm-cov export failed: " .. (r.stderr or "") }
+  end
+  return json.decode(r.stdout)
 end
 
 local function pct(rep)
