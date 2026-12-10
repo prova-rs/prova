@@ -10,12 +10,14 @@
 /// Why a pull failed for the host's reason, read from the daemon's or builder's words: `Some` with a
 /// short reason when the registry refused for rate or wasn't reached, `None` when it answered that
 /// the reference doesn't exist, or the words name neither.
+/// A registry that answered: the reference itself is wrong.
+const ANSWERED: &[&str] =
+    &["not found", "manifest unknown", "repository does not exist", "pull access denied", "name unknown"];
+
 pub(crate) fn refusal(words: &str) -> Option<&'static str> {
     let w = words.to_ascii_lowercase();
     // The registry answered: the reference is wrong. Checked first, so a not-found that happens to
     // mention a timeout elsewhere is still the proof's.
-    const ANSWERED: &[&str] =
-        &["not found", "manifest unknown", "repository does not exist", "pull access denied", "name unknown"];
     if ANSWERED.iter().any(|a| w.contains(a)) {
         return None;
     }
@@ -69,17 +71,33 @@ pub(crate) fn pull_error(image: &str, err: impl std::fmt::Display) -> mlua::Erro
 /// step for a transport failure to count.
 pub(crate) fn build_refusal(log: &str) -> Option<&'static str> {
     let w = log.to_ascii_lowercase();
-    let resolving = w.contains("failed to resolve source metadata")
-        || w.contains("failed to fetch oauth token")
-        || w.contains("failed to authorize")
-        || w.contains("failed to do request")
-        || w.contains("error pulling image")
-        || w.contains("error parsing http 429");
-    match refusal(log) {
-        Some(why) if why == "the registry's rate limit" => Some(why),
-        Some(why) if resolving => Some(why),
-        _ => None,
+    // A RUN step that failed is the Dockerfile's, whatever its own network answered (a pip or apt
+    // mirror's 429 included): BuildKit says so as `process "…" did not complete successfully`. And a
+    // registry that answered "not found" anywhere keeps it red: the conservative side.
+    if w.contains("did not complete successfully") || ANSWERED.iter().any(|a| w.contains(a)) {
+        return None;
     }
+    // Judged per line (H's review of 2ca9c88): the refusal and a sign that a base image was being
+    // resolved or fetched must share a line, so a RUN step's own output ("API rate limit exceeded")
+    // never borrows a resolving sign from elsewhere in the log.
+    w.lines().filter(|line| resolving(line)).find_map(refusal)
+}
+
+/// Whether a (lower-cased) build log line is BuildKit resolving or fetching a base image: its
+/// metadata, auth and copy steps, or a registry API path (`/v2/…/manifests/` or `/blobs/`).
+fn resolving(line: &str) -> bool {
+    const SIGNS: &[&str] = &[
+        "failed to resolve source metadata",
+        "failed to fetch oauth token",
+        "failed to authorize",
+        "failed to do request",
+        "failed to copy",
+        "httpreadseeker",
+        "error pulling image",
+        "error parsing http 429",
+    ];
+    SIGNS.iter().any(|s| line.contains(s))
+        || (line.contains("/v2/") && (line.contains("/manifests/") || line.contains("/blobs/")))
 }
 
 pub(crate) fn infra(message: String) -> mlua::Error {
@@ -132,5 +150,13 @@ mod tests {
         assert_eq!(build_refusal(rate), Some("the registry's rate limit"));
         let run_step = "#5 [2/2] RUN curl https://example.invalid\n#5 0.3 curl: (6) Could not resolve host\n#5 ERROR: process \"/bin/sh -c curl\" did not complete: dial tcp: i/o timeout";
         assert_eq!(build_refusal(run_step), None, "a RUN step's network is the Dockerfile's");
+        // E's review of afc84c4: a RUN step's own 429 is the Dockerfile's too.
+        let run_rate = "#6 [3/3] RUN pip install -r requirements.txt\n#6 2.1 ERROR: HTTP error 429 while getting https://pypi.mirror.example/simple/requests/: 429 Too Many Requests\n#6 ERROR: process \"/bin/sh -c pip install -r requirements.txt\" did not complete successfully: exit code: 1";
+        assert_eq!(build_refusal(run_rate), None, "a RUN step's rate limit is the Dockerfile's");
+        let bare_rate = "ERROR: 429 Too Many Requests from https://pypi.mirror.example/simple/";
+        assert_eq!(build_refusal(bare_rate), None, "a rate limit with no base image being resolved");
+        // H's review of 2ca9c88: a RUN step's own rate limit, in a log that also resolved a base image.
+        let run_api = "#4 WARN: failed to do request: Head https://registry-1.docker.io/v2/library/alpine/manifests/3: EOF, retrying\n#4 resolve docker.io/library/alpine:3 0.4s done\n#5 [2/2] RUN curl -sf https://api.github.com/repos/x/y\n#5 0.6 {\"message\":\"API rate limit exceeded for 203.0.113.9.\"}\nERROR: failed to solve: exit code: 22";
+        assert_eq!(build_refusal(run_api), None, "a refusal and a resolving sign on different lines");
     }
 }

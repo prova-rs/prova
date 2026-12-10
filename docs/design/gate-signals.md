@@ -52,6 +52,7 @@ An image pull that the registry refuses for rate (Docker Hub's pull limit, HTTP 
 502, 503 or 504), fails its proof as infra, kind `registry-refused`, naming the image and the
 registry's own words. This holds whether the daemon says so in its response status or partway
 through the pull's stream. A `docker.build` counts only a base image it could not resolve or was
-refused for rate: a `RUN` step's own network failure is the Dockerfile's. A registry that answered
+refused for rate while resolving it: a `RUN` step's own network failure, a 429 from its own
+package mirror included, is the Dockerfile's. A registry that answered
 that the reference doesn't exist (not found, manifest unknown, pull access denied) is the proof's: a
 wrong image name stays red.
