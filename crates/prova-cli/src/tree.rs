@@ -142,8 +142,9 @@ pub fn dirty_paths(start: &Path) -> Result<Vec<String>, String> {
 
 /// The commit a run is for (the record's `commit`). On GitHub Actions: the pull request's head on a
 /// `pull_request` or `pull_request_target` event (GITHUB_SHA is the merge commit there), else
-/// `GITHUB_SHA`. Elsewhere: the working copy's commit (`git rev-parse HEAD`, jj's `@`), only when it
-/// has no changes, since a dirty working copy holds bytes no commit does. `None` otherwise.
+/// `GITHUB_SHA`. Elsewhere: the commit a clean working copy sits on, since a dirty one holds bytes no
+/// commit does: git's `HEAD`, or jj's `@-` (a clean `@` is the empty change on top, which no remote
+/// holds; `@-` has the same tree), and none when `@` has more than one parent. `None` otherwise.
 pub fn commit(start: &Path) -> Option<String> {
     commit_from(&|k| std::env::var(k).ok()).or_else(|| local_commit(start))
 }
@@ -171,7 +172,7 @@ fn local_commit(start: &Path) -> Option<String> {
     let (root, mut cmd) = match &vcs {
         Vcs::Jj(root) => {
             let mut c = Command::new("jj");
-            c.args(["log", "-r", "@", "--no-graph", "--color", "never", "-T", "commit_id"]);
+            c.args(["log", "-r", "@-", "--no-graph", "--color", "never", "-T", "commit_id ++ \"\\n\""]);
             (root, c)
         }
         Vcs::Git(root) => {
@@ -182,8 +183,12 @@ fn local_commit(start: &Path) -> Option<String> {
     };
     cmd.current_dir(root);
     let out = bounded_output(&mut cmd, None, VCS_PATIENCE).ok()?;
-    let id = String::from_utf8_lossy(&out).trim().to_string();
-    (!id.is_empty()).then_some(id)
+    let text = String::from_utf8_lossy(&out);
+    let mut ids = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    match (ids.next(), ids.next()) {
+        (Some(id), None) => Some(id.to_string()),
+        _ => None,
+    }
 }
 
 /// The paths of `git status --porcelain -z`: `XY path`, with a rename's or copy's source as its own

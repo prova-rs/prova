@@ -111,3 +111,65 @@ prova.test("leaks", function(t) t:expect(os.getenv("DEPLOY_TOKEN") .. " %s " .. 
   end
   t:expect(record(root).failures["a_test › leaks"].line, "the record still parses"):equals(1)
 end)
+
+prova.test("redaction spares what a record is joined on, and the record still resumes", {
+  requires = { "git" },
+  covers = "docs/design/gate-signals.md#artifacts-are-redacted",
+}, function(t)
+  local root = t:tempdir()
+  local pkg, counts = root .. "/pkg", root .. "/counts"
+  fs.mkdir(pkg .. "/proofs")
+  fs.mkdir(counts)
+  fs.write(pkg .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(pkg .. "/proofs/widget_test.lua", string.format([[
+local function bump(name)
+  local path = %q .. "/" .. name
+  local n = fs.exists(path) and tonumber(fs.read(path)) or 0
+  fs.write(path, tostring(n + 1))
+  return n + 1
+end
+prova.test("steady one", function(t) bump("one"); t:expect(1):equals(1) end)
+prova.test("steady two", function(t) bump("two"); t:expect(2):equals(2) end)
+prova.test("red once", function(t)
+  t:expect(bump("red") >= 2, "red on its first run, in " .. %q):is_true()
+end)
+]], counts, pkg))
+  shell.run({ "git", "init", "-q" }, { cwd = pkg, check = true })
+  shell.run({ "git", "add", "-A" }, { cwd = pkg, check = true })
+  -- One secret-named value is a path the failure quotes (masked); one is the node prefix (spared).
+  local env = { PROVA_VAR_DIR = "", SIGNING_KEY_PATH = pkg, BUILD_KEY_NAME = "widget_test",
+    GITHUB_EVENT_NAME = "", GITHUB_SHA = "" }
+  local first = shell.run({ prova.bin }, { cwd = pkg, env = env, merge_stderr = true, timeout = "120s" })
+  t:expect(first.code, first.stdout):equals(1)
+  t:expect(fs.read(pkg .. "/.prova/var/last-run.json"), "the path was masked"):contains("[redacted:SIGNING_KEY_PATH]")
+  local rec = record(pkg)
+  t:expect(rec.executed["widget_test › steady one"], "a node path is spared:\n" .. fs.read(pkg .. "/.prova/var/last-run.json")):equals("passed")
+  t:expect(rec.failures["widget_test › red once"], "and so is a failure's key"):never():is_nil()
+
+  local r = shell.run({ prova.bin, "--resume" }, { cwd = pkg, env = env, merge_stderr = true, timeout = "120s" })
+  t:expect(r.stdout, "the masked record resumes, carrying the passes"):contains("2 reused (same tree)")
+  local one = fs.read(counts .. "/one")
+  t:expect(one, "a carried proof did not run again"):equals("1")
+end)
+
+prova.test("in jj, a clean working copy names its parent, the commit a remote can hold", {
+  requires = { "jj" },
+  covers = "docs/design/gate-signals.md#record-commit",
+}, function(t)
+  local root = project(t, GREEN)
+  local jj = function(...)
+    return shell.run({ "jj", ... }, { cwd = root, check = true, timeout = "60s",
+      env = { JJ_USER = "p", JJ_EMAIL = "p@example.invalid", JJ_CONFIG = root .. "/.jjconfig.toml" } }).stdout
+  end
+  fs.write(root .. "/.jjconfig.toml", "")
+  fs.write(root .. "/.gitignore", ".prova/var/\n.jjconfig.toml\n")
+  jj("git", "init")
+  jj("commit", "-m", "init")
+  local parent = jj("log", "-r", "@-", "--no-graph", "--color", "never", "-T", "commit_id"):gsub("%s+$", "")
+  local at = jj("log", "-r", "@", "--no-graph", "--color", "never", "-T", "commit_id"):gsub("%s+$", "")
+
+  local r = run(root, { JJ_CONFIG = root .. "/.jjconfig.toml" })
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(record(root).commit, "the clean @'s parent"):equals(parent)
+  t:expect(record(root).commit, "never the empty @ on top"):never():equals(at)
+end)

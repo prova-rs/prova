@@ -9,7 +9,7 @@
 //!   a KEY, CREDENTIAL, AUTH, …), when the value is long enough to be one (8 bytes or more: a short
 //!   value would mask ordinary words), and
 //! - strings shaped like a well-known token, whatever their source: GitHub, AWS access key ids,
-//!   Slack, JWTs and PEM private key blocks.
+//!   Slack, Anthropic, Google API keys, JWTs and PEM private key blocks.
 //!
 //! Applied to the serialized text, so every field is covered by one pass, never field by field. The
 //! mask carries no quote, backslash or markup, so JSON and XML stay well-formed.
@@ -29,6 +29,8 @@ const SECRET_WORDS: &[&str] = &[
     "SECRETS",
     "PASSWORD",
     "PASSWD",
+    "PAT",
+    "BEARER",
     "PASS",
     "PWD",
     "KEY",
@@ -66,6 +68,9 @@ fn shapes() -> &'static [(Regex, &'static str)] {
             (r"\bgithub_pat_[A-Za-z0-9_]{40,}\b", "github-token"),
             (r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b", "aws-access-key-id"),
             (r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b", "slack-token"),
+            (r"\bsk-ant-[A-Za-z0-9_-]{20,}", "anthropic-key"),
+            (r"\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}", "api-key"),
+            (r"\bAIza[A-Za-z0-9_-]{35}\b", "google-api-key"),
             (r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b", "jwt"),
         ]
         .into_iter()
@@ -101,6 +106,13 @@ impl Redactor {
         values.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.1.cmp(&b.1)));
         values.dedup_by(|a, b| a.0 == b.0);
         Redactor { values }
+    }
+
+    /// This redactor without the values found inside any of `identity`.
+    pub fn sparing<'a>(mut self, identity: impl IntoIterator<Item = &'a str>) -> Redactor {
+        let identity: Vec<&str> = identity.into_iter().collect();
+        self.values.retain(|(value, _)| !identity.iter().any(|id| id.contains(value.as_str())));
+        self
     }
 
     /// `text` with every secret masked. A value is also masked in its JSON-escaped and XML-escaped
@@ -139,9 +151,13 @@ fn spellings(value: &str) -> Vec<String> {
     all
 }
 
-/// [`Redactor::from_env`] applied to `text`: what every artifact writer calls.
-pub fn artifact(text: &str) -> String {
-    Redactor::from_env().apply(text)
+/// [`Redactor::from_env`] applied to `text`, sparing every env value found inside one of `identity`:
+/// what every artifact writer calls, naming what the artifact is joined on (node paths, run ids, the
+/// tree). An identity comes from the repository's own source and prova's own naming, so it leaks
+/// nothing the repository doesn't already show, and masking it would break every reader that joins
+/// on it. Token shapes are masked regardless.
+pub fn artifact<'a>(text: &str, identity: impl IntoIterator<Item = &'a str>) -> String {
+    Redactor::from_env().sparing(identity).apply(text)
 }
 
 #[cfg(test)]
@@ -154,10 +170,22 @@ mod tests {
 
     #[test]
     fn secret_names_are_read_by_word() {
-        for name in ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "db_password", "NPM_AUTH", "SENTRY_DSN", "API-KEY"] {
+        for name in [
+            "GITHUB_TOKEN",
+            "AWS_SECRET_ACCESS_KEY",
+            "db_password",
+            "NPM_AUTH",
+            "SENTRY_DSN",
+            "API-KEY",
+            "GH_PAT",
+            "NPM_PAT",
+            "BEARER",
+        ] {
             assert!(is_secret_name(name), "{name}");
         }
-        for name in ["PATH", "HOME", "PWD", "MONKEY", "KEYBOARD_LAYOUT", "TOKENIZER_THREADS", "SSH_AUTH_SOCK"] {
+        for name in
+            ["PATH", "HOME", "PWD", "MONKEY", "KEYBOARD_LAYOUT", "TOKENIZER_THREADS", "SSH_AUTH_SOCK", "PATCH_DIR"]
+        {
             assert!(!is_secret_name(name), "{name}");
         }
     }
@@ -188,6 +216,23 @@ mod tests {
         let pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----";
         assert_eq!(r.apply(pem), "[redacted:private-key]");
         assert_eq!(r.apply("ghp_short"), "ghp_short", "too short to be a token");
+        let ant = format!("sk-ant-api03-{}", "x9".repeat(20));
+        assert_eq!(r.apply(&format!("key={ant}")), "key=[redacted:anthropic-key]");
+        let openai = format!("sk-proj-{}", "Qz".repeat(20));
+        assert_eq!(r.apply(&openai), "[redacted:api-key]");
+        assert_eq!(r.apply("sk-learn is a library"), "sk-learn is a library", "too short to be a key");
+        let google = format!("AIza{}", "B".repeat(35));
+        assert_eq!(r.apply(&google), "[redacted:google-api-key]");
+    }
+
+    #[test]
+    fn a_value_inside_an_identity_is_spared_and_the_rest_still_masked() {
+        let r = vars(&[("SIGNING_KEY_PATH", "widget_test"), ("DEPLOY_TOKEN", "s3cret-value")])
+            .sparing(["widget_test › steady one"]);
+        assert_eq!(
+            r.apply("widget_test › steady one: got s3cret-value"),
+            "widget_test › steady one: got [redacted:DEPLOY_TOKEN]"
+        );
     }
 
     #[test]

@@ -196,8 +196,24 @@ pub fn kept(home: &Home) -> impl Iterator<Item = prova_core::ledger::Record> {
 /// Best-effort by construction: a run's verdict must never depend on whether its record could be
 /// written. A package with no manifest home has nowhere durable to put one and quietly records
 /// nothing, exactly as `--last-failed` does.
+/// What a record is joined on, spared by its redaction (prova_core::redact::artifact): its run, tree,
+/// commit and binary, every node path it names, and the runs it carries passes from.
+fn identity(record: &Record) -> Vec<&str> {
+    let mut ids = vec![record.run_id.as_str(), record.binary.as_str()];
+    ids.extend(record.tree.as_deref());
+    ids.extend(record.commit.as_deref());
+    ids.extend(record.executed.keys().map(String::as_str));
+    ids.extend(record.failures.keys().map(String::as_str));
+    ids.extend(record.reused_from.iter().flat_map(|(k, v)| [k.as_str(), v.as_str()]));
+    ids.extend(record.deselected.iter().map(String::as_str));
+    ids.extend(record.deputed.iter().flat_map(|d| [d.verifier.as_str(), d.suite.as_str(), d.name.as_str()]));
+    ids.extend(record.flakes.iter().flat_map(|f| [f.test.as_str(), f.failed_run.as_str(), f.passed_run.as_str()]));
+    ids
+}
+
 pub fn store(home: &Option<Home>, record: &Record, also: Option<&Path>) {
-    let Ok(text) = serde_json::to_string_pretty(record).map(|t| prova_core::redact::artifact(&t)) else {
+    let Ok(text) = serde_json::to_string_pretty(record).map(|t| prova_core::redact::artifact(&t, identity(record)))
+    else {
         return;
     };
     if let Some(home) = home.as_ref() {

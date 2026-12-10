@@ -800,7 +800,8 @@ impl<W: Write> JUnitReporter<W> {
     fn write_report(&mut self, summary: &Summary) {
         let mut doc: Vec<u8> = Vec::new();
         self.write_document(&mut doc, summary);
-        let _ = self.writer.write_all(crate::redact::artifact(&String::from_utf8_lossy(&doc)).as_bytes());
+        let identity = self.cases.iter().flat_map(|c| [c.classname.as_str(), c.name.as_str()]);
+        let _ = self.writer.write_all(crate::redact::artifact(&String::from_utf8_lossy(&doc), identity).as_bytes());
     }
 
     fn write_document(&self, w: &mut Vec<u8>, summary: &Summary) {

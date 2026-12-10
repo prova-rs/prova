@@ -10,7 +10,10 @@ the run was for.
 A run whose every failure is infra (`prova.infra`, typed by its cause, never inferred from text) and
 in which nothing flaked exits 2, the host's code, and says `infra: rerun` with each failure's path
 and cause. One failure of any other kind beside it keeps the run red, exit 1, with no rerun advice:
-the host's failure never hides the change's.
+the host's failure never hides the change's. "Rerun" is advice to a gate, never a promise that a
+rerun will pass: a change can itself cause an infra failure (a port it leaks, a fixture it breaks),
+so a gate that paces on 2 bounds its reruns of one head and, past that bound, rejects the head,
+naming the cause that repeated.
 
 ## The record names its commit
 
@@ -18,8 +21,9 @@ the host's failure never hides the change's.
 The run record carries `commit`, so an auditor joins a record to its pull request without
 recomputing the tree. On a GitHub `pull_request` or `pull_request_target` event it is the pull
 request's head (`GITHUB_SHA` is the merge commit there); otherwise `GITHUB_SHA`; outside CI, the
-working copy's commit, only when the working copy is clean, since a dirty one holds bytes no commit
-does. Absent when none is known. The field is optional: an older reader ignores it.
+commit a clean working copy sits on, since a dirty one holds bytes no commit does: git's `HEAD`, or
+jj's `@-` (a clean `@` is the empty change on top, which no remote holds), and none when `@` has
+more than one parent. Absent when none is known. The field is optional: an older reader ignores it.
 
 ## Artifacts are redacted
 
@@ -28,7 +32,13 @@ A run record and a JUnit report are uploaded as CI artifacts, which anyone who c
 repository can download, and a proof's failure text is whatever it compared. So before either is
 written, every secret prova can name is replaced by `[redacted:<what>]`: the value of each
 environment variable whose name says it is secret (a TOKEN, SECRET, PASSWORD, KEY, CREDENTIAL, AUTH
-word, and the like), when it is 8 bytes or longer, and strings shaped like a well-known token
-(GitHub, AWS access key ids, Slack, JWTs, PEM private keys), whatever their source. The flake
+PAT, BEARER word, and the like), when it is 8 bytes or longer, and strings shaped like a well-known token
+(GitHub, AWS access key ids, Slack, Anthropic, `sk-` API keys, Google API keys, JWTs, PEM private
+keys), whatever
+their source. A secret-named variable that holds a path (`SIGNING_KEY_PATH=/Users/…`) masks that path
+wherever it appears, in a failure message or a traceback. What an artifact is joined on (its run
+ids, tree, commit and node paths) is spared: a value found inside one is not masked, since it comes
+from the repository's own source and leaks nothing the repository doesn't show, and masking it would
+break every reader that joins on it. So a redacted record still resumes, and its rows keep their names. The flake
 ledger is masked the same way. The console is not: it is the runner's own, and CI masks its
 registered secrets there.

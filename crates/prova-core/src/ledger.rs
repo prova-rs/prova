@@ -403,7 +403,8 @@ pub fn append_classed(
 ) -> crate::state_store::StateResult<()> {
     let mut text = serde_json::to_string(classed).map_err(std::io::Error::other)?;
     text.push('\n');
-    store.append(crate::state_store::Kind::Flakes, crate::redact::artifact(&text).as_bytes())
+    let identity = [classed.test.as_str(), classed.failed_run.as_str()];
+    store.append(crate::state_store::Kind::Flakes, crate::redact::artifact(&text, identity).as_bytes())
 }
 
 /// Append flake events to the store's flake ledger — append-only, never truncated: the ledger is the
@@ -421,7 +422,13 @@ pub fn append_flakes(
         text.push_str(&serde_json::to_string(e).map_err(std::io::Error::other)?);
         text.push('\n');
     }
-    store.append(crate::state_store::Kind::Flakes, crate::redact::artifact(&text).as_bytes())
+    let identity = events.iter().flat_map(|e| {
+        [e.test.as_str(), e.failed_run.as_str(), e.passed_run.as_str(), e.binary.as_str()]
+            .into_iter()
+            .chain(e.tree.as_deref())
+            .chain(e.deputed.iter().flat_map(|d| [d.verifier.as_str(), d.suite.as_str(), d.name.as_str()]))
+    });
+    store.append(crate::state_store::Kind::Flakes, crate::redact::artifact(&text, identity).as_bytes())
 }
 
 /// The run's verdict, as `last-run.json` spells it: `"red"` when anything failed, else `"flaky"`
