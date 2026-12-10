@@ -117,3 +117,55 @@ prova.test("a package source named like an external scheme is refused, naming th
   t:expect(r.code):never():equals(0)
   t:expect(r.stdout):contains("which is also an external scheme")
 end)
+
+-- One reader on every face (H m/82058): a package's claim reads the same through the CLI and MCP,
+-- by its bare id and in the specs lane. Two faces giving two answers for one act is the defect.
+local function mcp_calls(t, dir, calls)
+  local sess = stdio.spawn(t, { cmd = { prova.bin, "mcp" }, cwd = dir, env = { PROVA_VAR_DIR = "" },
+    framing = "line", codec = "json" })
+  sess:send({ jsonrpc = "2.0", id = 1, method = "initialize", params = {
+    protocolVersion = "2024-11-05", capabilities = {}, clientInfo = { name = "proof", version = "0" } } })
+  sess:recv({ where = { id = 1 }, timeout = "60s" })
+  sess:send({ jsonrpc = "2.0", method = "notifications/initialized" })
+  local out = {}
+  for i, c in ipairs(calls) do
+    local id = i + 1
+    sess:send({ jsonrpc = "2.0", id = id, method = "tools/call", params = { name = c[1], arguments = c[2] } })
+    local resp = sess:recv({ where = { id = id }, timeout = "120s" })
+    out[i] = json.decode(resp.result.content[1].text)
+  end
+  sess:eof()
+  sess:wait({ timeout = "60s" })
+  return out
+end
+
+prova.test("a package claim reads the same on the CLI and over MCP: by bare id, and in the specs lane", {
+  proves = "an agent's attest and specs over MCP see the package claims the CLI sees",
+}, function(t)
+  local proj = consumer(t)
+  t:expect(prova_in(proj, "").code):equals(0)
+
+  local cli = prova_in(proj, "attest go-vet")
+  t:expect(cli.code, cli.stdout):equals(0)
+  t:expect(cli.stdout, "the bare id resolves to the package's claim"):contains("attest std:docs/standards.md#go-vet")
+  t:expect(prova_in(proj, "specs").stdout, "the CLI lane lists it"):contains("std:docs/standards.md#tidy")
+
+  local mcp = mcp_calls(t, proj, { { "attest", { address = "go-vet" } }, { "specs", {} } })
+  t:expect(mcp[1].address):equals("std:docs/standards.md#go-vet")
+  t:expect(mcp[1].verdict):equals("attested")
+  t:expect(json.encode(mcp[2]), "the MCP lane lists it"):contains("std:docs/standards.md#tidy")
+end)
+
+prova.test("an unreadable own doc is said, never read as no own claims", {
+  requires = { "unix" },
+  proves = "a helper-made consumer test can't silently dangle because the consumer's own docs failed to scan",
+}, function(t)
+  local proj = consumer(t)
+  t:expect(prova_in(proj, "").code):equals(0)
+  fs.write(proj .. "/docs/locked.md", "<!-- claim: own -->\nThe consumer's own rule.\n")
+  shell.run({ "chmod", "000", proj .. "/docs/locked.md" }, { check = true })
+  local r = prova_in(proj, "attest std:docs/standards.md#go-vet")
+  shell.run({ "chmod", "644", proj .. "/docs/locked.md" })
+  t:expect(r.code):never():equals(0)
+  t:expect(r.stdout, "names the own doc it couldn't read"):contains("locked.md")
+end)

@@ -505,15 +505,17 @@ pub(crate) fn specs_subcommand(args: Vec<String>) -> ExitCode {
         Ok(h) => h,
         Err(code) => return code,
     };
-    let manifest = match read_manifest(&home) {
-        Ok(m) => m,
+    // Resolved as the ledger verbs resolve it: a package source reads a dependency's checkout.
+    let (manifest, packages_resolved) = match resolve_for_obligations(&home, &[]) {
+        Ok(pair) => pair,
         Err(code) => return code,
     };
     let docs = spec_scan_roots(&manifest);
+    let has_package_source = manifest.specs.as_ref().is_some_and(|s| !s.source.is_empty());
 
     // No spec source at all: invoking `prova specs` IS the signal you want the feature, so a pointer
     // to how to declare one is help, not a lecture (the same courtesy `prova backlog` extends).
-    if docs.is_empty() {
+    if docs.is_empty() && !has_package_source {
         println!("prova: no spec source configured — prova does not know where your claims and backlog items live.");
         println!("  Declare one in prova.toml:");
         println!();
@@ -525,7 +527,7 @@ pub(crate) fn specs_subcommand(args: Vec<String>) -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let scanned = match claims::scan(&home.dir, &docs) {
+    let scanned = match crate::spec_sources::scan(&home.dir, &manifest, &packages_resolved) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("prova: {e}");
