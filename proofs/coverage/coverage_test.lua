@@ -46,10 +46,23 @@
 -- Raising a floor is `--update-baseline` (it tightens only, and refuses to loosen). LOWERING one
 -- is a hand edit of .prova/baselines/quality.json, deliberately — with the reason in the commit,
 -- never as a way past a red gate.
-local COV_DIR = prova.root .. "/target/llvm-cov-target"
-local SUITE_STAGE = prova.root .. "/target/suite-profraws"
-local EXEC_STAGE = prova.root .. "/target/exec-stage"
-local PROBE_DIR = prova.root .. "/target/instrument-probe"
+-- Cargo's target directory, where `cargo llvm-cov report` and `cargo llvm-cov nextest` look and
+-- where an ordinary build lands the trampoline: `$CARGO_TARGET_DIR` when set (relative to the
+-- root), else `<root>/target`. Hard-coding `<root>/target` split one conduct across two places
+-- wherever CARGO_TARGET_DIR points elsewhere (a Horai home's warm dir): the suite's profraws were
+-- staged under the root while the unit layer and every report read the other, so the merge never
+-- saw the suite and read exactly the unit layer (75.35% against an 80.4 floor, for unchanged code),
+-- and the trampoline check read a stale binary nothing builds.
+local TARGET = (function()
+  local dir = os.getenv("CARGO_TARGET_DIR")
+  if dir == nil or dir == "" then return prova.root .. "/target" end
+  if dir:sub(1, 1) ~= "/" then return prova.root .. "/" .. dir end
+  return dir
+end)()
+local COV_DIR = TARGET .. "/llvm-cov-target"
+local SUITE_STAGE = TARGET .. "/suite-profraws"
+local EXEC_STAGE = TARGET .. "/exec-stage"
+local PROBE_DIR = TARGET .. "/instrument-probe"
 
 --- `cargo llvm-cov show-env` as a table (values are single-quoted).
 local function cov_env()
@@ -273,7 +286,7 @@ local conduct = prova.fixture("layered-coverage", Scope.File, function()
   end
   purge(COV_DIR, "*.profraw")
   purge(COV_DIR, "*.profdata")
-  purge(prova.root .. "/target", "*.profraw") -- strays from the misdirected show-env path
+  purge(TARGET, "*.profraw") -- strays from the misdirected show-env path
   purge(prova.root, "default_*.profraw") -- pre-run root strays (see the sweep below) are stale
   fs.remove_all(SUITE_STAGE)
   stage_execs(true) -- an aborted conduct leaves executables staged; restore before building
@@ -296,7 +309,7 @@ local conduct = prova.fixture("layered-coverage", Scope.File, function()
   -- to hold, which both litters the tree and can drop profraws into the scan root and silently
   -- corrupt the numbers this conduct reports. Measured: 404 `default_*.profraw` at the repo root
   -- accumulated from one contaminated generation before anything noticed.
-  local trampoline = prova.root .. "/target/debug/prova"
+  local trampoline = TARGET .. "/debug/prova"
   if fs.exists(trampoline) and emits_profile(trampoline) then
     return { error =
       "the ORDINARY build tree is instrumented: " .. trampoline .. " writes a profile.\n" ..
