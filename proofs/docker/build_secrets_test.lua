@@ -116,9 +116,15 @@ prova.group("secrets reach the build", { requires = { "docker" } }, function(g)
 
     -- A decoy makes the search self-verifying. Without it, "found nothing" is indistinguishable from
     -- "looked in the wrong place with the wrong pattern", and the proof would pass vacuously.
-    local decoy = temp_root .. "/prova-secret-decoy/tok"
+    -- Named for this run alone: the release profile's coverage row runs the whole suite as a second process beside the
+    -- first, under the same TMPDIR, so a fixed name let one copy's deferred cleanup remove the other's decoy mid-build
+    -- (0.30.25's release gate: "expected length 1, got 0").
+    local unique = fs.tempdir()
+    fs.remove_all(unique)
+    local decoy_dir = temp_root .. "/prova-secret-decoy-" .. unique:match("([^/]+)$") .. "-" .. unique:match("run%-(%d+)")
+    local decoy = decoy_dir .. "/tok"
     fs.write(decoy, "decoy")
-    t:defer(function() fs.remove_all(temp_root .. "/prova-secret-decoy") end)
+    t:defer(function() fs.remove_all(decoy_dir) end)
     t:expect(fs.glob(temp_root, "prova-*/tok")):contains(decoy)
 
     docker.build{
@@ -129,9 +135,14 @@ prova.group("secrets reach the build", { requires = { "docker" } }, function(g)
     }
 
     -- The same search now finds the decoy and nothing else: no leftover file holds the secret.
+    -- Another copy of this proof may hold its own decoy at the same moment, so count only what isn't a decoy.
     local found = fs.glob(temp_root, "prova-*/tok")
-    t:expect(found):has_length(1)
-    t:expect(found[1]):equals(decoy)
+    t:expect(found):contains(decoy)
+    local leftover = {}
+    for _, f in ipairs(found) do
+      if not f:find("/prova-secret-decoy-", 1, true) then leftover[#leftover + 1] = f end
+    end
+    t:expect(leftover, "a secret file left behind"):has_length(0)
   end)
 
   g:test("a secret is not recorded in image history, unlike a build arg", function(t)
