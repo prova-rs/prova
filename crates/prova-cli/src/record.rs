@@ -197,7 +197,7 @@ pub fn kept(home: &Home) -> impl Iterator<Item = prova_core::ledger::Record> {
 /// written. A package with no manifest home has nowhere durable to put one and quietly records
 /// nothing, exactly as `--last-failed` does.
 pub fn store(home: &Option<Home>, record: &Record, also: Option<&Path>) {
-    let Ok(text) = serde_json::to_string_pretty(record) else {
+    let Ok(text) = serde_json::to_string_pretty(record).map(|t| prova_core::redact::artifact(&t)) else {
         return;
     };
     if let Some(home) = home.as_ref() {

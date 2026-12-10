@@ -11,6 +11,7 @@ pub mod cliffs;
 pub mod conduct_cache;
 mod engine;
 pub mod help;
+pub mod redact;
 pub mod stub_classes;
 /// The accepted-option sets the runtime enforces, generated from the stub classes (`build.rs`,
 /// src/stub_classes.rs): one list for the editor and the runtime.

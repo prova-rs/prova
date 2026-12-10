@@ -1,0 +1,198 @@
+//! Masking what a run's artifacts must not carry (docs/design/gate-signals.md#artifacts-are-redacted).
+//!
+//! A run record and a JUnit report are uploaded as CI artifacts, which anyone who can read the
+//! repository can download. A proof's failure text is whatever it compared, so a secret it read can
+//! land there verbatim. Before either is written, every secret this process can name is replaced by
+//! `[redacted:<what>]`:
+//!
+//! - the value of every environment variable whose NAME says it is secret (TOKEN, SECRET, PASSWORD,
+//!   a KEY, CREDENTIAL, AUTH, …), when the value is long enough to be one (8 bytes or more: a short
+//!   value would mask ordinary words), and
+//! - strings shaped like a well-known token, whatever their source: GitHub, AWS access key ids,
+//!   Slack, JWTs and PEM private key blocks.
+//!
+//! Applied to the serialized text, so every field is covered by one pass, never field by field. The
+//! mask carries no quote, backslash or markup, so JSON and XML stay well-formed.
+
+use std::sync::OnceLock;
+
+use regex::Regex;
+
+/// The shortest env value masked by name: shorter ones are ordinary words (`true`, `us-east-1`).
+pub const VALUE_AT_LEAST: usize = 8;
+
+/// Name fragments that make an environment variable's value a secret, matched against the name's
+/// `_`-separated words, upper-cased.
+const SECRET_WORDS: &[&str] = &[
+    "TOKEN",
+    "SECRET",
+    "SECRETS",
+    "PASSWORD",
+    "PASSWD",
+    "PASS",
+    "PWD",
+    "KEY",
+    "APIKEY",
+    "CREDENTIAL",
+    "CREDENTIALS",
+    "CREDS",
+    "AUTH",
+    "AUTHORIZATION",
+    "COOKIE",
+    "PRIVATE",
+    "SIGNATURE",
+    "DSN",
+];
+
+/// Names whose words match but whose value is never secret.
+const NOT_SECRET: &[&str] = &["PWD", "OLDPWD", "GPG_TTY", "SSH_AUTH_SOCK", "XPC_SERVICE_NAME"];
+
+/// Whether an environment variable named `name` holds a secret, by its name alone.
+pub fn is_secret_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    if NOT_SECRET.contains(&upper.as_str()) {
+        return false;
+    }
+    upper.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| SECRET_WORDS.contains(&w))
+}
+
+/// The well-known token shapes, each with the kind its mask names.
+fn shapes() -> &'static [(Regex, &'static str)] {
+    static SHAPES: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
+    SHAPES.get_or_init(|| {
+        [
+            (r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----", "private-key"),
+            (r"\bgh[pousr]_[A-Za-z0-9]{30,}\b", "github-token"),
+            (r"\bgithub_pat_[A-Za-z0-9_]{40,}\b", "github-token"),
+            (r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b", "aws-access-key-id"),
+            (r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b", "slack-token"),
+            (r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b", "jwt"),
+        ]
+        .into_iter()
+        // A fixed pattern always compiles (the unit tests exercise each); one that didn't would only
+        // mask less, never fail a run.
+        .filter_map(|(re, kind)| Regex::new(re).ok().map(|re| (re, kind)))
+        .collect()
+    })
+}
+
+/// What to mask: secret env values, longest first so a value containing another is masked whole.
+#[derive(Debug, Clone, Default)]
+pub struct Redactor {
+    values: Vec<(String, String)>,
+}
+
+impl Redactor {
+    /// From this process's environment.
+    pub fn from_env() -> Redactor {
+        Redactor::from_vars(
+            std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))),
+        )
+    }
+
+    /// From the given `(name, value)` pairs: those [`is_secret_name`] names, of at least
+    /// [`VALUE_AT_LEAST`] bytes.
+    pub fn from_vars(vars: impl IntoIterator<Item = (String, String)>) -> Redactor {
+        let mut values: Vec<(String, String)> = vars
+            .into_iter()
+            .filter(|(k, v)| is_secret_name(k) && v.trim().len() >= VALUE_AT_LEAST)
+            .map(|(k, v)| (v, k))
+            .collect();
+        values.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.1.cmp(&b.1)));
+        values.dedup_by(|a, b| a.0 == b.0);
+        Redactor { values }
+    }
+
+    /// `text` with every secret masked. A value is also masked in its JSON-escaped and XML-escaped
+    /// spellings, since the text it is applied to is serialized.
+    pub fn apply(&self, text: &str) -> String {
+        let mut out = text.to_string();
+        for (value, name) in &self.values {
+            let mask = format!("[redacted:{name}]");
+            for spelling in spellings(value) {
+                if out.contains(&spelling) {
+                    out = out.replace(&spelling, &mask);
+                }
+            }
+        }
+        for (re, kind) in shapes() {
+            if re.is_match(&out) {
+                out = re.replace_all(&out, format!("[redacted:{kind}]").as_str()).into_owned();
+            }
+        }
+        out
+    }
+}
+
+/// A value as written raw, JSON-escaped and XML-escaped (deduplicated).
+fn spellings(value: &str) -> Vec<String> {
+    let json = serde_json::to_string(value).map(|s| s[1..s.len() - 1].to_string()).unwrap_or_default();
+    let xml = value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;");
+    let mut all = vec![value.to_string(), json, xml];
+    all.retain(|s| !s.is_empty());
+    all.dedup();
+    all
+}
+
+/// [`Redactor::from_env`] applied to `text`: what every artifact writer calls.
+pub fn artifact(text: &str) -> String {
+    Redactor::from_env().apply(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vars(pairs: &[(&str, &str)]) -> Redactor {
+        Redactor::from_vars(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())))
+    }
+
+    #[test]
+    fn secret_names_are_read_by_word() {
+        for name in ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "db_password", "NPM_AUTH", "SENTRY_DSN", "API-KEY"] {
+            assert!(is_secret_name(name), "{name}");
+        }
+        for name in ["PATH", "HOME", "PWD", "MONKEY", "KEYBOARD_LAYOUT", "TOKENIZER_THREADS", "SSH_AUTH_SOCK"] {
+            assert!(!is_secret_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_secret_value_is_masked_by_its_name_in_every_spelling() {
+        let r = vars(&[("DEPLOY_TOKEN", "s3cr\"et<&>value"), ("REGION", "us-east-1-long")]);
+        let raw = r.apply("got s3cr\"et<&>value");
+        assert_eq!(raw, "got [redacted:DEPLOY_TOKEN]");
+        assert_eq!(r.apply(r#""got s3cr\"et<&>value""#), r#""got [redacted:DEPLOY_TOKEN]""#);
+        assert_eq!(r.apply("got s3cr&quot;et&lt;&amp;&gt;value"), "got [redacted:DEPLOY_TOKEN]");
+        assert_eq!(r.apply("us-east-1-long"), "us-east-1-long", "not a secret name");
+    }
+
+    #[test]
+    fn a_short_value_is_left_alone() {
+        assert_eq!(vars(&[("PASS", "true")]).apply("is true"), "is true");
+    }
+
+    #[test]
+    fn token_shapes_are_masked_whatever_their_source() {
+        let r = Redactor::default();
+        let gh = format!("ghp_{}", "A1".repeat(18));
+        assert_eq!(r.apply(&format!("x {gh} y")), "x [redacted:github-token] y");
+        assert_eq!(r.apply("AKIAABCDEFGHIJKLMNOP"), "[redacted:aws-access-key-id]");
+        assert_eq!(r.apply("xoxb-1234567890-abc"), "[redacted:slack-token]");
+        assert_eq!(r.apply("eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl"), "[redacted:jwt]");
+        let pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----";
+        assert_eq!(r.apply(pem), "[redacted:private-key]");
+        assert_eq!(r.apply("ghp_short"), "ghp_short", "too short to be a token");
+    }
+
+    #[test]
+    fn the_longest_value_is_masked_whole() {
+        let r = vars(&[("A_TOKEN", "abcdefgh"), ("B_TOKEN", "abcdefgh-and-more")]);
+        assert_eq!(r.apply("abcdefgh-and-more"), "[redacted:B_TOKEN]");
+    }
+}

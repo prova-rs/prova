@@ -795,8 +795,15 @@ fn write_junit_case<W: Write>(w: &mut W, c: &JUnitCase) {
 impl<W: Write> JUnitReporter<W> {
     /// Write the whole document at run end: the suite header (with the run metadata as
     /// `<properties>`), every collected case, and the closing elements.
+    /// The document is built whole, then redacted (crate::redact) before a byte is written: a JUnit
+    /// report is a CI artifact, downloadable by anyone who can read the repository.
     fn write_report(&mut self, summary: &Summary) {
-        let w = &mut self.writer;
+        let mut doc: Vec<u8> = Vec::new();
+        self.write_document(&mut doc, summary);
+        let _ = self.writer.write_all(crate::redact::artifact(&String::from_utf8_lossy(&doc)).as_bytes());
+    }
+
+    fn write_document(&self, w: &mut Vec<u8>, summary: &Summary) {
         let total = self.cases.len();
         // `errors="0"` on both elements: prova reports every non-pass as a <failure> (no
         // <error> distinction yet), but dashboards expect the attribute to exist.

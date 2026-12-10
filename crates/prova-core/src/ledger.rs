@@ -403,7 +403,7 @@ pub fn append_classed(
 ) -> crate::state_store::StateResult<()> {
     let mut text = serde_json::to_string(classed).map_err(std::io::Error::other)?;
     text.push('\n');
-    store.append(crate::state_store::Kind::Flakes, text.as_bytes())
+    store.append(crate::state_store::Kind::Flakes, crate::redact::artifact(&text).as_bytes())
 }
 
 /// Append flake events to the store's flake ledger — append-only, never truncated: the ledger is the
@@ -421,7 +421,7 @@ pub fn append_flakes(
         text.push_str(&serde_json::to_string(e).map_err(std::io::Error::other)?);
         text.push('\n');
     }
-    store.append(crate::state_store::Kind::Flakes, text.as_bytes())
+    store.append(crate::state_store::Kind::Flakes, crate::redact::artifact(&text).as_bytes())
 }
 
 /// The run's verdict, as `last-run.json` spells it: `"red"` when anything failed, else `"flaky"`

@@ -20,3 +20,15 @@ recomputing the tree. On a GitHub `pull_request` or `pull_request_target` event 
 request's head (`GITHUB_SHA` is the merge commit there); otherwise `GITHUB_SHA`; outside CI, the
 working copy's commit, only when the working copy is clean, since a dirty one holds bytes no commit
 does. Absent when none is known. The field is optional: an older reader ignores it.
+
+## Artifacts are redacted
+
+<!-- claim: artifacts-are-redacted -->
+A run record and a JUnit report are uploaded as CI artifacts, which anyone who can read the
+repository can download, and a proof's failure text is whatever it compared. So before either is
+written, every secret prova can name is replaced by `[redacted:<what>]`: the value of each
+environment variable whose name says it is secret (a TOKEN, SECRET, PASSWORD, KEY, CREDENTIAL, AUTH
+word, and the like), when it is 8 bytes or longer, and strings shaped like a well-known token
+(GitHub, AWS access key ids, Slack, JWTs, PEM private keys), whatever their source. The flake
+ledger is masked the same way. The console is not: it is the runner's own, and CI masks its
+registered secrets there.

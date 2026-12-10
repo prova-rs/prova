@@ -88,3 +88,26 @@ prova.test("outside CI the record names a clean checkout's commit, and no commit
   run(root)
   t:expect(record(root).commit, "uncommitted bytes: no commit holds them"):is_nil()
 end)
+
+prova.test("a secret a failing proof printed is masked in the record and the JUnit report", {
+  covers = "docs/design/gate-signals.md#artifacts-are-redacted",
+}, function(t)
+  local secret = "s3cret-value-for-the-deploy"
+  local gh = "ghp_" .. string.rep("Ab1", 12)
+  local root = project(t, string.format([[
+prova.test("leaks", function(t) t:expect(os.getenv("DEPLOY_TOKEN") .. " %s " .. os.getenv("REGION_NAME")):equals("x") end)
+]], gh))
+  local junit = root .. "/out.xml"
+  local r = shell.run({ prova.bin, "--junit", junit }, { cwd = root, timeout = "120s", merge_stderr = true,
+    env = { DEPLOY_TOKEN = secret, REGION_NAME = "us-east-1-long", GITHUB_EVENT_NAME = "", GITHUB_SHA = "" } })
+  t:expect(r.code, r.stdout):equals(1)
+  for _, path in ipairs({ root .. "/.prova/var/last-run.json", junit }) do
+    local text = fs.read(path)
+    t:expect(text, path):never():contains(secret)
+    t:expect(text, path):never():contains(gh)
+    t:expect(text, path .. ": masked by its name"):contains("[redacted:DEPLOY_TOKEN]")
+    t:expect(text, path .. ": masked by its shape"):contains("[redacted:github-token]")
+    t:expect(text, path .. ": a value no secret name holds stays"):contains("us-east-1-long")
+  end
+  t:expect(record(root).failures["a_test › leaks"].line, "the record still parses"):equals(1)
+end)
