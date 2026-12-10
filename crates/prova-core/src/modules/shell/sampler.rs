@@ -33,21 +33,39 @@ pub(crate) struct SampleOpts {
 pub(crate) struct Proc {
     pub pid: u32,
     pub ppid: u32,
+    /// How long it has run, as `ps` says (`etime`, whole seconds).
+    pub age: Duration,
     pub command: String,
 }
 
-/// `ps -A -o pid=,ppid=,command=` read into rows; a line that is not `pid ppid command` is
-/// skipped.
+/// `ps -A -o pid=,ppid=,etime=,command=` read into rows; a line that is not
+/// `pid ppid etime command` is skipped.
 pub(crate) fn parse_ps(text: &str) -> Vec<Proc> {
     text.lines()
         .filter_map(|line| {
             let mut parts = line.split_whitespace();
             let pid = parts.next()?.parse().ok()?;
             let ppid = parts.next()?.parse().ok()?;
+            let age = parse_etime(parts.next()?)?;
             let command = parts.collect::<Vec<_>>().join(" ");
-            (!command.is_empty()).then_some(Proc { pid, ppid, command })
+            (!command.is_empty()).then_some(Proc { pid, ppid, age, command })
         })
         .collect()
+}
+
+/// `ps`'s elapsed time, `[[dd-]hh:]mm:ss`.
+fn parse_etime(text: &str) -> Option<Duration> {
+    let (days, clock) = match text.split_once('-') {
+        Some((d, rest)) => (d.parse::<u64>().ok()?, rest),
+        None => (0, text),
+    };
+    let fields: Vec<u64> = clock.split(':').map(|f| f.parse().ok()).collect::<Option<_>>()?;
+    let (h, m, s) = match fields[..] {
+        [m, s] => (0, m, s),
+        [h, m, s] => (h, m, s),
+        _ => return None,
+    };
+    Some(Duration::from_secs(((days * 24 + h) * 60 + m) * 60 + s))
 }
 
 /// Every process below `root` in `rows` (not `root` itself), at any depth.
@@ -66,7 +84,8 @@ pub(crate) fn descendants(rows: &[Proc], root: u32) -> Vec<Proc> {
     below
 }
 
-/// When each matching process was first seen, and which were sampled. Keyed by pid AND command,
+/// When each matching process started (now less the age `ps` gives at first sight, so one look at a
+/// process already past `after` is enough, however slow the looks), and which were sampled. Keyed by pid AND command,
 /// so a recycled pid running something else is a new process.
 #[derive(Default)]
 pub(crate) struct Watch {
@@ -84,7 +103,7 @@ impl Watch {
         let mut due = Vec::new();
         for p in below.iter().filter(|p| p.command.contains(&opts.matching)) {
             let key = (p.pid, p.command.clone());
-            let first = *self.seen.entry(key.clone()).or_insert(now);
+            let first = *self.seen.entry(key.clone()).or_insert_with(|| now.checked_sub(p.age).unwrap_or(now));
             if now.duration_since(first) >= opts.after && self.sampled.insert(key) {
                 due.push(p.clone());
             }
@@ -96,7 +115,7 @@ impl Watch {
 /// The conduct's process listing, or nothing when `ps` cannot be read (sampling is evidence,
 /// never a reason to fail the conduct).
 pub(crate) async fn list() -> Vec<Proc> {
-    match tokio::process::Command::new("/bin/ps").args(["-A", "-o", "pid=,ppid=,command="]).output().await {
+    match tokio::process::Command::new("/bin/ps").args(["-A", "-o", "pid=,ppid=,etime=,command="]).output().await {
         Ok(out) if out.status.success() => parse_ps(&String::from_utf8_lossy(&out.stdout)),
         _ => Vec::new(),
     }
@@ -215,10 +234,18 @@ mod tests {
     #[test]
     fn a_listing_reads_into_rows_and_the_tree_below_a_root_is_walked_at_any_depth() {
         let rows = parse_ps(
-            "  1     0 /sbin/launchd\n 10     1 cargo nextest run\n 11    10 cargo-nextest nextest run\n \
-             12    11 /w/target/debug/deps/a-1f tests::slow --exact\n 13    12 sleep 300\n 14     1 other\nnot a row\n",
+            "  1     0 06-11:49:54 /sbin/launchd\n 10     1 01:02:03 cargo nextest run\n 11    10 00:05 cargo-nextest nextest run\n \
+             12    11 00:04 /w/target/debug/deps/a-1f tests::slow --exact\n 13    12 00:00 sleep 300\n 14     1 00:01 other\nnot a row\n\
+             15     1 soon x\n",
         );
-        assert_eq!(rows.len(), 6, "the malformed line is skipped");
+        assert_eq!(rows.len(), 6, "the malformed lines are skipped, a bad elapsed time among them");
+        assert_eq!(
+            rows[0].age,
+            Duration::from_secs(((6 * 24 + 11) * 60 + 49) * 60 + 54),
+            "days, hours, minutes, seconds"
+        );
+        assert_eq!(rows[1].age, Duration::from_secs(3723));
+        assert_eq!(rows[3].age, Duration::from_secs(4));
         let below: Vec<u32> = descendants(&rows, 10).iter().map(|p| p.pid).collect();
         assert_eq!(below.iter().copied().collect::<HashSet<_>>(), HashSet::from([11, 12, 13]));
         assert_eq!(rows[3].command, "/w/target/debug/deps/a-1f tests::slow --exact");
@@ -227,8 +254,8 @@ mod tests {
     #[test]
     fn a_matching_process_is_due_once_past_its_age_and_a_recycled_pid_is_new() {
         let t0 = Instant::now();
-        let test = Proc { pid: 12, ppid: 11, command: "/t/deps/a tests::slow".into() };
-        let nextest = Proc { pid: 11, ppid: 10, command: "cargo-nextest run".into() };
+        let test = Proc { pid: 12, ppid: 11, age: Duration::ZERO, command: "/t/deps/a tests::slow".into() };
+        let nextest = Proc { pid: 11, ppid: 10, age: Duration::ZERO, command: "cargo-nextest run".into() };
         let mut w = Watch::default();
         let o = opts(150);
         assert!(w.due(&[nextest.clone(), test.clone()], &o, t0).is_empty(), "first seen: not yet due");
@@ -236,10 +263,23 @@ mod tests {
         let due = w.due(&[nextest.clone(), test.clone()], &o, t0 + Duration::from_secs(150));
         assert_eq!(due, vec![test.clone()], "only the matching process, once it is old enough");
         assert!(w.due(&[nextest.clone(), test.clone()], &o, t0 + Duration::from_secs(300)).is_empty(), "never twice");
-        let recycled = Proc { pid: 12, ppid: 11, command: "/t/deps/a tests::other".into() };
+        let recycled = Proc { pid: 12, ppid: 11, age: Duration::ZERO, command: "/t/deps/a tests::other".into() };
         let at = t0 + Duration::from_secs(301);
         assert!(w.due(std::slice::from_ref(&recycled), &o, at).is_empty(), "a recycled pid starts its own clock");
         assert_eq!(w.due(std::slice::from_ref(&recycled), &o, at + Duration::from_secs(150)), vec![recycled]);
+    }
+
+    #[test]
+    fn a_process_first_seen_already_past_its_age_is_due_at_that_look() {
+        // The coverage conduct's suite slowed every look: a 3 s conduct was seen once, and a clock
+        // that started at first sight never reached `after` before it exited.
+        let t0 = Instant::now() + Duration::from_secs(10);
+        let old = Proc { pid: 21, ppid: 20, age: Duration::from_secs(2), command: "/t/deps/b tests::stall".into() };
+        let young = Proc { pid: 22, ppid: 20, age: Duration::ZERO, command: "/t/deps/c tests::quick".into() };
+        let mut w = Watch::default();
+        let due = w.due(&[old.clone(), young.clone()], &opts(1), t0);
+        assert_eq!(due, vec![old], "the old one at once; the young one keeps its own clock");
+        assert_eq!(w.due(&[young.clone()], &opts(1), t0 + Duration::from_secs(1)), vec![young]);
     }
 
     #[test]
