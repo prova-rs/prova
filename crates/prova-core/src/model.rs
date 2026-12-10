@@ -367,6 +367,9 @@ pub struct Summary {
     /// record needs "which", because a selection is the cheapest way of all to report green having
     /// tested nothing in particular.
     pub deselected_paths: Vec<String>,
+    /// The reported path of every leaf in the run only because a selected leaf `depends_on` it. Under falsify these
+    /// are not judged (docs/design/lifecycle.md#falsify-judges-only-the-selection), so a plant's verdict reads them apart.
+    pub dependency_paths: Vec<String>,
     /// Leaves `--resume` carried forward from a prior run over the identical tree instead of
     /// executing (docs/plans/resume.md#phase-1a). Never in `passed`: this run did not run them.
     pub reused: usize,
@@ -1035,6 +1038,7 @@ mod tests {
             promised: 1,
             deselected: 0,
             deselected_paths: Vec::new(),
+            dependency_paths: Vec::new(),
             reused: 0,
             reused_paths: Vec::new(),
             reused_inputs: std::collections::BTreeMap::new(),

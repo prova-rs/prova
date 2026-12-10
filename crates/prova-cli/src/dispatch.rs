@@ -1088,6 +1088,7 @@ fn store_run_record(
         failures: std::mem::take(&mut reporter.failures),
         skipped: std::mem::take(&mut reporter.skipped),
         deselected: summary.deselected_paths.clone(),
+        dependencies: summary.dependency_paths.clone(),
         reminders: reminders.clone(),
         deputed,
         deputed_narrowed: !config.selection.is_empty(),

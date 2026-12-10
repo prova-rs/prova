@@ -448,6 +448,7 @@ mod tests {
             failures: BTreeMap::new(),
             skipped: vec![],
             deselected: vec!["f › other".into()],
+            dependencies: Vec::new(),
             measurements: vec![],
             attached: vec![],
             dependency_overrides: Vec::new(),

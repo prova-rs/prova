@@ -258,10 +258,28 @@ says so. The tally must distinguish replayed from re-earned — a cached green t
 identically to a fresh one would green-wash. Observed 2026-08-11: four sweep attempts to
 land one slice; three re-paid the ut conduct for reasons unrelated to it.
 
+## Falsification judges the selection, not what the selection needs
+
+<!-- claim: falsify-judges-only-the-selection recorded=2026-12-10 -->
+**Under `falsify` (a `falsified_by` pass or a `--patch` plant), only the rows under judgement are
+inverted and bounded: the selected rows, and under `falsified_by` only those that declare a
+mutation. A row in the run only because a selected row `depends_on` it runs as it would in an
+ordinary run: its own falsifier does not run, its verdict is not inverted, it takes only the bounds it
+declares, and it gates its dependents as usual.** The planner already drew the line — a narrowed plan
+keeps the selected leaves plus their dependency closure — and the engine dropped it, inverting every
+executing row under a plant (prova-rs/prova#9). A setup row survives a defect planted in what its
+dependents check, so it read as *vacuous*, and the dependents it gates were skipped and never judged:
+the plant failed, and the proof that caught the defect was never asked. The same line decides the
+bound: falsify's default liveness bound rests on the body being *mutated* and known to assert, which
+holds for a row under judgement and for nothing else, so a dependency (or a flow step with no
+falsifier) waiting out a slow setup is no longer cut off at 30 s. A plant's record names the rows it
+pulled in as `dependencies`; its verdict, its green-first check and its stamp judge only the rest,
+and a dependency that fails under the plant is said as such, beside the rows it left unjudged.
+
 ## Falsification is only sound if the mutant is bounded
 
 <!-- claim: falsify-bounds-a-hanging-mutant recorded=2026-09-09 -->
-**Under `falsify` every test is bounded, and exceeding the bound is `VACUOUS-HANG` — its own
+**Under `falsify` every test under judgement is bounded, and exceeding the bound is `VACUOUS-HANG` — its own
 verdict, never inverted.** A falsified test that HANGS instead of failing had no bound at all:
 `falsify` applies the mutation and inverts the verdict, but a mutation that turns a terminating
 loop into a spin (a watcher whose end condition is removed, a retry whose exit flag is stubbed)

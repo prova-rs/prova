@@ -278,3 +278,117 @@ prova.test("falsify bounds a mutant with no flags and no declared timeout at all
   t:expect(r.stdout, "the run bounded itself:\n" .. r.stdout):contains("VACUOUS-HANG")
   t:expect(r.code, "and reported a verdict rather than hanging"):never():equals(0)
 end)
+
+-- ── judging only the selection (docs/design/lifecycle.md#falsify-judges-only-the-selection) ─────
+
+local closure = prova.fixture("falsify-closure-sandbox", Scope.File, function(ctx)
+  local proj = ctx:tempdir("closure") .. "/pkg"
+  fs.mkdir(proj .. "/proofs")
+  fs.write(proj .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  -- The setup row declares a falsifier of its own that would break the shared state: run for the
+  -- selection's sake, it must not run, or the selected row would be judged against a broken setup.
+  fs.write(proj .. "/proofs/closure_test.lua", [[
+local state = { ready = false, broken = false }
+
+local setup = prova.test("setup readies the state", {
+  falsified_by = function(t) state.ready = "sabotaged" end,
+}, function(t)
+  state.ready = true
+  t:expect(state.ready):equals(true)
+end)
+
+prova.test("the selected row needs it", {
+  depends_on = { setup },
+  falsified_by = function(t) state.broken = true end,
+}, function(t)
+  t:expect(state.ready):equals(true)
+  t:expect(state.broken):equals(false)
+end)
+]])
+  return proj
+end)
+
+prova.test("a dependency of the selection runs uninverted, without its own falsifier", {
+  covers = "docs/design/lifecycle.md#falsify-judges-only-the-selection",
+  proves = "the falsified_by half of prova-rs/prova#9: a row pulled in only because the selection depends on it is \
+not under judgement, so neither its falsifier nor the inversion applies to it, and the selected row is judged \
+against a setup that ran as it always does",
+}, function(t)
+  local proj = t:use(closure)
+  local r = shell.run({ prova.bin, "tests", "falsify", "--node", "the selected row needs it" },
+    { cwd = proj, merge_stderr = true, timeout = "90s" })
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout):never():contains("setup readies the state — vacuous")
+  t:expect(r.stdout):never():contains("skipped: dependency")
+  t:expect(r.stdout):contains("2 passed")
+end)
+
+prova.test("a dependency that waits out a slow setup is not cut off by falsify's liveness bound", {
+  covers = { "docs/design/lifecycle.md#falsify-judges-only-the-selection",
+    "docs/design/lifecycle.md#falsify-bounds-a-hanging-mutant" },
+  proves = "the default liveness bound rests on the body being mutated and known to assert; a row pulled in only as \
+a dependency is neither, so it runs with only the bounds it declares. Before this a setup that asserted nothing for \
+30s (a boot, a cloud-init wait) was cut off as VACUOUS-HANG, and --timeout, a wall cap, could not lift it",
+  -- Waits past the real default (30s): shortening the default to make this cheap would tune the product to the test.
+  tags = { "slow" },
+}, function(t)
+  local proj = t:use(closure)
+  fs.write(proj .. "/proofs/slow_closure_test.lua", [[
+local booted = prova.test("the slow setup boots", function(t)
+  prova.sleep(32000)
+  t:expect(true):equals(true)
+end)
+
+prova.test("the selected row needs the boot", {
+  depends_on = { booted },
+  falsified_by = function(t) end,
+}, function(t)
+  t:expect(1):equals(1)
+end)
+]])
+  local r = shell.run({ prova.bin, "tests", "falsify", "--node", "the selected row needs the boot" },
+    { cwd = proj, merge_stderr = true, timeout = "180s" })
+  fs.remove_all(proj .. "/proofs/slow_closure_test.lua")
+  t:expect(r.stdout, "the dependency ran to the end:\n" .. r.stdout):never():contains("VACUOUS-HANG")
+  t:expect(r.stdout):never():contains("skipped: dependency")
+  -- The selected row's falsifier changes nothing, so it is vacuous: proof that it, and only it, was judged.
+  t:expect(r.stdout):contains("FAIL  the selected row needs the boot")
+  t:expect(r.stdout):contains("vacuous")
+end)
+
+prova.test("a flow pulled in as a dependency runs its steps without falsify's liveness bound", {
+  covers = { "docs/design/lifecycle.md#falsify-judges-only-the-selection",
+    "docs/design/lifecycle.md#falsify-bounds-a-hanging-mutant" },
+  proves = "the witness shape from the field: a falsified row depends on a flow whose first step boots for over 30s \
+without asserting. The flow is in the run only for the row's sake, so none of its steps is under judgement; before \
+this the boot step was cut off as VACUOUS-HANG, its dependent skipped, and --timeout, a wall cap, could not lift it",
+  tags = { "slow" },
+}, function(t)
+  local proj = t:use(closure)
+  fs.write(proj .. "/proofs/slow_flow_test.lua", [[
+local boot = prova.flow("a boot, then a check", function(flow)
+  flow:step("the slow boot", function(t)
+    prova.sleep(32000)
+    t:expect(true):equals(true)
+  end)
+  flow:step("the check after it", function(t)
+    t:expect(1):equals(1)
+  end)
+end)
+
+prova.test("the row that needs the booted flow", {
+  depends_on = { boot },
+  falsified_by = function(t) end,
+}, function(t)
+  t:expect(1):equals(1)
+end)
+]])
+  local r = shell.run({ prova.bin, "tests", "falsify", "--node", "the row that needs the booted flow" },
+    { cwd = proj, merge_stderr = true, timeout = "180s" })
+  fs.remove_all(proj .. "/proofs/slow_flow_test.lua")
+  t:expect(r.stdout, "the flow ran to the end:\n" .. r.stdout):never():contains("VACUOUS-HANG")
+  t:expect(r.stdout):contains("PASS  the slow boot")
+  t:expect(r.stdout):contains("PASS  the check after it")
+  -- Its falsifier changes nothing, so the selected row is vacuous: proof that it, and only it, was judged.
+  t:expect(r.stdout):contains("FAIL  the row that needs the booted flow")
+end)
