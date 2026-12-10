@@ -86,7 +86,13 @@ pub(crate) fn descendants(rows: &[Proc], root: u32) -> Vec<Proc> {
 
 /// When each matching process started (now less the age `ps` gives at first sight, so one look at a
 /// process already past `after` is enough, however slow the looks), and which were sampled. Keyed by pid AND command,
-/// so a recycled pid running something else is a new process.
+/// so a recycled pid running something else is a new process; and one running the SAME command (a retried test) is
+/// told by its age: younger than the start we hold, past [`RESTART_SLACK`], it started again, so its clock restarts
+/// and it may be sampled again.
+/// How much younger than the held start a process may read before it is a new one: `ps` reports
+/// `etime` in whole seconds, and a look's own `now` trails the listing it reads.
+pub(crate) const RESTART_SLACK: Duration = Duration::from_secs(2);
+
 #[derive(Default)]
 pub(crate) struct Watch {
     seen: HashMap<(u32, String), Instant>,
@@ -103,7 +109,18 @@ impl Watch {
         let mut due = Vec::new();
         for p in below.iter().filter(|p| p.command.contains(&opts.matching)) {
             let key = (p.pid, p.command.clone());
-            let first = *self.seen.entry(key.clone()).or_insert_with(|| now.checked_sub(p.age).unwrap_or(now));
+            let started = now.checked_sub(p.age).unwrap_or(now);
+            let first = *self
+                .seen
+                .entry(key.clone())
+                .and_modify(|held| {
+                    if now.duration_since(*held) > p.age + RESTART_SLACK {
+                        // The same pid and command, but younger than the process we held: a new one.
+                        *held = started;
+                        self.sampled.remove(&key);
+                    }
+                })
+                .or_insert(started);
             if now.duration_since(first) >= opts.after && self.sampled.insert(key) {
                 due.push(p.clone());
             }
@@ -258,15 +275,18 @@ mod tests {
         let nextest = Proc { pid: 11, ppid: 10, age: Duration::ZERO, command: "cargo-nextest run".into() };
         let mut w = Watch::default();
         let o = opts(150);
-        assert!(w.due(&[nextest.clone(), test.clone()], &o, t0).is_empty(), "first seen: not yet due");
-        assert!(w.due(&[nextest.clone(), test.clone()], &o, t0 + Duration::from_secs(149)).is_empty());
-        let due = w.due(&[nextest.clone(), test.clone()], &o, t0 + Duration::from_secs(150));
-        assert_eq!(due, vec![test.clone()], "only the matching process, once it is old enough");
-        assert!(w.due(&[nextest.clone(), test.clone()], &o, t0 + Duration::from_secs(300)).is_empty(), "never twice");
+        // `ps` reads each process's age as it grows: `aged` is that listing `s` seconds on.
+        let aged = |p: &Proc, s: u64| Proc { age: Duration::from_secs(s), ..p.clone() };
+        let both = |s: u64| [aged(&nextest, s), aged(&test, s)];
+        assert!(w.due(&both(0), &o, t0).is_empty(), "first seen: not yet due");
+        assert!(w.due(&both(149), &o, t0 + Duration::from_secs(149)).is_empty());
+        let due = w.due(&both(150), &o, t0 + Duration::from_secs(150));
+        assert_eq!(due, vec![aged(&test, 150)], "only the matching process, once it is old enough");
+        assert!(w.due(&both(300), &o, t0 + Duration::from_secs(300)).is_empty(), "never twice");
         let recycled = Proc { pid: 12, ppid: 11, age: Duration::ZERO, command: "/t/deps/a tests::other".into() };
         let at = t0 + Duration::from_secs(301);
         assert!(w.due(std::slice::from_ref(&recycled), &o, at).is_empty(), "a recycled pid starts its own clock");
-        assert_eq!(w.due(std::slice::from_ref(&recycled), &o, at + Duration::from_secs(150)), vec![recycled]);
+        assert_eq!(w.due(&[aged(&recycled, 150)], &o, at + Duration::from_secs(150)), vec![aged(&recycled, 150)]);
     }
 
     #[test]
@@ -280,6 +300,33 @@ mod tests {
         let due = w.due(&[old.clone(), young.clone()], &opts(1), t0);
         assert_eq!(due, vec![old], "the old one at once; the young one keeps its own clock");
         assert_eq!(w.due(std::slice::from_ref(&young), &opts(1), t0 + Duration::from_secs(1)), vec![young]);
+    }
+
+    #[test]
+    fn a_recycled_pid_running_the_same_command_is_a_new_process() {
+        // E's review of e2c23df: a retried test can come back under the pid it had, between two looks.
+        let t0 = Instant::now() + Duration::from_secs(60);
+        let cmd = "/t/deps/b tests::retried";
+        let first = Proc { pid: 31, ppid: 30, age: Duration::from_secs(2), command: cmd.into() };
+        let mut w = Watch::default();
+        assert_eq!(w.due(std::slice::from_ref(&first), &opts(1), t0), vec![first.clone()]);
+        // Ten seconds later the same pid and command reads 0 s old: it started again.
+        let again = Proc { age: Duration::ZERO, ..first.clone() };
+        let later = t0 + Duration::from_secs(10);
+        assert_eq!(
+            w.due(std::slice::from_ref(&again), &opts(1), later),
+            vec![],
+            "not due at once: its clock restarted"
+        );
+        let aged = Proc { age: Duration::from_secs(1), ..first.clone() };
+        assert_eq!(
+            w.due(std::slice::from_ref(&aged), &opts(1), later + Duration::from_secs(1)),
+            vec![aged],
+            "and sampled again once past `after`"
+        );
+        // The same process, read a second short by etime's rounding, is not new.
+        let steady = Proc { age: Duration::from_secs(11), ..first };
+        assert_eq!(w.due(std::slice::from_ref(&steady), &opts(1), later + Duration::from_secs(3)), vec![]);
     }
 
     #[test]
