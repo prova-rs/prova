@@ -93,6 +93,11 @@ pub const INFRA_LOCK_WAIT_PASSED: &str = "lock-wait-passed";
 /// A container that EXITED before ready is no infra: that is a crash, and stays a plain failure.
 pub const INFRA_DOCKER_NOT_READY: &str = "docker-not-ready";
 
+/// `Failure::infra_kind` for an image pull (or a build's base image) the registry refused for rate, or
+/// never reached: the host's, never the change's. A registry that answered "not found" is no infra: a
+/// wrong image name stays a plain failure.
+pub const INFRA_REGISTRY_REFUSED: &str = "registry-refused";
+
 /// A `prova.infra` cause as it travels from the body to the reporters: its first line and, when given, its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Infra {

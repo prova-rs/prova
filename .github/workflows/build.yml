@@ -37,6 +37,21 @@ jobs:
       - name: Build
         run: cargo build
 
+      # Docker Hub's unauthenticated pull limit is per runner IP, which hosted runners share: on 12-10
+      # it failed seven docker-backed unit tests on ubuntu (ergon:E/docker-pull-limit-is-infra). Pulls
+      # go through Google's public Docker Hub mirror instead, which needs no secret, and dockerd falls
+      # back to Docker Hub for an image the mirror lacks. The runner's own daemon.json is kept and
+      # merged into. Prova itself now reads a refused pull as infra (exit 2), never as the change's red.
+      - name: Pull Docker Hub images through a mirror (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          conf=/etc/docker/daemon.json
+          current="$(sudo cat "$conf" 2>/dev/null || echo '{}')"
+          echo "$current" | jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' | sudo tee "$conf" >/dev/null
+          sudo systemctl restart docker
+          docker info --format '{{json .RegistryConfig.Mirrors}}' | grep -q 'mirror.gcr.io'
+
       # The ut leg's deputy. `prova run ut` conducts `cargo nextest` once and adopts every case
       # into the account — the profile must_run's this tool, so a runner without it FAILS loudly
       # rather than skipping the leg (docs/design/manifest.md#switches-not-env-capabilities).

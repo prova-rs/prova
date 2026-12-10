@@ -42,3 +42,15 @@ from the repository's own source and leaks nothing the repository doesn't show, 
 break every reader that joins on it. So a redacted record still resumes, and its rows keep their names. The flake
 ledger is masked the same way. The console is not: it is the runner's own, and CI masks its
 registered secrets there.
+
+## A registry's refusal is the host's
+
+<!-- claim: registry-refusal-is-infra -->
+An image pull that the registry refuses for rate (Docker Hub's pull limit, HTTP 429,
+`toomanyrequests`), or that never reaches the registry (DNS, a refused or timed-out connection, a
+502, 503 or 504), fails its proof as infra, kind `registry-refused`, naming the image and the
+registry's own words. This holds whether the daemon says so in its response status or partway
+through the pull's stream. A `docker.build` counts only a base image it could not resolve or was
+refused for rate: a `RUN` step's own network failure is the Dockerfile's. A registry that answered
+that the reference doesn't exist (not found, manifest unknown, pull access denied) is the proof's: a
+wrong image name stays red.

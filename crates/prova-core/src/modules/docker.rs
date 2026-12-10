@@ -492,7 +492,11 @@ async fn build(spec: BuildSpec) -> mlua::Result<String> {
             Some(c) => format!("exit {c}"),
             None => "signalled".to_string(),
         };
-        return Err(derr(format!("build of `{}` failed ({}):\n{}", spec.dockerfile, status, tail(&log, 4000))));
+        let message = format!("build of `{}` failed ({}):\n{}", spec.dockerfile, status, tail(&log, 4000));
+        if let Some(why) = registry::build_refusal(&log) {
+            return Err(registry::infra(format!("docker: {why}: {message}")));
+        }
+        return Err(derr(message));
     }
     Ok(spec.tag)
 }
@@ -803,11 +807,23 @@ async fn pull_if_absent(client: &Docker, image: &str, progress: &super::Arc<dyn 
     let activity = super::progress::start(progress, super::Kind::Pull, image.to_string());
     let (from_image, tag) = split_image(image);
     let mut pull = client.create_image(Some(CreateImageOptions { from_image, tag, ..Default::default() }), None, None);
+    // A refusal arrives either as the response's status or mid-stream as an error record: both pass
+    // through `registry::pull_error`, which reads the host's reasons as infra.
     // Layer ids seen, so the completion note can say how big the pull actually was. Counting
     // ids rather than stream items: bollard emits many messages per layer.
     let mut layers: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     while let Some(item) = pull.next().await {
-        let info = item.map_err(derr)?;
+        let info = match item {
+            Ok(info) => info,
+            Err(e) => {
+                activity.done_with("failed");
+                return Err(registry::pull_error(image, registry::words(&e)));
+            }
+        };
+        if let Some(words) = info.error.as_deref() {
+            activity.done_with("failed");
+            return Err(registry::pull_error(image, words));
+        }
         if let Some(id) = info.id.as_deref() {
             // Docker uses the image ref itself as the `id` on summary messages; only short
             // hex layer ids are layers.
@@ -980,6 +996,7 @@ mod files;
 use endpoint::local_client;
 mod readiness;
 use readiness::*;
+mod registry;
 
 /// The last few log lines, formatted for appending to a readiness error — the single most useful
 /// thing to know when a container did not come up. Best-effort: a container whose logs cannot be
