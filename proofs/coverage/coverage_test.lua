@@ -589,9 +589,13 @@ local BASIS = {
   --            an earlier conduct's nextest left in deps, so it read two populations for identical code (~34k cold,
   --            ~42k warm) and the old 62.4 floor was banked on the inflated one. A cold conduct and the warm one after
   --            it both read 34176 lines (26143 and 26140 covered, 76.50% and 76.49%), and the floor holds at 76.49.
-  unit     = 41500,
+  --            Re-banked 2026-12-10 for 0.30.25: unit and merged read 42331 (+2.0%, at the tolerance) after the
+  --            gate signals, artifact redaction and the registry-refusal classifier (~830 source lines). A warm
+  --            conduct with E's target-dir fix (a7d8354): unit 31905 (75.37%), merged 35007 (82.70%), blackbox
+  --            26499/34464 (76.89%, +0.8%, within tolerance). The percentages hold, so only the basis moves.
+  unit     = 42331,
   blackbox = 34176,
-  merged   = 41500,
+  merged   = 42331,
 }
 
 --- How far the basis may drift before the percentages stop being comparable. Small on purpose:
