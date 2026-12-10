@@ -162,10 +162,10 @@ prova.test("an unreadable own doc is said, never read as no own claims", {
 }, function(t)
   local proj = consumer(t)
   t:expect(prova_in(proj, "").code):equals(0)
-  fs.write(proj .. "/docs/locked.md", "<!-- claim: own -->\nThe consumer's own rule.\n")
-  shell.run({ "chmod", "000", proj .. "/docs/locked.md" }, { check = true })
+  -- A doc whose read fails for everyone, root included (chmod 000 still reads as root, H m/82087):
+  -- a link to nothing.
+  shell.run({ "ln", "-s", proj .. "/no-such-file.md", proj .. "/docs/locked.md" }, { check = true })
   local r = prova_in(proj, "attest std:docs/standards.md#go-vet")
-  shell.run({ "chmod", "644", proj .. "/docs/locked.md" })
   t:expect(r.code):never():equals(0)
   t:expect(r.stdout, "names the own doc it couldn't read"):contains("locked.md")
 end)
