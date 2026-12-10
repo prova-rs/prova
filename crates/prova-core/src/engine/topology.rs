@@ -72,20 +72,13 @@ pub struct TopologyRegistration {
 /// The three fields are validated against a conservative shape before being spliced into Lua source,
 /// so a manifest can never inject code — an out-of-shape value is a clear error, not a silent hole.
 pub(super) fn exec_topology_registrations(lua: &Lua, config: &RunConfig) -> mlua::Result<()> {
-    let is_ident_path = |s: &str| {
-        !s.is_empty()
-            && s.split('.').all(|seg| {
-                let mut c = seg.chars();
-                c.next().is_some_and(|f| f.is_ascii_alphabetic() || f == '_')
-                    && c.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-            })
-    };
+    use super::capabilities::{is_ident_path, is_package_path};
     let is_alias = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     for r in &config.topology_registrations {
-        if !is_alias(&r.alias) || !is_ident_path(&r.plugin) || !is_ident_path(&r.factory) {
+        if !is_alias(&r.alias) || !is_package_path(&r.plugin) || !is_ident_path(&r.factory) {
             return Err(mlua::Error::RuntimeError(format!(
-                "invalid [topologies] entry {:?}: name must be [A-Za-z0-9_-]+, and package/factory \
-                 dotted identifier paths (got package={:?}, factory={:?})",
+                "invalid [topologies] entry {:?}: name must be [A-Za-z0-9_-]+, package a package name \
+                 ([A-Za-z0-9_-], dotted), and factory a dotted identifier path (got package={:?}, factory={:?})",
                 r.alias, r.plugin, r.factory
             )));
         }

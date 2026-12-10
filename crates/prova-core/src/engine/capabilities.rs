@@ -307,6 +307,16 @@ pub(super) fn is_ident_path(s: &str) -> bool {
         })
 }
 
+/// Is `s` a package name a manifest may name: dotted segments of `[A-Za-z0-9_-]`. A package is
+/// only ever spliced into generated Lua as the string inside `require("…")`, where a hyphen is as
+/// safe as a letter, and `require("foo-bar")` is how a hyphenated package is loaded everywhere
+/// else. Quotes, backslashes and spaces stay out, so the splice still can't inject.
+pub(super) fn is_package_path(s: &str) -> bool {
+    !s.is_empty()
+        && s.split('.')
+            .all(|seg| !seg.is_empty() && seg.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+}
+
 /// Which kind of declaration a name carries — for the report, which must be able to say what a name
 /// means here rather than just whether it holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
