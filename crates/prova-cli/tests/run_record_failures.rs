@@ -84,7 +84,7 @@ fn an_infra_failure_is_recorded_with_its_typed_cause() {
     let tmp = Tmp::new("infra");
     package(&tmp, "prova.test(\"needs a disk\", function(t) prova.infra(\"the workspace cannot be read\") end)\n");
     let (out, record) = run(&tmp, &[]);
-    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert_eq!(out.status.code(), Some(2), "infra-only is the host's: {}", said(&out));
     let failure = &record.failures[&leaf(&record, Executed::Failed)];
     assert_eq!(failure.cause.as_deref(), Some(CAUSE_INFRA), "{failure:?}");
     assert_eq!(failure.infra_kind, None, "an infra of no named kind: {failure:?}");

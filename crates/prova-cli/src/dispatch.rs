@@ -1064,6 +1064,7 @@ fn store_run_record(
         // A run that rendered a local checkout proved code no one pushed: it names no tree, so no
         // join, resume or reuse keyed on the tree can take its passes for the pushed tree's.
         tree: if local_renders.is_empty() { settled.tree } else { None },
+        commit: if local_renders.is_empty() { home.as_ref().and_then(|h| crate::tree::commit(&h.dir)) } else { None },
         reused_from: settled.reused_from,
         reused_inputs: settled.reused_inputs,
         selection: spell_selection(config),

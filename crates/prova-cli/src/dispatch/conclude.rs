@@ -28,6 +28,9 @@ pub(super) fn conclude_run(
     // The engine's summary knows one run; the flake check knows this tree's history.
     reporter.flakes.settle_deputed();
     reporter.flakes.apply(&mut summary);
+    // Read before the record takes the failures: a run whose every failure the host caused
+    // (`prova.infra`) exits 2, so a gate can tell "rerun" from "fix" without opening the log.
+    let infra = infra_only(&summary, &reporter.failures);
 
     // Drain this run's measurements once, up front: they feed the attention account (a
     // reminder condition can read them — the pre-authorship surface of the same claim a
@@ -172,12 +175,53 @@ pub(super) fn conclude_run(
         }
     }
 
-    if summary.is_success() && !(cli.unreferenced == "warn" && orphaned) {
+    verdict_exit(cli, &summary, cli.unreferenced == "warn" && orphaned, infra)
+}
+
+/// The run's own exit, once nothing earlier (an empty selection, a heeded reminder, the budget) ended
+/// it: green is 0 (a flake fails it by default), an infra-only run is 2, any other red is 1.
+fn verdict_exit(
+    cli: &Cli,
+    summary: &prova_core::Summary,
+    orphan_red: bool,
+    infra: Option<Vec<(String, String)>>,
+) -> ExitCode {
+    if summary.is_success() && !orphan_red {
         // A flake is a defect, never "load": by default it fails an otherwise green run.
         crate::flakes::exit_for(summary.flaky, cli.flakes_warn)
+    } else if let Some(causes) = infra.filter(|_| !orphan_red) {
+        let n = causes.len();
+        eprintln!(
+            "prova: infra: rerun. {n} failure{} the host caused, none the change's (exit 2):",
+            if n == 1 { "" } else { "s" }
+        );
+        for (path, cause) in causes {
+            eprintln!("  {path}: {cause}");
+        }
+        crate::exit::host()
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// Each failure's path and first line, when every failure of this run is infra (`prova.infra`, typed
+/// by its error) and nothing flaked: then the host, not the change, is why it isn't green. `None` for
+/// a run with any other red, a flake, or a failure the record holds no words for (a count the
+/// failures don't explain stays red: unexplained is never the host's).
+fn infra_only(
+    summary: &prova_core::Summary,
+    failures: &std::collections::BTreeMap<String, prova_core::ledger::Failure>,
+) -> Option<Vec<(String, String)>> {
+    let infra: Vec<(String, String)> = failures
+        .iter()
+        .filter(|(_, f)| f.cause.as_deref() == Some(prova_core::ledger::CAUSE_INFRA))
+        .map(|(path, f)| {
+            let first = f.message.lines().next().unwrap_or_default().trim();
+            (path.clone(), first.strip_prefix("infra: ").unwrap_or(first).to_string())
+        })
+        .collect();
+    (summary.failed > 0 && summary.flaky == 0 && infra.len() == summary.failed && infra.len() == failures.len())
+        .then_some(infra)
 }
 
 /// Horai refused a build admission to the disk: the environment wasn't ready, so whatever failed

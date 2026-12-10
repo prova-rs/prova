@@ -1030,6 +1030,7 @@ end)
                 binary: "test".into(),
                 run_id: String::new(),
                 tree: None,
+                commit: None,
                 reused_from: std::collections::BTreeMap::new(),
                 reused_inputs: std::collections::BTreeMap::new(),
                 selection: vec![],

@@ -140,6 +140,52 @@ pub fn dirty_paths(start: &Path) -> Result<Vec<String>, String> {
     Ok(paths)
 }
 
+/// The commit a run is for (the record's `commit`). On GitHub Actions: the pull request's head on a
+/// `pull_request` or `pull_request_target` event (GITHUB_SHA is the merge commit there), else
+/// `GITHUB_SHA`. Elsewhere: the working copy's commit (`git rev-parse HEAD`, jj's `@`), only when it
+/// has no changes, since a dirty working copy holds bytes no commit does. `None` otherwise.
+pub fn commit(start: &Path) -> Option<String> {
+    commit_from(&|k| std::env::var(k).ok()).or_else(|| local_commit(start))
+}
+
+/// The GitHub Actions half of [`commit`], over an environment lookup so it's testable.
+fn commit_from(var: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let set = |k: &str| var(k).filter(|v| !v.trim().is_empty());
+    if matches!(set("GITHUB_EVENT_NAME").as_deref(), Some("pull_request" | "pull_request_target")) {
+        let head = set("GITHUB_EVENT_PATH")
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v.pointer("/pull_request/head/sha").and_then(|s| s.as_str()).map(str::to_string));
+        if head.is_some() {
+            return head;
+        }
+    }
+    set("GITHUB_SHA")
+}
+
+fn local_commit(start: &Path) -> Option<String> {
+    let vcs = detect(start)?;
+    if !dirty_paths(start).ok()?.is_empty() {
+        return None;
+    }
+    let (root, mut cmd) = match &vcs {
+        Vcs::Jj(root) => {
+            let mut c = Command::new("jj");
+            c.args(["log", "-r", "@", "--no-graph", "--color", "never", "-T", "commit_id"]);
+            (root, c)
+        }
+        Vcs::Git(root) => {
+            let mut c = Command::new("git");
+            c.args(["rev-parse", "HEAD"]);
+            (root, c)
+        }
+    };
+    cmd.current_dir(root);
+    let out = bounded_output(&mut cmd, None, VCS_PATIENCE).ok()?;
+    let id = String::from_utf8_lossy(&out).trim().to_string();
+    (!id.is_empty()).then_some(id)
+}
+
 /// The paths of `git status --porcelain -z`: `XY path`, with a rename's or copy's source as its own
 /// record after it (skipped: the destination names the change).
 fn porcelain_paths(out: &[u8]) -> Vec<String> {

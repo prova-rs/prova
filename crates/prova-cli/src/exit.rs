@@ -5,7 +5,8 @@
 //! - [`EXIT_RED`] (1): red, a proof failed, a proof file that can't load included. The change's; bisectable.
 //! - [`EXIT_HOST`] (2): the host or the runtime, not the change: a `must_run` capability this host lacks, an I/O or
 //!   runtime failure (a report that can't be written, a child that won't start, a fetch that failed, home dirs that
-//!   can't be found). A caller paces it rather than blaming the change.
+//!   can't be found), and a run whose every failure is infra (`prova.infra`) with no flake: "infra: rerun". A caller
+//!   paces it rather than blaming the change.
 //! - [`EXIT_INTERNAL`] (70, sysexits `EX_SOFTWARE`): prova's own bug. Paced like 2, and reported to prova's owner,
 //!   never blamed on the change.
 //! - [`EXIT_CONFIG`] (78, sysexits `EX_CONFIG`): prova's own usage or configuration error: no `prova.toml` where one

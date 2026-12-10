@@ -199,7 +199,7 @@ end)
   shell.run({ "git", "add", "-A" }, { cwd = pkg, check = true })
 
   local first = run(pkg)
-  t:expect(first.code, first.stdout):equals(1)
+  t:expect(first.code, "infra-only: the host's, exit 2:\n" .. first.stdout):equals(2)
   t:expect(record(pkg).failures["widget_test › starved"].cause, "the first run's failure is infra"):equals("infra")
 
   local r = run(pkg)

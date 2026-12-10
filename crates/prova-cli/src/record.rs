@@ -439,6 +439,7 @@ mod tests {
             binary: "test".into(),
             run_id: "run-test".into(),
             tree: Some("tree-test".into()),
+            commit: None,
             reused_from: BTreeMap::new(),
             reused_inputs: BTreeMap::new(),
             selection: vec!["engine".into()],

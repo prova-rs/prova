@@ -485,6 +485,12 @@ pub struct Record {
     /// during the run — a record whose verdicts belong to no single tree cannot be resumed from.
     #[serde(default)]
     pub tree: Option<String>,
+    /// The commit the run was for, so an auditor joins a record to its pull request without
+    /// recomputing the tree: a pull request's head on GitHub's pull_request events, else GITHUB_SHA,
+    /// else a clean working copy's commit. `None` when none is known, or the working copy has
+    /// changes the commit doesn't hold. Optional and unversioned: an older reader ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
     /// For every `Executed::Reused` leaf: the run that actually executed it.
     #[serde(default)]
     pub reused_from: BTreeMap<String, String>,
@@ -915,6 +921,7 @@ mod tests {
             binary: "test".into(),
             run_id: String::new(),
             tree: None,
+            commit: None,
             reused_from: BTreeMap::new(),
             reused_inputs: BTreeMap::new(),
             selection: Vec::new(),
