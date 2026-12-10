@@ -8,9 +8,10 @@ local function run(dir, args)
 end
 
 --- A consumer of the hyphenated package `my-kit`: a resourceless topology, a capability, and one
---- proof gated on that capability. `extra` is appended to prova.toml.
-local function consumer(t, topologies, capabilities)
-  local root = t:tempdir()
+--- proof gated on that capability, in its own directory `name` under the test's tempdir (one test's
+--- tempdir is one directory, so each case of a loop needs its own).
+local function consumer(t, name, topologies, capabilities)
+  local root = t:tempdir() .. "/" .. name
   fs.mkdir(root .. "/proofs")
   fs.mkdir(root .. "/plugins")
   fs.write(root .. "/prova.toml", string.format([[
@@ -40,7 +41,7 @@ end
 prova.test("a hyphenated package registers as a topology and as a capability", {
   proves = "a package named the way `prova init package` accepts can be registered, not only required",
 }, function(t)
-  local root = consumer(t,
+  local root = consumer(t, "kit",
     'orders = { package = "my-kit", factory = "orders" }',
     'kit_ready = { package = "my-kit", capability = "kit_ready" }')
 
@@ -57,13 +58,13 @@ end)
 prova.test("a package or factory that could break the generated require is still refused, by entry", {
   proves = "widening the package name to hyphens admits nothing that escapes the require string",
 }, function(t)
-  for _, case in ipairs({
+  for i, case in ipairs({
     -- Valid Lua if spliced: `(require("my-kit") and os.exit(3) or require("my-kit")).orders`.
     { 'orders = { package = "my-kit\\") and os.exit(3) or require(\\"my-kit", factory = "orders" }', "kit_ready = { intrinsic = \"unix\" }", "[topologies]" },
     { 'orders = { package = "my-kit", factory = "orders-x" }', "kit_ready = { intrinsic = \"unix\" }", "[topologies]" },
     { 'orders = { package = "my-kit", factory = "orders" }', 'kit_ready = { package = "my kit", capability = "kit_ready" }', "[capabilities]" },
   }) do
-    local root = consumer(t, case[1], case[2])
+    local root = consumer(t, "case-" .. i, case[1], case[2])
     local r = case[3] == "[topologies]" and run(root, "start orders") or run(root, "")
     t:defer(function() run(root, "down orders") end)
     t:expect(r.code, r.stdout):never():equals(0)
