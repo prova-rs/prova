@@ -151,10 +151,10 @@ pub fn resolve_capabilities(
                 caps.declare_intrinsic(&reg.name, preset);
             }
             CapabilityFactory::Package { package, factory, .. } => {
-                if !is_ident_path(package) || !is_ident_path(factory) {
+                if !is_package_path(package) || !is_ident_path(factory) {
                     return Err(format!(
-                        "[capabilities] {}: package and factory must be dotted identifier paths \
-                         (got package={package:?}, factory={factory:?})",
+                        "[capabilities] {}: package must be a package name ([A-Za-z0-9_-], dotted) and \
+                         factory a dotted identifier path (got package={package:?}, factory={factory:?})",
                         reg.name
                     ));
                 }
