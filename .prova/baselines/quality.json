@@ -2,7 +2,7 @@
   "schema": 1,
   "metrics": {
     "rust.coverage.blackbox": {
-      "value": 62.4,
+      "value": 76.49,
       "direction": "higher_is_better",
       "tolerance": 1.0
     },

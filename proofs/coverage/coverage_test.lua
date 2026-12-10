@@ -142,6 +142,39 @@ local function fresh_report()
   return json.decode(r.stdout or "{}")
 end
 
+--- The LLVM tools rustc ships (`llvm-tools-preview`), which `cargo llvm-cov` itself drives.
+local function llvm_tool(name)
+  local sysroot = shell.run({ "rustc", "--print", "sysroot" }).stdout:gsub("%s+$", "")
+  local host = shell.run({ "rustc", "-vV" }).stdout:match("host: (%S+)")
+  return sysroot .. "/lib/rustlib/" .. host .. "/bin/" .. name
+end
+
+--- What `cargo llvm-cov` leaves out of every report by default, plus this lane's own (IGNORE_FILES):
+--- a report on one object must exclude exactly what the directory reports exclude, or the layers
+--- stop being comparable.
+local SHIPPING_IGNORE = "(^|/)(rustc/[0-9a-f]+|\\.cargo/(registry|git)|\\.rustup/toolchains|tests|examples|benches|xtask)/"
+
+--- The black-box layer, reported against the SHIPPING binary alone (`debug/prova`, the one binary
+--- this workspace ships) over the profraws at the scan root. `cargo llvm-cov report` counts every
+--- instrumented object in the scan, and an earlier conduct's nextest leaves test-cfg `.rlib`s there
+--- that staging can't tell apart, so the directory report read two populations: ~34k lines cold
+--- (after a wipe) and ~42k warm, for identical code (ergon:E/coverage-first-conduct-short). One
+--- named object is one population, cold or warm.
+local function shipping_report()
+  local profraws = fs.glob(COV_DIR, "*.profraw")
+  local profdata = COV_DIR .. "/blackbox-shipping.profdata"
+  local merge = { llvm_tool("llvm-profdata"), "merge", "-sparse", "-o", profdata }
+  for _, f in ipairs(profraws) do merge[#merge + 1] = f end
+  local m = shell.run(merge, { cwd = prova.root, timeout = "600s", merge_stderr = true })
+  if m.code ~= 0 then return { error = "llvm-profdata merge failed: " .. (m.stdout or "") } end
+  local r = shell.run({ llvm_tool("llvm-cov"), "export", "-format=text", "-summary-only",
+      "-instr-profile=" .. profdata, "-ignore-filename-regex=" .. SHIPPING_IGNORE,
+      COV_DIR .. "/debug/prova" },
+    { cwd = prova.root, timeout = "600s" })
+  fs.remove_all(profdata)
+  return json.decode(r.stdout or "{}")
+end
+
 local function pct(rep)
   return rep.data[1].totals.lines.percent
 end
@@ -388,7 +421,8 @@ local conduct = prova.fixture("layered-coverage", Scope.File, function()
       .. "failed rather than found nothing to do.", #left, table.concat(left, ", ")) }
   end
 
-  local blackbox = fresh_report()
+  local blackbox = shipping_report()
+  if blackbox.error then return { error = blackbox.error } end
   if stage(false) == 0 then
     return { error = "staging moved no suite profraws — the scan-root assumption broke again" }
   end
@@ -533,8 +567,13 @@ local BASIS = {
   --            adopter fixes added ~440 source lines (attest over records, backfill attribution, plant dirs); the
   --            percentages held (unit 75.39%, merged 82.63%, blackbox 61.71% against its 62.4 floor with 1.0
   --            tolerance, in the steady regime; the sweep's first conduct read blackbox 33805), so only the basis moves.
+  --            Re-banked 2026-12-09 (ergon:E/coverage-first-conduct-short): blackbox now reports against the
+  --            shipping binary alone (shipping_report), because the directory scan also counted the test-cfg .rlibs
+  --            an earlier conduct's nextest left in deps, so it read two populations for identical code (~34k cold,
+  --            ~42k warm) and the old 62.4 floor was banked on the inflated one. A cold conduct and the warm one after
+  --            it both read 34176 lines (26143 and 26140 covered, 76.50% and 76.49%), and the floor holds at 76.49.
   unit     = 41500,
-  blackbox = 41664,
+  blackbox = 34176,
   merged   = 41500,
 }
 
