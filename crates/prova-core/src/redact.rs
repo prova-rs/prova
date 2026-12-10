@@ -85,6 +85,9 @@ fn shapes() -> &'static [(Regex, &'static str)] {
 #[derive(Debug, Clone, Default)]
 pub struct Redactor {
     values: Vec<(String, String)>,
+    /// The identities that hold one of `values`, longest first: their own spans are left as they are
+    /// while the values are masked everywhere else.
+    shielded: Vec<String>,
 }
 
 impl Redactor {
@@ -105,20 +108,40 @@ impl Redactor {
             .collect();
         values.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.1.cmp(&b.1)));
         values.dedup_by(|a, b| a.0 == b.0);
-        Redactor { values }
+        Redactor { values, shielded: Vec::new() }
     }
 
-    /// This redactor without the values found inside any of `identity`.
+    /// This redactor, leaving each of `identity` that holds a secret value as it is wherever that
+    /// identity appears whole, and masking the value everywhere else. Only the identity's own span is
+    /// spared: the same value in a failure message, outside any identity, is still masked.
     pub fn sparing<'a>(mut self, identity: impl IntoIterator<Item = &'a str>) -> Redactor {
-        let identity: Vec<&str> = identity.into_iter().collect();
-        self.values.retain(|(value, _)| !identity.iter().any(|id| id.contains(value.as_str())));
+        let mut shielded: Vec<String> = identity
+            .into_iter()
+            .filter(|id| self.values.iter().any(|(value, _)| id.contains(value.as_str())))
+            .map(str::to_string)
+            .collect();
+        shielded.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        shielded.dedup();
+        self.shielded = shielded;
         self
     }
 
     /// `text` with every secret masked. A value is also masked in its JSON-escaped and XML-escaped
     /// spellings, since the text it is applied to is serialized.
     pub fn apply(&self, text: &str) -> String {
+        // Each shielded identity's spellings step aside behind a placeholder (private-use characters,
+        // which neither a value nor JSON nor XML escaping produces) while the values are masked.
         let mut out = text.to_string();
+        let mut held: Vec<(String, String)> = Vec::new();
+        for id in &self.shielded {
+            for spelling in spellings(id) {
+                if out.contains(&spelling) {
+                    let mark = format!("\u{E000}{}\u{E001}", held.len());
+                    out = out.replace(&spelling, &mark);
+                    held.push((mark, spelling));
+                }
+            }
+        }
         for (value, name) in &self.values {
             let mask = format!("[redacted:{name}]");
             for spelling in spellings(value) {
@@ -126,6 +149,9 @@ impl Redactor {
                     out = out.replace(&spelling, &mask);
                 }
             }
+        }
+        for (mark, spelling) in held.iter().rev() {
+            out = out.replace(mark, spelling);
         }
         for (re, kind) in shapes() {
             if re.is_match(&out) {
@@ -232,6 +258,21 @@ mod tests {
         assert_eq!(
             r.apply("widget_test › steady one: got s3cret-value"),
             "widget_test › steady one: got [redacted:DEPLOY_TOKEN]"
+        );
+    }
+
+    #[test]
+    fn a_secret_in_a_test_name_is_spared_only_inside_that_name() {
+        // H's review of f5b42d4: a test named at runtime from a secret env var. The node path keeps the
+        // secret (it is what readers join on), and the same secret in a message is still masked.
+        let r = vars(&[("API_TOKEN", "tok-0123456789")]).sparing(["calls tok-0123456789"]);
+        assert_eq!(
+            r.apply("calls tok-0123456789: sent tok-0123456789"),
+            "calls tok-0123456789: sent [redacted:API_TOKEN]"
+        );
+        assert_eq!(
+            r.apply(r#"{"calls tok-0123456789":"got tok-0123456789"}"#),
+            r#"{"calls tok-0123456789":"got [redacted:API_TOKEN]"}"#
         );
     }
 
