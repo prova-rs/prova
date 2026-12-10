@@ -37,8 +37,9 @@ PAT, BEARER word, and the like), when it is 8 bytes or longer, and strings shape
 keys), whatever
 their source. A secret-named variable that holds a path (`SIGNING_KEY_PATH=/Users/…`) masks that path
 wherever it appears, in a failure message or a traceback. What an artifact is joined on (its run
-ids, tree, commit and node paths) is spared: a value found inside one is not masked, since it comes
-from the repository's own source and leaks nothing the repository doesn't show, and masking it would
-break every reader that joins on it. So a redacted record still resumes, and its rows keep their names. The flake
+ids, tree, commit and node paths) is left whole where it appears, since masking it would break every
+reader that joins on it. Only that span is spared: a test named at runtime from a secret keeps the
+secret in its node path, and the same secret anywhere else in the artifact, a failure message
+included, is still masked. So a redacted record still resumes, and its rows keep their names. The flake
 ledger is masked the same way. The console is not: it is the runner's own, and CI masks its
 registered secrets there.
