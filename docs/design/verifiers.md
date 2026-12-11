@@ -67,6 +67,15 @@ errored case fails the proof with the deputed cases' own names and messages, and
 with zero cases fails too** — "the glob matched nothing" reading as green would be the vacuous
 pass, one tool further out.
 
+<!-- claim: playwright-json -->
+Playwright's JSON report is read as well, wherever a JUnit file is (`junit.load`, `verify`, `claim`):
+a result file that is a JSON object is that report. Its cases carry the names Playwright's JUnit gives
+with `includeProjectInTestName` (`[project] Describe › … › title`, the spec's file as the suite), so a
+claim bound to the JUnit names holds over either file. Its outcomes are Playwright's own: a test that
+failed and then passed on retry is `flaky`, which its JUnit writes as a plain pass. A failure's message
+is its error's first line without terminal colour codes, and a skip's is its `skip` or `fixme`
+annotation.
+
 <!-- claim: verify-freshness -->
 When `junit.verify` is given `run`, it enforces freshness: result files must be newer than the
 moment the command was launched, so a stale artifact from a previous build can never be
