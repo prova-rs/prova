@@ -192,3 +192,29 @@ end)
   t:expect(r.stdout):never():contains("setup reads one survived the plant")
   restored(t, p)
 end)
+
+prova.test("a selected row that is also a dependency is still judged under a plant", {
+  covers = "docs/design/lifecycle.md#falsify-judges-only-the-selection",
+  proves = "selected wins over pulled in: with both the setup and its dependent named, the setup is under judgement, \
+inverted, and red under the plant like any selected row, rather than run as a dependency whose failure leaves its \
+dependent unjudged. Only narrow_plan's `!keep[d]` keeps the closure from marking a leaf the selection already kept",
+}, function(t)
+  local p = t:use(project)
+  fs.write(p.pkg .. "/proofs/dep_test.lua", [[
+local setup = prova.test("the named setup reads one", function(t)
+  t:expect(dofile(prova.root .. "/value.lua")):equals(1)
+end)
+
+prova.test("the named dependent reads one", { depends_on = { setup } }, function(t)
+  t:expect(dofile(prova.root .. "/value.lua")):equals(1)
+end)
+]])
+  shell.run({ "git", "-c", "user.email=plant@prova.invalid", "-c", "user.name=plant", "add", "-A" }, { cwd = p.pkg, check = true })
+  shell.run({ "git", "-c", "user.email=plant@prova.invalid", "-c", "user.name=plant", "commit", "-qm", "a named dependency" },
+    { cwd = p.pkg, check = true })
+  local r = plant(p.pkg, { "--patch", p.bite, "--node", "the named setup reads one", "--node", "the named dependent reads one" })
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout):matches("red on 1 of 1 run %(run%-[%w%-]+%); tree restored")
+  t:expect(r.stdout, "the named setup is judged, not run as a dependency"):never():contains("a dependency, failed under the plant")
+  restored(t, p)
+end)

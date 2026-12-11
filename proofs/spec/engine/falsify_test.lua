@@ -323,52 +323,18 @@ against a setup that ran as it always does",
   t:expect(r.stdout):contains("2 passed")
 end)
 
-prova.test("a dependency that waits out a slow setup is not cut off by falsify's liveness bound", {
-  covers = { "docs/design/lifecycle.md#falsify-judges-only-the-selection",
-    "docs/design/lifecycle.md#falsify-bounds-a-hanging-mutant" },
-  proves = "the default liveness bound rests on the body being mutated and known to assert; a row pulled in only as \
-a dependency is neither, so it runs with only the bounds it declares. Before this a setup that asserted nothing for \
-30s (a boot, a cloud-init wait) was cut off as VACUOUS-HANG, and --timeout, a wall cap, could not lift it",
-  -- Waits past the real default (30s): shortening the default to make this cheap would tune the product to the test.
-  tags = { "slow" },
+prova.test("a flow pulled in as a dependency runs its steps uninverted, without their falsifiers", {
+  covers = "docs/design/lifecycle.md#falsify-judges-only-the-selection",
+  proves = "the mark reaches every step of a flow the selection depends on: no step's falsifier runs and no step is \
+inverted, so the selected row is judged after the flow ran as it always does. That is the plumbing falsify's idle \
+default rests on too: a step that is not judged takes only the bounds it declares (the unit tests on judged_by and \
+bounds gate that, without waiting out the real 30s)",
 }, function(t)
   local proj = t:use(closure)
-  fs.write(proj .. "/proofs/slow_closure_test.lua", [[
-local booted = prova.test("the slow setup boots", function(t)
-  prova.sleep(32000)
-  t:expect(true):equals(true)
-end)
-
-prova.test("the selected row needs the boot", {
-  depends_on = { booted },
-  falsified_by = function(t) end,
-}, function(t)
-  t:expect(1):equals(1)
-end)
-]])
-  local r = shell.run({ prova.bin, "tests", "falsify", "--node", "the selected row needs the boot" },
-    { cwd = proj, merge_stderr = true, timeout = "180s" })
-  fs.remove_all(proj .. "/proofs/slow_closure_test.lua")
-  t:expect(r.stdout, "the dependency ran to the end:\n" .. r.stdout):never():contains("VACUOUS-HANG")
-  t:expect(r.stdout):never():contains("skipped: dependency")
-  -- The selected row's falsifier changes nothing, so it is vacuous: proof that it, and only it, was judged.
-  t:expect(r.stdout):contains("FAIL  the selected row needs the boot")
-  t:expect(r.stdout):contains("vacuous")
-end)
-
-prova.test("a flow pulled in as a dependency runs its steps without falsify's liveness bound", {
-  covers = { "docs/design/lifecycle.md#falsify-judges-only-the-selection",
-    "docs/design/lifecycle.md#falsify-bounds-a-hanging-mutant" },
-  proves = "the witness shape from the field: a falsified row depends on a flow whose first step boots for over 30s \
-without asserting. The flow is in the run only for the row's sake, so none of its steps is under judgement; before \
-this the boot step was cut off as VACUOUS-HANG, its dependent skipped, and --timeout, a wall cap, could not lift it",
-  tags = { "slow" },
-}, function(t)
-  local proj = t:use(closure)
-  fs.write(proj .. "/proofs/slow_flow_test.lua", [[
+  local marker = proj .. "/step-falsified"
+  fs.write(proj .. "/proofs/flow_dep_test.lua", [[
 local boot = prova.flow("a boot, then a check", function(flow)
-  flow:step("the slow boot", function(t)
-    prova.sleep(32000)
+  flow:step("the boot", { falsified_by = function(t) fs.write(prova.root .. "/step-falsified", "") end }, function(t)
     t:expect(true):equals(true)
   end)
   flow:step("the check after it", function(t)
@@ -384,11 +350,49 @@ prova.test("the row that needs the booted flow", {
 end)
 ]])
   local r = shell.run({ prova.bin, "tests", "falsify", "--node", "the row that needs the booted flow" },
-    { cwd = proj, merge_stderr = true, timeout = "180s" })
-  fs.remove_all(proj .. "/proofs/slow_flow_test.lua")
-  t:expect(r.stdout, "the flow ran to the end:\n" .. r.stdout):never():contains("VACUOUS-HANG")
-  t:expect(r.stdout):contains("PASS  the slow boot")
+    { cwd = proj, merge_stderr = true, timeout = "90s" })
+  fs.remove_all(proj .. "/proofs/flow_dep_test.lua")
+  local falsified = fs.exists(marker)
+  fs.remove_all(marker)
+  t:expect(falsified, "a step of a dependency flow never runs its falsifier:\n" .. r.stdout):equals(false)
+  t:expect(r.stdout):contains("PASS  the boot")
   t:expect(r.stdout):contains("PASS  the check after it")
   -- Its falsifier changes nothing, so the selected row is vacuous: proof that it, and only it, was judged.
   t:expect(r.stdout):contains("FAIL  the row that needs the booted flow")
+end)
+
+prova.test("a selected row that is also a dependency is still judged", {
+  covers = "docs/design/lifecycle.md#falsify-judges-only-the-selection",
+  proves = "selected wins over pulled in: a row both named and depended on is under judgement, its falsifier runs and \
+its verdict inverts. Only narrow_plan's `!keep[d]` keeps the closure from marking a leaf the selection already kept",
+}, function(t)
+  local proj = t:use(closure)
+  local marker = proj .. "/setup-falsified"
+  fs.write(proj .. "/proofs/both_test.lua", [[
+local state = { ok = true }
+
+local setup = prova.test("the named setup", {
+  falsified_by = function(t)
+    fs.write(prova.root .. "/setup-falsified", "")
+    state.ok = false
+  end,
+}, function(t)
+  t:expect(state.ok):equals(true)
+end)
+
+prova.test("the named dependent", {
+  depends_on = { setup },
+  falsified_by = function(t) state.ok = false end,
+}, function(t)
+  t:expect(state.ok):equals(true)
+end)
+]])
+  local r = shell.run({ prova.bin, "tests", "falsify", "--node", "the named setup", "--node", "the named dependent" },
+    { cwd = proj, merge_stderr = true, timeout = "90s" })
+  fs.remove_all(proj .. "/proofs/both_test.lua")
+  local falsified = fs.exists(marker)
+  fs.remove_all(marker)
+  t:expect(falsified, "the named setup's falsifier ran:\n" .. r.stdout):equals(true)
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout):contains("2 passed")
 end)

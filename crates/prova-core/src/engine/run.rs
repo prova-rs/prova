@@ -192,7 +192,12 @@ const LIVENESS_TICK: std::time::Duration = std::time::Duration::from_millis(100)
 /// dependency, and the run plants a defect or the item declares its own falsifier. Only a judged row is inverted and
 /// takes falsify's default liveness bound (docs/design/lifecycle.md#falsify-judges-only-the-selection).
 fn judged(item: &PlanItem, state: &RunState) -> bool {
-    state.falsify && !item.dependency_only && (state.planted || item.falsifier.is_some())
+    judged_by(state.falsify, state.planted, item.dependency_only, item.falsifier.is_some())
+}
+
+/// [`judged`], over the four facts it reads. Pure.
+fn judged_by(falsify: bool, planted: bool, dependency_only: bool, has_falsifier: bool) -> bool {
+    falsify && !dependency_only && (planted || has_falsifier)
 }
 
 /// The wall and idle bounds a leaf runs under, from the run's cap and the leaf's own (`cap`, `timeout`,
@@ -1002,7 +1007,7 @@ mod tests {
 
 #[cfg(test)]
 mod bounds_tests {
-    use super::{bounds, FALSIFY_IDLE_DEFAULT, PLANT_WALL_DEFAULT};
+    use super::{bounds, judged_by, FALSIFY_IDLE_DEFAULT, PLANT_WALL_DEFAULT};
     use std::time::Duration;
 
     /// House rule 4: a planted run is never unbounded. With nothing declared it takes the plant's wall, never
@@ -1023,5 +1028,23 @@ mod bounds_tests {
     fn falsify_without_a_plant_keeps_its_idle_default_and_no_wall() {
         assert_eq!(bounds((None, None, None), (true, false)), (None, Some(FALSIFY_IDLE_DEFAULT)));
         assert_eq!(bounds((None, None, None), (false, false)), (None, None), "an ordinary run is as before");
+    }
+
+    /// prova-rs/prova#9: only a selected row is judged. A row pulled in only as a dependency is not, under a plant
+    /// or a falsified_by pass, whatever falsifier it declares; and so falsify's idle default never bounds it.
+    #[test]
+    fn a_dependency_is_never_judged_and_takes_no_falsify_idle_default() {
+        for planted in [false, true] {
+            assert!(!judged_by(true, planted, true, true), "a dependency is not judged (planted: {planted})");
+            assert!(!judged_by(true, planted, true, false), "nor without a falsifier (planted: {planted})");
+        }
+        assert!(judged_by(true, true, false, false), "a selected row under a plant is judged");
+        assert!(judged_by(true, false, false, true), "a selected row with a falsifier is judged");
+        assert!(!judged_by(true, false, false, false), "outside a plant, a row with no falsifier is not");
+        assert!(!judged_by(false, true, false, true), "nothing is judged outside falsify");
+        let dependency = judged_by(true, false, true, true);
+        assert_eq!(bounds((None, None, None), (dependency, false)), (None, None), "no idle default for a dependency");
+        let selected = judged_by(true, false, false, true);
+        assert_eq!(bounds((None, None, None), (selected, false)), (None, Some(FALSIFY_IDLE_DEFAULT)));
     }
 }
