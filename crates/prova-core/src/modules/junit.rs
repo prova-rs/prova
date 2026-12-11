@@ -43,6 +43,10 @@ struct Case {
     /// wrote for a retry that failed too. A capacity note covers one try, so a case is the host's only when every
     /// failed try was noted (D's must every-failed-try-was-noted).
     failed_tries: u32,
+    /// Why the case was skipped, when the report says it as a property rather than on `<skipped message>`:
+    /// Playwright writes `test.skip(cond, reason)`'s reason as `<property name="skip" value="…">` (a `fixme`
+    /// likewise). Becomes the skipped case's message when it closes with none of its own.
+    skip_reason: Option<String>,
 }
 
 /// nextest's `type` on an `<error>` for a case it could not execute (its binary gone or unspawnable): the case
@@ -103,6 +107,8 @@ fn apply_run_notes(cases: &mut [Case]) -> usize {
 const REUSED_FROM: &str = "prova.reused_from";
 /// The testcase property that names the run a `flaky` case failed in, written by `junit.merge`.
 const FLAKY_FROM: &str = "prova.flaky_from";
+/// The testcase properties that say why a case was skipped (Playwright's `skip` and `fixme` annotations).
+const SKIP_REASONS: &[&str] = &["skip", "fixme"];
 
 /// The longest label [`body_label`] keeps: a message names the failure, it is not the report.
 const LABEL_MAX: usize = 400;
@@ -336,7 +342,18 @@ fn parse_document(xml: &str, file: &str, cases: &mut Vec<Case>) -> Result<(), St
             reused_from: None,
             flaky_from: None,
             failed_tries: 0,
+            skip_reason: None,
         }
+    };
+    // Only a case's own property: a suite-level <properties> block has no open case. A writer may close it
+    // (`<property …/>`) or not (`<property …></property>`), so both events read it here.
+    let property = |e: &quick_xml::events::BytesStart, case: &mut Case| match attr(e, "name").as_deref() {
+        Some(REUSED_FROM) => case.reused_from = attr(e, "value"),
+        Some(FLAKY_FROM) => case.flaky_from = attr(e, "value"),
+        Some(name) if SKIP_REASONS.contains(&name) && case.skip_reason.is_none() => {
+            case.skip_reason = attr(e, "value").filter(|v| !v.trim().is_empty())
+        }
+        _ => {}
     };
 
     loop {
@@ -344,6 +361,11 @@ fn parse_document(xml: &str, file: &str, cases: &mut Vec<Case>) -> Result<(), St
             Ok(Event::Start(e)) => match e.name().as_ref() {
                 b"testsuite" => suite_stack.push(attr(&e, "name").unwrap_or_default()),
                 b"testcase" => open = Some(start_case(&e, &suite_stack)),
+                b"property" => {
+                    if let Some(case) = open.as_mut() {
+                        property(&e, case);
+                    }
+                }
                 tag => {
                     if let Some(case) = open.as_mut() {
                         apply_child(case, tag, attr(&e, "message"), attr(&e, "type"));
@@ -352,14 +374,9 @@ fn parse_document(xml: &str, file: &str, cases: &mut Vec<Case>) -> Result<(), St
             },
             Ok(Event::Empty(e)) => match e.name().as_ref() {
                 b"testcase" => cases.push(start_case(&e, &suite_stack)),
-                // Only a case's own property: a suite-level <properties> block has no open case.
                 b"property" => {
                     if let Some(case) = open.as_mut() {
-                        match attr(&e, "name").as_deref() {
-                            Some(REUSED_FROM) => case.reused_from = attr(&e, "value"),
-                            Some(FLAKY_FROM) => case.flaky_from = attr(&e, "value"),
-                            _ => {}
-                        }
+                        property(&e, case);
                     }
                 }
                 tag => {
@@ -388,6 +405,9 @@ fn parse_document(xml: &str, file: &str, cases: &mut Vec<Case>) -> Result<(), St
                 }
                 b"testcase" => {
                     if let Some(mut case) = open.take() {
+                        if case.outcome == "skipped" && case.message.is_none() {
+                            case.message = case.skip_reason.take();
+                        }
                         label(&mut case);
                         cases.push(case);
                     }
@@ -938,6 +958,29 @@ mod tests {
         let mut cases = Vec::new();
         parse_document(xml, file, &mut cases).expect("parses");
         cases
+    }
+
+    /// Playwright writes `test.skip(cond, reason)`'s reason as a testcase property, not on `<skipped>`
+    /// (an adopter's release gate). A skipped case keeps it as its message, in either property spelling
+    /// and either order; `<skipped message>` still wins; a passed case's annotation is no message.
+    #[test]
+    fn a_skipped_case_keeps_the_reason_its_skip_property_gives() {
+        let xml = r#"<testsuites><testsuite name="s">
+<testcase name="closed property" classname="a.spec.ts"><properties><property name="skip" value="Fewer than two users to select"/></properties><skipped/></testcase>
+<testcase name="open property" classname="a.spec.ts"><skipped></skipped><properties><property name="fixme" value="flaky on dev"></property></properties></testcase>
+<testcase name="own message" classname="a.spec.ts"><properties><property name="skip" value="the property"/></properties><skipped message="the element"/></testcase>
+<testcase name="passed" classname="a.spec.ts"><properties><property name="skip" value="never taken"/></properties></testcase>
+<testcase name="bare" classname="a.spec.ts"><skipped/></testcase>
+</testsuite></testsuites>"#;
+        let cases = slice(xml, "report.xml");
+        let by = |n: &str| cases.iter().find(|c| c.name == n).expect(n);
+        assert_eq!(by("closed property").outcome, "skipped");
+        assert_eq!(by("closed property").message.as_deref(), Some("Fewer than two users to select"));
+        assert_eq!(by("open property").message.as_deref(), Some("flaky on dev"));
+        assert_eq!(by("own message").message.as_deref(), Some("the element"));
+        assert_eq!(by("passed").outcome, "passed");
+        assert_eq!(by("passed").message, None);
+        assert_eq!(by("bare").message, None);
     }
 
     /// ergon:E/capacity-wait-is-typed-infra: a failed case the capacity helper noted is infra, typed, and a merged
