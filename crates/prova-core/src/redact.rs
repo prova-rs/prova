@@ -132,6 +132,16 @@ impl Redactor {
         // Each shielded identity's spellings step aside behind a placeholder (private-use characters,
         // which neither a value nor JSON nor XML escaping produces) while the values are masked.
         let mut out = text.to_string();
+        // A value that itself holds a shielded identity is masked first, whole (H's review of b81d904):
+        // shielding the identity inside it would split the value at the placeholder, and it would be
+        // restored unmasked.
+        for (value, name) in &self.values {
+            if self.shielded.iter().any(|id| value.contains(id.as_str())) {
+                for spelling in spellings(value) {
+                    out = out.replace(&spelling, &format!("[redacted:{name}]"));
+                }
+            }
+        }
         let mut held: Vec<(String, String)> = Vec::new();
         for id in &self.shielded {
             for spelling in spellings(id) {
@@ -274,6 +284,14 @@ mod tests {
             r.apply(r#"{"calls tok-0123456789":"got tok-0123456789"}"#),
             r#"{"calls tok-0123456789":"got [redacted:API_TOKEN]"}"#
         );
+    }
+
+    #[test]
+    fn a_longer_value_holding_a_shielded_identity_is_still_masked_whole() {
+        // A short value V1 sits inside an identity, and that identity sits inside a longer value V2.
+        let r = vars(&[("A_TOKEN", "abcdefgh"), ("B_TOKEN", "x-calls abcdefgh-y")]).sparing(["calls abcdefgh"]);
+        assert_eq!(r.apply("leaked x-calls abcdefgh-y"), "leaked [redacted:B_TOKEN]");
+        assert_eq!(r.apply("calls abcdefgh: sent abcdefgh"), "calls abcdefgh: sent [redacted:A_TOKEN]");
     }
 
     #[test]
