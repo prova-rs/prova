@@ -166,6 +166,40 @@ end)
   t:expect(recorded.deputed[1].file, "provenance rides along"):contains("out.xml")
 end)
 
+prova.test("a skipped deputed case keeps the reason a Playwright report gives as its skip property", {
+  covers = "docs/design/verifiers.md#deputed-in-record",
+  proves = "an adopter's release gate: Playwright writes test.skip's reason as <property name=\"skip\">, not on <skipped>, so the record's skipped rows said nothing about why",
+}, function(t)
+  local root = t:use(scratch)
+  local proj = root .. "/pw"
+  fs.mkdir(proj .. "/proofs")
+  fs.write(proj .. "/pw.xml", [[
+<testsuites><testsuite name="users.spec.ts" tests="2" skipped="1">
+<testcase name="[admin] Users › opens the sheet" classname="users.spec.ts" time="1.2"></testcase>
+<testcase name="[admin] Users › selects two rows" classname="users.spec.ts" time="0.1">
+<properties><property name="skip" value="Fewer than two users to select"></property></properties>
+<skipped></skipped>
+</testcase>
+</testsuite></testsuites>
+]])
+  fs.write(proj .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(proj .. "/proofs/deputy_test.lua", [[
+prova.test("the deputy's suite holds", function(t)
+  junit.verify(t, { run = "cp pw.xml out.xml", results = "out.xml", cwd = prova.root })
+end)
+]])
+  local r = shell.run(prova.bin, { cwd = proj, merge_stderr = true })
+  t:expect(r.code, r.stdout):equals(0)
+  local recorded = json.decode(fs.read(proj .. "/.prova/var/last-run.json"))
+  local skipped
+  for _, d in ipairs(recorded.deputed) do
+    if d.outcome == "skipped" then skipped = d end
+  end
+  t:expect(skipped, "the skipped case is in the record"):never():equals(nil)
+  t:expect(skipped.name):equals("[admin] Users › selects two rows")
+  t:expect(skipped.message, "why it was skipped"):equals("Fewer than two users to select")
+end)
+
 prova.test("`prova attest junit:<suite>#<case>` gates on the deputed account", {
   covers = "docs/design/verifiers.md#attest-deputed",
   proves = "the attestation question, one layer down: a red or absent deputed case attests nothing, one exit code for a pipeline",
