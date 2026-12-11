@@ -7,13 +7,13 @@
 //! registry's own words. A registry that ANSWERED that the reference doesn't exist (not found,
 //! manifest unknown, pull access denied) is the proof's: a wrong image name stays red.
 
-/// Why a pull failed for the host's reason, read from the daemon's or builder's words: `Some` with a
-/// short reason when the registry refused for rate or wasn't reached, `None` when it answered that
-/// the reference doesn't exist, or the words name neither.
 /// A registry that answered: the reference itself is wrong.
 const ANSWERED: &[&str] =
     &["not found", "manifest unknown", "repository does not exist", "pull access denied", "name unknown"];
 
+/// Why a pull failed for the host's reason, read from the daemon's or builder's words: `Some` with a
+/// short reason when the registry refused for rate or wasn't reached, `None` when it answered that
+/// the reference doesn't exist, or the words name neither.
 pub(crate) fn refusal(words: &str) -> Option<&'static str> {
     let w = words.to_ascii_lowercase();
     // The registry answered: the reference is wrong. Checked first, so a not-found that happens to
