@@ -59,3 +59,25 @@ end)
 prova.test("a string shape stays a Lua pattern match", function(t)
   t:expect("prova-0.9.1"):matches("^prova%-%d")
 end)
+
+-- House rule 15: an agent learns `:matches` from `prova introspect`, so the help names both forms, and the
+-- mismatch it quotes is the one a shape mismatch really says. It used to say "Lua-pattern match (strings)"
+-- only, hiding the subset matcher (ergon:One/prova-chainsaw-retrofit-gaps #4).
+prova.test("introspect teaches both forms of :matches, quoting the mismatch it really reports", function(t)
+  local r = shell.run({ prova.bin, "introspect", "Matcher:matches" }, { merge_stderr = true })
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout, "takes either"):contains("Matcher:matches(pattern: string|table)")
+  t:expect(r.stdout, "a string is a pattern"):contains("Lua pattern")
+  t:expect(r.stdout, "a table is a subset"):contains("SUBSET")
+  local quoted = "does not match shape — b.c: expected 3, got 2"
+  t:expect(r.stdout):contains(quoted)
+  -- The quote is what the matcher says, not a paraphrase: a test failing that shape reports it.
+  local root = t:tempdir()
+  fs.mkdir(root .. "/proofs")
+  fs.write(root .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(root .. "/proofs/shape_test.lua",
+    'prova.test("shape", function(t) t:expect({ a = 1, b = { c = 2 } }):matches{ b = { c = 3 } } end)\n')
+  local run = shell.run({ prova.bin }, { cwd = root, merge_stderr = true, timeout = "60s" })
+  t:expect(run.code, run.stdout):equals(1)
+  t:expect(run.stdout):contains(quoted)
+end)

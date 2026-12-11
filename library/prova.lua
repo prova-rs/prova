@@ -131,8 +131,12 @@ function Matcher:is_nil() end
 ---Substring (strings) or membership (tables).
 ---@param x any
 function Matcher:contains(x) end
----Lua-pattern match (strings).
----@param pattern string
+---A **string** is a Lua pattern the string subject must match (`string.find`). A **table** is a
+---structural SUBSET the subject must contain: every key in the shape exists in the subject and matches
+---recursively (a nested table is a subset again, an array same-index); extra subject keys are ignored.
+---A mismatch names its path: `does not match shape — b.c: expected 3, got 2`.
+---`t:expect(resp.json()):matches{ status = "ok", items = { { id = 1 } } }`
+---@param pattern string|table
 function Matcher:matches(pattern) end
 --- `#subject == n` — a string's byte length or a sequence's element count.
 ---@param n integer
