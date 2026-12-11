@@ -200,6 +200,68 @@ end)
   t:expect(skipped.message, "why it was skipped"):equals("Fewer than two users to select")
 end)
 
+-- A real Playwright 1.66 JSON report: two projects, retries 1, a test that failed then passed on retry, one
+-- skipped with a reason, one that failed every try (its messages keep Playwright's ANSI colour codes). Trimmed of
+-- stacks and snippets, its paths scrubbed. Its JUnit, written by the same run, named these cases exactly so.
+local PLAYWRIGHT_JSON = prova.root .. "/proofs/spec/engine/playwright-1.66-report.json"
+
+prova.test("junit.load reads Playwright's JSON report, its retry flakes said flaky, under its JUnit names", {
+  covers = "docs/design/verifiers.md#playwright-json",
+  proves = "ybor-studio-frontend#513: Playwright's JUnit writes a pass on retry as a plain pass, so a gate reading it never saw a flake",
+}, function(t)
+  local dir = t:use(scratch)
+  fs.write(dir .. "/report.json", fs.read(PLAYWRIGHT_JSON))
+  local report = junit.load(dir .. "/report.json")
+  t:expect(report.total):equals(10)
+  t:expect(report.passed):equals(4)
+  t:expect(report.flaky, "the retry pass, in each project"):equals(2)
+  t:expect(report.failed):equals(2)
+  t:expect(report.skipped):equals(2)
+  local by = {}
+  for _, c in ipairs(report.cases) do by[c.name] = c end
+  for _, name in ipairs({
+    "[admin] top level", "[member] top level",
+    "[admin] Users › Bulk › passes plainly", "[member] Users › Bulk › passes plainly",
+  }) do
+    t:expect(by[name], name):never():equals(nil)
+    t:expect(by[name].outcome, name):equals("passed")
+    t:expect(by[name].suite, "the spec's file, as JUnit's classname"):equals("users.spec.ts")
+  end
+  t:expect(by["[admin] Users › Bulk › fails once then passes"].outcome):equals("flaky")
+  t:expect(by["[admin] Users › Bulk › fails once then passes"].message, "the failure it recovered from")
+    :equals("first try fails")
+  t:expect(by["[member] Users › Bulk › fails every try"].outcome):equals("failed")
+  t:expect(by["[member] Users › Bulk › fails every try"].message, "the error's first line, no ANSI")
+    :equals("two is not three")
+  t:expect(by["[admin] Users › Bulk › skipped with a reason"].outcome):equals("skipped")
+  t:expect(by["[admin] Users › Bulk › skipped with a reason"].message):equals("Fewer than two users to select")
+end)
+
+prova.test("a claim bound by JUnit name holds over Playwright's JSON, a retry flake said FLAKY in the record", {
+  covers = { "docs/design/verifiers.md#playwright-json", "docs/design/verifiers.md#claim-discharged-by-cases" },
+}, function(t)
+  local root = t:use(scratch)
+  local proj = root .. "/pw-claims"
+  fs.mkdir(proj .. "/proofs")
+  fs.write(proj .. "/report.json", fs.read(PLAYWRIGHT_JSON))
+  fs.write(proj .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(proj .. "/proofs/claims_test.lua", [=[
+local r = prova.root .. "/report.json"
+-- What a gate's verify does after loading: files every case into the run's deputed account.
+prova.test("the gate files its cases", function(t) junit.ingest(junit.load(r)) end)
+prova.test("story holds", function(t) junit.claim(t, r, { "[admin] Users › Bulk › fails once then passes", "[admin] top level" }) end)
+prova.test("story breaks", function(t) junit.claim(t, r, { "[member] Users › Bulk › fails every try" }) end)
+]=])
+  local run = shell.run({ prova.bin, "--format", "json" }, { cwd = proj, merge_stderr = true })
+  t:expect(run.stdout, "the flaked case's claim holds"):contains('"outcome":"passed","path":"story holds"')
+  t:expect(run.stdout, "and says it flaked"):contains("discharge it FLAKY")
+  t:expect(run.stdout, "a case red on every try fails its claim"):contains('"outcome":"failed","path":"story breaks"')
+  local recorded = json.decode(fs.read(proj .. "/.prova/var/last-run.json"))
+  local outcomes = {}
+  for _, d in ipairs(recorded.deputed or {}) do outcomes[d.name] = d.outcome end
+  t:expect(outcomes["[admin] Users › Bulk › fails once then passes"], "the record keeps the flake"):equals("flaky")
+end)
+
 prova.test("`prova attest junit:<suite>#<case>` gates on the deputed account", {
   covers = "docs/design/verifiers.md#attest-deputed",
   proves = "the attestation question, one layer down: a red or absent deputed case attests nothing, one exit code for a pipeline",
