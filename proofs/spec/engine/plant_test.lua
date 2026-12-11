@@ -140,3 +140,81 @@ restore removes every directory the plant made, and only those",
   t:expect(fs.exists(p.pkg .. "/pkg2"), "the directories the plant made are gone"):equals(false)
   t:expect(fs.exists(p.pkg .. "/mine"), "a directory the plant didn't make stays"):equals(true)
 end)
+
+prova.test("a row pulled in only as a dependency runs uninverted and gates as usual", {
+  covers = "docs/design/lifecycle.md#falsify-judges-only-the-selection",
+  proves = "only the selected rows are judged (prova-rs/prova#9): a setup row the selection depends on survives a \
+defect planted in what its dependent checks, and before this it was inverted into a vacuous failure that skipped \
+the very row that caught the defect",
+}, function(t)
+  local p = t:use(project)
+  fs.write(p.pkg .. "/proofs/dep_test.lua", [[
+local setup = prova.test("setup finds the value file", function(t)
+  t:expect(fs.exists(prova.root .. "/value.lua")):equals(true)
+end)
+
+prova.test("the dependent reads one", { depends_on = { setup } }, function(t)
+  t:expect(dofile(prova.root .. "/value.lua")):equals(1)
+end)
+]])
+  shell.run({ "git", "-c", "user.email=plant@prova.invalid", "-c", "user.name=plant", "add", "-A" }, { cwd = p.pkg, check = true })
+  shell.run({ "git", "-c", "user.email=plant@prova.invalid", "-c", "user.name=plant", "commit", "-qm", "a dependency" },
+    { cwd = p.pkg, check = true })
+  local r = plant(p.pkg, { "--patch", p.bite, "--node", "the dependent reads one" })
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout):matches("red on 1 of 1 run %(run%-[%w%-]+%); tree restored")
+  t:expect(r.stdout, "the setup row is not judged"):never():contains("setup finds the value file survived")
+  t:expect(r.stdout, "and gates its dependent as usual"):never():contains("did not run under the plant")
+  restored(t, p)
+end)
+
+prova.test("a dependency the plant breaks is said as such, beside the row it left unjudged", {
+  covers = "docs/design/lifecycle.md#falsify-judges-only-the-selection",
+  proves = "a dependency that fails under the plant is not a red for the selection: its dependent never ran, so the \
+plant is not red, and the line names the dependency that failed rather than calling it vacuous",
+}, function(t)
+  local p = t:use(project)
+  fs.write(p.pkg .. "/proofs/dep_test.lua", [[
+local setup = prova.test("setup reads one", function(t)
+  t:expect(dofile(prova.root .. "/value.lua")):equals(1)
+end)
+
+prova.test("the dependent holds", { depends_on = { setup } }, function(t)
+  t:expect(2 + 2):equals(4)
+end)
+]])
+  shell.run({ "git", "-c", "user.email=plant@prova.invalid", "-c", "user.name=plant", "add", "-A" }, { cwd = p.pkg, check = true })
+  shell.run({ "git", "-c", "user.email=plant@prova.invalid", "-c", "user.name=plant", "commit", "-qm", "a dependency" },
+    { cwd = p.pkg, check = true })
+  local r = plant(p.pkg, { "--patch", p.bite, "--node", "the dependent holds" })
+  t:expect(r.code, "the selection was never judged"):never():equals(0)
+  t:expect(r.stdout):contains("dep_test › setup reads one, a dependency, failed under the plant")
+  t:expect(r.stdout):never():contains("setup reads one survived the plant")
+  restored(t, p)
+end)
+
+prova.test("a selected row that is also a dependency is still judged under a plant", {
+  covers = "docs/design/lifecycle.md#falsify-judges-only-the-selection",
+  proves = "selected wins over pulled in: with both the setup and its dependent named, the setup is under judgement, \
+inverted, and red under the plant like any selected row, rather than run as a dependency whose failure leaves its \
+dependent unjudged. Only narrow_plan's `!keep[d]` keeps the closure from marking a leaf the selection already kept",
+}, function(t)
+  local p = t:use(project)
+  fs.write(p.pkg .. "/proofs/dep_test.lua", [[
+local setup = prova.test("the named setup reads one", function(t)
+  t:expect(dofile(prova.root .. "/value.lua")):equals(1)
+end)
+
+prova.test("the named dependent reads one", { depends_on = { setup } }, function(t)
+  t:expect(dofile(prova.root .. "/value.lua")):equals(1)
+end)
+]])
+  shell.run({ "git", "-c", "user.email=plant@prova.invalid", "-c", "user.name=plant", "add", "-A" }, { cwd = p.pkg, check = true })
+  shell.run({ "git", "-c", "user.email=plant@prova.invalid", "-c", "user.name=plant", "commit", "-qm", "a named dependency" },
+    { cwd = p.pkg, check = true })
+  local r = plant(p.pkg, { "--patch", p.bite, "--node", "the named setup reads one", "--node", "the named dependent reads one" })
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout):matches("red on 1 of 1 run %(run%-[%w%-]+%); tree restored")
+  t:expect(r.stdout, "the named setup is judged, not run as a dependency"):never():contains("a dependency, failed under the plant")
+  restored(t, p)
+end)

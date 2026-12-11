@@ -1040,6 +1040,7 @@ end)
                 failures: std::collections::BTreeMap::new(),
                 skipped: vec![],
                 deselected: vec![],
+                dependencies: Vec::new(),
                 measurements: vec![],
                 attached: vec![],
                 dependency_overrides: Vec::new(),

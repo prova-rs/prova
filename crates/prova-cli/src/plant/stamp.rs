@@ -54,7 +54,13 @@ pub(super) fn of(
         .into_iter()
         .find(|(kind, _)| any(*kind))
         .map_or(RED, |(_, word)| word);
-    let rows = clean.executed.keys().map(|row| (row.clone(), over(runs, |r| own(&r.record, row)))).collect();
+    // A row pulled in only as a dependency was not judged, so the stamp says nothing of it.
+    let rows = clean
+        .executed
+        .keys()
+        .filter(|row| !clean.dependencies.contains(*row))
+        .map(|row| (row.clone(), over(runs, |r| own(&r.record, row))))
+        .collect();
     let cases = clean.deputed.iter().map(|case| {
         let key = case_key(&case.suite, &case.name);
         // A case that was not green on the clean tree proves nothing by failing under the plant.

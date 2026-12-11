@@ -1232,6 +1232,7 @@ fn execute_collected(
         offered.extend(offered_by_inputs.keys().cloned());
         let (plan, _reused_leaves, reused) = apply_reuse_filter(plan, &offered, &col.file_paths);
         let reused = qualify_all(reused, &col.file_paths);
+        let dependencies = qualify_all(dependency_items(&plan), &col.file_paths);
         let reused_inputs: BTreeMap<String, String> =
             reused.iter().filter_map(|p| offered_by_inputs.get(p).map(|from| (p.clone(), from.clone()))).collect();
         let state = Rc::new(RunState {
@@ -1249,8 +1250,9 @@ fn execute_collected(
             project_dir: config.project_dir.clone(),
             interned: config.interned.clone(),
         });
-        (plan, deselected, dropped, (reused, reused_inputs, input_keys), switched_off, state)
+        (plan, deselected, (dropped, dependencies), (reused, reused_inputs, input_keys), switched_off, state)
     };
+    let (dropped, dependencies) = dropped;
     let (reused, reused_inputs, input_keys) = reused;
 
     // Held-topology attach (docs/design/topologies.md#attach-binds-by-name): rehydrate each
@@ -1284,6 +1286,7 @@ fn execute_collected(
     let mut summary = Summary {
         deselected,
         deselected_paths: dropped,
+        dependency_paths: dependencies,
         reused: reused.len(),
         reused_paths: reused,
         reused_inputs,

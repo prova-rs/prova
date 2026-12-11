@@ -22,6 +22,10 @@ pub(super) struct PlanItem {
     /// Its effective tags (its own, then its flow's and groups', as selection reads them), reported on its
     /// `node_finished` so a reader can count a passed row by its tag (D m/80582: `claim:<id>`).
     pub(super) tags: Vec<String>,
+    /// In the run only because a selected leaf `depends_on` it (set by [`narrow_plan`]). Under falsify such a row is
+    /// not under judgement: it runs as on the ordinary path (no falsifier, no inversion, only its own bounds) and
+    /// gates its dependents as usual (docs/design/lifecycle.md#falsify-judges-only-the-selection).
+    pub(super) dependency_only: bool,
 }
 
 /// A scheduling atom. Independent units may run concurrently (`buffer_unordered`); a flow's steps
@@ -48,6 +52,14 @@ impl PlanUnit {
             PlanUnit::Flow { steps } => steps.iter().collect(),
         }
     }
+
+    /// Mark every item in this unit as in the run only for a dependent's sake.
+    fn mark_dependency_only(&mut self) {
+        match self {
+            PlanUnit::Test(item) => item.dependency_only = true,
+            PlanUnit::Flow { steps } => steps.iter_mut().for_each(|s| s.dependency_only = true),
+        }
+    }
 }
 
 // The expect is the design: register_test constructs every Test/Step node WITH a body, so a
@@ -69,6 +81,7 @@ pub(super) fn plan_item(node: &Node, ancestors: &[String], bounds: (Option<Durat
         file: node.file,
         line: node.line,
         tags: node.opts.tags.clone(),
+        dependency_only: false,
     }
 }
 
@@ -473,13 +486,17 @@ fn root_relative(file: &Path, root: &Path) -> String {
 /// The dropped PATHS, not a count: a run that deselected everything and a run that deselected
 /// nothing relevant report the same number, and the run record has to be able to tell a reader
 /// which proofs produced no evidence. Naming them is the whole point (docs/plans/agent-reliability.md).
-pub(super) fn narrow_plan(plan: Plan, mut keep: Vec<bool>) -> (Plan, usize, Vec<(String, usize)>) {
-    // Dependency closure: selected leaves drag their upstream gates in, transitively.
+pub(super) fn narrow_plan(mut plan: Plan, mut keep: Vec<bool>) -> (Plan, usize, Vec<(String, usize)>) {
+    // Dependency closure: selected leaves drag their upstream gates in, transitively. What the closure
+    // adds is marked: it is here for a dependent's sake, never judged under falsify. A mark survives a
+    // later narrowing (a leaf pulled in by `-k` stays a dependency even if a falsify pass keeps it).
     let mut work: Vec<usize> = keep.iter().enumerate().filter_map(|(i, &k)| k.then_some(i)).collect();
     while let Some(i) = work.pop() {
-        for &d in &plan.leaves[i].deps {
+        for k in 0..plan.leaves[i].deps.len() {
+            let d = plan.leaves[i].deps[k];
             if !keep[d] {
                 keep[d] = true;
+                plan.leaves[d].unit.mark_dependency_only();
                 work.push(d);
             }
         }
@@ -511,6 +528,12 @@ pub(super) fn narrow_plan(plan: Plan, mut keep: Vec<bool>) -> (Plan, usize, Vec<
         leaf.deps = leaf.deps.iter().map(|&d| remap[d]).collect();
     }
     (Plan { leaves: kept }, deselected, dropped)
+}
+
+/// Every item in `plan` only because a selected leaf depends on it, as `(path, file index)` for [`qualify_all`].
+pub(super) fn dependency_items(plan: &Plan) -> Vec<(String, usize)> {
+    let items = plan.leaves.iter().flat_map(|leaf| leaf.unit.items());
+    items.filter(|item| item.dependency_only).map(|item| (item.path.clone(), item.file)).collect()
 }
 
 /// A leaf's reported path, prefixed with the stem of the file it was declared in.

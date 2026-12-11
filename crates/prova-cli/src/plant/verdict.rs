@@ -44,16 +44,29 @@ pub(crate) struct RunVerdict {
     pub unbuilt: Vec<String>,
 }
 
+/// Whether `path` is in `record`'s run only because a selected row depends on it: not under judgement.
+fn dependency(record: &Record, path: &str) -> bool {
+    record.dependencies.iter().any(|d| d == path)
+}
+
 /// Why the clean tree's run `clean` cannot be planted on: every selected row (and every case a `--case`
 /// names) that is not green there, by name. A row red before the plant proves nothing by being red under it.
+/// A row pulled in only as a dependency is not judged, so it is not asked to be green: if it is not, the rows
+/// it gates skip, and those are named.
 pub(crate) fn not_green(clean: &Record, cases: &[String]) -> Vec<String> {
     let mut out: Vec<String> = clean
         .executed
         .iter()
-        .filter(|(_, e)| **e != Executed::Passed)
+        .filter(|(path, e)| **e != Executed::Passed && !dependency(clean, path))
         .map(|(path, e)| format!("{path} is {}", format!("{e:?}").to_lowercase()))
         .collect();
-    out.extend(clean.skipped.iter().map(|s| format!("{} is skipped ({})", s.path, s.reason)));
+    out.extend(
+        clean
+            .skipped
+            .iter()
+            .filter(|s| !dependency(clean, &s.path))
+            .map(|s| format!("{} is skipped ({})", s.path, s.reason)),
+    );
     if clean.executed.is_empty() && out.is_empty() {
         out.push("the selection runs no row".into());
     }
@@ -83,7 +96,7 @@ fn vanished(record: &Record, clean: &Record) -> Vec<String> {
     clean
         .executed
         .keys()
-        .filter(|path| !record.executed.contains_key(*path))
+        .filter(|path| !record.executed.contains_key(*path) && !dependency(clean, path))
         .map(|path| format!("{path} did not run under the plant{}", why(path).unwrap_or_default()))
         .collect()
 }
@@ -94,6 +107,14 @@ pub(crate) fn judge(record: &Record, clean: &Record, cases: &[String]) -> RunVer
     let mut hung = Vec::new();
     for (path, executed) in &record.executed {
         let message = record.failures.get(path).map(|f| f.message.as_str()).unwrap_or_default();
+        if dependency(record, path) {
+            // Not judged: it ran uninverted for its dependents. Failing, it left them unjudged, which is said here
+            // by name beside them, never read as a survival.
+            if *executed != Executed::Passed {
+                not_red.push(format!("{path}, a dependency, failed under the plant"));
+            }
+            continue;
+        }
         match executed {
             Executed::Passed => {}
             Executed::Failed if infra(record, path) => {
@@ -105,7 +126,7 @@ pub(crate) fn judge(record: &Record, clean: &Record, cases: &[String]) -> RunVer
             other => not_red.push(format!("{path} is {other:?}, not red")),
         }
     }
-    if record.executed.is_empty() {
+    if record.executed.keys().all(|path| dependency(record, path)) {
         not_red.push("no row ran under the plant".into());
     }
     not_red.extend(vanished(record, clean));
@@ -346,5 +367,28 @@ pub(super) mod tests {
             line,
             "plant p: red on 1 of 2 runs (run-a); VACUOUS-HANG on run-d (x); tree NOT restored: a.txt changed (journal kept at /t/.prova/plant/p.json)"
         );
+    }
+
+    /// prova-rs/prova#9: a row pulled in only as a dependency is not judged. Passing, it says nothing; failing, it is
+    /// named as the dependency that left its dependents unjudged, never as a survival; and green-first does not ask it.
+    #[test]
+    fn a_dependency_is_not_judged_and_its_failure_is_said_as_such() {
+        let with_dep = |mut r: Record| {
+            r.dependencies = vec!["setup".into()];
+            r
+        };
+        let clean = with_dep(record("run-0-1", &[("setup", Executed::Passed, None), ("b", Executed::Passed, None)], &[]));
+        let red = with_dep(record("run-a", &[("setup", Executed::Passed, None), ("b", Executed::Passed, None)], &[]));
+        assert_eq!(judge(&red, &clean, &[]).kind, Kind::Red, "a passing dependency is no survival");
+
+        let broke = with_dep(record("run-b", &[("setup", Executed::Failed, Some("expected 1"))], &[]));
+        let v = judge(&broke, &clean, &[]);
+        assert_eq!(v.kind, Kind::Vacuous);
+        assert!(v.not_red.contains(&"setup, a dependency, failed under the plant".to_string()), "{:?}", v.not_red);
+        assert!(v.not_red.contains(&"no row ran under the plant".to_string()), "{:?}", v.not_red);
+        assert!(!v.not_red.iter().any(|l| l.contains("setup survived") || l.contains("setup did not run")), "{:?}", v.not_red);
+
+        let red_dep = with_dep(record("run-0-2", &[("setup", Executed::Failed, None), ("b", Executed::Passed, None)], &[]));
+        assert!(not_green(&red_dep, &[]).is_empty(), "green-first asks only the judged rows");
     }
 }

@@ -118,7 +118,7 @@ fn invert_for_falsify(
 /// falsifier that itself raises is a failure of the mutation, not of the proof, and says so —
 /// otherwise a broken falsifier would masquerade as a body that correctly went red.
 async fn run_falsifier(item: &PlanItem, state: &Rc<RunState>, ctx_ud: &mlua::AnyUserData) -> Option<String> {
-    if !state.falsify || state.planted {
+    if !state.falsify || state.planted || item.dependency_only {
         return None;
     }
     match &item.falsifier {
@@ -188,20 +188,32 @@ const PLANT_WALL_DEFAULT: std::time::Duration = std::time::Duration::from_secs(3
 /// author's number rather than the tick's.
 const LIVENESS_TICK: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// Whether `item` is under judgement in this run: falsify is on, it was selected rather than pulled in only as a
+/// dependency, and the run plants a defect or the item declares its own falsifier. Only a judged row is inverted and
+/// takes falsify's default liveness bound (docs/design/lifecycle.md#falsify-judges-only-the-selection).
+fn judged(item: &PlanItem, state: &RunState) -> bool {
+    judged_by(state.falsify, state.planted, item.dependency_only, item.falsifier.is_some())
+}
+
+/// [`judged`], over the four facts it reads. Pure.
+fn judged_by(falsify: bool, planted: bool, dependency_only: bool, has_falsifier: bool) -> bool {
+    falsify && !dependency_only && (planted || has_falsifier)
+}
+
 /// The wall and idle bounds a leaf runs under, from the run's cap and the leaf's own (`cap`, `timeout`,
-/// `idle_timeout`) and the run's mode (`falsify`, `planted`). Pure. Under falsify an undeclared idle bound defaults
-/// on; under a plant it doesn't, and an undeclared wall takes [`PLANT_WALL_DEFAULT`], so a planted run is never
-/// unbounded.
+/// `idle_timeout`) and the run's mode (`judged`: the leaf is under falsify's judgement; `planted`). Pure. A judged
+/// leaf's undeclared idle bound defaults on, outside a plant; under a plant, every leaf's undeclared wall takes
+/// [`PLANT_WALL_DEFAULT`], so a planted run is never unbounded.
 fn bounds(
     (cap, timeout, idle_timeout): (
         Option<std::time::Duration>,
         Option<std::time::Duration>,
         Option<std::time::Duration>,
     ),
-    (falsify, planted): (bool, bool),
+    (judged, planted): (bool, bool),
 ) -> (Option<std::time::Duration>, Option<std::time::Duration>) {
     let wall = cap.or(timeout).or(planted.then_some(PLANT_WALL_DEFAULT));
-    let idle = idle_timeout.or((falsify && !planted).then_some(FALSIFY_IDLE_DEFAULT));
+    let idle = idle_timeout.or((judged && !planted).then_some(FALSIFY_IDLE_DEFAULT));
     (wall, idle)
 }
 
@@ -222,7 +234,7 @@ async fn drive_bounded(
     state: &Rc<RunState>,
     run: &RunHandle,
 ) -> Result<mlua::Result<()>, Exceeded> {
-    let (wall, idle) = bounds((state.timeout_cap, item.timeout, item.idle_timeout), (state.falsify, state.planted));
+    let (wall, idle) = bounds((state.timeout_cap, item.timeout, item.idle_timeout), (judged(item, state), state.planted));
 
     if wall.is_none() && idle.is_none() {
         return Ok(call.await);
@@ -329,7 +341,7 @@ pub(super) async fn run_one(
                 outcome: Outcome::Failed,
                 duration: start.elapsed(),
                 assertions,
-                message: Some(exceeded.message(state.falsify)),
+                message: Some(exceeded.message(judged(item, state))),
                 file: file.clone(),
                 line: item.line,
                 teardown: false,
@@ -360,7 +372,7 @@ pub(super) async fn run_one(
         (outcome, message, r.assertions, r.advice.clone())
     };
 
-    let falsifying = state.falsify && (state.planted || item.falsifier.is_some());
+    let falsifying = judged(item, state);
     let infra = result.as_ref().err().and_then(super::setup::infra_cause);
     // A plant that breaks what the row needs to run (a tool that can't read the workspace), or an environment
     // that went down beside it, turned nothing red: the row failed for a cause that isn't its assertion, so it is
@@ -995,7 +1007,7 @@ mod tests {
 
 #[cfg(test)]
 mod bounds_tests {
-    use super::{bounds, FALSIFY_IDLE_DEFAULT, PLANT_WALL_DEFAULT};
+    use super::{bounds, judged_by, FALSIFY_IDLE_DEFAULT, PLANT_WALL_DEFAULT};
     use std::time::Duration;
 
     /// House rule 4: a planted run is never unbounded. With nothing declared it takes the plant's wall, never
@@ -1016,5 +1028,23 @@ mod bounds_tests {
     fn falsify_without_a_plant_keeps_its_idle_default_and_no_wall() {
         assert_eq!(bounds((None, None, None), (true, false)), (None, Some(FALSIFY_IDLE_DEFAULT)));
         assert_eq!(bounds((None, None, None), (false, false)), (None, None), "an ordinary run is as before");
+    }
+
+    /// prova-rs/prova#9: only a selected row is judged. A row pulled in only as a dependency is not, under a plant
+    /// or a falsified_by pass, whatever falsifier it declares; and so falsify's idle default never bounds it.
+    #[test]
+    fn a_dependency_is_never_judged_and_takes_no_falsify_idle_default() {
+        for planted in [false, true] {
+            assert!(!judged_by(true, planted, true, true), "a dependency is not judged (planted: {planted})");
+            assert!(!judged_by(true, planted, true, false), "nor without a falsifier (planted: {planted})");
+        }
+        assert!(judged_by(true, true, false, false), "a selected row under a plant is judged");
+        assert!(judged_by(true, false, false, true), "a selected row with a falsifier is judged");
+        assert!(!judged_by(true, false, false, false), "outside a plant, a row with no falsifier is not");
+        assert!(!judged_by(false, true, false, true), "nothing is judged outside falsify");
+        let dependency = judged_by(true, false, true, true);
+        assert_eq!(bounds((None, None, None), (dependency, false)), (None, None), "no idle default for a dependency");
+        let selected = judged_by(true, false, false, true);
+        assert_eq!(bounds((None, None, None), (selected, false)), (None, Some(FALSIFY_IDLE_DEFAULT)));
     }
 }

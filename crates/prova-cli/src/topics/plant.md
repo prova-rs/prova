@@ -19,6 +19,11 @@ prova tests falsify --patch /tmp/no-bounds-check.diff --node "orders › rejects
   every case a `--case` names) must be green there, or the plant is refused naming those that are
   not — a row already red, skipped or promised proves nothing by staying so. Narrow to the rows
   you mean. That run's record names `<clean tree>+baseline:<sha256 of the patch>`.
+- **Only the selection is judged.** A row here only because a selected row `depends_on` it runs as on
+  the ordinary path — uninverted, no falsifier of its own, no 30s liveness default — and gates its
+  dependents as usual (under `falsified_by` too). Green-first, the verdict and the stamp skip it; the
+  record lists it under `dependencies`. If the plant breaks it, the line says
+  `<row>, a dependency, failed under the plant`, beside the rows it left unjudged.
 - **One tree, one owner.** A plant holds `.prova/plant/tree.lock` alone from before that check until
   the tree is restored; every ordinary run holds it shared. Neither waits: a plant beside a run, a
   run beside a plant, and a second plant are each refused by name. What the plant's own rows start

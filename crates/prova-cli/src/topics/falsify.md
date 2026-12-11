@@ -37,8 +37,8 @@ in the clean tree, runs the selected rows under it, inverts, restores: `prova le
 ## A mutant that hangs — `VACUOUS-HANG`
 
 The mutation this verb most exists to catch is *delete a terminating condition* — and that is
-exactly the mutation that produces no verdict at all. So under `falsify` every test is bounded, and
-exceeding the bound is its own verdict:
+exactly the mutation that produces no verdict at all. So under `falsify` every judged row is bounded
+(one pulled in only by `depends_on` is not judged: `prova learn plant`); a hang is its own verdict:
 
 ```
 FAIL  the watcher stops when the slot settles

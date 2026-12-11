@@ -526,6 +526,12 @@ pub struct Record {
     pub skipped: Vec<Skipped>,
     /// Named, not summed. Deselection and skipping have different causes and one consequence.
     pub deselected: Vec<String>,
+    /// The leaves in a narrowed run only because a selected leaf `depends_on` them. Under falsify they ran
+    /// uninverted and were not judged (docs/design/lifecycle.md#falsify-judges-only-the-selection), so a plant's
+    /// verdict, green-first check and stamp read only the rest. Defaulted, and skipped when empty, so older records
+    /// and readers are unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<String>,
     /// The measurement account: every scalar a `measure.record`/`measure.ratchet` call took this
     /// run, with its direction and baseline set. Defaulted so records from before it existed parse.
     #[serde(default)]
@@ -943,6 +949,7 @@ mod tests {
             failures: BTreeMap::new(),
             skipped: skipped.iter().map(|(p, r)| Skipped { path: p.to_string(), reason: r.to_string() }).collect(),
             deselected: desel.iter().map(|d| d.to_string()).collect(),
+            dependencies: Vec::new(),
             reminders: Vec::new(),
             deputed: Vec::new(),
             deputed_narrowed: false,
