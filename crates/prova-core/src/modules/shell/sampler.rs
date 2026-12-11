@@ -84,15 +84,15 @@ pub(crate) fn descendants(rows: &[Proc], root: u32) -> Vec<Proc> {
     below
 }
 
+/// How much younger than the held start a process may read before it is a new one: `ps` reports
+/// `etime` in whole seconds, and a look's own `now` trails the listing it reads.
+pub(crate) const RESTART_SLACK: Duration = Duration::from_secs(2);
+
 /// When each matching process started (now less the age `ps` gives at first sight, so one look at a
 /// process already past `after` is enough, however slow the looks), and which were sampled. Keyed by pid AND command,
 /// so a recycled pid running something else is a new process; and one running the SAME command (a retried test) is
 /// told by its age: younger than the start we hold, past [`RESTART_SLACK`], it started again, so its clock restarts
 /// and it may be sampled again.
-/// How much younger than the held start a process may read before it is a new one: `ps` reports
-/// `etime` in whole seconds, and a look's own `now` trails the listing it reads.
-pub(crate) const RESTART_SLACK: Duration = Duration::from_secs(2);
-
 #[derive(Default)]
 pub(crate) struct Watch {
     seen: HashMap<(u32, String), Instant>,
