@@ -15,6 +15,12 @@ rerun will pass: a change can itself cause an infra failure (a port it leaks, a 
 so a gate that paces on 2 bounds its reruns of one head and, past that bound, rejects the head,
 naming the cause that repeated.
 
+<!-- claim: infra-is-junit-error -->
+The JUnit report keeps the distinction too, in JUnit's own terms: a failure `prova.infra` raised is
+an `<error>`, typed by its kind (`registry-refused`, or `infra` when it names none), and counted in
+`errors`, while an assertion's is a `<failure>` counted in `failures`. A dashboard that reads the
+standard shows a broken environment apart from a broken change.
+
 ## The record names its commit
 
 <!-- claim: record-commit -->

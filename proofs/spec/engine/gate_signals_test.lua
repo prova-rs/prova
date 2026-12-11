@@ -47,6 +47,25 @@ prova.test("infra beside a real red is red: exit 1, and no rerun advice", {
   t:expect(run(project(t, GREEN)).code, "and green is 0"):equals(0)
 end)
 
+prova.test("the JUnit report writes an infra failure as <error>, typed by its kind, and an assertion as <failure>", {
+  covers = "docs/design/gate-signals.md#infra-is-junit-error",
+}, function(t)
+  local root = project(t, INFRA .. RED)
+  local junit_path = root .. "/report.xml"
+  local e = {}
+  for k, v in pairs(QUIET) do e[k] = v end
+  local r = shell.run({ prova.bin, "--junit", junit_path }, { cwd = root, env = e, merge_stderr = true, timeout = "120s" })
+  t:expect(r.code, r.stdout):equals(1)
+  local xml = fs.read(junit_path)
+  t:expect(xml, "the suite counts each"):contains('failures="1" errors="1"')
+  t:expect(xml, "its headline in the attribute"):contains('<error message="infra: docker hub refused the pull" type="infra">')
+  t:expect(xml, "the assertion stays a failure"):contains("<failure")
+  -- Read back the reader's way: prova's own JUnit reader sees an error, not a failure.
+  local report = junit.load(junit_path)
+  t:expect(report.errors):equals(1)
+  t:expect(report.failed):equals(1)
+end)
+
 prova.test("the record names the commit: a pull request's head, else GITHUB_SHA", {
   covers = "docs/design/gate-signals.md#record-commit",
 }, function(t)

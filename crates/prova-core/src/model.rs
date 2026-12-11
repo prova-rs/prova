@@ -676,6 +676,9 @@ struct JUnitCase {
     /// `line` attributes, which is how CI dashboards link a case back to its source.
     file: Option<String>,
     line: Option<u32>,
+    /// For a failure `prova.infra` raised: its kind (`registry-refused`), or `infra` when it names none. The
+    /// environment broke, not an assertion, so it is written as JUnit's `<error>`, never `<failure>`.
+    infra: Option<String>,
 }
 
 /// Writes a JUnit XML report — the format Jenkins, GitLab, GitHub Actions, CircleCI, etc. ingest to
@@ -773,8 +776,25 @@ fn write_junit_case<W: Write>(w: &mut W, c: &JUnitCase) {
         }
         Outcome::Failed => {
             let _ = writeln!(w, "{head}>");
-            let msg = c.message.as_deref().unwrap_or("assertion failed");
-            let _ = writeln!(w, "      <failure message=\"{}\">{}</failure>", xml_escape(msg), xml_escape(msg));
+            match &c.infra {
+                // JUnit's own distinction: <error> is the environment, <failure> an assertion.
+                Some(kind) => {
+                    // The headline in the attribute, the whole text (its traceback) in the body.
+                    let msg = c.message.as_deref().unwrap_or("the environment failed");
+                    let headline = msg.lines().next().unwrap_or(msg);
+                    let _ = writeln!(
+                        w,
+                        "      <error message=\"{}\" type=\"{}\">{}</error>",
+                        xml_escape(headline),
+                        xml_escape(kind),
+                        xml_escape(msg)
+                    );
+                }
+                None => {
+                    let msg = c.message.as_deref().unwrap_or("assertion failed");
+                    let _ = writeln!(w, "      <failure message=\"{}\">{}</failure>", xml_escape(msg), xml_escape(msg));
+                }
+            }
             let _ = writeln!(w, "    </testcase>");
         }
         Outcome::Promised => {
@@ -806,17 +826,20 @@ impl<W: Write> JUnitReporter<W> {
 
     fn write_document(&self, w: &mut Vec<u8>, summary: &Summary) {
         let total = self.cases.len();
-        // `errors="0"` on both elements: prova reports every non-pass as a <failure> (no
-        // <error> distinction yet), but dashboards expect the attribute to exist.
+        // A failure `prova.infra` raised is an <error> (the environment's), every other failure a
+        // <failure>: the two counts split the run's failed total.
+        let errors = self.cases.iter().filter(|c| c.outcome == Outcome::Failed && c.infra.is_some()).count();
+        let failures = summary.failed.saturating_sub(errors);
         let _ = writeln!(w, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
         // Open specs count as skips at the JUnit level: not failures (CI green), but
         // visibly not-run-to-success. Their `<skipped>` message carries the spec detail.
         let skipped_attr = summary.skipped + summary.promised;
         let _ = writeln!(
             w,
-            "<testsuites tests=\"{}\" failures=\"{}\" errors=\"0\" skipped=\"{}\" time=\"{}\">",
+            "<testsuites tests=\"{}\" failures=\"{}\" errors=\"{}\" skipped=\"{}\" time=\"{}\">",
             total,
-            summary.failed,
+            failures,
+            errors,
             skipped_attr,
             junit_secs(summary.duration)
         );
@@ -826,10 +849,11 @@ impl<W: Write> JUnitReporter<W> {
             .unwrap_or_default();
         let _ = writeln!(
             w,
-            "  <testsuite name=\"{}\" tests=\"{}\" failures=\"{}\" errors=\"0\" skipped=\"{}\" time=\"{}\"{timestamp}>",
+            "  <testsuite name=\"{}\" tests=\"{}\" failures=\"{}\" errors=\"{}\" skipped=\"{}\" time=\"{}\"{timestamp}>",
             xml_escape(&self.suite_name),
             total,
-            summary.failed,
+            failures,
+            errors,
             skipped_attr,
             junit_secs(summary.duration)
         );
@@ -855,7 +879,16 @@ impl<W: Write> Reporter for JUnitReporter<W> {
                 self.started = Some(std::time::SystemTime::now());
             }
             Event::NodeFinished {
-                path, outcome, duration, assertions, message, file, line, promise_reason, ..
+                path,
+                outcome,
+                duration,
+                assertions,
+                message,
+                file,
+                line,
+                promise_reason,
+                infra,
+                ..
             } => {
                 let (classname, name) = split_classname(path, &self.suite_name);
                 self.cases.push(JUnitCase {
@@ -868,6 +901,7 @@ impl<W: Write> Reporter for JUnitReporter<W> {
                     assertions: *assertions,
                     file: file.map(str::to_string),
                     line: *line,
+                    infra: infra.map(|i| i.kind.clone().unwrap_or_else(|| "infra".to_string())),
                 });
             }
             Event::RunFinished { summary } => {
@@ -1056,6 +1090,50 @@ mod tests {
             dep_info_elsewhere: None,
         };
         reporter.event(&Event::RunFinished { summary: &summary });
+    }
+
+    /// A failure `prova.infra` raised is JUnit's `<error>`, typed by its kind, and counted in `errors`, not
+    /// `failures`: dashboards that read the standard tell a broken environment from a broken assertion.
+    #[test]
+    fn junit_writes_an_infra_failure_as_an_error_of_its_kind() {
+        let mut buf: Vec<u8> = Vec::new();
+        {
+            let mut r = JUnitReporter::new(&mut buf, "prova");
+            let registry = crate::ledger::Infra { line: "rate limited".into(), kind: Some("registry-refused".into()) };
+            let bare = crate::ledger::Infra { line: "no cluster".into(), kind: None };
+            r.event(&Event::RunStarted);
+            for (path, message, infra) in [
+                ("pulls › the image", "docker.pull: the registry's rate limit", Some(&registry)),
+                ("boots › a cluster", "no cluster", Some(&bare)),
+                ("asserts › a value", "expected 2, got 1", None),
+            ] {
+                r.event(&Event::NodeFinished {
+                    path,
+                    outcome: Outcome::Failed,
+                    duration: Duration::from_millis(1),
+                    assertions: 1,
+                    message: Some(message),
+                    file: None,
+                    line: None,
+                    promise_reason: None,
+                    infra,
+                    tags: &[],
+                });
+            }
+            let summary = Summary { failed: 3, ..Summary::default() };
+            r.event(&Event::RunFinished { summary: &summary });
+        }
+        let xml = String::from_utf8(buf).unwrap();
+        assert!(xml.contains(r#"<testsuites tests="3" failures="1" errors="2""#), "{xml}");
+        assert!(xml.contains(r#"<testsuite name="prova" tests="3" failures="1" errors="2""#), "{xml}");
+        assert!(
+            xml.contains(r#"<error message="docker.pull: the registry&apos;s rate limit" type="registry-refused">"#)
+                || xml.contains(r#"<error message="docker.pull: the registry's rate limit" type="registry-refused">"#),
+            "{xml}"
+        );
+        assert!(xml.contains(r#"<error message="no cluster" type="infra">"#), "{xml}");
+        assert!(xml.contains(r#"<failure message="expected 2, got 1">"#), "{xml}");
+        assert_eq!(xml.matches("<failure").count(), 1, "{xml}");
     }
 
     #[test]
