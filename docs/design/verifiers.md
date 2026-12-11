@@ -98,7 +98,9 @@ tally. The proof that conducted them is the node; its verdict summarizes theirs.
 Every ingested case lands in the run record with its provenance: verifier, suite, case name,
 outcome, message, and the artifact file it came from. The record's honesty extends one layer
 down — "the deputy passed" becomes checkable, case by case, from the same file `attest` and
-`evidence` already read.
+`evidence` already read. A skipped case's message is why it was skipped: the report's
+`<skipped message>`, or, where a writer gives the reason as a testcase property instead (Playwright's
+`skip` and `fixme` annotations), that property's value.
 
 <!-- claim: attest-deputed -->
 `prova attest junit:<suite>#<case>` answers the deputed form of the attestation question: did
