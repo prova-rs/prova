@@ -9,6 +9,11 @@
 //! always first-party. The parser consumes only the format's stable core — suite/case names,
 //! outcome, message, timing — and tolerates dialect drift (unknown elements and attributes are
 //! ignored, nested `<testsuite>` groups are walked).
+//!
+//! One report that isn't XML is read too: Playwright's JSON report ([`parse_playwright`]). Its JUnit
+//! writes a test that passed on retry as a plain pass, so a gate reading JUnit never sees Playwright's
+//! flakes; its JSON says `flaky`. A JSON document is read as that report, into the same cases, under the
+//! same names its JUnit gives (`includeProjectInTestName`), so a claim bound to JUnit names holds over it.
 
 use std::path::PathBuf;
 
@@ -306,7 +311,11 @@ fn label(case: &mut Case) {
 
 /// Parse one JUnit XML document, appending its cases. Tolerant by design: elements the stable
 /// core doesn't include are skipped, a `<testcase>` with no failure/error/skipped child passed.
+/// A document that is a JSON object is Playwright's JSON report instead ([`parse_playwright`]).
 fn parse_document(xml: &str, file: &str, cases: &mut Vec<Case>) -> Result<(), String> {
+    if xml.trim_start().starts_with('{') {
+        return parse_playwright(xml, file, cases);
+    }
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
 
@@ -420,6 +429,133 @@ fn parse_document(xml: &str, file: &str, cases: &mut Vec<Case>) -> Result<(), St
         }
     }
     Ok(())
+}
+
+/// Read Playwright's JSON report (`reporter: [['json', { outputFile }]]`) into cases, one per test per
+/// project, named as its JUnit names them with `includeProjectInTestName`: `[project] Describe › … › title`,
+/// the spec's file as the suite. A test's `status` is Playwright's own verdict over its retries:
+/// `expected` passed (or skipped, when a skip was expected), `unexpected` failed, `skipped` skipped (its
+/// `skip` or `fixme` annotation the reason), and `flaky`, a failure then a pass on retry, is `flaky`: the
+/// outcome a deputy's own retry already reads as (nextest's `<flakyFailure>`), never red, never evidence
+/// of a failure it recovered from. A failure's message is its error's first line; its whole text is the
+/// case's output.
+fn parse_playwright(json: &str, file: &str, cases: &mut Vec<Case>) -> Result<(), String> {
+    use serde_json::Value;
+    let doc: Value = serde_json::from_str(json).map_err(|e| format!("{file}: malformed JSON: {e}"))?;
+    let Some(suites) = doc.get("suites").and_then(Value::as_array) else {
+        return Err(format!("{file}: a JSON report prova reads is Playwright's, with a top-level `suites` list"));
+    };
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+    let error_text = |r: &Value| r.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).map(strip_ansi);
+    let headline = |full: &str| {
+        let line = full.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+        capped(line.strip_prefix("Error: ").unwrap_or(line).to_owned())
+    };
+
+    // Depth-first: a file's suite (its title is the file, which JUnit names as the suite, not in the
+    // name), then its describe blocks, whose titles lead each spec's.
+    fn walk<'v>(suite: &'v Value, titles: &mut Vec<&'v str>, top: bool, out: &mut Vec<(Vec<&'v str>, &'v Value)>) {
+        let own = suite.get("title").and_then(Value::as_str).filter(|_| !top);
+        if let Some(t) = own {
+            titles.push(t);
+        }
+        for spec in suite.get("specs").and_then(Value::as_array).into_iter().flatten() {
+            out.push((titles.clone(), spec));
+        }
+        for child in suite.get("suites").and_then(Value::as_array).into_iter().flatten() {
+            walk(child, titles, false, out);
+        }
+        if own.is_some() {
+            titles.pop();
+        }
+    }
+    let mut specs = Vec::new();
+    for suite in suites {
+        walk(suite, &mut Vec::new(), true, &mut specs);
+    }
+
+    for (titles, spec) in specs {
+        let title = spec.get("title").and_then(Value::as_str).unwrap_or_default();
+        let path: Vec<&str> = titles.iter().copied().chain(std::iter::once(title)).collect();
+        for test in spec.get("tests").and_then(Value::as_array).into_iter().flatten() {
+            let project = test.get("projectName").and_then(Value::as_str).unwrap_or_default();
+            let prefix = if project.is_empty() { String::new() } else { format!("[{project}] ") };
+            let results: &[Value] = test.get("results").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+            let failed: Vec<&Value> = results
+                .iter()
+                .filter(|r| !matches!(r.get("status").and_then(Value::as_str), Some("passed" | "skipped")))
+                .collect();
+            let ms: u64 = results
+                .iter()
+                .filter_map(|r| r.get("duration").and_then(Value::as_f64))
+                .map(|d| d.max(0.0) as u64)
+                .sum();
+            let mut case = Case {
+                suite: text(spec, "file").unwrap_or_default(),
+                name: format!("{prefix}{}", path.join(" › ")),
+                outcome: "passed",
+                message: None,
+                kind: None,
+                output: String::new(),
+                time_ms: (!results.is_empty()).then_some(ms),
+                file: file.to_string(),
+                reused_from: None,
+                flaky_from: None,
+                failed_tries: failed.len() as u32,
+                skip_reason: None,
+            };
+            let expected = test.get("expectedStatus").and_then(Value::as_str);
+            match test.get("status").and_then(Value::as_str) {
+                Some("unexpected") => {
+                    case.outcome = "failed";
+                    // The last try's error: the one that decided it.
+                    let full = failed.iter().rev().find_map(|r| error_text(r)).unwrap_or_default();
+                    case.message = Some(headline(&full)).filter(|m| !m.is_empty());
+                    case.kind = failed.last().and_then(|r| text(r, "status")).filter(|s| s != "failed");
+                    case.output = full;
+                }
+                Some("flaky") => {
+                    case.outcome = "flaky";
+                    // The first failure is the one it recovered from: the flake's message (as `<flakyFailure>`).
+                    case.message = failed.iter().find_map(|r| error_text(r)).map(|f| headline(&f));
+                }
+                Some("skipped") => case.outcome = "skipped",
+                Some("expected") if expected == Some("skipped") => case.outcome = "skipped",
+                _ => {}
+            }
+            if case.outcome == "skipped" {
+                case.message = test
+                    .get("annotations")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|a| a.get("type").and_then(Value::as_str).is_some_and(|t| SKIP_REASONS.contains(&t)))
+                    .find_map(|a| text(a, "description").filter(|d| !d.trim().is_empty()));
+            }
+            cases.push(case);
+        }
+    }
+    Ok(())
+}
+
+/// Text without its terminal colour codes: Playwright's error messages carry ANSI SGR sequences.
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            // Parameters and intermediates, then one final byte in @..~.
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Build the report table `junit.load` returns: counts, files (path + mtime), and cases.
@@ -963,6 +1099,36 @@ mod tests {
     /// Playwright writes `test.skip(cond, reason)`'s reason as a testcase property, not on `<skipped>`
     /// (an adopter's release gate). A skipped case keeps it as its message, in either property spelling
     /// and either order; `<skipped message>` still wins; a passed case's annotation is no message.
+    /// What the real 1.66 report in proofs/spec/engine doesn't show: an expected failure (`test.fail()`) is a
+    /// pass, a project with no name adds no prefix, a timed-out try keeps its kind, a skip Playwright expected
+    /// is a skip, and a JSON file that isn't Playwright's report is refused by name.
+    #[test]
+    fn playwright_json_reads_expected_failures_unnamed_projects_and_timeouts() {
+        let json = r#"{"suites":[{"title":"a.spec.ts","file":"a.spec.ts","specs":[
+  {"title":"known bug","file":"a.spec.ts","tests":[{"projectName":"","expectedStatus":"failed","status":"expected","annotations":[],
+    "results":[{"status":"failed","duration":5,"error":{"message":"Error: still broken"}}]}]},
+  {"title":"slow","file":"a.spec.ts","tests":[{"projectName":"","expectedStatus":"passed","status":"unexpected","annotations":[],
+    "results":[{"status":"timedOut","duration":30000,"error":{"message":"\u001b[31mTest timeout of 30000ms exceeded.\u001b[39m"}}]}]},
+  {"title":"fixme","file":"a.spec.ts","tests":[{"projectName":"","expectedStatus":"skipped","status":"expected",
+    "annotations":[{"type":"fixme","description":"waits on YP-1"}],"results":[]}]}
+]}]}"#;
+        let cases = slice(json, "pw.json");
+        let by = |n: &str| cases.iter().find(|c| c.name == n).expect(n);
+        assert_eq!(by("known bug").outcome, "passed", "test.fail() that failed is what was expected");
+        assert_eq!(by("slow").outcome, "failed");
+        assert_eq!(by("slow").message.as_deref(), Some("Test timeout of 30000ms exceeded."));
+        assert_eq!(by("slow").kind.as_deref(), Some("timedOut"));
+        assert_eq!(by("slow").time_ms, Some(30000));
+        assert_eq!(by("fixme").outcome, "skipped");
+        assert_eq!(by("fixme").message.as_deref(), Some("waits on YP-1"));
+        assert_eq!(by("fixme").time_ms, None, "no try ran");
+
+        let mut none = Vec::new();
+        let refused = parse_document(r#"{"tests": []}"#, "other.json", &mut none).unwrap_err();
+        assert!(refused.contains("Playwright's"), "{refused}");
+        assert!(parse_document("{ not json", "bad.json", &mut none).unwrap_err().contains("malformed JSON"));
+    }
+
     #[test]
     fn a_skipped_case_keeps_the_reason_its_skip_property_gives() {
         let xml = r#"<testsuites><testsuite name="s">

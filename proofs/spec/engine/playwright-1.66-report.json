@@ -1,0 +1,280 @@
+{
+ "config": {
+  "projects": [
+   {
+    "name": "admin"
+   },
+   {
+    "name": "member"
+   }
+  ],
+  "version": "1.66.0"
+ },
+ "suites": [
+  {
+   "title": "users.spec.ts",
+   "file": "users.spec.ts",
+   "specs": [
+    {
+     "title": "top level",
+     "ok": true,
+     "tests": [
+      {
+       "annotations": [],
+       "expectedStatus": "passed",
+       "projectName": "admin",
+       "results": [
+        {
+         "status": "passed",
+         "duration": 1,
+         "retry": 0,
+         "annotations": []
+        }
+       ],
+       "status": "expected"
+      },
+      {
+       "annotations": [],
+       "expectedStatus": "passed",
+       "projectName": "member",
+       "results": [
+        {
+         "status": "passed",
+         "duration": 1,
+         "retry": 0,
+         "annotations": []
+        }
+       ],
+       "status": "expected"
+      }
+     ],
+     "file": "users.spec.ts"
+    }
+   ],
+   "suites": [
+    {
+     "title": "Users",
+     "file": "users.spec.ts",
+     "specs": [],
+     "suites": [
+      {
+       "title": "Bulk",
+       "file": "users.spec.ts",
+       "specs": [
+        {
+         "title": "passes plainly",
+         "ok": true,
+         "tests": [
+          {
+           "annotations": [],
+           "expectedStatus": "passed",
+           "projectName": "admin",
+           "results": [
+            {
+             "status": "passed",
+             "duration": 2,
+             "retry": 0,
+             "annotations": []
+            }
+           ],
+           "status": "expected"
+          },
+          {
+           "annotations": [],
+           "expectedStatus": "passed",
+           "projectName": "member",
+           "results": [
+            {
+             "status": "passed",
+             "duration": 3,
+             "retry": 0,
+             "annotations": []
+            }
+           ],
+           "status": "expected"
+          }
+         ],
+         "file": "users.spec.ts"
+        },
+        {
+         "title": "fails once then passes",
+         "ok": true,
+         "tests": [
+          {
+           "annotations": [],
+           "expectedStatus": "passed",
+           "projectName": "admin",
+           "results": [
+            {
+             "status": "failed",
+             "duration": 6,
+             "error": {
+              "message": "Error: first try fails"
+             },
+             "retry": 0,
+             "annotations": []
+            },
+            {
+             "status": "passed",
+             "duration": 1,
+             "retry": 1,
+             "annotations": []
+            }
+           ],
+           "status": "flaky"
+          },
+          {
+           "annotations": [],
+           "expectedStatus": "passed",
+           "projectName": "member",
+           "results": [
+            {
+             "status": "failed",
+             "duration": 1,
+             "error": {
+              "message": "Error: first try fails"
+             },
+             "retry": 0,
+             "annotations": []
+            },
+            {
+             "status": "passed",
+             "duration": 1,
+             "retry": 1,
+             "annotations": []
+            }
+           ],
+           "status": "flaky"
+          }
+         ],
+         "file": "users.spec.ts"
+        },
+        {
+         "title": "skipped with a reason",
+         "ok": true,
+         "tests": [
+          {
+           "annotations": [
+            {
+             "type": "skip",
+             "description": "Fewer than two users to select"
+            }
+           ],
+           "expectedStatus": "skipped",
+           "projectName": "admin",
+           "results": [
+            {
+             "status": "skipped",
+             "duration": 0,
+             "retry": 0,
+             "annotations": [
+              {
+               "type": "skip",
+               "description": "Fewer than two users to select"
+              }
+             ]
+            }
+           ],
+           "status": "skipped"
+          },
+          {
+           "annotations": [
+            {
+             "type": "skip",
+             "description": "Fewer than two users to select"
+            }
+           ],
+           "expectedStatus": "skipped",
+           "projectName": "member",
+           "results": [
+            {
+             "status": "skipped",
+             "duration": 0,
+             "retry": 0,
+             "annotations": [
+              {
+               "type": "skip",
+               "description": "Fewer than two users to select"
+              }
+             ]
+            }
+           ],
+           "status": "skipped"
+          }
+         ],
+         "file": "users.spec.ts"
+        },
+        {
+         "title": "fails every try",
+         "ok": false,
+         "tests": [
+          {
+           "annotations": [],
+           "expectedStatus": "passed",
+           "projectName": "admin",
+           "results": [
+            {
+             "status": "failed",
+             "duration": 2,
+             "error": {
+              "message": "Error: two is not three\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m3\u001b[39m\nReceived: \u001b[31m2\u001b[39m"
+             },
+             "retry": 0,
+             "annotations": []
+            },
+            {
+             "status": "failed",
+             "duration": 3,
+             "error": {
+              "message": "Error: two is not three\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m3\u001b[39m\nReceived: \u001b[31m2\u001b[39m"
+             },
+             "retry": 1,
+             "annotations": []
+            }
+           ],
+           "status": "unexpected"
+          },
+          {
+           "annotations": [],
+           "expectedStatus": "passed",
+           "projectName": "member",
+           "results": [
+            {
+             "status": "failed",
+             "duration": 3,
+             "error": {
+              "message": "Error: two is not three\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m3\u001b[39m\nReceived: \u001b[31m2\u001b[39m"
+             },
+             "retry": 0,
+             "annotations": []
+            },
+            {
+             "status": "failed",
+             "duration": 3,
+             "error": {
+              "message": "Error: two is not three\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m3\u001b[39m\nReceived: \u001b[31m2\u001b[39m"
+             },
+             "retry": 1,
+             "annotations": []
+            }
+           ],
+           "status": "unexpected"
+          }
+         ],
+         "file": "users.spec.ts"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "errors": [],
+ "stats": {
+  "expected": 4,
+  "skipped": 2,
+  "unexpected": 2,
+  "flaky": 2
+ }
+}
