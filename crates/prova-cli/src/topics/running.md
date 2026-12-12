@@ -38,8 +38,7 @@ classes on one line ("switched off: ut (3) …"). Exact `--node` implies the thr
 ## Output for machines
 
 - `--format json` — JSONL events (node_started/node_finished with outcomes AND the test's
-  `file`/`line`) for closing the loop without scraping. A leaf carried by `--resume` or `--reuse`
-  is a `node_reused` naming the run that executed it (`from`), never a `node_finished`.
+  `file`/`line`) for closing the loop without scraping. A carried leaf is a `node_reused` (`from` its run).
 - `--format tap` · `--junit results.xml` (composes with any format; manifest `[run] junit =
   "path"` does the same with no flag) for CI dashboards.
 - Inside GitHub Actions, failures auto-emit `::error file=,line=` PR annotations and a
@@ -55,7 +54,6 @@ classes on one line ("switched off: ut (3) …"). Exact `--node` implies the thr
 - `--timeout <dur>` caps every unit's wall clock for this run, OVERRIDING what each declares —
   the lever for a run whose declared bounds are themselves the problem. Per-test `timeout` stays
   the ordinary spelling; `idle_timeout` is its liveness sibling (`prova learn falsify`).
-
 - `--resume` re-executes only what the previous run of this lane over the IDENTICAL tree did not
   pass. `--reuse` carries a prior pass of any test declaring `inputs = {…}` whose inputs are
   byte-identical, across trees. Both record carried leaves as `reused` (with the run that executed

@@ -233,6 +233,83 @@ fn install_remind(lua: &Lua, prova: &Table, col: &SharedCollector) -> mlua::Resu
     Ok(())
 }
 
+/// `prova.retry`, a part of [`install_utilities`].
+fn install_retry(lua: &Lua, prova: &Table) -> mlua::Result<()> {
+    // prova.retry(fn, { timeout = "30s", every = "500ms", message? }) — call `fn` until it returns a
+    // truthy value (raising is treated as "not yet"), or the deadline elapses. Returns the value. An answer
+    // that comes past the deadline fails, saying how late it was: a test that states a bound is held to it.
+    // An attempt in flight is never cut, so its own call needs its own, shorter bound.
+    // Replaces the hand-rolled `for _=1,N do pcall(...) sleep end` readiness loop; the common case is
+    // waiting for a freshly-provisioned dependency to accept connections.
+    prova.set(
+        "retry",
+        lua.create_async_function(|_, (f, opts): (Function, Option<Table>)| async move {
+            let mut timeout = Duration::from_secs(30);
+            let mut every = Duration::from_millis(500);
+            let mut message: Option<String> = None;
+            if let Some(opts) = &opts {
+                if let Some(s) = opts.get::<Option<String>>("timeout")? {
+                    timeout = crate::model::require_duration("prova.retry", "timeout", &s)
+                        .map_err(mlua::Error::RuntimeError)?;
+                }
+                if let Some(s) = opts.get::<Option<String>>("every")? {
+                    every = crate::model::require_duration("prova.retry", "every", &s)
+                        .map_err(mlua::Error::RuntimeError)?;
+                }
+                message = opts.get::<Option<String>>("message")?;
+            }
+            let began = Instant::now();
+            let deadline = began + timeout;
+            // No initializer: every arm of the match below that reaches the deadline check
+            // assigns it, and rustc's definite-assignment analysis proves that.
+            let mut last_err: Option<String>;
+            loop {
+                match f.call_async::<Value>(()).await {
+                    // A zero timeout asks for one look, whose answer is always past it.
+                    Ok(v) if truthy(&v) && (timeout.is_zero() || Instant::now() <= deadline) => return Ok(v),
+                    Ok(v) if truthy(&v) => {
+                        let base = message.map(|m| format!("{m}: ")).unwrap_or_default();
+                        return Err(mlua::Error::RuntimeError(format!(
+                            "{base}prova.retry: the condition was met only after {:.1?}, past its timeout of \
+                             {timeout:?}: the attempt in flight outlasted it. Give the call inside a shorter timeout \
+                             of its own, or raise retry's",
+                            began.elapsed()
+                        )));
+                    }
+                    // A falsy return is "not ready" — and it CLEARS any earlier error. Without this,
+                    // `last_err` is sticky: a closure that raised at second 1 and merely returned nil
+                    // thereafter reports that stale error at the deadline, describing a state that
+                    // stopped being true long ago. (Measured in the wild: it sent a caller off
+                    // "fixing" a system that was already correct.)
+                    Ok(_) => last_err = None,
+                    Err(e) => last_err = Some(e.to_string()),
+                }
+                // Never a whole `every` past the deadline, where an answer no longer counts: the looks close in on it,
+                // so a condition met just before it is still seen.
+                let left = deadline.saturating_duration_since(Instant::now());
+                if !left.is_zero() {
+                    tokio::time::sleep(every.min((left / 2).max(Duration::from_millis(10)))).await;
+                }
+                if Instant::now() >= deadline {
+                    let base = message.unwrap_or_else(|| format!("prova.retry: condition not met within {timeout:?}"));
+                    return Err(mlua::Error::RuntimeError(match last_err {
+                        Some(e) => format!("{base} (last error: {e})"),
+                        // Nothing raised, so the closure simply never returned anything truthy. Say
+                        // which of the two it was: "condition not met" alone reads as "the system
+                        // never got there", when the actual cause is often a closure that asserts and
+                        // forgets to return.
+                        None => format!(
+                            "{base} (the closure never returned a truthy value — `retry` waits for a \
+                             TRUTHY RETURN, so a closure that only asserts must end with `return true`)"
+                        ),
+                    }));
+                }
+            }
+        })?,
+    )?;
+    Ok(())
+}
+
 /// The async utilities: `prova.sleep` and `prova.retry`.
 fn install_utilities(lua: &Lua, prova: &Table) -> mlua::Result<()> {
     // prova.infra(msg) — fail this node for a cause in the environment, not the code under proof (a
@@ -320,78 +397,7 @@ fn install_utilities(lua: &Lua, prova: &Table) -> mlua::Result<()> {
         })?,
     )?;
 
-    // prova.retry(fn, { timeout = "30s", every = "500ms", message? }) — call `fn` until it returns a
-    // truthy value (raising is treated as "not yet"), or the deadline elapses. Returns the value. An answer
-    // that comes past the deadline fails, saying how late it was: a test that states a bound is held to it.
-    // An attempt in flight is never cut, so its own call needs its own, shorter bound.
-    // Replaces the hand-rolled `for _=1,N do pcall(...) sleep end` readiness loop; the common case is
-    // waiting for a freshly-provisioned dependency to accept connections.
-    prova.set(
-        "retry",
-        lua.create_async_function(|_, (f, opts): (Function, Option<Table>)| async move {
-            let mut timeout = Duration::from_secs(30);
-            let mut every = Duration::from_millis(500);
-            let mut message: Option<String> = None;
-            if let Some(opts) = &opts {
-                if let Some(s) = opts.get::<Option<String>>("timeout")? {
-                    timeout = crate::model::require_duration("prova.retry", "timeout", &s)
-                        .map_err(mlua::Error::RuntimeError)?;
-                }
-                if let Some(s) = opts.get::<Option<String>>("every")? {
-                    every = crate::model::require_duration("prova.retry", "every", &s)
-                        .map_err(mlua::Error::RuntimeError)?;
-                }
-                message = opts.get::<Option<String>>("message")?;
-            }
-            let began = Instant::now();
-            let deadline = began + timeout;
-            // No initializer: every arm of the match below that reaches the deadline check
-            // assigns it, and rustc's definite-assignment analysis proves that.
-            let mut last_err: Option<String>;
-            loop {
-                match f.call_async::<Value>(()).await {
-                    // A zero timeout asks for one look, whose answer is always past it.
-                    Ok(v) if truthy(&v) && (timeout.is_zero() || Instant::now() <= deadline) => return Ok(v),
-                    Ok(v) if truthy(&v) => {
-                        let base = message.map(|m| format!("{m}: ")).unwrap_or_default();
-                        return Err(mlua::Error::RuntimeError(format!(
-                            "{base}prova.retry: the condition was met only after {:.1?}, past its timeout of \
-                             {timeout:?}: the attempt in flight outlasted it. Give the call inside a shorter timeout \
-                             of its own, or raise retry's",
-                            began.elapsed()
-                        )));
-                    }
-                    // A falsy return is "not ready" — and it CLEARS any earlier error. Without this,
-                    // `last_err` is sticky: a closure that raised at second 1 and merely returned nil
-                    // thereafter reports that stale error at the deadline, describing a state that
-                    // stopped being true long ago. (Measured in the wild: it sent a caller off
-                    // "fixing" a system that was already correct.)
-                    Ok(_) => last_err = None,
-                    Err(e) => last_err = Some(e.to_string()),
-                }
-                // Never a whole `every` past the deadline, where an answer no longer counts: the looks close in on it,
-                // so a condition met just before it is still seen.
-                let left = deadline.saturating_duration_since(Instant::now());
-                if !left.is_zero() {
-                    tokio::time::sleep(every.min((left / 2).max(Duration::from_millis(10)))).await;
-                }
-                if Instant::now() >= deadline {
-                    let base = message.unwrap_or_else(|| format!("prova.retry: condition not met within {timeout:?}"));
-                    return Err(mlua::Error::RuntimeError(match last_err {
-                        Some(e) => format!("{base} (last error: {e})"),
-                        // Nothing raised, so the closure simply never returned anything truthy. Say
-                        // which of the two it was: "condition not met" alone reads as "the system
-                        // never got there", when the actual cause is often a closure that asserts and
-                        // forgets to return.
-                        None => format!(
-                            "{base} (the closure never returned a truthy value — `retry` waits for a \
-                             TRUTHY RETURN, so a closure that only asserts must end with `return true`)"
-                        ),
-                    }));
-                }
-            }
-        })?,
-    )?;
+    install_retry(lua, prova)?;
     Ok(())
 }
 
