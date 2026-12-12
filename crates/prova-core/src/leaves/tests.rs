@@ -1,0 +1,109 @@
+use super::*;
+
+fn proc(pid: i32, parent: u64, group: i32) -> Proc {
+    Proc {
+        pid,
+        id: 1000 + u64::from(pid.unsigned_abs()),
+        parent: Some(parent),
+        group,
+        command: format!("c{pid}"),
+        marks: None,
+    }
+}
+
+fn known() -> Known {
+    let mut known = Known::new("aa".into());
+    known.commands = vec!["first".into(), "second".into()];
+    known
+}
+
+fn pids(known: &Known, procs: &[Proc], leaves: &Leaves) -> Vec<(i32, Option<String>)> {
+    known.survivors(procs, leaves).into_iter().map(|s| (s.pid, s.from)).collect()
+}
+
+#[test]
+fn a_marked_process_is_this_runs_wherever_it_moved_and_another_runs_isnt() {
+    let marked = |pid, marks: &str| Proc { marks: Some(marks.into()), ..proc(pid, 1, pid) };
+    let procs = [
+        marked(1, "aa:1"),
+        marked(2, "outer:4,aa:0"),
+        marked(3, "aa:0,inner:7"),
+        marked(4, "aab:0"),
+        marked(5, "bb:0"),
+    ];
+    let said = |s: &str| Some(s.to_string());
+    assert_eq!(
+        pids(&known(), &procs, &Leaves::default()),
+        [(1, said("second")), (2, said("first")), (3, said("first"))]
+    );
+}
+
+#[test]
+fn an_unmarked_one_is_found_by_the_group_held_or_by_the_identity_left_in_it() {
+    let mut known = known();
+    known.groups.insert(70, Some(1));
+    known.left.insert(1005, None);
+    let procs = [proc(70, 1, 70), proc(71, 1, 70), proc(5, 1, 60), proc(6, 1, 60)];
+    let second = Some("second".to_string());
+    assert_eq!(pids(&known, &procs, &Leaves::default()), [(70, second.clone()), (71, second), (5, None)]);
+}
+
+#[test]
+fn what_descends_from_a_survivor_is_one_however_deep_and_however_listed() {
+    let mut known = known();
+    known.left.insert(1001, Some(0));
+    let procs = [proc(3, 1002, 3), proc(2, 1001, 2), proc(1, 1, 1), proc(9, 1, 9)];
+    let first = Some("first".to_string());
+    assert_eq!(pids(&known, &procs, &Leaves::default()), [(3, first.clone()), (2, first.clone()), (1, first)]);
+}
+
+#[test]
+fn one_excepted_by_its_words_is_not_said_and_what_it_started_still_is() {
+    let mut known = known();
+    known.left.insert(1001, None);
+    let mut daemon = proc(1, 1, 1);
+    daemon.command = "java -cp x org.GradleDaemon 8".into();
+    let leaves = Leaves { may_outlive: [("GradleDaemon".to_string(), "shared".to_string())].into() };
+    assert_eq!(pids(&known, &[daemon, proc(2, 1001, 2)], &leaves), [(2, None)]);
+}
+
+#[test]
+fn a_look_waits_for_the_bound_and_unread_is_never_nothing() {
+    let start = Instant::now();
+    let (settling, late) = (Settling::new(start), start + SETTLES_WITHIN);
+    let left = vec![Survivor { pid: 1, command: "c".into(), from: None }];
+    assert_eq!(settling.look(Ok(Vec::new()), start), Then::Nothing);
+    assert_eq!(settling.look(Ok(left.clone()), start), Then::Look);
+    assert_eq!(settling.look(Ok(left.clone()), late), Then::Left(left));
+    assert_eq!(settling.look(Err("no".into()), start), Then::Look);
+    assert_eq!(settling.look(Err("no".into()), late), Then::Unread("no".into()));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_kernels_argument_block_reads_as_the_command_and_the_marks() {
+    let mut block = 2i32.to_ne_bytes().to_vec();
+    block.extend(b"/bin/x\0\0\0\0x\0PROVA_RUN_MARKS=an:argument\0A=1\0PROVA_RUN_MARKS=aa:1\0\0");
+    let read = host::read_args(&block).expect("read");
+    assert_eq!(read, ("x PROVA_RUN_MARKS=an:argument".to_string(), Some("aa:1".to_string())));
+    assert_eq!(host::read_args(&block[..3]), None);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_stat_line_reads_past_a_name_that_holds_brackets() {
+    let stat = "7 (a) b) S 1 70 70 0 -1 4194560 1 2 3 4 5 6 7 8 20 0 1 0 900 1 2";
+    assert_eq!(host::read_stat(stat), Some(('S', 70, 900)));
+}
+
+#[test]
+fn this_process_is_read_with_its_group_and_command() {
+    if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        return;
+    }
+    let me = i32::try_from(std::process::id()).expect("a pid");
+    let procs = host::processes().expect("read");
+    let mine = procs.iter().find(|p| p.pid == me).expect("this process is listed");
+    assert!(mine.command.contains("prova_core"), "{mine:?}");
+    assert!(host::in_group(mine.group).contains(&mine.id), "its group lists it");
+}

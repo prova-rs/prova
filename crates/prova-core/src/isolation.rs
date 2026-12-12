@@ -18,6 +18,31 @@ pub struct Isolation {
     pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub unless: Option<String>,
+    /// The run is red when a process it started still runs after its last teardown ([`crate::leaves`]). `unless`
+    /// doesn't turn it off: a live lane leaves nothing either.
+    #[serde(default)]
+    pub leaves_nothing: bool,
+    /// What may, by words of its command line, each with why.
+    #[serde(default)]
+    pub may_outlive: BTreeMap<String, String>,
+}
+
+impl Isolation {
+    /// What a run of this project may leave running, when it asks to be held to it.
+    ///
+    /// # Errors
+    /// An exception that says no words or no reason, or one with nothing to except it from.
+    pub fn leaves(&self) -> Result<Option<crate::leaves::Leaves>, String> {
+        if let Some((words, _)) = self.may_outlive.iter().find(|(k, v)| k.trim().is_empty() || v.trim().is_empty()) {
+            return Err(format!(
+                "[isolation.may_outlive] {words:?}: give the words of its command line, and why it may outlive a run"
+            ));
+        }
+        if !self.leaves_nothing && !self.may_outlive.is_empty() {
+            return Err("[isolation.may_outlive] excepts nothing: leaves_nothing isn't set in [isolation]".to_string());
+        }
+        Ok(self.leaves_nothing.then(|| crate::leaves::Leaves { may_outlive: self.may_outlive.clone() }))
+    }
 }
 
 static APPLIED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());

@@ -25,6 +25,7 @@ pub mod isolation;
 pub mod lanes;
 pub mod layout;
 pub mod lease;
+pub mod leaves;
 pub mod ledger;
 pub mod locks;
 pub mod model;

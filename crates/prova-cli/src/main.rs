@@ -960,6 +960,8 @@ fn store_last_failed(home: &Option<home::Home>, failed: &[String]) {
     let Some(home) = home.as_ref() else {
         return;
     };
+    // The run's own leaf is no node to select: alone, the next `--last-failed` runs everything, which is what asks it.
+    let failed: Vec<&String> = failed.iter().filter(|path| *path != prova_core::leaves::ROW).collect();
     if failed.is_empty() {
         // Nothing failed: drop the record but leave the directory. Recreating it on every red run
         // would churn the `.gitignore` write for no gain.
@@ -972,7 +974,7 @@ fn store_last_failed(home: &Option<home::Home>, failed: &[String]) {
     let Ok(dir) = var::dir(home) else {
         return;
     };
-    if let Ok(text) = serde_json::to_string_pretty(failed) {
+    if let Ok(text) = serde_json::to_string_pretty(&failed) {
         let _ = std::fs::write(dir.join(LAST_FAILED), text);
     }
 }

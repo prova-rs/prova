@@ -495,7 +495,10 @@ impl HumanReporter {
                 if let Some(m) = &f.message {
                     write_message(out, "        ", m);
                 }
-                let _ = writeln!(out, "        {DIM}rerun: prova --node {:?}{DIM:#}", f.path);
+                // The run's own leaf is no node: only the run again asks it.
+                if f.path != prova_core::leaves::ROW {
+                    let _ = writeln!(out, "        {DIM}rerun: prova --node {:?}{DIM:#}", f.path);
+                }
             }
         }
         // The flake recap: every flake named, with the run that failed it, the run that passed it,

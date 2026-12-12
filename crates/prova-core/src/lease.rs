@@ -70,23 +70,28 @@ mod imp {
 pub struct Lease {
     #[cfg_attr(not(unix), allow(dead_code))]
     pid: Option<u32>,
+    /// The same group, held for the run's own account of what it left ([`crate::leaves`]).
+    _group: Option<crate::leaves::Group>,
 }
 
 impl Lease {
     /// Lease the group led by `pid` (a child spawned with `process_group(0)`, so its pid IS its
     /// pgid). No-ops — returning an inert guard — when detached, on non-unix, or if the reaper
     /// could not spawn.
-    pub fn register(pid: Option<u32>) -> Lease {
+    pub(crate) fn register(command: &tokio::process::Command, pid: Option<u32>) -> Lease {
+        let marks =
+            command.as_std().get_envs().find(|(k, _)| *k == crate::leaves::MARKS_ENV).and_then(|(_, v)| v?.to_str());
+        let group = crate::leaves::Group::hold(pid, marks);
         #[cfg(unix)]
         if ENABLED.load(Ordering::Relaxed) {
             if let Some(p) = pid {
                 if imp::send(&format!("+{p}")) {
-                    return Lease { pid: Some(p) };
+                    return Lease { pid: Some(p), _group: group };
                 }
             }
         }
         let _ = pid;
-        Lease { pid: None }
+        Lease { pid: None, _group: group }
     }
 }
 

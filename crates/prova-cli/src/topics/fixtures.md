@@ -49,6 +49,8 @@ failure.
 - Never tear down manually in the test body — that is what the scope is for.
 - A fixture that only performs an action (no value) is a smell: make the action part of the
   fixture that owns the resource it acts on.
+- What a run starts ends with the run. `[isolation] leaves_nothing = true` in the manifest holds it to that: a
+  process still running after the last teardown is red by name (`[isolation.may_outlive]` excepts one, with why).
 - Suite = one Lua state = the parallelism unit; `--jobs` can never change what a run means.
 
 See also: `prova learn doubles` (stand-ins) · `prova learn topologies` (the whole environment) ·

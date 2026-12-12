@@ -368,6 +368,9 @@ pub struct RunConfig {
     /// leaf carrying a `switch` not in this set is held back from the run, deselected-not-skipped
     /// (docs/design/manifest.md#switches-not-env-capabilities).
     pub switches: std::collections::BTreeSet<String>,
+    /// `[isolation] leaves_nothing`: what this run may leave running, when its project holds it to that
+    /// ([`crate::leaves`]). `None` watches nothing and marks no child.
+    pub leaves: Option<crate::leaves::Leaves>,
     /// Where activity during a blocking pause is reported (see [`crate::progress`]). Deliberately
     /// here rather than on the reporter: activity is stderr-only and ephemeral, while the reporter
     /// carries durable results to stdout. Defaults to a silent sink, so a library consumer or a test
@@ -482,6 +485,7 @@ impl Default for RunConfig {
             resumed_from: None,
             timeout_cap: None,
             print_to_stderr: false,
+            leaves: None,
             switches: std::collections::BTreeSet::new(),
             conducts: ConductRegistry::default(),
             progress: std::sync::Arc::new(crate::progress::NullProgress),
@@ -548,6 +552,12 @@ impl RunConfig {
     /// Enable snapshot-update mode (`--update-snapshots`): `matches_snapshot` (re)writes `.snap` files.
     pub fn with_update_snapshots(mut self, update: bool) -> Self {
         self.update_snapshots = update;
+        self
+    }
+
+    /// Hold the run to leaving no process behind, less what `leaves` excepts ([`crate::leaves`]).
+    pub fn with_leaves(mut self, leaves: Option<crate::leaves::Leaves>) -> Self {
+        self.leaves = leaves;
         self
     }
 
