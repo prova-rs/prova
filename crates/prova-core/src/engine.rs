@@ -333,8 +333,9 @@ pub struct RunConfig {
     /// this lane over the identical tree already produced. The caller owns that matching (tree,
     /// binary, selection); the engine only keeps these leaves from executing — unless a leaf that
     /// does execute depends on one, which then runs too — and names them in
-    /// [`Summary::reused_paths`] instead of `deselected_paths`: they are evidence, not absence.
-    pub reuse: std::collections::BTreeSet<String>,
+    /// [`Summary::reused_paths`] instead of `deselected_paths`: they are evidence, not absence. Each names the run that
+    /// executed it, said on its [`Event::NodeReused`].
+    pub reuse: BTreeMap<String, String>,
     /// Input-keyed reuse (docs/plans/resume.md#phase-2): where passes are filed by input key and
     /// whether this run may carry them (`--reuse`). `None`: no store, so no keys are computed.
     pub input_reuse: Option<crate::reuse::InputReuse>,
@@ -472,7 +473,7 @@ impl Default for RunConfig {
             proofs_only: false,
             falsify: false,
             planted: false,
-            reuse: std::collections::BTreeSet::new(),
+            reuse: BTreeMap::new(),
             input_reuse: None,
             conduct_cache: None,
             build_modules: BuildModules::default(),
@@ -591,8 +592,9 @@ impl RunConfig {
         self.falsify && !self.planted
     }
 
-    /// Carry these file-qualified passes forward instead of executing them (`--resume`).
-    pub fn with_reuse(mut self, reuse: impl IntoIterator<Item = String>) -> Self {
+    /// Carry these file-qualified passes forward instead of executing them (`--resume`), each with the run that
+    /// executed it.
+    pub fn with_reuse(mut self, reuse: impl IntoIterator<Item = (String, String)>) -> Self {
         self.reuse = reuse.into_iter().collect();
         self
     }
@@ -1228,10 +1230,27 @@ fn execute_collected(
         // Input-keyed reuse joins the same filter, so dependency closure and flow atomicity hold
         // for it exactly as for `--resume`; which kind carried a leaf is kept apart for the record.
         let (input_keys, offered_by_inputs) = plan_input_reuse(&plan, &col.file_paths, config);
-        let mut offered = config.reuse.clone();
-        offered.extend(offered_by_inputs.keys().cloned());
+        let offered = config.reuse.keys().chain(offered_by_inputs.keys()).cloned().collect();
+        let said = if config.reuse.is_empty() && offered_by_inputs.is_empty() {
+            BTreeMap::new()
+        } else {
+            carried_leaves(&plan, &col.file_paths)
+        };
         let (plan, _reused_leaves, reused) = apply_reuse_filter(plan, &offered, &col.file_paths);
         let reused = qualify_all(reused, &col.file_paths);
+        for path in &reused {
+            let by_inputs = offered_by_inputs.get(path);
+            if let (Some(leaf), Some(from)) = (said.get(path), by_inputs.or_else(|| config.reuse.get(path))) {
+                reporter.event(&Event::NodeReused {
+                    path: &leaf.path,
+                    from,
+                    by_inputs: by_inputs.is_some(),
+                    file: leaf.file.as_deref(),
+                    line: leaf.line,
+                    tags: &leaf.tags,
+                });
+            }
+        }
         let pulled_in = qualify_all(pulled_in(&plan), &col.file_paths);
         let reused_inputs: BTreeMap<String, String> =
             reused.iter().filter_map(|p| offered_by_inputs.get(p).map(|from| (p.clone(), from.clone()))).collect();

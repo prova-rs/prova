@@ -27,7 +27,7 @@ local function bump(name)
   return n + 1
 end
 
-prova.test("keyed", { inputs = { "src/a.txt" } }, function(t)
+prova.test("keyed", { inputs = { "src/a.txt" }, tags = { "claim:x/keyed" } }, function(t)
   bump("keyed")
   t:expect(fs.read(prova.root .. "/src/a.txt")):contains("alpha")
 end)
@@ -91,9 +91,19 @@ prova.test("an input-declaring pass is carried across an unrelated edit, and onl
   local second_id = rec.run_id
 
   -- Reuse of a reuse keeps each pass's ORIGIN: the run that executed it.
-  local again = run(sb.pkg, "--reuse")
-  t:expect(again.stdout):contains("2 reused (inputs unchanged)")
+  local again = run(sb.pkg, "--reuse --format json")
+  local said
+  for line in again.stdout:gmatch("[^\n]+") do
+    local ok, e = pcall(json.decode, line)
+    if ok and type(e) == "table" and e.path == "keyed" then said = e end
+  end
+  t:expect(said ~= nil, "the stream says the carried leaf:\n" .. again.stdout):is_true()
+  t:expect(said.type):equals("node_reused")
+  t:expect(said.warrant, "carried by its inputs, not the tree"):equals("inputs")
+  t:expect(said.from, "and the run that executed it"):equals(first_id)
   rec = record(sb)
+  t:expect(rec.summary.reused_inputs, "both carried"):equals(2)
+  t:expect((rec.claims["x/keyed"] or {}).verdict, "its claim still counts"):equals("proven")
   t:expect(rec.reused_from["widget_test › keyed"], "still the first run"):equals(first_id)
   t:expect(rec.reused_from["widget_test › flaky"], "the run where it went green"):equals(second_id)
 

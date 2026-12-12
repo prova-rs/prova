@@ -82,6 +82,60 @@ prova.test("a resume executes only what did not pass, and carries the rest forwa
   t:expect(rec.summary.reused, "and counted apart from passed"):equals(2)
 end)
 
+-- Herald signs a release on a gate's record and its JSON stream, and resumes one that only the host failed (R m/87036).
+prova.test("a resumed run answers for every leaf: each carried one is said with its run, and its claims still count", {
+  proves = "a claim proven only by carried leaves vanished from the record, and the JSON stream never named them",
+  requires = { "git" },
+}, function(t)
+  local pkg, marker = t:tempdir("whole") .. "/pkg", t:tempdir("marker") .. "/ready"
+  fs.write(pkg .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(pkg .. "/proofs/claims_test.lua", string.format([[
+prova.test("one", { tags = { "claim:x/one" } }, function(t) t:expect(1):equals(1) end)
+prova.flow("steps", { tags = { "claim:x/flow" } }, function(f)
+  f:step("first", function(t) t:expect(1):equals(1) end)
+  f:step("second", function(t) t:expect(1):equals(1) end)
+end)
+prova.test("needs the host", { tags = { "claim:x/two" } }, function(t)
+  if not fs.exists(%q) then prova.infra("the host was busy") end
+  t:expect(1):equals(1)
+end)
+]], marker))
+  shell.run({ "git", "init", "-q" }, { cwd = pkg, check = true })
+  shell.run({ "git", "add", "-A" }, { cwd = pkg, check = true })
+  local function go(...)
+    return shell.run({ prova.bin, ... }, { cwd = pkg, env = { PROVA_VAR_DIR = "" } })
+  end
+  local function last() return json.decode(fs.read(pkg .. "/.prova/var/last-run.json")) end
+
+  t:expect(go().code, "only the host failed it"):equals(2)
+  local origin = last()
+  t:expect(origin.claims["x/one"].verdict):equals("proven")
+  t:expect(origin.claims["x/two"].verdict, "judged by nothing yet"):equals("unjudged")
+
+  fs.write(marker, "")
+  local r = go("--resume", "--format", "json")
+  t:expect(r.code, r.stderr):equals(0)
+  local said = {}
+  for line in r.stdout:gmatch("[^\n]+") do
+    local e = json.decode(line)
+    if e.type == "node_reused" or e.type == "node_finished" then said[e.path] = e end
+  end
+  for _, path in ipairs({ "one", "steps › first", "steps › second" }) do
+    local e = said[path] or {}
+    t:expect(e.type, path .. " is carried, never said to have run"):equals("node_reused")
+    t:expect(e.from, path .. " names the run that executed it"):equals(origin.run_id)
+    t:expect(e.warrant):equals("same-tree")
+  end
+  t:expect(said["one"].tags[1], "its tags, as a finished leaf says them"):equals("claim:x/one")
+  t:expect(said["needs the host"].type, "what the host failed ran"):equals("node_finished")
+
+  local rec = last()
+  for _, claim in ipairs({ "x/one", "x/flow", "x/two" }) do
+    t:expect((rec.claims[claim] or {}).verdict, claim .. " in the resumed record"):equals("proven")
+  end
+  t:expect(#rec.claims["x/flow"].proofs, "by both its steps"):equals(2)
+end)
+
 prova.test("a conduct sees its own run id, and — only when resuming — the run it resumes", {
   requires = { "git" },
 }, function(t)

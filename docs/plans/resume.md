@@ -49,8 +49,12 @@ same lane over the same tree. Every other leaf is **reused**.
 - **What the record says.** A reused leaf is `Executed::Reused { from: <run_id> }`. `attest`
   counts it as evidence, because the same tree produced it. The summary gains `reused`, and the
   console prints `N reused from run <id> (same tree)`. A resumed record is COMPLETE (every leaf
-  has an outcome), so a resume of a resume works, and each reused row keeps the run that first
+  has an outcome, and each claim is judged over its carried leaves too), so a resume of a resume works, and each reused row keeps the run that first
   executed it.
+- **What the JSON stream says** (2026-12-12). Each carried leaf is a `node_reused` event, sent before anything
+  executes: `{path, outcome: "reused", from, warrant: "same-tree" | "inputs", file, line, tags}`. It is never a
+  `node_finished`, so a reader that doesn't know it can't count it as a pass this run made. A conduct's deputed
+  cases stay in the record of the run `from` names: a carried leaf conducts nothing, so this run adopts none.
 - **What a resume refuses to do.** It will not update baselines (`--update-baseline`), since a
   reused leaf took no measurement. It does not re-evaluate reminders, carrying the prior rows
   forward as a narrowed run does.

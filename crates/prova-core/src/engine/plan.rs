@@ -403,6 +403,32 @@ pub(super) fn apply_reuse_filter(
     narrow_plan(plan, keep)
 }
 
+/// What a carried leaf's event says of it: [`narrow_plan`] hands back only paths, and a carried leaf never runs.
+pub(super) struct CarriedLeaf {
+    pub(super) path: String,
+    pub(super) file: Option<String>,
+    pub(super) line: Option<u32>,
+    pub(super) tags: Vec<String>,
+}
+
+/// Every leaf of `plan` by its file-qualified path, read before the reuse filter drops the ones it carries.
+pub(super) fn carried_leaves(plan: &Plan, file_paths: &[PathBuf]) -> BTreeMap<String, CarriedLeaf> {
+    plan.leaves
+        .iter()
+        .flat_map(|l| l.unit.items())
+        .map(|item| {
+            let file = file_paths.get(item.file).map(PathBuf::as_path);
+            let leaf = CarriedLeaf {
+                path: item.path.clone(),
+                file: file.map(|f| f.to_string_lossy().into_owned()),
+                line: item.line,
+                tags: item.tags.clone(),
+            };
+            (qualify_leaf_path(&item.path, file), leaf)
+        })
+        .collect()
+}
+
 /// Input-keyed reuse, planned (docs/plans/resume.md#phase-2): the reuse key of every item of every
 /// leaf that declares `inputs` (file-qualified path → key), and — under `--reuse` — the ones with a
 /// filed pass (path → the run that executed it). Keys are computed against the package root, so a
@@ -457,8 +483,11 @@ pub(super) fn plan_input_reuse(
             keys.insert(path, if reads { format!("{key}{}", crate::reuse::READS_SUFFIX) } else { key });
         }
     }
-    let carried =
-        if ir.carry { crate::reuse::carried(ir.store.as_ref(), root, &keys, &config.reuse) } else { BTreeMap::new() };
+    let carried = if ir.carry {
+        crate::reuse::carried(ir.store.as_ref(), root, &keys, &config.reuse.keys().cloned().collect())
+    } else {
+        BTreeMap::new()
+    };
     (keys, carried)
 }
 

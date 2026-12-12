@@ -857,6 +857,15 @@ struct FailureRecorder {
     claims: std::collections::BTreeMap<String, Vec<String>>,
 }
 
+impl FailureRecorder {
+    /// Note that the leaf at `key` speaks for each claim its `tags` name.
+    fn speaks_for(&mut self, key: &str, tags: &[String]) {
+        for claim in tags.iter().filter_map(|tag| prova_core::ledger::claim_of(tag)) {
+            self.claims.entry(claim.to_string()).or_default().push(key.to_string());
+        }
+    }
+}
+
 impl Reporter for FailureRecorder {
     fn event(&mut self, event: &prova_core::Event) {
         // The run's end: judge the deputed account, and hand the sinks a summary that counts the
@@ -869,13 +878,16 @@ impl Reporter for FailureRecorder {
             self.inner.event(&prova_core::Event::RunFinished { summary: &summary });
             return;
         }
+        // A carried leaf speaks for its claims as it did in the run that executed it: the record's `executed` says it
+        // was reused, and a claim none of whose leaves ran here is still proven by them (R m/87036).
+        if let prova_core::Event::NodeReused { path, file, tags, .. } = event {
+            self.speaks_for(&record::qualified(path, *file), tags);
+        }
         if let prova_core::Event::NodeFinished { path, outcome, message, file, line, infra, tags, .. } = event {
             // `--last-failed` re-selects with `--node`, which matches the raw path; the record is
             // keyed on the file-qualified one, so two files' same-named tests stay distinct.
             let key = record::qualified(path, *file);
-            for claim in tags.iter().filter_map(|tag| prova_core::ledger::claim_of(tag)) {
-                self.claims.entry(claim.to_string()).or_default().push(key.clone());
-            }
+            self.speaks_for(&key, tags);
             let mut row = journal::Row {
                 path: key.clone(),
                 outcome: outcome.as_str().to_string(),

@@ -186,7 +186,7 @@ pub(super) fn plan_journal(
     };
     let history = flake_history(h, &key, &tree, &binary);
     let run_id = journal::new_run_id();
-    *config = std::mem::take(config).with_reuse(reuse.keys().cloned()).with_run_identity(run_id.clone(), resumed_from);
+    *config = std::mem::take(config).with_reuse(reuse.clone()).with_run_identity(run_id.clone(), resumed_from);
     Ok(Some(JournalPlan {
         header: journal::Header {
             schema: 1,

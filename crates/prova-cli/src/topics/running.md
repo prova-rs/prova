@@ -37,7 +37,8 @@ classes on one line ("switched off: ut (3) …"). Exact `--node` implies the thr
 ## Output for machines
 
 - `--format json` — JSONL events (node_started/node_finished with outcomes AND the test's
-  `file`/`line`) for closing the loop without scraping.
+  `file`/`line`) for closing the loop without scraping. A leaf carried by `--resume` or `--reuse`
+  is a `node_reused` naming the run that executed it (`from`), never a `node_finished`.
 - `--format tap` · `--junit results.xml` (composes with any format; manifest `[run] junit =
   "path"` does the same with no flag) for CI dashboards.
 - Inside GitHub Actions, failures auto-emit `::error file=,line=` PR annotations and a

@@ -435,6 +435,21 @@ pub enum Event<'a> {
         was: i64,
         now: i64,
     },
+    /// A leaf this run carried instead of executing (`--resume`, `--reuse`): its pass stands from the run `from` names.
+    /// Sent for each one before anything executes, so a reader of the stream holds every leaf the run answers for. An
+    /// event of its own, never a `NodeFinished`: nothing ran here, and a reader that does not know it must not count it
+    /// as a pass this run made.
+    NodeReused {
+        path: &'a str,
+        /// The run that executed it: the origin, through any chain of resumes.
+        from: &'a str,
+        /// Carried because its declared inputs are unchanged (`--reuse`); otherwise over the identical tree (`--resume`).
+        by_inputs: bool,
+        file: Option<&'a str>,
+        line: Option<u32>,
+        /// Its effective tags, as `NodeFinished` says them, so a carried claim is counted by its tag too.
+        tags: &'a [String],
+    },
     NodeFinished {
         path: &'a str,
         outcome: Outcome,
@@ -600,6 +615,16 @@ pub fn event_to_json(event: &Event) -> serde_json::Value {
         Event::Advised { path, family, was, now } => {
             json!({ "type": "advice", "path": path, "family": family, "was": was, "now": now })
         }
+        Event::NodeReused { path, from, by_inputs, file, line, tags } => json!({
+            "type": "node_reused",
+            "path": path,
+            "outcome": "reused",
+            "from": from,
+            "warrant": if *by_inputs { "inputs" } else { "same-tree" },
+            "file": file,
+            "line": line,
+            "tags": tags,
+        }),
         Event::NodeFinished {
             path,
             outcome,
