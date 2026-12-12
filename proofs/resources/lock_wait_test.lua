@@ -10,7 +10,7 @@
 -- (`prova lock`, machine-scoped so two independent packages contend). A hold ends once the waiter has
 -- said it waits, never after a fixed time, so no assertion depends on how fast a process starts.
 
-local locks = require("held_lock")
+local locks = require("strays.held_lock")
 local function token(t, suffix) return locks.token(t, "provawait", suffix) end
 
 -- Named, because the test below builds TWO sandboxes — a contended run and a quiet one — and

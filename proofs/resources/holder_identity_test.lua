@@ -8,7 +8,7 @@
 -- supervision is docs/design/agent-ergonomics.md#a-hung-holder-never-releases, still open — and a
 -- proof implying otherwise would be worse than no proof.
 
-local locks = require("held_lock")
+local locks = require("strays.held_lock")
 local pat, survey, holder = locks.pat, locks.survey, locks.hold
 local function token(t, suffix) return locks.token(t, "provahold", suffix) end
 
