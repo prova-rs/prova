@@ -33,6 +33,7 @@ classes on one line ("switched off: ut (3) …"). Exact `--node` implies the thr
 | 2 | the host or the runtime, not the change: a `must_run` guarantee unmet (broken environment ≠ skipped test), an I/O or runtime failure (a report that can't be written, a child that won't start, a fetch that failed) Pace and retry |
 | 70 | prova's own bug (sysexits `EX_SOFTWARE`), an uncaught panic in `main` included (printed as Rust prints it, then named; a panic a site joins or catches stays that site's): reported to prova's owner, never blamed on the change |
 | 78 | prova's own usage or configuration error (sysexits `EX_CONFIG`): no `prova.toml` where one is needed, a manifest that doesn't read, an unknown profile, flag, topic or name, a malformed `must_run` expression, a package source that names both `path` and `git`, a selection that matched nothing, a `--resume` with nothing to resume. The change's (or the caller's) fault: nothing on the host fixes it |
+| 141 | whoever read the output closed it (`prova locks \| head -1`): quiet, and never 0, since no one read a verdict |
 
 ## Output for machines
 

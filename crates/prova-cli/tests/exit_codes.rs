@@ -218,3 +218,22 @@ fn a_run_that_records_no_tree_says_why() {
     let narrow = "prova: this run records no tree: a narrowed run";
     assert!(said(&narrowed).contains(narrow), "{}", said(&narrowed));
 }
+
+/// `prova locks --machine | head -1`: the reader has gone, so prova ends quietly. It panicked in `println!` and exited
+/// 70, "prova's own bug". The reader is closed before prova starts, so the row never races a pipe's buffer.
+#[cfg(unix)]
+#[test]
+fn a_reader_that_stops_reading_ends_it_quietly() {
+    let tmp = Tmp::new("pipe");
+    let (reader, writer) = std::io::pipe().expect("a pipe");
+    drop(reader);
+    let out = Command::new(env!("CARGO_BIN_EXE_prova"))
+        .current_dir(&tmp.0)
+        .args(["locks", "--help"])
+        .stdout(writer)
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("run prova");
+    assert_eq!(code(&out), 141, "{}", said(&out));
+    assert!(!said(&out).contains("panick") && !said(&out).contains("internal error"), "quietly: {}", said(&out));
+}

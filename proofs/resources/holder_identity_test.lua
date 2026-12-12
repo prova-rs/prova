@@ -8,43 +8,9 @@
 -- supervision is docs/design/agent-ergonomics.md#a-hung-holder-never-releases, still open — and a
 -- proof implying otherwise would be worse than no proof.
 
---- A machine-wide token unique to this test, so a concurrent agent's run can never contend with
---- ours (machine locks live in a box-wide directory — a fixed name would be a shared secret).
-local function token(t, suffix)
-  return "provahold-" .. t:tempdir():match("([^/\\]+)$") .. "-" .. suffix
-end
-
---- The token, safe to embed in a Lua pattern. Tokens here are full of `-`, which is a QUANTIFIER
---- in Lua patterns, not a literal — so an unescaped token matches nothing and every assertion
---- fails for a reason that has nothing to do with locks.
-local function pat(s)
-  return (s:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0"))
-end
-
---- What `prova locks --machine` says right now.
-local function survey()
-  return shell.run({ prova.bin, "locks", "--machine" }, { merge_stderr = true, timeout = "30s" }).stdout
-end
-
---- Hold `tok` in a detached prova until `release()` is called, returning once it REALLY holds. The hold
---- ends by that event, never by a clock: at a fixed 4 s, a loaded host (a ship sweep, 2026-12-12) took longer
---- than the hold to start the next prova, so the rows read a token already released. The held command
---- gives up by itself after some minutes, so a proof killed mid-way leaves no holder behind.
-local function holder(t, tok)
-  local release = t:tempdir("release") .. "/" .. tok
-  local proc = shell.spawn({ prova.bin, "lock", tok, "--machine", "--", "sh", "-c",
-    'i=0; until [ -e "$1" ] || [ "$i" -ge 6000 ]; do i=$((i+1)); sleep 0.05; done', "held", release })
-  t:defer(function() proc:stop() end)
-  prova.retry(function()
-    return survey():match("HELD%s+" .. pat(tok)) ~= nil
-  end, { timeout = "60s", every = "100ms", message = "the holder never took " .. tok })
-  return {
-    release = function()
-      fs.write(release, "")
-      proc:wait()
-    end,
-  }
-end
+local locks = require("held_lock")
+local pat, survey, holder = locks.pat, locks.survey, locks.hold
+local function token(t, suffix) return locks.token(t, "provahold", suffix) end
 
 prova.test("`prova locks` names the pid and command behind a held token", {
   covers = "docs/design/architecture.md#a-hold-names-its-holder",
@@ -146,4 +112,19 @@ prova.test("a holder with no record reads as held, never as free", {
     { merge_stderr = true, timeout = "60s" })
   t:expect(r.stdout, "the wait says what it does know:\n" .. r.stdout):contains("unregistered holder")
   hold.release()
+end)
+
+prova.flow("a proof's machine token leaves no file behind", {
+  proves = "each run left two names per token in the box-wide directory: 4,800 on one host after nine days, every one listed and probed by `prova locks --machine`",
+}, function(f)
+  local dir, tok
+  f:step("a token is held, then let go", function(t)
+    dir, tok = locks.machine_dir(), token(t, "tidy")
+    locks.hold(t, tok).release()
+    t:expect(fs.exists(dir .. "/" .. tok .. ".lock"), "the hold made its file"):is_true()
+  end)
+  f:step("its files went with the step that took it", function(t)
+    t:expect(fs.exists(dir .. "/" .. tok .. ".lock"), "its lock file"):is_false()
+    t:expect(fs.exists(dir .. "/" .. tok .. ".holders"), "its holders"):is_false()
+  end)
 end)

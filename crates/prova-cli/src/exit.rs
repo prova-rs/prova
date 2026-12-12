@@ -12,6 +12,8 @@
 //! - [`EXIT_CONFIG`] (78, sysexits `EX_CONFIG`): prova's own usage or configuration error: no `prova.toml` where one
 //!   is needed, a manifest that doesn't read, an unknown profile, suite or module, a bad argument. The change's (or its
 //!   caller's); nothing on the host fixes it.
+//! - [`EXIT_PIPE`] (141, a shell's word for `SIGPIPE`): whoever read prova's output stopped reading (`prova locks |
+//!   head -1`). Quiet, and never 0: a run no one read to its end gave no verdict.
 
 use std::process::ExitCode;
 
@@ -23,6 +25,8 @@ pub(crate) const EXIT_HOST: u8 = 2;
 pub(crate) const EXIT_INTERNAL: u8 = 70;
 /// prova's own usage or configuration error (sysexits `EX_CONFIG`).
 pub(crate) const EXIT_CONFIG: u8 = 78;
+/// Our reader closed the pipe: what a shell reports of a command `SIGPIPE` ended (128 + 13).
+pub(crate) const EXIT_PIPE: u8 = 141;
 
 /// [`EXIT_CONFIG`] as an exit code.
 pub(crate) fn config() -> ExitCode {
@@ -48,9 +52,19 @@ pub(crate) fn number(code: ExitCode) -> u8 {
 /// `main`'s body runs under `catch_unwind`, so one that unwinds out of it exits [`EXIT_INTERNAL`] (70) rather than
 /// Rust's 101, which no caller reads. A panic someone joins or catches on purpose (a topology holder's thread in MCP,
 /// archetect's render thread, a Rust callback mlua turns into a Lua error) stays theirs: nothing here preempts it.
+///
+/// One panic is no bug: Rust ignores `SIGPIPE`, so `println!` panics once its reader is gone. That one is neither
+/// printed nor internal: prova ends quietly, [`EXIT_PIPE`].
 pub(crate) fn panics_in_main_are_internal(body: fn() -> ExitCode) -> ExitCode {
+    let says = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if !reader_gone(info.payload()) {
+            says(info);
+        }
+    }));
     match std::panic::catch_unwind(body) {
         Ok(code) => code,
+        Err(panic) if reader_gone(panic.as_ref()) => ExitCode::from(EXIT_PIPE),
         Err(_) => {
             eprintln!(
                 "prova: internal error (a panic, prova's own bug): exit {EXIT_INTERNAL}; report it to prova's owner"
@@ -58,6 +72,14 @@ pub(crate) fn panics_in_main_are_internal(body: fn() -> ExitCode) -> ExitCode {
             ExitCode::from(EXIT_INTERNAL)
         }
     }
+}
+
+/// Whether a panic is std's own `print!`/`eprint!` finding its pipe closed. Std gives it no type, only these words.
+fn reader_gone(panic: &(dyn std::any::Any + Send)) -> bool {
+    let closed = std::io::Error::from(std::io::ErrorKind::BrokenPipe).to_string();
+    panic.downcast_ref::<String>().is_some_and(|said| {
+        said.starts_with("failed printing to std") && said.to_lowercase().contains(&closed.to_lowercase())
+    })
 }
 
 /// A debug build's planted panics, so a proof plants them through the real binary: `PROVA_TEST_PANIC=main` panics in
