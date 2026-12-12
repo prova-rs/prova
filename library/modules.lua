@@ -72,6 +72,13 @@ function fs.read(path) end
 ---@param path string
 ---@param contents string
 function fs.write(path, contents) end
+--- Copy one file, its bytes and its permission bits (an executable stays one), creating parent
+--- directories as needed. A file already at `to` is replaced whole. Raises, naming the path, when
+--- `from` is absent or is a directory, or `to` is a directory: name the file to write. For a whole
+--- tree, copy each file `fs.glob` lists.
+---@param from string
+---@param to string
+function fs.copy(from, to) end
 --- Whether a file or directory exists.
 ---@param path string
 ---@return boolean

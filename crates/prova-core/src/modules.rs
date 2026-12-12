@@ -383,6 +383,14 @@ fn make_fs(lua: &Lua) -> mlua::Result<Table> {
         })?,
     )?;
 
+    fs.set(
+        "copy",
+        lua.create_function(|_, (from, to): (String, String)| {
+            copy_file(Path::new(&from), Path::new(&to))
+                .map_err(|why| mlua::Error::RuntimeError(format!("fs.copy {from:?} -> {to:?}: {why}")))
+        })?,
+    )?;
+
     // fs.glob(root, "**/*.rs") → sorted list of matching paths (as strings).
     fs.set(
         // `fs.digest(paths)` — a stable hex digest over the CONTENTS and relative paths of the
@@ -425,6 +433,40 @@ fn make_fs(lua: &Lua) -> mlua::Result<Table> {
     )?;
 
     Ok(fs)
+}
+
+/// `fs.copy(from, to)`: one file's bytes and permission bits, parents made, `to` replaced whole.
+///
+/// The copy is written beside `to` and renamed over it, never written into it: copying a file onto itself would empty
+/// it first, and macOS kills an executable whose signed bytes changed under the same inode. A refusal names its fix.
+fn copy_file(from: &Path, to: &Path) -> Result<(), String> {
+    let meta = std::fs::metadata(from).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("{} doesn't exist", from.display()),
+        _ => format!("{}: {e}", from.display()),
+    })?;
+    if meta.is_dir() {
+        return Err(format!(
+            "{} is a directory, and fs.copy copies one file: list its files with fs.glob and copy each",
+            from.display()
+        ));
+    }
+    let name = from.file_name().unwrap_or_default().to_string_lossy();
+    if to.is_dir() {
+        return Err(format!("{} is a directory: name the file to write, e.g. {}/{name}", to.display(), to.display()));
+    }
+    let Some(target) = to.file_name() else {
+        return Err(format!("{} names no file to write", to.display()));
+    };
+    let parent = to.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    // One name per copy, so two copies to one path at once never write each other's.
+    static COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nth = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let making = parent.join(format!(".{}.copy-{}-{nth}", target.to_string_lossy(), std::process::id()));
+    std::fs::copy(from, &making).and_then(|_| std::fs::rename(&making, to)).map_err(|e| {
+        let _ = std::fs::remove_file(&making);
+        format!("{}: {e}", to.display())
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
