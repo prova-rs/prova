@@ -586,6 +586,16 @@ pub struct Record {
     /// stopped, its tree is not back, or a prova from before stamps wrote it. Absent on every other run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plant: Option<PlantStamp>,
+    /// Each claim a leaf spoke for by its `claim:<id>` tag, and what it came to ([`verdicts`]; R m/83596): the one
+    /// field a reader that judges claims reads (Herald's verdict facts). Defaulted, and skipped when empty, so an
+    /// older record loads and an older reader skips it (no schema bump: it restricts nothing).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub claims: BTreeMap<String, ClaimVerdict>,
+    /// True when the run was SELECTED (`-k`, `--node`, `--tags`): a claim's leaves the selection left out never spoke,
+    /// so `claims` is honest for what ran and silent about the rest, as [`Record::deputed_narrowed`] is. Skipped when
+    /// false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub claims_narrowed: bool,
 }
 
 /// What a whole plant proved, over every one of its runs; the same stamp is on each.
@@ -619,6 +629,9 @@ pub struct PlantedFile {
 }
 
 pub mod claims;
+pub mod verdicts;
+
+pub use verdicts::{claim_of, claim_verdicts, ClaimVerdict, CLAIM_TAG};
 
 pub use claims::{
     backlog, digest, matching_id, pin, promote, reconcile, scan, scan_reporting, split_pin, Claim, ClaimError, Kind,
@@ -949,6 +962,8 @@ mod tests {
             deputed_output_unkept: 0,
             build_dir: None,
             plant: None,
+            claims: BTreeMap::new(),
+            claims_narrowed: false,
             verdict: String::new(),
             flakes: Vec::new(),
             measurements: Vec::new(),

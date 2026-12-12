@@ -1050,6 +1050,8 @@ end)
                 deputed_output_unkept: 0,
                 build_dir: None,
                 plant: None,
+                claims: Default::default(),
+                claims_narrowed: false,
                 verdict: String::new(),
                 flakes: Vec::new(),
                 deputed: vec![record::DeputedRow {

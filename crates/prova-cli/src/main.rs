@@ -853,6 +853,8 @@ struct FailureRecorder {
     flakes: flakes::Watch,
     /// The build dir whose lease this run holds (D m/34505): the run's own, handed to its summary and its record.
     pub(crate) build_dir: Option<String>,
+    /// Each claim a leaf spoke for by its `claim:<id>` tag: claim id → the leaves' record keys (R m/83596).
+    claims: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 impl Reporter for FailureRecorder {
@@ -867,10 +869,13 @@ impl Reporter for FailureRecorder {
             self.inner.event(&prova_core::Event::RunFinished { summary: &summary });
             return;
         }
-        if let prova_core::Event::NodeFinished { path, outcome, message, file, line, infra, .. } = event {
+        if let prova_core::Event::NodeFinished { path, outcome, message, file, line, infra, tags, .. } = event {
             // `--last-failed` re-selects with `--node`, which matches the raw path; the record is
             // keyed on the file-qualified one, so two files' same-named tests stay distinct.
             let key = record::qualified(path, *file);
+            for claim in tags.iter().filter_map(|tag| prova_core::ledger::claim_of(tag)) {
+                self.claims.entry(claim.to_string()).or_default().push(key.clone());
+            }
             let mut row = journal::Row {
                 path: key.clone(),
                 outcome: outcome.as_str().to_string(),

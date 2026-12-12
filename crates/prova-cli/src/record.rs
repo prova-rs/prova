@@ -476,6 +476,8 @@ mod tests {
             deputed_output_unkept: 0,
             build_dir: None,
             plant: None,
+            claims: BTreeMap::new(),
+            claims_narrowed: false,
             verdict: "green".into(),
             flakes: vec![],
         }

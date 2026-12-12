@@ -979,6 +979,7 @@ fn build_reporter(cli: &Cli, env: &RunEnv, home: &Option<Home>) -> Result<Failur
         // Replaced by `run` once the journal is planned: the history is that plan's.
         flakes: crate::flakes::Watch::inert(),
         build_dir: None,
+        claims: std::collections::BTreeMap::new(),
     })
 }
 
@@ -1052,6 +1053,8 @@ fn store_run_record(
     local_renders.sort();
     local_renders.dedup();
     let deputed_output_unkept = prova_core::ledger::bound_deputed_output(&mut deputed);
+    // Each claim's verdict, from the leaves that spoke for it by tag and what the record says each came to (R m/83596).
+    let claims = prova_core::ledger::claim_verdicts(&reporter.claims, &settled.executed);
     let rec = record::Record {
         // 4: `reused_inputs` (input-keyed reuse). 3: `run_id`, `tree`, `reused_from` and the
         // `"reused"` executed value (docs/plans/resume.md). 2: the open-promise value is
@@ -1096,6 +1099,8 @@ fn store_run_record(
         build_dir: reporter.build_dir.clone(),
         // A plant's runs are stamped together, once it is over (crate::plant::stamp).
         plant: None,
+        claims,
+        claims_narrowed: !config.selection.is_empty(),
         measurements: record::measurement_rows(measurements),
         reports: record::report_rows(&drain(&accounts.reports)),
         attached: accounts.attached.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
