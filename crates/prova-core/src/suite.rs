@@ -262,6 +262,7 @@ pub fn run_suite(files: &[PathBuf], reporter: &mut dyn Reporter, config: &RunCon
 pub fn run_suites(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunConfig) -> mlua::Result<Summary> {
     let started = Instant::now();
     reporter.event(&Event::RunStarted);
+    let watching = config.leaves.as_ref().map(crate::leaves::watch);
 
     let mut summary = if config.concurrency <= 1 || suites.len() <= 1 {
         run_sequential(suites, reporter, config)
@@ -269,6 +270,15 @@ pub fn run_suites(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunCon
         run_pooled(suites, reporter, config)
     };
 
+    // Every suite is torn down: what this run started must have ended with it ([`crate::leaves`]).
+    // Said when it holds too, so a green run shows it was asked; a run that ran nothing has nothing to say it of.
+    if let Some(watching) = watching {
+        let asked = Instant::now();
+        let left = watching.ended();
+        if left.is_some() || summary.passed + summary.failed > 0 {
+            report_leaf(reporter, &mut summary, crate::leaves::ROW, None, left.as_deref(), asked.elapsed());
+        }
+    }
     summary.duration = started.elapsed();
     reporter.event(&Event::RunFinished { summary: &summary });
     Ok(summary)
@@ -465,16 +475,28 @@ fn forward(reporter: &mut dyn Reporter, summary: &mut Summary, event: OwnedEvent
 }
 
 fn report_suite_error(reporter: &mut dyn Reporter, summary: &mut Summary, suite: &Suite, message: &str) {
-    let file = suite.error_file();
-    reporter.event(&Event::NodeStarted { path: &suite.name });
-    summary.tally(Outcome::Failed);
+    report_leaf(reporter, summary, &suite.name, suite.error_file().as_deref(), Some(message), Duration::ZERO);
+}
+
+/// A verdict no test's body gave, as a leaf of its own: red when there is a message.
+fn report_leaf(
+    reporter: &mut dyn Reporter,
+    summary: &mut Summary,
+    path: &str,
+    file: Option<&str>,
+    red: Option<&str>,
+    duration: Duration,
+) {
+    let outcome = if red.is_some() { Outcome::Failed } else { Outcome::Passed };
+    reporter.event(&Event::NodeStarted { path });
+    summary.tally(outcome);
     reporter.event(&Event::NodeFinished {
-        path: &suite.name,
-        outcome: Outcome::Failed,
-        duration: Duration::ZERO,
+        path,
+        outcome,
+        duration,
         assertions: 0,
-        message: Some(message),
-        file: file.as_deref(),
+        message: red,
+        file,
         line: None,
         promise_reason: None,
         infra: None,

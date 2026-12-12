@@ -611,10 +611,16 @@ fn build_config(
     }
     // `[isolation]`: every process this run's proofs spawn gets the run's own roots.
     prova_core::isolation::set(isolation(&env.env, &cli.switches));
+    let leaves =
+        env.env.isolation.as_ref().map_or(Ok(None), prova_core::isolation::Isolation::leaves).map_err(|why| {
+            eprintln!("prova: {why}");
+            crate::exit::config()
+        })?;
     let mut config =
         engine_config(env.env.jobs, &env.env.dependencies, home.as_ref(), std::sync::Arc::clone(progress_sink))
             .with_update_snapshots(cli.update_snapshots)
             .with_due(cli.due)
+            .with_leaves(leaves)
             .with_requires(resolve_requires(cli)?)
             .with_promises_only(cli.promises_only)
             .with_proofs_only(cli.proofs_only)

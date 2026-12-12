@@ -304,3 +304,29 @@ ANEMNEZ_FABRIC_ROOT = "{run}/fabric"
 Prova knows no product's variables: a project (or its standards package) names them. Without this,
 on 2026-11-10 an agora test binary spawned by its own black-box proof dialled the host's installed
 swarm and tried to re-write three real agents' leases; only the swarm's guard stopped it.
+
+<!-- claim: a-run-leaves-nothing-running recorded=2026-12-12 -->
+**`[isolation] leaves_nothing = true`: a run is red when a process it started still runs after its last
+teardown.** A leftover holds a port, memory or a file-event stream that nobody owns, and a process group
+of its own is enough to slip every group kill. The verdict is a leaf of the run's own, `run ⟶ leaves
+nothing running`, said when it passes too, so a green run shows it was asked. Red, it names each process by
+pid and command, and the command that started it. Prova waits up to 5 s for what is already ending, then
+names what is left; it signals none. `unless` doesn't turn this off. A run over MCP isn't held to it, as it
+is given none of `[isolation]`.
+
+```toml
+[isolation]
+leaves_nothing = true
+[isolation.may_outlive]
+GradleDaemon = "the build's daemon, shared by every build on the host"
+```
+
+`may_outlive` excepts a process by words of its command line, each with why; one without a reason is
+refused before anything runs. What an excepted process started is still named.
+
+A process is the run's by any of three facts: the mark every child inherits in `PROVA_RUN_MARKS`, the
+process group Prova made for its command, or its descent from one of those by the parent the kernel
+recorded (macOS). What none of them finds: a process that cleared its environment, or on macOS one of
+Apple's own programs (whose environment the kernel hides), that also left its group and whose parent ended
+before the run did. A listing the host refuses is a red saying so, never "nothing"; that includes Windows,
+where Prova can't read one yet. Off by default, since build daemons are meant to outlive a run.

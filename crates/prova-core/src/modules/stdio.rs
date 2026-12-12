@@ -419,7 +419,7 @@ fn spawn_fn(lua: &Lua) -> mlua::Result<Function> {
 
         let mut child = command.spawn().map_err(|e| err(format!("stdio.spawn {label}: {e}")))?;
         let pid = child.id();
-        let lease = crate::lease::Lease::register(pid);
+        let lease = crate::lease::Lease::register(&command, pid);
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let stderr_buf: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));

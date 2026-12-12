@@ -626,7 +626,7 @@ pub(super) async fn run_supervised(
         .kill_on_drop(true);
     isolate_group(&mut command);
     let mut child = command.spawn()?;
-    let _lease = crate::lease::Lease::register(child.id());
+    let _lease = crate::lease::Lease::register(&command, child.id());
     if let Some(input) = input {
         if let Some(mut si) = child.stdin.take() {
             si.write_all(input.as_bytes()).await?;
@@ -817,7 +817,7 @@ async fn run_command(cmd: &CommandSpec, o: &RunOpts, progress: &Arc<dyn Progress
                     .stdout(std::process::Stdio::piped())
                     .stderr(std::process::Stdio::piped());
                 let mut child = command.spawn()?;
-                let _lease = crate::lease::Lease::register(child.id());
+                let _lease = crate::lease::Lease::register(&command, child.id());
                 if let Some(mut si) = child.stdin.take() {
                     si.write_all(input.as_bytes()).await?;
                     si.shutdown().await?; // close so the child sees EOF
@@ -827,7 +827,7 @@ async fn run_command(cmd: &CommandSpec, o: &RunOpts, progress: &Arc<dyn Progress
                 command.stdin(std::process::Stdio::null());
                 command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
                 let child = command.spawn()?;
-                let _lease = crate::lease::Lease::register(child.id());
+                let _lease = crate::lease::Lease::register(&command, child.id());
                 child.wait_with_output().await
             }
         };
@@ -919,7 +919,7 @@ pub(crate) fn make_shell(lua: &Lua, progress: &Arc<dyn Progress>) -> mlua::Resul
             let mut child =
                 command.spawn().map_err(|e| mlua::Error::RuntimeError(format!("shell.spawn failed: {e}")))?;
             let pid = child.id();
-            let lease = Some(crate::lease::Lease::register(pid));
+            let lease = Some(crate::lease::Lease::register(&command, pid));
             let output = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             if let Some(out) = child.stdout.take() {
                 spawn_output_reader(out, output.clone());
@@ -1032,6 +1032,10 @@ impl CommandSpec {
         // depth deliberately (proving the top-level behavior from inside a nested run needs exactly
         // that) while the default costs the author nothing.
         c.env(crate::RUN_DEPTH_ENV, (crate::run_depth() + 1).to_string());
+        // A watched run's mark, by which what outlives the run is told to be its own (crate::leaves).
+        if let Some(marks) = crate::leaves::mark(&self.display_name()) {
+            c.env(crate::leaves::MARKS_ENV, marks);
+        }
         // A state-dir override (`PROVA_VAR_DIR`) is the invoking run's, never its children's: a
         // proof that runs prova in a sandbox package expects that package's own `.prova/var`, and
         // inheriting the outer root moved every such child's record elsewhere (Herald sets it for
