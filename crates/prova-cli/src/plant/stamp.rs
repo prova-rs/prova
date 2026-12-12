@@ -54,7 +54,9 @@ pub(super) fn of(
         .into_iter()
         .find(|(kind, _)| any(*kind))
         .map_or(RED, |(_, word)| word);
-    let rows = clean.executed.keys().map(|row| (row.clone(), over(runs, |r| own(&r.record, row)))).collect();
+    // A row in the run only as a dependency was never inverted: its pass is no red, so no word is said for it.
+    let selected = clean.executed.keys().filter(|row| !clean.pulled_in.contains(row));
+    let rows = selected.map(|row| (row.clone(), over(runs, |r| own(&r.record, row)))).collect();
     let cases = clean.deputed.iter().map(|case| {
         let key = case_key(&case.suite, &case.name);
         // A case that was not green on the clean tree proves nothing by failing under the plant.

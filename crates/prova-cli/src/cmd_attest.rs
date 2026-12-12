@@ -1052,6 +1052,7 @@ end)
                 plant: None,
                 claims: Default::default(),
                 claims_narrowed: false,
+                pulled_in: Vec::new(),
                 verdict: String::new(),
                 flakes: Vec::new(),
                 deputed: vec![record::DeputedRow {

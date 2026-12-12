@@ -1208,7 +1208,7 @@ fn execute_collected(
 ) -> mlua::Result<Summary> {
     // Where this run's commands build, watched in its own Lua state: never another run's in the same process.
     crate::cargo_deps::watch(lua, config.project_dir());
-    let (plan, deselected, dropped, reused, switched_off, state) = {
+    let (plan, deselected, dropped, reused, switched_off, pulled_in, state) = {
         let col = col.borrow();
         let plan = build_plan(&col, &config.capabilities)?;
         // Switches first: held-back classes are not part of this run's membership at all, so the
@@ -1232,6 +1232,7 @@ fn execute_collected(
         offered.extend(offered_by_inputs.keys().cloned());
         let (plan, _reused_leaves, reused) = apply_reuse_filter(plan, &offered, &col.file_paths);
         let reused = qualify_all(reused, &col.file_paths);
+        let pulled_in = qualify_all(pulled_in(&plan), &col.file_paths);
         let reused_inputs: BTreeMap<String, String> =
             reused.iter().filter_map(|p| offered_by_inputs.get(p).map(|from| (p.clone(), from.clone()))).collect();
         let state = Rc::new(RunState {
@@ -1249,7 +1250,7 @@ fn execute_collected(
             project_dir: config.project_dir.clone(),
             interned: config.interned.clone(),
         });
-        (plan, deselected, dropped, (reused, reused_inputs, input_keys), switched_off, state)
+        (plan, deselected, dropped, (reused, reused_inputs, input_keys), switched_off, pulled_in, state)
     };
     let (reused, reused_inputs, input_keys) = reused;
 
@@ -1284,6 +1285,7 @@ fn execute_collected(
     let mut summary = Summary {
         deselected,
         deselected_paths: dropped,
+        pulled_in_paths: pulled_in,
         reused: reused.len(),
         reused_paths: reused,
         reused_inputs,

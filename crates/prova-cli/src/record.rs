@@ -310,7 +310,8 @@ fn read_bounded(state: &dyn StateStore, kind: StateKind, key: &str, path: &Path)
 ///
 /// A planted run's own rows are stored inverted and its adopted cases are not, so `outcome` is no red or
 /// green there: `plant` (the run's) says what the whole plant proved and what was planted, and each row's
-/// `plant` whether that row was red in every run. Both are null on a run no plant stamped.
+/// `plant` whether that row was red in every run. Both are null on a run no plant stamped, and a row's is null when it
+/// ran only as a dependency (`pulled_in`): the plant judged nothing of it.
 pub fn shown(record: &Record, read: &Path) -> serde_json::Value {
     let plant = record.plant.as_ref();
     let mut rows: Vec<serde_json::Value> = record
@@ -478,6 +479,7 @@ mod tests {
             plant: None,
             claims: BTreeMap::new(),
             claims_narrowed: false,
+            pulled_in: Vec::new(),
             verdict: "green".into(),
             flakes: vec![],
         }

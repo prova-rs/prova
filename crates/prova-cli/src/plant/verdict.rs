@@ -2,7 +2,8 @@
 //!
 //! The engine already inverted every leaf (red under the plant is `passed`, green is a `vacuous`
 //! failure, a hang is a `VACUOUS-HANG` failure that was never inverted), so a run is red exactly when
-//! every row it executed reads `passed`. A deputed conduct (`cargo.verify`) runs its whole module, so
+//! every row it executed reads `passed`. A row pulled in only as a dependency is never inverted: passing, it
+//! is no red, and failing, it stopped its dependents from being judged. A deputed conduct (`cargo.verify`) runs its whole module, so
 //! `--case` names the adopted junit cases the plant must turn red, judged one by one from the record's
 //! deputed account: a named case that FAILED under the plant is red, one that passed is vacuous.
 
@@ -51,7 +52,7 @@ pub(crate) fn not_green(clean: &Record, cases: &[String]) -> Vec<String> {
         .executed
         .iter()
         .filter(|(_, e)| **e != Executed::Passed)
-        .map(|(path, e)| format!("{path} is {}", format!("{e:?}").to_lowercase()))
+        .map(|(path, e)| format!("{path} is {}", said(e)))
         .collect();
     out.extend(clean.skipped.iter().map(|s| format!("{} is skipped ({})", s.path, s.reason)));
     if clean.executed.is_empty() && out.is_empty() {
@@ -88,11 +89,23 @@ fn vanished(record: &Record, clean: &Record) -> Vec<String> {
         .collect()
 }
 
+fn said(executed: &Executed) -> String {
+    format!("{executed:?}").to_lowercase()
+}
+
 /// Judge one planted run's record, beside the clean tree's, against the `--case` patterns.
 pub(crate) fn judge(record: &Record, clean: &Record, cases: &[String]) -> RunVerdict {
     let mut not_red = Vec::new();
     let mut hung = Vec::new();
+    let mut judged = 0;
     for (path, executed) in &record.executed {
+        if record.pulled_in.contains(path) {
+            if *executed != Executed::Passed {
+                not_red.push(format!("{path}, a dependency, is {} under the plant", said(executed)));
+            }
+            continue;
+        }
+        judged += 1;
         let message = record.failures.get(path).map(|f| f.message.as_str()).unwrap_or_default();
         match executed {
             Executed::Passed => {}
@@ -105,7 +118,7 @@ pub(crate) fn judge(record: &Record, clean: &Record, cases: &[String]) -> RunVer
             other => not_red.push(format!("{path} is {other:?}, not red")),
         }
     }
-    if record.executed.is_empty() {
+    if judged == 0 {
         not_red.push("no row ran under the plant".into());
     }
     not_red.extend(vanished(record, clean));
@@ -284,6 +297,28 @@ pub(super) mod tests {
         assert_eq!(v.kind, Kind::Vacuous);
         assert_eq!(v.not_red, vec!["b survived the plant".to_string()]);
         assert_eq!(judge(&record("run-3-1", &[], &[]), &clean(), &[]).kind, Kind::Vacuous, "nothing ran is no proof");
+    }
+
+    /// #9: a row in the run only as a dependency was never inverted, so its pass is no red and its failure is said as
+    /// a dependency's, never as a survivor; alone, it proves nothing. Red with the pulled-in rows judged as selected.
+    #[test]
+    fn a_row_pulled_in_as_a_dependency_is_never_judged() {
+        let of = |rows: &[(&str, Executed, Option<&str>)]| {
+            let mut r = record("run-1-1", rows, &[]);
+            r.pulled_in = vec!["a".into()];
+            r
+        };
+        let clean = of(&[("a", Executed::Passed, None), ("b", Executed::Passed, None)]);
+        let red = of(&[("a", Executed::Passed, None), ("b", Executed::Passed, None)]);
+        assert_eq!(judge(&red, &clean, &[]).kind, Kind::Red);
+        let mut gated = of(&[("a", Executed::Failed, Some("expected 1, got 2"))]);
+        gated.skipped.push(crate::record::Skipped { path: "b".into(), reason: "dependency a did not pass".into() });
+        let v = judge(&gated, &clean, &[]);
+        assert_eq!(v.kind, Kind::Vacuous);
+        assert_eq!(v.not_red[0], "a, a dependency, is failed under the plant");
+        assert!(!v.not_red.iter().any(|w| w.contains("survived")), "{:?}", v.not_red);
+        let alone = of(&[("a", Executed::Passed, None)]);
+        assert!(judge(&alone, &alone, &[]).not_red.contains(&"no row ran under the plant".to_string()));
     }
 
     /// E m/55684: a row green on the clean tree that skips under the plant was never judged, so the other

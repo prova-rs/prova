@@ -367,6 +367,9 @@ pub struct Summary {
     /// record needs "which", because a selection is the cheapest way of all to report green having
     /// tested nothing in particular.
     pub deselected_paths: Vec<String>,
+    /// The file-qualified path of every leaf in the run only because a selected one depends on it: it ran as a gate,
+    /// and nothing the run was asked to judge rests on it (docs/design/lifecycle.md#falsify-judges-the-selected).
+    pub pulled_in_paths: Vec<String>,
     /// Leaves `--resume` carried forward from a prior run over the identical tree instead of
     /// executing (docs/plans/resume.md#phase-1a). Never in `passed`: this run did not run them.
     pub reused: usize,
@@ -1077,6 +1080,7 @@ mod tests {
             promised: 1,
             deselected: 0,
             deselected_paths: Vec::new(),
+            pulled_in_paths: Vec::new(),
             reused: 0,
             reused_paths: Vec::new(),
             reused_inputs: std::collections::BTreeMap::new(),

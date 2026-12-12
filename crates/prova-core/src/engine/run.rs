@@ -114,11 +114,17 @@ fn invert_for_falsify(
     }
 }
 
+/// Whether this run's falsification is about `item`: a leaf that is here only as a dependency runs as on any run, so
+/// it gates its dependents and is never itself the thing inverted (docs/design/lifecycle.md#falsify-judges-the-selected).
+fn falsify_judges(item: &PlanItem, state: &RunState) -> bool {
+    state.falsify && !item.dependency_only
+}
+
 /// The falsification pass: break the system FIRST, then run the body against the wreckage. A
 /// falsifier that itself raises is a failure of the mutation, not of the proof, and says so —
 /// otherwise a broken falsifier would masquerade as a body that correctly went red.
 async fn run_falsifier(item: &PlanItem, state: &Rc<RunState>, ctx_ud: &mlua::AnyUserData) -> Option<String> {
-    if !state.falsify || state.planted {
+    if !falsify_judges(item, state) || state.planted {
         return None;
     }
     match &item.falsifier {
@@ -222,7 +228,8 @@ async fn drive_bounded(
     state: &Rc<RunState>,
     run: &RunHandle,
 ) -> Result<mlua::Result<()>, Exceeded> {
-    let (wall, idle) = bounds((state.timeout_cap, item.timeout, item.idle_timeout), (state.falsify, state.planted));
+    let (wall, idle) =
+        bounds((state.timeout_cap, item.timeout, item.idle_timeout), (falsify_judges(item, state), state.planted));
 
     if wall.is_none() && idle.is_none() {
         return Ok(call.await);
@@ -329,7 +336,7 @@ pub(super) async fn run_one(
                 outcome: Outcome::Failed,
                 duration: start.elapsed(),
                 assertions,
-                message: Some(exceeded.message(state.falsify)),
+                message: Some(exceeded.message(falsify_judges(item, state))),
                 file: file.clone(),
                 line: item.line,
                 teardown: false,
@@ -360,7 +367,7 @@ pub(super) async fn run_one(
         (outcome, message, r.assertions, r.advice.clone())
     };
 
-    let falsifying = state.falsify && (state.planted || item.falsifier.is_some());
+    let falsifying = falsify_judges(item, state) && (state.planted || item.falsifier.is_some());
     let infra = result.as_ref().err().and_then(super::setup::infra_cause);
     // A plant that breaks what the row needs to run (a tool that can't read the workspace), or an environment
     // that went down beside it, turned nothing red: the row failed for a cause that isn't its assertion, so it is

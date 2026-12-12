@@ -140,3 +140,54 @@ restore removes every directory the plant made, and only those",
   t:expect(fs.exists(p.pkg .. "/pkg2"), "the directories the plant made are gone"):equals(false)
   t:expect(fs.exists(p.pkg .. "/mine"), "a directory the plant didn't make stays"):equals(true)
 end)
+
+--- #9: the selection is what a plant judges. Here the selected row depends on a setup row the defect does not touch.
+local chained = prova.fixture("plant-chained", Scope.Test, function(ctx)
+  local p = ctx:use(project)
+  fs.write(p.pkg .. "/proofs/v_test.lua", [[
+local setup = prova.test("the file is there", function(t)
+  t:expect(fs.exists(prova.root .. "/value.lua")):is_true()
+end)
+
+prova.test("the value is one", { depends_on = { setup } }, function(t)
+  t:expect(dofile(prova.root .. "/value.lua")):equals(1)
+end)
+]])
+  shell.run({ "git", "-c", "user.email=plant@prova.invalid", "-c", "user.name=plant", "commit", "-qam", "chained" },
+    { cwd = p.pkg, check = true })
+  return p
+end)
+
+prova.test("a row pulled in only as a dependency is not inverted, and is no evidence", {
+  covers = "docs/design/lifecycle.md#falsify-judges-the-selected",
+  proves = "the selected row goes red over a setup row the plant leaves alone, which passes as on any run, gates it, and is left out of the stamp",
+}, function(t)
+  local p = t:use(chained)
+  local r = plant(p.pkg, { "--patch", p.bite, "--node", "the value is one" })
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout):contains("red on 1 of 1 run")
+  t:expect(r.stdout):never():contains("vacuous")
+  local run = r.stdout:match("red on 1 of 1 run %((run%-[%w%-]+)")
+  local shown = shell.run({ prova.bin, "run", "show", run, "--format", "json" },
+    { cwd = p.pkg, env = { PROVA_VAR_DIR = "" }, check = true }).stdout
+  local words = {}
+  for _, row in ipairs(json.decode(shown).rows) do
+    words[row.name:match("[^›]+$"):gsub("^%s+", "")] = row.plant or "none"
+  end
+  t:expect(words["the value is one"], shown):equals("red")
+  t:expect(words["the file is there"], "a dependency is no evidence: " .. shown):never():equals("red")
+  restored(t, p)
+end)
+
+prova.test("a plant that breaks a dependency judges nothing, and names it", {
+  covers = "docs/design/lifecycle.md#falsify-judges-the-selected",
+}, function(t)
+  local p = t:use(chained)
+  local gone = t:tempdir() .. "/gone.diff"
+  fs.write(gone, "--- a/value.lua\n+++ /dev/null\n@@ -1 +0,0 @@\n-return 1\n")
+  local r = plant(p.pkg, { "--patch", gone, "--node", "the value is one" })
+  t:expect(r.code, r.stdout):never():equals(0)
+  t:expect(r.stdout):contains("the file is there, a dependency, is failed under the plant")
+  t:expect(r.stdout):never():contains("survived the plant")
+  restored(t, p)
+end)

@@ -22,6 +22,9 @@ pub(super) struct PlanItem {
     /// Its effective tags (its own, then its flow's and groups', as selection reads them), reported on its
     /// `node_finished` so a reader can count a passed row by its tag (D m/80582: `claim:<id>`).
     pub(super) tags: Vec<String>,
+    /// In the run only because a selected leaf depends on it (`narrow_plan`'s closure): it gates its dependents as on
+    /// any run, and falsify neither breaks nor judges it (docs/design/lifecycle.md#falsify-judges-the-selected).
+    pub(super) dependency_only: bool,
 }
 
 /// A scheduling atom. Independent units may run concurrently (`buffer_unordered`); a flow's steps
@@ -48,6 +51,18 @@ impl PlanUnit {
             PlanUnit::Flow { steps } => steps.iter().collect(),
         }
     }
+
+    /// Mark every item as in the run only as a dependency ([`PlanItem::dependency_only`]).
+    fn mark_dependency_only(&mut self) {
+        match self {
+            PlanUnit::Test(item) => item.dependency_only = true,
+            PlanUnit::Flow { steps } => steps.iter_mut().for_each(|s| s.dependency_only = true),
+        }
+    }
+
+    fn dependency_only(&self) -> bool {
+        self.items().iter().any(|i| i.dependency_only)
+    }
 }
 
 // The expect is the design: register_test constructs every Test/Step node WITH a body, so a
@@ -69,6 +84,7 @@ pub(super) fn plan_item(node: &Node, ancestors: &[String], bounds: (Option<Durat
         file: node.file,
         line: node.line,
         tags: node.opts.tags.clone(),
+        dependency_only: false,
     }
 }
 
@@ -298,12 +314,14 @@ pub(super) fn apply_selection(plan: Plan, sel: &Selection) -> (Plan, usize, Vec<
 /// selector. Graduated leaves are ordinary tests again and count as deselected, exactly like an
 /// unmatched `-k` — the spec surface is precisely what is still open (or wrongly green).
 /// `prova falsify` selects exactly the leaves that declare a mutation. A proof without one is not
-/// a failure — most proofs will never declare one — it is simply not what this pass is about.
+/// a failure — most proofs will never declare one — it is simply not what this pass is about. One
+/// an earlier selection pulled in only as a dependency was not asked for, so it stays only under a
+/// dependent that is.
 pub(super) fn apply_falsify_filter(plan: Plan, enabled: bool) -> (Plan, usize, Vec<(String, usize)>) {
     if !enabled {
         return (plan, 0, Vec::new());
     }
-    let keep = plan.leaves.iter().map(|l| l.falsifiable).collect();
+    let keep = plan.leaves.iter().map(|l| l.falsifiable && !l.unit.dependency_only()).collect();
     narrow_plan(plan, keep)
 }
 
@@ -473,16 +491,22 @@ fn root_relative(file: &Path, root: &Path) -> String {
 /// The dropped PATHS, not a count: a run that deselected everything and a run that deselected
 /// nothing relevant report the same number, and the run record has to be able to tell a reader
 /// which proofs produced no evidence. Naming them is the whole point (docs/plans/agent-reliability.md).
-pub(super) fn narrow_plan(plan: Plan, mut keep: Vec<bool>) -> (Plan, usize, Vec<(String, usize)>) {
+pub(super) fn narrow_plan(mut plan: Plan, mut keep: Vec<bool>) -> (Plan, usize, Vec<(String, usize)>) {
     // Dependency closure: selected leaves drag their upstream gates in, transitively.
     let mut work: Vec<usize> = keep.iter().enumerate().filter_map(|(i, &k)| k.then_some(i)).collect();
+    let mut pulled_in = Vec::new();
     while let Some(i) = work.pop() {
         for &d in &plan.leaves[i].deps {
             if !keep[d] {
                 keep[d] = true;
                 work.push(d);
+                pulled_in.push(d);
             }
         }
+    }
+    // Never unmarked by a later filter that would keep it: every filter has to ask for a leaf to select it.
+    for d in pulled_in {
+        plan.leaves[d].unit.mark_dependency_only();
     }
     // The COUNT is leaves, as it has always been — a flow is one schedulable unit however many
     // steps it has, and `deselected` is a scheduling fact. The PATHS are per leaf-path, because a
@@ -530,6 +554,12 @@ pub fn qualify_leaf_path(path: &str, file: Option<&Path>) -> String {
     } else {
         format!("{stem} › {path}")
     }
+}
+
+/// The `(path, file index)` of every item in `plan` that only its dependents brought into the run.
+pub(super) fn pulled_in(plan: &Plan) -> Vec<(String, usize)> {
+    let items = plan.leaves.iter().flat_map(|leaf| leaf.unit.items());
+    items.filter(|item| item.dependency_only).map(|item| (item.path.clone(), item.file)).collect()
 }
 
 /// Qualify a batch of `(path, file index)` pairs against the collector's file table.

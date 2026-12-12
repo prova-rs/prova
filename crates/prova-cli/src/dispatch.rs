@@ -1101,6 +1101,7 @@ fn store_run_record(
         plant: None,
         claims,
         claims_narrowed: !config.selection.is_empty(),
+        pulled_in: summary.pulled_in_paths.clone(),
         measurements: record::measurement_rows(measurements),
         reports: record::report_rows(&drain(&accounts.reports)),
         attached: accounts.attached.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),

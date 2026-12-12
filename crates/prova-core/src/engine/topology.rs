@@ -376,7 +376,7 @@ impl HeldTopology {
             exec_topology_registrations(&self.lua, &cfg)?;
         }
 
-        let (plan, deselected, dropped, switched_off, state) = {
+        let (plan, deselected, dropped, switched_off, pulled_in, state) = {
             let col = self.col.borrow();
             let plan = build_plan(&col, &self.config.capabilities)?;
             // Same order as the cold path: held-back classes leave the membership before selection.
@@ -391,6 +391,7 @@ impl HeldTopology {
             dropped.extend(falsify_dropped);
             dropped.extend(spec_dropped);
             let dropped = qualify_all(dropped, &col.file_paths);
+            let pulled_in = qualify_all(pulled_in(&plan), &col.file_paths);
 
             // A fresh run state — the run's own scopes, so its teardown reaps only what it built.
             let state = Rc::new(RunState {
@@ -424,14 +425,20 @@ impl HeldTopology {
             for idx in 0..=files.len() {
                 state.file_scope(idx).borrow_mut().cache.insert(id, self.value.clone());
             }
-            (plan, deselected, dropped, switched_off, state)
+            (plan, deselected, dropped, switched_off, pulled_in, state)
         };
 
         let mut config = self.config.clone();
         config.selection = selection.clone();
 
         reporter.event(&Event::RunStarted);
-        let mut summary = Summary { deselected, deselected_paths: dropped, switched_off, ..Summary::default() };
+        let mut summary = Summary {
+            deselected,
+            deselected_paths: dropped,
+            pulled_in_paths: pulled_in,
+            switched_off,
+            ..Summary::default()
+        };
         // The holder's runtime, not a fresh one: held resources may be bound to it.
         block_on_local(&self.rt, async {
             let started = Instant::now();

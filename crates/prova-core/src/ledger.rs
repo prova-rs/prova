@@ -599,6 +599,10 @@ pub struct Record {
     /// spoke there, so a reader that judges claims reads a run of the whole package or profile. Skipped when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub claims_narrowed: bool,
+    /// The rows in the run only because a selected one depends on them, as they came out: a plant inverts and judges
+    /// none of them (docs/design/lifecycle.md#falsify-judges-the-selected). Defaulted, and skipped when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pulled_in: Vec<String>,
 }
 
 /// What a whole plant proved, over every one of its runs; the same stamp is on each.
@@ -967,6 +971,7 @@ mod tests {
             plant: None,
             claims: BTreeMap::new(),
             claims_narrowed: false,
+            pulled_in: Vec::new(),
             verdict: String::new(),
             flakes: Vec::new(),
             measurements: Vec::new(),
