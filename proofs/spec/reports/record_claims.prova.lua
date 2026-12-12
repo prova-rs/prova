@@ -3,7 +3,7 @@
 -- facts) reads one field, never every leaf's tags. Driven through prova.bin, the subject, and read the way its reader
 -- reads it: the record's JSON on disk.
 
---- A package of four claims, each spoken for by its own leaves, run by the subject; its record, and the run.
+--- A package of five claims, each spoken for by its own leaves, run by the subject; its record, and the run.
 local function run(t, args)
   local root = t:tempdir()
   fs.mkdir(root .. "/proofs")
@@ -15,6 +15,7 @@ prova.test("three", { tags = { "claim:one/red" } }, function(t) error("planted r
 prova.test("four", { tags = { "claim:held/open" }, promises = "not yet" }, function(t) error("open") end)
 prova.test("five", { tags = { "claim:part/skipped" } }, function(t) end)
 prova.test("six", { tags = { "claim:part/skipped" }, requires = { "no-such-tool-anywhere" } }, function(t) end)
+prova.test("seven", { tags = { "claim:env/outage" } }, function(t) prova.infra("registry unreachable") end)
 prova.test("untagged", function(t) end)
 ]])
   local r = shell.run({ prova.bin, table.unpack(args or {}) }, { cwd = root, merge_stderr = true, timeout = "120s",
@@ -34,9 +35,13 @@ prova.test("the run record says each claim's verdict, worst leaf first, naming t
   t:expect(claims["part/skipped"].verdict, "a skipped leaf leaves it unjudged, never proven"):equals("unjudged")
   t:expect(claims["part/skipped"].unjudged[1], "naming the leaf that never ran"):contains("six")
   t:expect(rec.claims_narrowed, "a whole run is not narrowed"):is_nil()
+  -- H's should infra-leaf-is-not-red: a prova.infra failure is the environment's, so the claim is unjudged, never red.
+  t:expect(claims["env/outage"].verdict, "an infra failure leaves it unjudged"):equals("unjudged")
+  t:expect(claims["env/outage"].infra[1], "named apart as infra"):contains("seven")
+  t:expect(claims["env/outage"].red, "and it is never why the claim is red"):is_nil()
   local count = 0
   for _ in pairs(claims) do count = count + 1 end
-  t:expect(count, "only tagged claims, and an untagged leaf speaks for none"):equals(4)
+  t:expect(count, "only tagged claims, and an untagged leaf speaks for none"):equals(5)
 end)
 
 prova.test("a selected run's claims say they are narrowed", function(t)

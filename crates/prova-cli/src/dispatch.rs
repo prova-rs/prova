@@ -1054,7 +1054,7 @@ fn store_run_record(
     local_renders.dedup();
     let deputed_output_unkept = prova_core::ledger::bound_deputed_output(&mut deputed);
     // Each claim's verdict, from the leaves that spoke for it by tag and what the record says each came to (R m/83596).
-    let claims = prova_core::ledger::claim_verdicts(&reporter.claims, &settled.executed);
+    let claims = prova_core::ledger::claim_verdicts(&reporter.claims, &settled.executed, &reporter.failures);
     let rec = record::Record {
         // 4: `reused_inputs` (input-keyed reuse). 3: `run_id`, `tree`, `reused_from` and the
         // `"reused"` executed value (docs/plans/resume.md). 2: the open-promise value is
