@@ -26,15 +26,24 @@ local function survey()
   return shell.run({ prova.bin, "locks", "--machine" }, { merge_stderr = true, timeout = "30s" }).stdout
 end
 
---- Hold `tok` for `seconds` in a detached prova, returning once it REALLY holds. Polling the
---- survey rather than sleeping is the difference between a slow start costing time and costing a
---- false failure — and it is the same observe-until-true rule the suite imposes elsewhere.
-local function holder(tok, seconds)
-  local proc = shell.spawn({ prova.bin, "lock", tok, "--machine", "--", "sleep", tostring(seconds) })
+--- Hold `tok` in a detached prova until `release()` is called, returning once it REALLY holds. The hold
+--- ends by that event, never by a clock: at a fixed 4 s, a loaded host (a ship sweep, 2026-12-12) took longer
+--- than the hold to start the next prova, so the rows read a token already released. The held command
+--- gives up by itself after some minutes, so a proof killed mid-way leaves no holder behind.
+local function holder(t, tok)
+  local release = t:tempdir("release") .. "/" .. tok
+  local proc = shell.spawn({ prova.bin, "lock", tok, "--machine", "--", "sh", "-c",
+    'i=0; until [ -e "$1" ] || [ "$i" -ge 6000 ]; do i=$((i+1)); sleep 0.05; done', "held", release })
+  t:defer(function() proc:stop() end)
   prova.retry(function()
     return survey():match("HELD%s+" .. pat(tok)) ~= nil
-  end, { timeout = "20s", every = "100ms", message = "the holder never took " .. tok })
-  return proc
+  end, { timeout = "60s", every = "100ms", message = "the holder never took " .. tok })
+  return {
+    release = function()
+      fs.write(release, "")
+      proc:wait()
+    end,
+  }
 end
 
 prova.test("`prova locks` names the pid and command behind a held token", {
@@ -42,7 +51,7 @@ prova.test("`prova locks` names the pid and command behind a held token", {
   proves = "the whole incident: a `cargo` token held 1 d 22 h by a hung conduct, and every waiter behind it could say only that it was waiting. A flock records no holder, so 'what is my build queued behind?' had no answer that did not start with `ps`",
 }, function(t)
   local tok = token(t, "named")
-  local hold = holder(tok, 4)
+  local hold = holder(t, tok)
 
   local out = survey()
   t:expect(out, "the token reads held"):matches("HELD%s+" .. pat(tok))
@@ -55,7 +64,7 @@ prova.test("`prova locks` names the pid and command behind a held token", {
   t:expect(dir, "…and where the file that IS the contract lives:\n" .. out):is_truthy()
   t:expect(fs.exists(dir .. "/" .. tok .. ".lock"), "…its lock file is in " .. tostring(dir)):is_true()
 
-  hold:wait()
+  hold.release()
   -- Release takes the record with it. A record outliving its flock would accuse a pid that
   -- excludes nobody on every later read, which is worse than saying nothing at all.
   local after = survey()
@@ -68,21 +77,27 @@ prova.test("a queued wait names the holder, and keeps saying so while it waits",
   proves = "a 14 h wait printed one line — 'waiting for lock (held elsewhere)' — and then nothing, because the blocking flock owned the thread that would have spoken. Silence for the duration is what turned a diagnosable queue into a mystery: the run banks lock_wait_ms only if it FINISHES",
 }, function(t)
   local tok = token(t, "narrated")
-  local hold = holder(tok, 4)
+  local hold = holder(t, tok)
 
   -- A narration cadence the proof can outlast. That the DEFAULT is 60s is a unit-test assertion;
   -- what needs proving black-box is that the repeat happens at all, which at 60s would mean a
   -- minute-long proof for one line.
-  local r = shell.run({ prova.bin, "lock", tok, "--machine", "--", "true" },
-    { merge_stderr = true, timeout = "60s", env = { PROVA_LOCK_NARRATE_EVERY = "1s" } })
-  hold:wait()
+  local waiter = shell.spawn({ prova.bin, "lock", tok, "--machine", "--", "true" },
+    { env = { PROVA_LOCK_NARRATE_EVERY = "1s" } })
+  t:defer(function() waiter:stop() end)
+  -- Released once the repeat has been said, so the wait is as long as the narration needs and no longer.
+  local said = pcall(prova.retry, function()
+    return waiter:output():find("still waiting", 1, true) ~= nil
+  end, { timeout = "60s", every = "100ms" })
+  hold.release()
+  local code = waiter:wait()
+  local out = waiter:output()
 
-  t:expect(r.code, r.stdout):equals(0)
-  t:expect(r.stdout, "the first line names the holder, not just the queue:\n" .. r.stdout)
+  t:expect(said, "a long wait re-says what it waits on:\n" .. out):is_true()
+  t:expect(code, out):equals(0)
+  t:expect(out, "the first line names the holder, not just the queue:\n" .. out)
     :matches("waiting for lock[^\n]*pid %d+")
-  t:expect(r.stdout, "…and what it is queued behind"):contains("lock " .. tok)
-  local repeats = select(2, r.stdout:gsub("still waiting", ""))
-  t:expect(repeats, "a long wait re-says what it waits on:\n" .. r.stdout):gte(1)
+  t:expect(out, "…and what it is queued behind"):contains("lock " .. tok)
 end)
 
 prova.test("a bounded wait gives up naming the holder, the elapsed time, and the way out", {
@@ -90,7 +105,7 @@ prova.test("a bounded wait gives up naming the holder, the elapsed time, and the
   proves = "in CI the wait ends when the RUNNER's timeout fires, which kills the process with no line naming the token, the holder, or the elapsed time. A bound prova owns can fail with all three — and must name the escape, because nothing can release another process's flock",
 }, function(t)
   local tok = token(t, "bounded")
-  local hold = holder(tok, 5)
+  local hold = holder(t, tok)
 
   local r = shell.run({ prova.bin, "lock", tok, "--machine", "--wait-timeout", "1s", "--", "true" },
     { merge_stderr = true, timeout = "60s" })
@@ -102,7 +117,7 @@ prova.test("a bounded wait gives up naming the holder, the elapsed time, and the
 
   -- Abandoning must not leak the hold: the helper thread still blocking on the flock wins it the
   -- moment the incumbent leaves, and has to let go rather than become a holder nobody awaits.
-  hold:wait()
+  hold.release()
   local freed = shell.run({ prova.bin, "lock", tok, "--machine", "--wait-timeout", "10s", "--", "true" },
     { merge_stderr = true, timeout = "60s" })
   t:expect(freed.code, "the abandoned wait leaked a hold:\n" .. freed.stdout):equals(0)
@@ -113,7 +128,7 @@ prova.test("a holder with no record reads as held, never as free", {
   proves = "the lock file is a PUBLIC convention — xtask, a Makefile, flock(1) — so a holder that never heard of the record format is normal, not broken. Inferring 'free' from 'no record' would make the most common external holder invisible: the fail-open direction, and the exact defect the run-state record just paid down",
 }, function(t)
   local tok = token(t, "foreign")
-  local hold = holder(tok, 5)
+  local hold = holder(t, tok)
 
   -- The lock directory is printed by the survey precisely so it can be addressed; deleting the
   -- records beside a still-held flock reproduces an outside holder exactly — the flock is held,
@@ -130,5 +145,5 @@ prova.test("a holder with no record reads as held, never as free", {
   local r = shell.run({ prova.bin, "lock", tok, "--machine", "--wait-timeout", "1s", "--", "true" },
     { merge_stderr = true, timeout = "60s" })
   t:expect(r.stdout, "the wait says what it does know:\n" .. r.stdout):contains("unregistered holder")
-  hold:wait()
+  hold.release()
 end)
