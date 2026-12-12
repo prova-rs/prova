@@ -37,6 +37,19 @@ prova.test("fs.copy replaces what is there whole, itself included, and leaves no
   t:expect(#fs.glob(dir, ".*.copy-*"), "no half-made copy stays"):equals(0)
 end)
 
+prova.test("fs.copy replaces a link at `to`, and never writes through it", {
+  proves = "a placed binary is often a link to the last one: writing through it would change the old build's own file",
+}, function(t)
+  local dir = t:tempdir("link")
+  fs.write(dir .. "/new", "new")
+  fs.write(dir .. "/old", "old")
+  shell.run({ "ln", "-s", dir .. "/old", dir .. "/placed" }, { check = true })
+  local r = eval(("fs.copy(%q, %q)"):format(dir .. "/new", dir .. "/placed"))
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(fs.read(dir .. "/placed")):equals("new")
+  t:expect(fs.read(dir .. "/old"), "what the link named"):equals("old")
+end)
+
 prova.test("fs.copy's refusal names the path and what to do instead", {
   proves = "each refusal is a teaching: an absent source, a directory given as either end",
 }, function(t)
