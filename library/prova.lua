@@ -621,12 +621,14 @@ function prova.parse.rows(s, sep) end
 function prova.parse.table(s, sep) end
 
 ---@class prova.RetryOpts
----@field timeout? string    # overall deadline (default "30s")
----@field every? string      # interval between attempts (default "500ms")
+---@field timeout? string    # overall deadline (default "30s"); an answer past it fails
+---@field every? string      # interval between attempts (default "500ms"), shorter as the deadline nears
 ---@field message? string    # error message on timeout
 
 ---Call `fn` repeatedly until it returns a truthy value (a raised error counts as "not ready"), or
----the deadline elapses. Returns the value. The readiness primitive — replaces the hand-rolled
+---the deadline elapses. Returns the value. A truthy answer that comes past the deadline fails too, saying
+---how late it was. An attempt in flight is never cut short, so give a call inside it a shorter timeout of
+---its own. The readiness primitive — replaces the hand-rolled
 ---`for _=1,N do pcall(...) sleep end` loop: `local conn = prova.retry(function() return sqlite.client(url) end)`.
 ---@generic T
 ---@param fn fun(): T
