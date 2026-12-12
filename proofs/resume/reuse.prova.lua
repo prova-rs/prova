@@ -247,11 +247,13 @@ end)
 end)
 
 --- The sandbox builds into its own target dir: the host's CARGO_TARGET_DIR and build-dir would
---- point every sandbox's dep-info at one shared place.
+--- point every sandbox's dep-info at one shared place. PROVA_HORAI=0: a wrapped build waits for one
+--- of the host's slots (up to 300s) before cargo starts, so on a full host the leaf's own 300s bound
+--- passed with nothing built. What a leaf's build read is this file's subject, never the host's load.
 local function cargo_run(pkg, args)
   return shell.run(prova.bin .. " " .. (args or ""), {
     cwd = pkg,
-    env = { PROVA_VAR_DIR = "", CARGO_TARGET_DIR = pkg .. "/target", CARGO_BUILD_BUILD_DIR = pkg .. "/target" },
+    env = { PROVA_VAR_DIR = "", PROVA_HORAI = "0", CARGO_TARGET_DIR = pkg .. "/target", CARGO_BUILD_BUILD_DIR = pkg .. "/target" },
     merge_stderr = true,
   })
 end
@@ -328,7 +330,8 @@ end)
 
   local env = { CARGO_TARGET_DIR = sb.pkg .. "/target", CARGO_BUILD_BUILD_DIR = sb.pkg .. "/target" }
   shell.run({ "cargo", "clean", "-q" }, { cwd = sb.pkg, env = env, check = true })
-  shell.run({ "cargo", "build", "--offline", "-q" }, { cwd = sb.pkg, env = env, check = true })
+  -- Through env(1), so the conductor runs it bare too, as cargo_run does.
+  shell.run({ "env", "cargo", "build", "--offline", "-q" }, { cwd = sb.pkg, env = env, check = true })
   fs.write(sb.pkg .. "/tests/x.rs", "#[test]\nfn x() { panic!(\"edited to fail\") }\n")
 
   local edited = cargo_run(sb.pkg, "--reuse")
@@ -356,7 +359,7 @@ prova.test("a cargo leaf keyed on its dep-info: a build dir another checkout lef
   fs.write(other .. "/src/lib.rs", 'mod old;\npub const X: &str = include_str!("../proto/x.proto");\n')
   fs.write(other .. "/src/old.rs", "pub fn old() {}\n")
   local env = { CARGO_TARGET_DIR = sb.pkg .. "/target", CARGO_BUILD_BUILD_DIR = sb.pkg .. "/target" }
-  shell.run({ "cargo", "build", "--offline", "-q" }, { cwd = other, env = env, check = true })
+  shell.run({ "env", "cargo", "build", "--offline", "-q" }, { cwd = other, env = env, check = true })
 
   fs.write(sb.pkg .. "/src/lib.rs", 'mod new;\npub const X: &str = include_str!("../proto/x.proto");\n')
   fs.write(sb.pkg .. "/src/new.rs", "pub fn new() {}\n")
@@ -492,8 +495,8 @@ fi
   local function go()
     return shell.run(prova.bin .. " --reuse", {
       cwd = sb.pkg,
-      env = { PROVA_VAR_DIR = "", CARGO_TARGET_DIR = sb.pkg .. "/target", CARGO_BUILD_BUILD_DIR = sb.pkg .. "/target",
-              PATH = path },
+      env = { PROVA_VAR_DIR = "", PROVA_HORAI = "0", CARGO_TARGET_DIR = sb.pkg .. "/target",
+              CARGO_BUILD_BUILD_DIR = sb.pkg .. "/target", PATH = path },
       merge_stderr = true,
     })
   end
