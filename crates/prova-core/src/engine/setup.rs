@@ -333,6 +333,8 @@ fn install_utilities(lua: &Lua, prova: &Table) -> mlua::Result<()> {
     // ("250ms", "1.5s", "10m", a bare number), or nil when it isn't one, so a Lua package judges a
     // bound by the same rule the runtime enforces it, never a narrower copy (house rule 2).
     prova.set("seconds", lua.create_function(|_, bound: Value| Ok(seconds(&bound)))?)?;
+    // prova.time_left(): what is left of the running row's wall bound, so a wait inside it ends first.
+    prova.set("time_left", lua.create_function(|_, ()| Ok(super::row_bound::time_left()))?)?;
 
     prova.set(
         "sleep",

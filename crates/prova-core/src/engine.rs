@@ -839,6 +839,7 @@ pub use plan::*;
 mod capabilities;
 pub use capabilities::*;
 
+mod row_bound;
 mod run;
 use run::*;
 

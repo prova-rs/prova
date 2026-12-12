@@ -14,6 +14,10 @@
 --
 -- A leaf that may conduct holds the token the conduct contends on: `locks = { prova.writes("cargo") }`.
 
+-- By their canonical names: a suite chooses its own ambient globals (`[globals] inject`), and a run with no manifest has
+-- none, so a bundled package never reads one.
+local fs, hash, json, junit, shell = prova.fs, prova.hash, prova.json, prova.junit, prova.shell
+
 local cargo = {}
 
 local settings = {
@@ -25,9 +29,12 @@ local settings = {
   -- hold, e.g. `{ "anemnez-swarm-slot", "hold", "--" }`): set, prova builds the tests first (`nextest run --no-run`,
   -- unheld, so no hold is spent on a compile), then runs `hold .. nextest run`. A hold that exits 75 (EX_TEMPFAIL) with
   -- no junit had no capacity, so the conduct is infra kind "host", never the change's red (ergon:E/real-swarm-slot-per-leg).
-  -- The hold is handed the conduct's wall bound (`run.timeout`), in whole seconds, as PROVA_CONDUCT_TIMEOUT_SECS, so its
-  -- own wait can end inside it.
+  -- The hold is handed the run's bound (`run.timeout`), in whole seconds, as PROVA_CONDUCT_TIMEOUT_SECS, and the
+  -- longest it may wait before the run begins as PROVA_CONDUCT_WAIT_SECS (`hold_wait`).
   hold = {},
+  -- The longest a hold may wait for its capacity, beside the run's own bound and never out of it: another leg may hold
+  -- that capacity for longer than half of this run's timeout, and a wait that ends first loses the run to the queue.
+  hold_wait = "50m",
   -- A conduct that writes no junit and whose own output carries one of these is the host's, never the change's: said
   -- by prova.infra (kind "host"), so a gate asks again rather than calling it red (ergon:E/prova-eintr-fixture-infra).
   -- The default is the operating system's own words for an interrupted call (ld's "errno=4 (Interrupted system call)",
@@ -51,7 +58,10 @@ local settings = {
 function cargo.configure(opts)
   for k, v in pairs(opts or {}) do
     if settings[k] == nil then
-      error("prova.cargo.configure: unknown option " .. tostring(k) .. " (profile, junit, args, run, hold, infra_signs, host_load)", 2)
+      error("prova.cargo.configure: unknown option " .. tostring(k) .. " (profile, junit, args, run, hold, hold_wait, infra_signs, host_load)", 2)
+    end
+    if k == "hold_wait" and prova.seconds(v) == nil then
+      error("prova.cargo.configure: hold_wait is a bound, as \"600s\", \"50m\" or seconds, not " .. tostring(v), 2)
     end
     settings[k] = v
   end
@@ -282,6 +292,25 @@ function cargo.finished(shape)
   fs.write(record, string.format("%sseconds %.3f\n", key, seconds))
 end
 
+--- Kept between a hold's wait and the bound around it, for the hold to say it had no capacity and be read.
+cargo.WAIT_MARGIN = 60
+
+--- How long a hold may wait for its capacity before a run bounded by `run` seconds begins (nil: unbounded), or nil for
+--- the hold's own rule, as before this one (half of the run's bound at most, spent out of it). Pure. The wait is
+--- `longest`, shortened to fit what is left of the row (`left`, nil when unbounded) after the whole run, and to end
+--- inside an `idle` bound, since a hold that waits may say nothing. A row too short for more than the hold's own rule
+--- would wait keeps that rule, so it never ends sooner than it did.
+local function longest_wait(opts)
+  local wait, own = opts.longest, (opts.run or 0) / 2
+  if opts.left then
+    if not opts.run then return nil end
+    wait = math.min(wait, opts.left - opts.run - cargo.WAIT_MARGIN)
+  end
+  if wait <= own then return nil end
+  if opts.idle then wait = math.min(wait, math.max(opts.idle - cargo.WAIT_MARGIN, 1)) end
+  return math.floor(wait)
+end
+
 --- Conduct `cargo nextest run …` (`argv`, with `shell.run` options `opts`) under the configured hold, the one
 --- implementation of a held conduct (ergon:E/real-swarm-slot-per-leg). A suite whose unit-test leg runs nextest by
 --- hand calls it in place of `shell.run`, so its leg is held as prova.cargo's own conduct is:
@@ -292,8 +321,9 @@ end
 ---
 --- With no hold configured it is `shell.run(argv, opts)`. With one, the tests are built first, unheld (the same argv
 --- less `--no-fail-fast`, plus `--no-run`), so no hold is spent on a compile, and a failed build is returned as the
---- conduct's result. Then `hold .. argv` runs, handed the conduct's wall bound (`opts.timeout`) in whole seconds as
---- PROVA_CONDUCT_TIMEOUT_SECS, so the hold's own wait ends inside it. A hold that exits 75 (EX_TEMPFAIL) had no
+--- conduct's result. Then `hold .. argv` runs, handed the run's bound (`opts.timeout`) in whole seconds as
+--- PROVA_CONDUCT_TIMEOUT_SECS and its longest wait as PROVA_CONDUCT_WAIT_SECS. The two are bounded apart: the conduct's
+--- wall is their sum, and a hold that knows both ends the run at its own bound, exit 124, however long it waited. A hold that exits 75 (EX_TEMPFAIL) had no
 --- capacity, so nothing ran: it is said by prova.infra, kind "host", never the change's red. `extra.artifact`, when
 --- given, is the junit the run writes, and the 75 is read as the hold's only while that file is absent;
 --- `extra.on_no_capacity` runs just before the infra is said. `extra.hold` is this call's hold in place of the
@@ -392,8 +422,9 @@ function cargo.conduct(argv, opts, extra)
   -- A finished build makes the target warm for its shape, with how long it took. Best effort: a record that can't be
   -- written leaves the next overrun read as cold, the host's, as today.
   pcall(cargo.finished, { argv = build, cwd = opts.cwd, env = opts.env, seconds = built.duration or 0 })
-  -- The conduct's own wall bound, handed to the hold (D's should the-holds-wait-sits-inside-the-conducts-bound), so its
-  -- wait for capacity ends, exit 75, well inside it: never killed mid-wait with no junit, read as red.
+  -- The run's bound and the hold's wait, each handed by name, and the wall around both their sum, so the wait for
+  -- capacity ends, exit 75, inside it (D's should the-holds-wait-sits-inside-the-conducts-bound): never killed mid-wait
+  -- with no junit, read as red. A hold that doesn't know the wait caps itself at half the run's bound, as before.
   local bound = seconds_of(opts.timeout)
   local held_opts = {}
   for k, v in pairs(opts) do held_opts[k] = v end
@@ -401,6 +432,12 @@ function cargo.conduct(argv, opts, extra)
   for k, v in pairs(opts.env or {}) do env[k] = v end
   if type(bound) == "number" then
     env.PROVA_CONDUCT_TIMEOUT_SECS = tostring(math.floor(bound))
+  end
+  local wait = #hold > 0 and longest_wait{ run = bound, left = prova.time_left(),
+    idle = seconds_of(opts.idle_timeout), longest = seconds_of(settings.hold_wait) } or nil
+  if wait then
+    env.PROVA_CONDUCT_WAIT_SECS = tostring(wait)
+    if bound then held_opts.timeout = string.format("%ds", math.ceil(bound) + wait + cargo.WAIT_MARGIN / 2) end
   end
   held_opts.env = env
   local held = {}
@@ -414,6 +451,11 @@ function cargo.conduct(argv, opts, extra)
     prova.infra(string.format("prova.cargo: the conduct's hold (%s) exited 75, EX_TEMPFAIL: it had no capacity, "
       .. "so nothing ran (no verdict on the change):\n%s", table.concat(hold, " "), tail(said, 20)),
       { kind = "host" })
+  end
+  -- The hold ended the run at the run's own bound: the same red a bounded run gives unheld.
+  if wait and ran.code == 124 and not (extra.artifact and fs.exists(extra.artifact)) then
+    error(string.format("prova.cargo: the conduct's run outran its timeout %s, counted from when it was held:\n%s",
+      tostring(opts.timeout), tail((ran.stderr and ran.stderr ~= "") and ran.stderr or (ran.stdout or ""), 20)), 0)
   end
   return ran
 end

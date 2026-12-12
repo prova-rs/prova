@@ -9,6 +9,10 @@
 -- GITHUB_API_URL (GitHub Actions sets it; GitHub Enterprise and tests point it elsewhere) and
 -- GITHUB_TOKEN or GH_TOKEN, which lifts the 60-an-hour anonymous limit and reaches private repos.
 
+-- By their canonical names: a suite chooses its own ambient globals (`[globals] inject`), and a run with no manifest has
+-- none, so a bundled package never reads one.
+local http, json = prova.http, prova.json
+
 local M = {}
 
 local function base()

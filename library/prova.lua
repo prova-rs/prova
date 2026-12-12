@@ -574,6 +574,12 @@ function prova.infra(msg) end
 ---@return number|nil
 function prova.seconds(bound) end
 
+---The seconds left of the running row's wall bound (its own `timeout`, its group's, or the run's
+---`--timeout`), or nil when nothing bounds it. A wait that must end inside the row is bounded by this,
+---so it ends by its own bound and is never cut off by the row's.
+---@return number|nil
+function prova.time_left() end
+
 ---Await `millis` milliseconds without blocking the worker (cooperative async). A low-level timing
 ---primitive, mainly for tests and boot-then-probe waits; prefer `http.wait_for` for readiness polls.
 ---@param millis integer

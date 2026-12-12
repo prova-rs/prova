@@ -719,6 +719,89 @@ return cargo.overrun{ bound = %q, last = 1 }.why]], case.bound)
   end
 end)
 
+--- What a held conduct hands its hold (ergon:E/slot-wait-shorter-than-hold): the run's bound and, apart from it, how
+--- long the hold may wait. Spent from the run's bound, the wait was at most half of it, so a leg of 1800 s gave up at
+--- 900 s behind another that held for 1477 s (five gates lost on 2026-12-12). A row's own timeout shortens the wait,
+--- and a row with no room for more than the old rule keeps it, so no row ends sooner than it did. The stand-in hold
+--- says what it was handed and runs nothing.
+for _, case in ipairs({
+  { case = "no row bound: the whole wait", row = "", says = "run=1800 wait=3000" },
+  { case = "a row with room for part of it", row = 'timeout = "3600s"', says = "run=1800 wait=17[34]%d" },
+  { case = "a row with no room keeps the hold's own rule", row = 'timeout = "2000s"', says = "run=1800 wait=none" },
+  { case = "a wait said by configure", row = "", configure = 'hold_wait = "20m",', says = "run=1800 wait=1200" },
+  { case = "an idle bound ends after the wait", row = "", idle = 'idle_timeout = "600s",', says = "run=1800 wait=540" },
+}) do
+prova.test("a held conduct's wait is bounded apart from its run: " .. case.case, { requires = { "sh" } }, function(t)
+  local dir = t:tempdir()
+  local hold, log = dir .. "/hold", dir .. "/handed"
+  fs.write(hold, string.format('#!/bin/sh\necho "run=$PROVA_CONDUCT_TIMEOUT_SECS wait=${PROVA_CONDUCT_WAIT_SECS:-none}" > %q\n', log))
+  shell.run({ "chmod", "+x", hold }, { check = true })
+  fs.write(dir .. "/leg_test.lua", string.format([[
+local cargo = require("prova.cargo")
+cargo.configure{ %s hold = { %q, "--" } }
+prova.test("the leg", { %s }, function(t)
+  t:expect(cargo.conduct({ "/usr/bin/true" }, { %s timeout = "1800s" }).code):equals(0)
+end)]], case.configure or "", hold, case.row, case.idle or ""))
+  local r = shell.run({ prova.bin, dir .. "/leg_test.lua" }, { cwd = dir, timeout = "60s", merge_stderr = true })
+  t:expect(r.code, "the leg ran:\n" .. r.stdout):equals(0)
+  t:expect(fs.read(log), "what the hold was handed"):matches(case.says)
+end)
+end
+
+--- A hold that ends the run at the run's own bound (exit 124, no junit) is the change's red and says so: never infra,
+--- which would be gated again for ever, and never a bare missing artifact.
+prova.test("a held run ended at its own bound is red, by name", { requires = { "sh" } }, function(t)
+  local dir = t:tempdir()
+  local hold = dir .. "/hold"
+  fs.write(hold, "#!/bin/sh\necho 'ended at its bound' >&2\nexit 124\n")
+  shell.run({ "chmod", "+x", hold }, { check = true })
+  fs.write(dir .. "/leg_test.lua", string.format([[
+local cargo = require("prova.cargo")
+cargo.configure{ hold = { %q, "--" } }
+prova.test("the leg", function(t) cargo.conduct({ "/usr/bin/true" }, { timeout = "1800s" }) end)]], hold))
+  local r = shell.run({ prova.bin, dir .. "/leg_test.lua", "--format", "json" }, { cwd = dir, timeout = "60s", merge_stderr = true })
+  t:expect(r.code, "red:\n" .. r.stdout):never():equals(0)
+  t:expect(r.stdout, "named"):contains("the conduct's run outran its timeout 1800s, counted from when it was held")
+  t:expect(r.stdout, "the change's, never the host's"):never():contains('"cause":"infra"')
+end)
+
+--- A bundled package reads no ambient global: a run with no manifest has none, and `[globals] inject` may leave any out.
+--- Red with prova.cargo reading `hash` from the globals, where a conduct failed before it ran anything.
+prova.test("bundled packages read no ambient module", function(t)
+  for _, name in ipairs({ "cargo", "github", "workspace", "double" }) do
+    local source = fs.read(prova.root .. "/crates/prova-core/src/packages/prova/" .. name .. ".lua")
+    local bare = source:gsub("%-%-[^\n]*", "")
+    for _, module in ipairs({ "shell", "fs", "http", "json", "toml", "yaml", "hash", "junit", "sarif", "measure", "date", "url" }) do
+      if bare:find("%f[%w_.]" .. module .. "%.[%a_]+%(") then
+        t:expect(bare:find("prova%." .. module .. "%f[^%w_]") ~= nil, name .. ".lua takes `" .. module .. "` as prova." .. module)
+          :equals(true)
+      end
+    end
+  end
+end)
+
+--- prova.time_left(): a row reads what is left of its own bound, nil where nothing bounds it, and rows running side by
+--- side each read their own.
+prova.test("prova.time_left is the running row's own", function(t)
+  local dir = t:tempdir()
+  fs.write(dir .. "/left_test.lua", [[
+prova.test("unbounded", function(t) t:expect(prova.time_left()):equals(nil) end)
+prova.test("its own", { timeout = "100s" }, function(t)
+  local first = prova.time_left()
+  prova.sleep(50)
+  t:expect(prova.time_left() < first and first <= 100 and first > 50):equals(true)
+end)
+prova.group("grouped", { timeout = "1000s" }, function(g)
+  g:test("its group's", function(t)
+    prova.sleep(20)
+    t:expect(prova.time_left() > 500):equals(true)
+  end)
+end)]])
+  local r = shell.run({ prova.bin, dir .. "/left_test.lua" }, { cwd = dir, timeout = "60s", merge_stderr = true })
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout, "all three ran"):contains("3 passed")
+end)
+
 --- conduct refuses a build_timeout that isn't a bound before anything runs, never first after its build overran (H's
 --- nit on e-cargo-overrun). Red with the check at conduct's start removed: the build runs and leaves its mark.
 prova.test("cargo.conduct refuses a build_timeout that isn't a bound before it runs anything", function(t)

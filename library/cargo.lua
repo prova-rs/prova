@@ -12,6 +12,7 @@
 ---@field run? table          # extra `shell.run` options for the conduct: `env`, `sample`, `idle_timeout`
 ---@field infra_signs? string[] # words in a failed build's or conduct's output that make it the host's (prova.infra kind "host")
 ---@field hold? string[]       # an argv prefix ending in `--` the conduct's run phase is held under (a host's capacity hold)
+---@field hold_wait? string|number # the longest a hold may wait for its capacity, beside the run's own bound (default "50m"), shortened to fit what is left of the row
 ---@field host_load? fun(): number?, number? # the host's one-minute load and CPU count, nil when unread; a row hands its own (default: read from the host)
 
 ---@class prova.CargoBuildOpts
@@ -73,8 +74,11 @@ function cargo.host_fault(stdout, stderr) end
 --- kind "host". Name a hold only once its tool is placed on every host that runs the leg, or the leg exits 127.
 --- `extra.hold` is this call's hold in place of the configured one, `{}` for none, so a leg that runs no swarm in a
 --- held file holds nothing; a hold given, `{}` too, keeps the unheld build phase and its typing.
---- `opts.timeout` bounds each phase, not the leg: the unheld build and the held run each get it whole, so a held leg
---- can take up to twice it. Size it, and the window above it, knowing that.
+--- The hold is also handed its longest wait, PROVA_CONDUCT_WAIT_SECS (`hold_wait`, shortened to fit what is left of the
+--- row), bounded apart from the run: one that knows it ends the run at `opts.timeout` from when it was held, exit 124,
+--- the change's red. One that doesn't waits out of the run's own bound.
+--- `opts.timeout` bounds each phase, not the leg: the unheld build and the held run each get it whole, and the wait
+--- comes between them, so a leg can take up to twice it and `hold_wait`. Size the window above it knowing that.
 --- ```lua
 --- local cargo = require("prova.cargo")
 --- cargo.configure{ hold = { "anemnez-swarm-slot", "hold", "--" } }

@@ -10,6 +10,10 @@
 --   ws:write("src/main.rs", "fn main() {}")
 --   assert(ws:exists("src/main.rs"))
 
+-- By their canonical names: a suite chooses its own ambient globals (`[globals] inject`), and a run with no manifest has
+-- none, so a bundled package never reads one.
+local fs = prova.fs
+
 local workspace = {}
 
 --- Create a scratch directory whose lifetime is tied to `ctx`. Removed on scope teardown.
