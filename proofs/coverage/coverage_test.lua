@@ -267,22 +267,61 @@ local function stage(back)
   return moved
 end
 
+--- Where cargo keeps the instrumented objects: `<build-dir>/llvm-cov-target` when a build dir is
+--- configured apart from the target dir (a Horai home's CARGO_BUILD_BUILD_DIR), else COV_DIR itself.
+--- `cargo llvm-cov report` scans both, so a wipe must clear both. Clearing only COV_DIR left
+--- 0.30.25's objects beside 0.30.26's: unit and merged read 44004 lines against 42331, with the
+--- extra ~1,500 uncovered, while the shipping-only layer grew by 108.
+local function cov_build_dir(env)
+  local build = env.CARGO_LLVM_COV_BUILD_DIR
+  if build == nil or build == "" then return COV_DIR end
+  return build .. "/llvm-cov-target"
+end
+
+--- What names a generation of instrumented objects: this tree's Cargo.lock (its own versions and
+--- every dependency's) and the compiler, since either one changes the hash in an object's file name,
+--- so the old file stays beside the new. Never `prova.version`, which is the CONDUCTING binary's: a
+--- version bump conducted by the same prova would keep the old generation.
+local function generation()
+  local rustc = shell.run({ "rustc", "-vV" }, { cwd = prova.root, check = true, timeout = "10s" }).stdout
+  return rustc .. fs.read(prova.root .. "/Cargo.lock")
+end
+
+--- The instrumented objects in the scan that this generation didn't build, read by value: a linked
+--- object no newer than the stamp, which is written before the generation's first build.
+local function stale_objects(cov_build, stamp)
+  local stale = {}
+  local dirs = cov_build == COV_DIR and { COV_DIR } or { COV_DIR, cov_build }
+  for _, dir in ipairs(dirs) do
+    local deps = dir .. "/debug/deps"
+    if fs.exists(deps) then
+      local r = shell.run({ "find", deps, "-type", "f", "(", "-name", "*.rlib", "-o", "!", "-name", "*.*", ")",
+        "!", "-newer", stamp }, { check = true, timeout = "60s" })
+      for f in r.stdout:gmatch("[^\n]+") do stale[#stale + 1] = f:match("([^/]+)$") end
+    end
+  end
+  return stale
+end
+
 -- Conduct once: data-clean, instrumented build, the black-box layer (reported alone, against
 -- the shipping binary only), the unit layer (reported alone), the merge. DATA-only clean — the
 -- instrumented build artifacts are the expensive stage and stay for incremental conducts. The
 -- suite must be green to be measured.
 local conduct = prova.fixture("layered-coverage", Scope.File, function()
   local env = cov_env()
-  -- A stale-generation guard: instrumented objects from a previous workspace version inflate the
-  -- report's denominator (measured live: the 0.19.0 bump left 0.18.0 objects behind and both
-  -- layers "regressed" by the same ~27% — a denominator artifact, not lost coverage). The stamp
-  -- is this tree's own version; a mismatch wipes the whole coverage target before anything builds.
+  -- A stale-generation guard: instrumented objects from a previous generation inflate the report's
+  -- denominator (measured live: the 0.19.0 bump left 0.18.0 objects behind and both layers
+  -- "regressed" by the same ~27% — a denominator artifact, not lost coverage). A mismatch wipes
+  -- every directory the report scans before anything builds.
+  local cov_build = cov_build_dir(env)
   local stamp = COV_DIR .. "/.prova-version-stamp"
-  if not fs.exists(stamp) or fs.read(stamp) ~= prova.version then
+  local now = generation()
+  if not fs.exists(stamp) or fs.read(stamp) ~= now then
     fs.remove_all(COV_DIR)
+    fs.remove_all(cov_build)
     fs.remove_all(EXEC_STAGE) -- staged executables are the wiped generation's — stale with it
     fs.mkdir(COV_DIR)
-    fs.write(stamp, prova.version)
+    fs.write(stamp, now)
   end
   purge(COV_DIR, "*.profraw")
   purge(COV_DIR, "*.profdata")
@@ -450,6 +489,13 @@ local conduct = prova.fixture("layered-coverage", Scope.File, function()
   -- whose own tests are what run.
   shell.run({ "cargo", "llvm-cov", "nextest", "--workspace", "--no-report" },
     { cwd = prova.root, timeout = "1800s" })
+  local stale = stale_objects(cov_build, stamp)
+  if #stale > 0 then
+    return { error = string.format(
+      "%d instrumented object(s) in the scan are an earlier generation's (%s). The unit and merged layers would "
+      .. "count their lines too, uncovered, so no percentage here would mean anything.",
+      #stale, table.concat(stale, ", ")) }
+  end
   local unit = fresh_report()
 
   -- The merge: suite profraws rejoin, one whole-bar total.
