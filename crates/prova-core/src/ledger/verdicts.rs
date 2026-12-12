@@ -46,8 +46,8 @@ pub fn claim_of(tag: &str) -> Option<&str> {
 }
 
 /// Each claim's verdict: `tagged` maps a claim id to the record keys of the leaves that spoke for it, and `executed`
-/// is the record's own account of what each came to, and `failures` its failures' words, whose cause says an infra one. A key it doesn't hold is unjudged: a skipped leaf is named in the
-/// record's `skipped`, never in `executed`.
+/// is the record's own account of what each came to, and `failures` its failures' words, whose cause says an infra
+/// one. A key it doesn't hold is unjudged: a skipped leaf is named in the record's `skipped`, never in `executed`.
 pub fn claim_verdicts(
     tagged: &BTreeMap<String, Vec<String>>,
     executed: &BTreeMap<String, Executed>,
