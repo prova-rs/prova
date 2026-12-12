@@ -562,7 +562,9 @@ pub struct Record {
     /// narrowed run may have narrowed its deputies' conducts too
     /// (docs/design/verifiers.md#selection-pushdown-into-conducts), so this deputed account is
     /// partial — honest for what it lists, silent about what the narrowing excluded. Attest and
-    /// evidence surface it; the unnarrowed CI run records false here.
+    /// evidence surface it; the unnarrowed CI run records false here. A run scoped by named paths
+    /// (`prova proofs/x.prova.lua`) is not counted (L's nit claims-narrowed-scope): its record holds those files'
+    /// leaves alone, so a reader that judges a whole account reads a run of the whole package or profile.
     #[serde(default)]
     pub deputed_narrowed: bool,
     /// How many failed deputed cases' output tails were NOT kept, past [`DEPUTED_OUTPUT_BUDGET`]:
@@ -592,8 +594,9 @@ pub struct Record {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub claims: BTreeMap<String, ClaimVerdict>,
     /// True when the run was SELECTED (`-k`, `--node`, `--tags`): a claim's leaves the selection left out never spoke,
-    /// so `claims` is honest for what ran and silent about the rest, as [`Record::deputed_narrowed`] is. Skipped when
-    /// false.
+    /// so `claims` is honest for what ran and silent about the rest, as [`Record::deputed_narrowed`] is, and like it
+    /// not counting a run scoped by named paths (`prova proofs/x.prova.lua`): a claim's leaves in other files never
+    /// spoke there, so a reader that judges claims reads a run of the whole package or profile. Skipped when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub claims_narrowed: bool,
 }
