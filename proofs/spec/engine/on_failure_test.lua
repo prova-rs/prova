@@ -135,23 +135,32 @@ end)
   t:expect(fs.read(pay.attachments[1].file)):equals("token expired")
 end)
 
-prova.test("a failure's handlers share what is left of the test's bound, and one still running when it ends is cut off and said", {
+prova.test("a failure's handlers share a fresh bound outside the test's own, and one still running when it ends is cut off and said", {
   covers = "docs/design/on-failure.md#on-failure",
 }, function(t)
   local root = project(t, [[
-prova.test("slow diagnosis", { timeout = "1500ms" }, function(t)
+prova.test("late failure", { timeout = "1500ms" }, function(t)
+  t:on_failure(function(t) prova.sleep(800) t:attach("late", "explained after the test's bound") end)
+  prova.sleep(1200)
+  t:expect(1):equals(2)
+end)
+prova.test("slow diagnosis", function(t)
   t:on_failure(function(t) prova.sleep(20000) end)
   t:on_failure(function(t) t:attach("never", "the budget was spent") end)
   t:expect(1):equals(2)
 end)
 ]])
-  local r = run(root)
+  local e = { PROVA_PROOF_ON_FAILURE_BOUND_MS = "1500" }
+  for k, v in pairs(QUIET) do e[k] = v end
+  local r = shell.run({ prova.bin, "--junit", root .. "/report.xml" }, { cwd = root, env = e, merge_stderr = true, timeout = "120s" })
   t:expect(r.code, r.stdout):equals(1)
+  local late = failure(root, "late failure")
+  t:expect(#(late.attachments or {}), "a failure near its bound still has the whole budget"):equals(1)
   local f = failure(root, "slow diagnosis")
   t:expect(f.message, "still the assertion's failure"):contains("expected")
   t:expect(#(f.attachments or {}), "the second handler had nothing left"):equals(0)
   local xml = fs.read(root .. "/report.xml")
-  t:expect(xml, "the first, cut off"):contains("ctx:on_failure handler 1 cut off: this failure&apos;s 1.")
+  t:expect(xml, "the first, cut off"):contains("ctx:on_failure handler 1 cut off: this failure&apos;s 1.5s")
   t:expect(xml, "the second, cut off too"):contains("ctx:on_failure handler 2 cut off")
   t:expect(r.stdout, "the run ended well inside the handler's 20 s"):never():matches("in [0-9][0-9]%.[0-9]+s")
 end)
@@ -191,4 +200,62 @@ prova.test("notes", function(t) t:attach("note", "kept while this run is the las
   t:expect(fs.exists(dir), "the last run's attachments are there"):equals(true)
   t:expect(run(root).code):equals(0)
   t:expect(fs.exists(dir), "gone with its record, once a later run replaced it"):equals(false)
+end)
+
+prova.test("a stray byte, or a cut inside a character, never turns an attachment's redaction off", {
+  covers = "docs/design/on-failure.md#attach",
+}, function(t)
+  local root = project(t, [[
+prova.test("leaks", function(t)
+  t:attach("stray", "\xff env: DEMO_API_TOKEN=s3cr3t-proof-value-9f2")
+  t:attach("big", ("\xc3\xa9"):rep(5 * 1024 * 1024 + 1) .. "x\nenv: DEMO_API_TOKEN=s3cr3t-proof-value-9f2\n")
+  t:expect(1):equals(2)
+end)
+]])
+  local e = { DEMO_API_TOKEN = "s3cr3t-proof-value-9f2" }
+  for k, v in pairs(QUIET) do e[k] = v end
+  local r = shell.run({ prova.bin }, { cwd = root, env = e, merge_stderr = true, timeout = "120s" })
+  t:expect(r.code, r.stdout):equals(1)
+  local f = failure(root, "leaks")
+  t:expect(#f.attachments, r.stdout):equals(2)
+  t:expect(fs.read(f.attachments[1].file), "beside a stray byte"):never():contains("s3cr3t-proof-value-9f2")
+  local big = fs.read(f.attachments[2].file)
+  t:expect(big, "after a cut inside a character"):never():contains("s3cr3t-proof-value-9f2")
+  t:expect(big:sub(1, 20), "from the first whole line"):equals("env: DEMO_API_TOKEN=")
+end)
+
+prova.test("a run still going keeps its attachments through another run's record write", {
+  covers = "docs/design/on-failure.md#attach",
+}, function(t)
+  local root = project(t, [[
+prova.test("quick", function(t) t:expect(1):equals(1) end)
+]])
+  t:expect(run(root).code):equals(0)
+  local node = json.decode(fs.read(root .. "/.prova/var/last-run.json")).run_id:match("^run%-%d+%-(.+)%-%d+$")
+  local base = root .. "/.prova/var/attachments/"
+  -- pid 1 is always running; 99999999 never is.
+  local live, ended = base .. "run-1-" .. node .. "-1", base .. "run-1-" .. node .. "-99999999"
+  fs.mkdir(live)
+  fs.mkdir(ended)
+  t:expect(run(root).code):equals(0)
+  t:expect(fs.exists(live), "a live run's attachments survive"):equals(true)
+  t:expect(fs.exists(ended), "an ended run with no record is swept"):equals(false)
+end)
+
+prova.test("attachments follow the state directory PROVA_VAR_DIR moves", {
+  covers = "docs/design/on-failure.md#attach",
+}, function(t)
+  local root = project(t, [[
+prova.test("moved", function(t) t:attach("note", "under the moved state") t:expect(1):equals(2) end)
+]])
+  local var = t:tempdir()
+  local e = { PROVA_VAR_DIR = var }
+  for k, v in pairs(QUIET) do e[k] = v end
+  local r = shell.run({ prova.bin }, { cwd = root, env = e, merge_stderr = true, timeout = "120s" })
+  t:expect(r.code, r.stdout):equals(1)
+  local file = r.stdout:match("attached: note → (%S+)")
+  t:expect(file, r.stdout):never():equals(nil)
+  t:expect(file:sub(1, #var), "under PROVA_VAR_DIR"):equals(var)
+  t:expect(fs.read(file)):equals("under the moved state")
+  t:expect(fs.exists(root .. "/.prova/var/attachments"), "nothing under the package's own .prova/var"):equals(false)
 end)

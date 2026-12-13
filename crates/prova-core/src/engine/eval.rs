@@ -252,6 +252,7 @@ pub fn eval_snippet(code: &str, config: &RunConfig) -> mlua::Result<serde_json::
         progress: std::sync::Arc::clone(config.progress()),
         project_dir: config.project_dir.clone(),
         run_id: None,
+        attachments: super::attach::root(None),
         // An `eval` provisions for itself: a snippet is not a run, and routing it through a run's
         // topology pool would hand it an instance nothing here reaps.
         interned: None,

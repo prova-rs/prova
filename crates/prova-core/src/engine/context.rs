@@ -535,9 +535,9 @@ impl UserData for Ctx {
                     )))
                 }
             };
-            let root = super::attach::root(this.state.project_dir.as_deref());
             let file = this.file.and_then(|f| this.state.file_path_str(f));
-            let run_dir = super::attach::run_dir(&root, this.state.run_id.as_deref().unwrap_or("unnamed"));
+            let run_dir =
+                super::attach::run_dir(&this.state.attachments, this.state.run_id.as_deref().unwrap_or("unnamed"));
             let dir = super::attach::leaf_dir(&run_dir, file.as_deref(), leaf);
             let stored = match super::attach::store(&run_dir, &dir, &name, source, leaf).map_err(rt)? {
                 super::attach::Outcome::Stored(s) => s,
@@ -550,11 +550,7 @@ impl UserData for Ctx {
             };
             let mut run = prova_expect::lock(&this.run);
             if stored.left_out > 0 {
-                run.logs.push(format!(
-                    "t:attach {name}: kept its last {} bytes, {} left out",
-                    super::attach::AT_MOST,
-                    stored.left_out
-                ));
+                run.logs.push(format!("t:attach {name}: kept its tail, {} bytes left out", stored.left_out));
             }
             run.attachments.push((name, stored.file.clone()));
             Ok(Some(stored.file))
