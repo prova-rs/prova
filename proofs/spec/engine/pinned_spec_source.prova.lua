@@ -90,6 +90,39 @@ for _, case in ipairs(MISSES) do
   end)
 end
 
+prova.test("a digest that is another version's is red where its bytes are already at hand", {
+  requires = { "unix" },
+  covers = { DOC .. "#pinned-version-is-checked-once", DOC .. "#pinned-wrong-digest-is-red" },
+}, function(t)
+  local p = package(t)
+  local function pin(version)
+    fs.write(p.root .. "/pkg/specs.toml",
+      ('schema = 1\n\n[pages]\n"%s" = { page = "pool", version = "%s", sha256 = "%s" }\n'):format(POOL, version, p.sha))
+    return p.prova({ "specs" })
+  end
+  fs.write(p.root .. "/by-version/pool/v8", TEXT .. "One more line.\n")
+  local fresh = pin("v8")
+  t:expect(fresh.code, "the place asked by digest has the bytes: " .. fresh.stdout):equals(1)
+  t:expect(fresh.stdout):contains("the pin is wrong")
+  t:expect(pin("v7").code, "its own version"):equals(0)
+  local warm = pin("v8")
+  t:expect(warm.code, "this machine's cache has them: " .. warm.stdout):equals(1)
+  t:expect(warm.stdout):contains("the pin is wrong")
+end)
+
+prova.test("a version no place answers for is used and said, and checked once a place does", {
+  requires = { "unix" }, covers = DOC .. "#pinned-version-is-checked-once",
+}, function(t)
+  local p = package(t, { by_version = false })
+  local r = p.prova({ "specs" })
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout):contains("that they are this version's wasn't checked")
+  fs.write(p.root .. "/by-version/pool/v7", TEXT)
+  t:expect(p.prova({ "specs" }).stdout, "checked now"):never():contains("wasn't checked")
+  fs.remove_all(p.root .. "/by-version/pool/v7")
+  t:expect(p.prova({ "specs" }).stdout, "and remembered"):never():contains("wasn't checked")
+end)
+
 prova.test("every gate and report over the claims says the host's code, not red, when the page can't be read", {
   requires = { "unix" }, covers = DOC .. "#pinned-miss-is-the-hosts",
 }, function(t)

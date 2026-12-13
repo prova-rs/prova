@@ -37,6 +37,13 @@ next place is asked.
 <!-- claim: pinned-wrong-digest-is-red -->
 When a place asked by page and version holds that version with other bytes, the pin is wrong, and the verb exits 1.
 
+<!-- claim: pinned-version-is-checked-once -->
+That is so even where the pinned bytes are already at hand, in this machine's cache or from a place asked by digest:
+the bytes of another version would be read as this one's. So a pin that says its page and version is checked against a
+place that keeps pages by version, once on each machine, and the cache remembers that it matched. When no such place
+answers, the page is used and the verb says its version wasn't checked: the digest still binds the bytes, and a store
+that is down says nothing of the pin. The next run asks again. One verb gives all of these checks 30 seconds together.
+
 Each command has 30 seconds. Past them it is stopped, with whatever it started, and the next place is asked. A command
 is run as written, with no shell, and what stands in for `{sha256}`, `{page}` and `{version}` is one argument or part
 of one. It writes the page's bytes to stdout and exits 0, or exits anything else and says why on stderr.
