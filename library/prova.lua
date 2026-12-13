@@ -32,6 +32,23 @@ function Context:use(fixture) end
 ---@param fn fun()
 function Context:defer(fn) end
 
+---When a test inside this context's scope fails, call fn(t) with that test's context, before its
+---teardown, so what fn attaches or logs lands on the failing test. A fixture registers it once, and
+---each failing test that used the fixture gets it. Handlers run innermost scope first, sharing one budget:
+---the smaller of 60 s and what is left of the test's bound. One that raises or is cut off is said on the
+---test's log, never changing the verdict. A run-scoped fixture is refused, as for `defer`.
+---@param fn fun(t: prova.TestContext)
+function Context:on_failure(fn) end
+
+---Copy text, or the file at `{ path = p }`, into this run's attachment directory now, and report it
+---beside the test's verdict: in the record, under the console's failure, as a JSON `attachment` event,
+---and as `[[ATTACHMENT|file]]` in the JUnit case's `<system-out>`. Keeps at most the last 10 MiB; past
+---the run's 256 MiB for attachments it is dropped, said on the test's log, and nil is returned.
+---@param name string
+---@param what string|{path: string}
+---@return string|nil path  # the copy's path, or nil when the run's cap dropped it
+function Context:attach(name, what) end
+
 ---Tie a resource's lifecycle to the current scope: on teardown, call its `stop()` (containers,
 ---processes) or `close()` (connections). Returns the resource, so it composes inline:
 ---`local pg = ctx:manage(docker.run{...})`. Sugar over `defer` — use `defer` for custom teardown.

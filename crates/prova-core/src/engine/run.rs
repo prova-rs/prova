@@ -9,6 +9,8 @@ pub(super) struct NodeResult {
     pub(super) advice: Vec<prova_expect::Advice>,
     /// What the test wrote with `ctx:log`: reported as `Event::Logged` before its `NodeFinished`.
     pub(super) logs: Vec<String>,
+    /// What the test attached (`t:attach`): each name and its copy's path, reported as `Event::Attached`.
+    pub(super) attachments: Vec<(String, String)>,
     pub(super) outcome: Outcome,
     pub(super) duration: Duration,
     pub(super) assertions: usize,
@@ -272,6 +274,61 @@ async fn drive_bounded(
     }
 }
 
+/// The most one failure's `ctx:on_failure` handlers may take together. Gathering a cluster's events and logs takes
+/// seconds; a handler still running when the budget ends is cut off and said, and the test's teardown still runs.
+const ON_FAILURE_BOUND: Duration = Duration::from_secs(60);
+
+/// What one failure's handlers may take together, nested inside the test's own bound (rule 4: inner shorter): the
+/// smaller of [`ON_FAILURE_BOUND`] and what is left of the test's wall bound since `started`. A test its bound already
+/// stopped (`started` is `None`) has none left, and its diagnostics have [`ON_FAILURE_BOUND`] alone.
+fn failure_budget(item: &PlanItem, state: &RunState, started: Option<Instant>) -> Duration {
+    let (wall, _) =
+        bounds((state.timeout_cap, item.timeout, item.idle_timeout), (falsify_judges(item, state), state.planted));
+    match (wall, started) {
+        (Some(wall), Some(started)) => wall.saturating_sub(started.elapsed()).min(ON_FAILURE_BOUND),
+        _ => ON_FAILURE_BOUND,
+    }
+}
+
+/// Call every `ctx:on_failure` handler a failing test sees, innermost scope first (test, flow, file, suite), each with
+/// the test's own context, all within one `budget` ([`failure_budget`]). A handler that raises, or is still running
+/// when the budget ends, is said as a line on the test's log; neither changes the verdict.
+pub(super) async fn on_failure(ctx_ud: &mlua::AnyUserData, run: &RunHandle, budget: Duration) {
+    let handlers: Vec<Function> = match ctx_ud.borrow::<Ctx>() {
+        Ok(ctx) => [
+            Some(ctx.test_scope.clone()),
+            ctx.flow_scope.clone(),
+            Some(ctx.file_scope.clone()),
+            Some(ctx.state.suite.clone()),
+        ]
+        .into_iter()
+        .flatten()
+        .flat_map(|scope| scope.borrow().on_failure.clone())
+        .collect(),
+        Err(_) => return,
+    };
+    let deadline = tokio::time::Instant::now() + budget;
+    let cut_off = |n: usize| {
+        format!(
+            "ctx:on_failure handler {n} cut off: this failure's {:.1}s for diagnostics ran out",
+            budget.as_secs_f64()
+        )
+    };
+    for (n, f) in handlers.into_iter().enumerate().map(|(i, f)| (i + 1, f)) {
+        // A spent budget starts no handler: `timeout_at` polls its future once first, so a quick one would still run.
+        let said = if tokio::time::Instant::now() >= deadline {
+            cut_off(n)
+        } else {
+            match tokio::time::timeout_at(deadline, f.call_async::<()>(ctx_ud.clone())).await {
+                Ok(Ok(())) => continue,
+                Ok(Err(e)) => format!("ctx:on_failure handler {n} raised: {e}"),
+                Err(_) => cut_off(n),
+            }
+        };
+        lock(run).logs.push(said);
+    }
+}
+
 /// A test that failed before its body could end (no context, or a bound fired): red with `message`, keeping what
 /// its record holds so far, its assertions and its `ctx:log` lines (a test that hung is when they matter most).
 fn failed_early(
@@ -285,6 +342,7 @@ fn failed_early(
     NodeResult {
         advice: Vec::new(),
         logs: r.logs.lines(),
+        attachments: r.attachments.clone(),
         path: item.path.clone(),
         tags: item.tags.clone(),
         outcome: Outcome::Failed,
@@ -323,6 +381,7 @@ pub(super) async fn run_one(
         topology: false,
         file: Some(item.file),
         fixture: None,
+        leaf: Some(item.path.clone()),
     };
     let ctx_ud = match lua.create_userdata(ctx) {
         Ok(ud) => ud,
@@ -339,11 +398,15 @@ pub(super) async fn run_one(
 
     let falsifier_error = run_falsifier(item, state, &ctx_ud).await;
 
-    let call = item.body.call_async::<()>((ctx_ud, case_arg));
+    let call = item.body.call_async::<()>((ctx_ud.clone(), case_arg));
 
     let result = match drive_bounded(call, item, state, &run).await {
         Ok(r) => r,
         Err(exceeded) => {
+            // A wedged test is when its diagnostics matter most; a hanging mutant needs none.
+            if !falsify_judges(item, state) {
+                on_failure(&ctx_ud, &run, failure_budget(item, state, None)).await;
+            }
             // Teardown still runs after a bound fires — and a wedged test is exactly when a
             // cleanup is most likely to raise, so its errors are reported rather than dropped.
             let errors = teardown_scope(&test_scope).await;
@@ -361,7 +424,7 @@ pub(super) async fn run_one(
     };
     let duration = start.elapsed();
 
-    let (outcome, message, assertions, advice, logs) = {
+    let (outcome, message, assertions, advice) = {
         let r = lock(&run);
         let (outcome, message) = if r.skip.is_some() {
             (Outcome::Skipped, r.skip.clone())
@@ -370,7 +433,7 @@ pub(super) async fn run_one(
         } else {
             (Outcome::Passed, None)
         };
-        (outcome, message, r.assertions, r.advice.clone(), r.logs.lines())
+        (outcome, message, r.assertions, r.advice.clone())
     };
 
     let falsifying = falsify_judges(item, state) && (state.planted || item.falsifier.is_some());
@@ -383,6 +446,13 @@ pub(super) async fn run_one(
     let (outcome, message) =
         if inverts { invert_for_falsify(outcome, message, falsifier_error) } else { (outcome, message) };
     let cause = infra.filter(|_| outcome == Outcome::Failed && !inverts);
+    if outcome == Outcome::Failed && !falsifying {
+        on_failure(&ctx_ud, &run, failure_budget(item, state, Some(start))).await;
+    }
+    let (logs, attachments) = {
+        let r = lock(&run);
+        (r.logs.lines(), r.attachments.clone())
+    };
 
     let errors = teardown_scope(&test_scope).await;
 
@@ -391,6 +461,7 @@ pub(super) async fn run_one(
         tags: item.tags.clone(),
         advice,
         logs,
+        attachments,
         outcome,
         duration,
         assertions,
@@ -419,6 +490,7 @@ pub(super) async fn run_flow(lua: &Lua, steps: &[PlanItem], state: &Rc<RunState>
             results.push(NodeResult {
                 advice: Vec::new(),
                 logs: Vec::new(),
+                attachments: Vec::new(),
                 path: step.path.clone(),
                 tags: step.tags.clone(),
                 outcome: Outcome::Skipped,
@@ -496,6 +568,7 @@ pub(super) fn skip_leaf(unit: &PlanUnit, reason: &str, state: &RunState) -> Vec<
         .map(|item| NodeResult {
             advice: Vec::new(),
             logs: Vec::new(),
+            attachments: Vec::new(),
             path: item.path.clone(),
             tags: item.tags.clone(),
             outcome: Outcome::Skipped,
@@ -531,6 +604,7 @@ fn infra_leaf(unit: &PlanUnit, state: &RunState, kind: &str, line: impl Fn(&str)
             NodeResult {
                 advice: Vec::new(),
                 logs: Vec::new(),
+                attachments: Vec::new(),
                 path: item.path.clone(),
                 tags: item.tags.clone(),
                 outcome: Outcome::Failed,
@@ -555,6 +629,9 @@ pub(super) fn emit_finished(reporter: &mut dyn Reporter, summary: &mut Summary, 
         }
         if !result.logs.is_empty() {
             reporter.event(&Event::Logged { path: &result.path, lines: &result.logs });
+        }
+        for (name, file) in &result.attachments {
+            reporter.event(&Event::Attached { path: &result.path, name, file });
         }
         reporter.event(&Event::NodeFinished {
             path: &result.path,
@@ -970,6 +1047,7 @@ mod tests {
         NodeResult {
             advice: Vec::new(),
             logs: Vec::new(),
+            attachments: Vec::new(),
             path: path.to_string(),
             tags: Vec::new(),
             outcome,

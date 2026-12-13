@@ -444,6 +444,14 @@ pub enum Event<'a> {
         path: &'a str,
         lines: &'a [String],
     },
+    /// One thing a test attached (`t:attach`), sent just before its `NodeFinished`, after its `Logged`: its name and
+    /// the path of the copy prova keeps under the run's attachment directory. Advisory, like `Logged`: a reader that
+    /// does not know it ignores it. JUnit writes it as `[[ATTACHMENT|file]]` in the case's `<system-out>`.
+    Attached {
+        path: &'a str,
+        name: &'a str,
+        file: &'a str,
+    },
     /// A leaf this run carried instead of executing (`--resume`, `--reuse`): its pass stands from the run `from` names.
     /// Sent for each one before anything executes, so a reader of the stream holds every leaf the run answers for. An
     /// event of its own, never a `NodeFinished`: nothing ran here, and a reader that does not know it must not count it
@@ -630,6 +638,9 @@ pub fn event_to_json(event: &Event) -> serde_json::Value {
             let lines: Vec<String> = lines.iter().map(|l| crate::redact::artifact(l, [*path])).collect();
             json!({ "type": "log", "path": path, "lines": lines })
         }
+        Event::Attached { path, name, file } => {
+            json!({ "type": "attachment", "path": path, "name": name, "file": file })
+        }
         Event::NodeReused { path, from, by_inputs, file, line, tags } => json!({
             "type": "node_reused",
             "path": path,
@@ -725,6 +736,9 @@ struct JUnitCase {
     /// What the test wrote with `ctx:log`, in order: the case's `<system-out>`, where every JUnit reader shows a
     /// case's own output. Empty writes none.
     logs: Vec<String>,
+    /// What the test attached: each copy's path, written after its log lines as `[[ATTACHMENT|file]]`, the line
+    /// Jenkins' JUnit attachments read and every other reader shows as text.
+    attachments: Vec<String>,
 }
 
 /// Writes a JUnit XML report — the format Jenkins, GitLab, GitHub Actions, CircleCI, etc. ingest to
@@ -740,6 +754,8 @@ pub struct JUnitReporter<W: Write> {
     properties: Vec<(String, String)>,
     /// `Event::Logged` lines by path, held until that leaf's `NodeFinished` takes them.
     logged: std::collections::HashMap<String, Vec<String>>,
+    /// `Event::Attached` files by path, held as `logged` is.
+    attached: std::collections::HashMap<String, Vec<String>>,
 }
 
 impl<W: Write> JUnitReporter<W> {
@@ -752,6 +768,7 @@ impl<W: Write> JUnitReporter<W> {
             started: None,
             properties: Vec::new(),
             logged: std::collections::HashMap::new(),
+            attached: std::collections::HashMap::new(),
         }
     }
 
@@ -804,11 +821,13 @@ fn junit_secs(d: Duration) -> String {
     format!("{:.3}", d.as_secs_f64())
 }
 
-/// Close an open `<testcase>`: its `ctx:log` lines first, as `<system-out>` (after any outcome child, as the schema
+/// Close an open `<testcase>`: its `ctx:log` lines then its `[[ATTACHMENT|file]]` lines, as `<system-out>` (after any outcome child, as the schema
 /// orders them), one line each.
 fn close_junit_case<W: Write>(w: &mut W, c: &JUnitCase) {
-    if !c.logs.is_empty() {
-        let _ = writeln!(w, "      <system-out>{}</system-out>", xml_escape(&c.logs.join("\n")));
+    let out: Vec<String> =
+        c.logs.iter().cloned().chain(c.attachments.iter().map(|f| format!("[[ATTACHMENT|{f}]]"))).collect();
+    if !out.is_empty() {
+        let _ = writeln!(w, "      <system-out>{}</system-out>", xml_escape(&out.join("\n")));
     }
     let _ = writeln!(w, "    </testcase>");
 }
@@ -831,7 +850,7 @@ fn write_junit_case<W: Write>(w: &mut W, c: &JUnitCase) {
         head.push_str(&format!(" line=\"{line}\""));
     }
     match c.outcome {
-        Outcome::Passed if c.logs.is_empty() => {
+        Outcome::Passed if c.logs.is_empty() && c.attachments.is_empty() => {
             let _ = writeln!(w, "{head}/>");
         }
         Outcome::Passed => {
@@ -964,6 +983,9 @@ impl<W: Write> Reporter for JUnitReporter<W> {
             Event::Logged { path, lines } => {
                 self.logged.entry((*path).to_string()).or_default().extend(lines.iter().cloned());
             }
+            Event::Attached { path, file, .. } => {
+                self.attached.entry((*path).to_string()).or_default().push((*file).to_string());
+            }
             Event::NodeFinished {
                 path,
                 outcome,
@@ -977,6 +999,7 @@ impl<W: Write> Reporter for JUnitReporter<W> {
                 ..
             } => {
                 let logs = self.logged.remove(*path).unwrap_or_default();
+                let attachments = self.attached.remove(*path).unwrap_or_default();
                 let (classname, name) = split_classname(path, &self.suite_name);
                 self.cases.push(JUnitCase {
                     name,
@@ -990,6 +1013,7 @@ impl<W: Write> Reporter for JUnitReporter<W> {
                     line: *line,
                     infra: infra.map(|i| i.kind.clone().unwrap_or_else(|| "infra".to_string())),
                     logs,
+                    attachments,
                 });
             }
             Event::RunFinished { summary } => {

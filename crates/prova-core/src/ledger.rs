@@ -68,6 +68,17 @@ pub struct Failure {
     /// cases their deputy could not execute, [`INFRA_REQUIRES_UNMET`] for a leaf `--requires=strict` would not skip. Absent for every other failure, and in an older record (readers first).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub infra_kind: Option<String>,
+    /// What the leaf attached (`t:attach`, often from a `ctx:on_failure` handler): each name and its copy's path under
+    /// the run's attachment directory. Absent when none, and in an older record (readers first).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+}
+
+/// One `t:attach` a failure's record names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub name: String,
+    pub file: String,
 }
 
 /// `Failure::cause` for a `prova.infra(msg)` failure; the JSON reporter's `cause` spells it the same.
@@ -125,7 +136,7 @@ impl Failure {
             }
             (format!("{FAILURE_CUT_MARK}{}", &message[from..]), Some(from as u64))
         };
-        Failure { message, cut, line, cause: cause.map(str::to_string), infra_kind: None }
+        Failure { message, cut, line, cause: cause.map(str::to_string), infra_kind: None, attachments: Vec::new() }
     }
 }
 
