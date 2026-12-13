@@ -284,7 +284,7 @@ fn failed_early(
     let r = lock(run);
     NodeResult {
         advice: Vec::new(),
-        logs: r.logs.clone(),
+        logs: r.logs.lines(),
         path: item.path.clone(),
         tags: item.tags.clone(),
         outcome: Outcome::Failed,
@@ -369,7 +369,7 @@ pub(super) async fn run_one(
         } else {
             (Outcome::Passed, None)
         };
-        (outcome, message, r.assertions, r.advice.clone(), r.logs.clone())
+        (outcome, message, r.assertions, r.advice.clone(), r.logs.lines())
     };
 
     let falsifying = falsify_judges(item, state) && (state.planted || item.falsifier.is_some());
