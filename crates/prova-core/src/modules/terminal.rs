@@ -192,6 +192,18 @@ fn add_drive_methods<M: UserDataMethods<TermUd>>(methods: &mut M) {
     });
 }
 
+/// Whether a frame quiet since `quiet_since` has settled by `now`: yes once [`QUIET`] has passed, no once `deadline` has,
+/// `None` while neither has. With both passed, the one that came first answers, so a host that wakes this late never
+/// turns a timeout into a settled frame.
+fn settled(
+    quiet_since: tokio::time::Instant,
+    deadline: tokio::time::Instant,
+    now: tokio::time::Instant,
+) -> Option<bool> {
+    let quiet_at = quiet_since + QUIET;
+    (now >= quiet_at.min(deadline)).then_some(quiet_at <= deadline)
+}
+
 /// Observing the frame: `:wait_stable`, `:screen()` snapshots, `:resize` (a real SIGWINCH).
 fn add_observe_methods<M: UserDataMethods<TermUd>>(methods: &mut M) {
     // Settle the frame: done when no new output for a quiet window. The anti-sleep.
@@ -211,11 +223,15 @@ fn add_observe_methods<M: UserDataMethods<TermUd>>(methods: &mut M) {
             if now.bytes != last_len {
                 last_len = now.bytes;
                 quiet_since = tokio::time::Instant::now();
-            } else if now.ended || quiet_since.elapsed() >= QUIET {
+            } else if now.ended {
                 return Ok(());
             }
-            if tokio::time::Instant::now() >= deadline {
-                return Err(crate::timed_out::timeout(format!("wait_stable: output never settled within {dur:?}")));
+            match settled(quiet_since, deadline, tokio::time::Instant::now()) {
+                Some(true) => return Ok(()),
+                Some(false) => {
+                    return Err(crate::timed_out::timeout(format!("wait_stable: output never settled within {dur:?}")));
+                }
+                None => {}
             }
         }
     });
@@ -607,6 +623,18 @@ fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Red with the quiet window read first, whichever bound came first: a late wake called a timeout settled.
+    #[test]
+    fn a_late_wake_answers_the_bound_that_came_first() {
+        let quiet_since = tokio::time::Instant::now();
+        let at = |ms| quiet_since + Duration::from_millis(ms);
+        assert_eq!(settled(quiet_since, at(100), at(99)), None, "neither has passed");
+        assert_eq!(settled(quiet_since, at(100), at(100)), Some(false));
+        assert_eq!(settled(quiet_since, at(100), at(900)), Some(false), "woken long after both");
+        assert_eq!(settled(quiet_since, at(300), at(149)), None);
+        assert_eq!(settled(quiet_since, at(300), at(900)), Some(true), "and the quiet window first");
+    }
 
     #[test]
     fn opt_timeout_parses_or_defaults() {
