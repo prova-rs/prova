@@ -110,18 +110,27 @@ impl Session {
     /// the stderr tail — is what makes the first recurrence explain itself instead of needing a
     /// bisect. (`terminal:expect` learned this the same way.)
     fn diagnose(&self, what: &str, turns: usize, extra: &str) -> mlua::Error {
+        err(self.diagnosis(what, turns, extra))
+    }
+
+    /// [`Session::diagnose`] for a wait whose `timeout` passed.
+    fn timed_out(&self, what: &str, turns: usize, extra: &str) -> mlua::Error {
+        crate::timed_out::timeout(self.diagnosis(what, turns, extra))
+    }
+
+    fn diagnosis(&self, what: &str, turns: usize, extra: &str) -> String {
         let stderr = self.stderr_tail();
         let stderr = if stderr.is_empty() {
             "-- stderr: (silent) --".to_string()
         } else {
             format!("-- stderr (tail) --\n{stderr}")
         };
-        err(format!(
+        format!(
             "{what}{extra}\n-- stdio: {} turns read, child {} [{}] --\n{stderr}",
             turns,
             self.child_status(),
             self.label,
-        ))
+        )
     }
 }
 
@@ -261,9 +270,11 @@ fn add_observe_methods<M: UserDataMethods<Session>>(methods: &mut M) {
         restore(&this, out, buf);
         let turns = this.transcript.borrow().len();
         match res {
-            Err(_) => {
-                Err(this.diagnose("recv: timed out", turns, &format!(" after {dur:?}{}", super::turn::waited(skipped))))
-            }
+            Err(_) => Err(this.timed_out(
+                "recv: timed out",
+                turns,
+                &format!(" after {dur:?}{}", super::turn::waited(skipped)),
+            )),
             Ok(Err(e)) => Err(e),
             Ok(Ok(None)) => Err(this.diagnose(
                 "recv: the stream ended without producing a turn",
@@ -299,7 +310,7 @@ fn add_observe_methods<M: UserDataMethods<Session>>(methods: &mut M) {
         let turns = this.transcript.borrow().len();
         match res {
             Err(_) => {
-                Err(this.diagnose(&format!("expect {quoted:?}: not observed"), turns, &format!(" within {dur:?}")))
+                Err(this.timed_out(&format!("expect {quoted:?}: not observed"), turns, &format!(" within {dur:?}")))
             }
             Ok(Err(e)) => Err(e),
             Ok(Ok(false)) => {
@@ -340,7 +351,7 @@ fn add_lifecycle_methods<M: UserDataMethods<Session>>(methods: &mut M) {
                 // Put it back: a timed-out wait has not reaped anything, and a session whose
                 // child vanished from under it could never be stopped.
                 *this.child.borrow_mut() = Some(child);
-                Err(this.diagnose(
+                Err(this.timed_out(
                     "wait: the process is still running",
                     this.transcript.borrow().len(),
                     &format!(" after {dur:?} (did you forget `:eof()`?)"),

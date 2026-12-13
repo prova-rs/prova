@@ -60,7 +60,9 @@ pub(crate) fn make(lua: &Lua) -> mlua::Result<Table> {
                     }
                 }
                 if Instant::now() >= deadline {
-                    return Err(err(format!("grpc.wait_for timed out after {timeout:?} waiting for {addr}")));
+                    return Err(crate::timed_out::timeout(format!(
+                        "grpc.wait_for timed out after {timeout:?} waiting for {addr}"
+                    )));
                 }
                 tokio::time::sleep(every).await;
             }

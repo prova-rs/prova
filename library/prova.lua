@@ -567,6 +567,20 @@ function prova.describe(label, body) end
 ---@param msg string
 function prova.infra(msg) end
 
+---Which bound passed, when `err` (caught by `pcall`) is the timeout of one of prova's waits, else nil:
+---
+---    local ok, e = pcall(session.recv, session, { timeout = "5s" })
+---    if not ok and prova.timed_out(e) then prova.infra("it never answered") end
+---
+---It answers `"timeout"` for `recv`, `expect`, `wait` and `accept`, `http` requests, every `wait_for`,
+---`prova.retry`, `prova.barrier` and `shell.run`, and `"idle_timeout"` or `"first_byte"` when that
+---bound of `shell.run`'s passed. A stream that ended, a connection refused, or any other error is nil. It reads the
+---error's TYPE, never its text, so catch the value and don't pass `tostring(e)`. A docker container not
+---ready in time is `prova.infra`'s instead, and the row's own timeout ends the row, so no `pcall` sees it.
+---@param err any
+---@return "timeout"|"idle_timeout"|"first_byte"|nil
+function prova.timed_out(err) end
+
 ---A bound in seconds, read by the one duration grammar every timeout in prova rides ("250ms", "1.5s",
 ---"10m", or a bare number of seconds), or nil when it isn't one. A package judging a bound reads it here,
 ---so it never accepts or refuses what the runtime would not.

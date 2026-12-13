@@ -384,7 +384,7 @@ function cargo.conduct(argv, opts, extra)
   local last = cargo.last{ argv = build, cwd = opts.cwd, env = opts.env }
   local ok, built = pcall(shell.run, build, build_opts)
   if not ok then
-    if tostring(built):find("shell.run timed out after", 1, true) then
+    if prova.timed_out(built) == "timeout" then
       local over = string.format("prova.cargo: the conduct's build (unheld, --no-run) outran its build_timeout %s, so "
         .. "the held run never began", build_opts.timeout)
       local fix = "a leg whose warm build is honestly longer says cargo.conduct(argv, opts, { build_timeout = \"…\" }), "
