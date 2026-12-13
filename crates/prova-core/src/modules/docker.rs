@@ -1252,6 +1252,34 @@ mod tests {
         assert_eq!(PORT_BIND_RECOVERIES.load(Ordering::Relaxed) - before_recover, 0, "giving up is not a recovery");
     }
 
+    /// Only an answer about the IMAGE latches the coarse host-port check; an empty one from a container that is dying
+    /// is asked again. RED with every answer that holds no table read as `Unsupported`.
+    #[test]
+    fn an_empty_probe_is_never_read_as_an_image_that_cannot_answer() {
+        const TABLE: &str = "  sl  local_address rem_address   st\n   0: 00000000:1F90 00000000:0000 0A\n";
+        const STOPPED: &str = "OCI runtime exec failed: exec failed: cannot exec in a stopped container: unknown";
+        const DYING: &str = "OCI runtime exec failed: exec failed: unable to start container process: open \
+                             /proc/4242/ns/ipc: no such file or directory: unknown";
+        const NO_CAT: &str = "OCI runtime exec failed: exec failed: unable to start container process: exec: \"cat\": \
+                              executable file not found in $PATH: unknown";
+        for (code, out, err, expected, why) in [
+            (0, TABLE, "", Probe::Answered(true), "the table, listening"),
+            (1, TABLE, "cat: /proc/net/tcp6: No such file or directory", Probe::Answered(true), "no IPv6 table"),
+            (127, NO_CAT, "", Probe::Unsupported, "an image with no cat"),
+            (127, "", "", Probe::Unsupported, "127 alone says no such command"),
+            (126, NO_CAT, "", Probe::Unsupported, "an older daemon's 126, by its words"),
+            (1, "", "cat: can't open '/proc/net/tcp': No such file or directory", Probe::Unsupported, "no procfs"),
+            (137, "", "", Probe::Failed, "killed with its container"),
+            (-1, "", "", Probe::Failed, "no exit code read"),
+            (0, "", "", Probe::Failed, "nothing at all"),
+            (128, STOPPED, "", Probe::Failed, "the container has stopped"),
+            (126, STOPPED, "", Probe::Failed, "the same, by an older daemon's code"),
+            (126, DYING, "", Probe::Failed, "its namespaces are already gone"),
+        ] {
+            assert_eq!(read_probe(code, out, err, 8080), expected, "{why}");
+        }
+    }
+
     /// A container that finished is not a runtime that failed to bind.
     ///
     /// The daemon clears port bindings when a container stops, so a short-lived container looks

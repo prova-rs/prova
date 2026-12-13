@@ -205,12 +205,13 @@ pub(super) struct PortScan {
 /// The three cases must stay distinct. Collapsing `Failed` into `Unsupported` (as a bare
 /// `Option` does) means one slow or refused exec — routine while a container is still coming
 /// up — permanently downgrades readiness to the coarse host-port check for the rest of the wait.
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum Probe {
     /// The container answered: this is the truth about whether the port is listening.
     Answered(bool),
     /// The image has no `cat`/procfs (scratch, distroless). It can never answer; stop asking.
     Unsupported,
-    /// The exec itself failed — container not accepting execs *yet*, or a transient daemon
+    /// The exec itself failed — container not accepting execs *yet*, or no longer, or a transient daemon
     /// error. Says nothing about readiness, and nothing about future attempts. Ask again.
     Failed,
 }
@@ -218,15 +219,35 @@ pub(super) enum Probe {
 /// Ask the container's kernel whether `port` is listening.
 pub(super) async fn listening_in_container(container: &Container, port: u16) -> Probe {
     let cmd = vec!["cat".to_string(), "/proc/net/tcp".to_string(), "/proc/net/tcp6".to_string()];
+    match container_exec(&container.client, &container.id, cmd, None).await {
+        Ok((code, out, err)) => read_probe(code, &out, &err, port),
+        Err(_) => Probe::Failed,
+    }
+}
+
+/// What the `cat` of the container's tables says, read by value.
+///
+/// With no table, the answer is about the IMAGE only when something says so: 127 (no such command), or the runtime's
+/// own words for it. Any other empty answer is [`Probe::Failed`], asked again. A container whose process has just died
+/// answers with nothing too, and for a moment the daemon still calls it running while Linux's docker-proxy accepts on
+/// its port; read as "this image can't answer", that moment made a dead container ready (prova CI, ubuntu,
+/// 2026-12-13, after the stopped-container check of 2026-11-02 had closed only the half the daemon admits to).
+pub(super) fn read_probe(code: i64, out: &str, err: &str, port: u16) -> Probe {
     // A missing /proc/net/tcp6 makes `cat` exit non-zero while still printing tcp — so judge by
     // the output, not the exit code.
-    let Ok((_, out, _)) = container_exec(&container.client, &container.id, cmd, None).await else {
-        return Probe::Failed;
-    };
-    if !out.contains("local_address") {
-        return Probe::Unsupported; // not a procfs table: this image can never answer
+    if out.contains("local_address") {
+        return Probe::Answered(listening_on(out, port));
     }
-    Probe::Answered(listening_on(&out, port))
+    // `cat`'s own complaint, or the runtime's that there is no `cat`. Never a bare "no such file": a runtime says that
+    // of a dying container's own namespaces.
+    let lacks = out.lines().chain(err.lines()).any(|said| {
+        said.starts_with("cat:") || said.contains("executable file not found") || said.contains("not found in $PATH")
+    });
+    if code == 127 || lacks {
+        Probe::Unsupported
+    } else {
+        Probe::Failed
+    }
 }
 
 /// Is the container still running? `Some(status)` describes a container that has *stopped*, for
