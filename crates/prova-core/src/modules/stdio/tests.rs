@@ -32,8 +32,9 @@ fn session(program: &str, framing: Framing, codec: Codec) -> Session {
         .kill_on_drop(true);
     let mut child = command.spawn().unwrap();
     let stderr_buf: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut readers = super::super::shell::OutputReaders::default();
     if let Some(e) = child.stderr.take() {
-        super::super::shell::spawn_output_reader(e, stderr_buf.clone());
+        readers.read(e, stderr_buf.clone());
     }
     let pid = child.id();
     Session {
@@ -42,6 +43,7 @@ fn session(program: &str, framing: Framing, codec: Codec) -> Session {
         child: Rc::new(RefCell::new(Some(child))),
         buf: Rc::new(RefCell::new(Vec::new())),
         stderr: stderr_buf,
+        readers: Rc::new(RefCell::new(readers)),
         transcript: Rc::new(RefCell::new(Vec::new())),
         framing,
         codec,

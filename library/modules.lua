@@ -151,7 +151,8 @@ function Process:wait() end
 ---@return boolean
 function Process:running() end
 --- The process's combined stdout+stderr so far (bounded: last 64KB, oldest dropped). Never-blind
---- boots: assert on it, or print it when readiness times out.
+--- boots: assert on it, or print it when readiness times out. Complete once `wait` or `stop` has answered: a
+--- process that `running()` just saw end may still have its last words on their way.
 ---@return string
 function Process:output() end
 

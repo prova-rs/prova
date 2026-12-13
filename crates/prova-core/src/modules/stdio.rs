@@ -68,6 +68,8 @@ struct Session {
     /// The diagnostic tail, filled by a reader task. `Arc<Mutex>` rather than `Rc<RefCell>`
     /// because the reader is a spawned task, exactly as `shell.spawn`'s output capture is.
     stderr: Arc<Mutex<Vec<u8>>>,
+    /// The task filling `stderr`, until `wait` or `stop` has let it finish.
+    readers: Rc<RefCell<super::shell::OutputReaders>>,
     transcript: Rc<RefCell<Vec<TranscriptRow>>>,
     framing: Framing,
     codec: Codec,
@@ -116,6 +118,12 @@ impl Session {
     /// [`Session::diagnose`] for a wait whose `timeout` passed.
     fn timed_out(&self, what: &str, turns: usize, extra: &str) -> mlua::Error {
         crate::timed_out::timeout(self.diagnosis(what, turns, extra))
+    }
+
+    /// Once the process has ended: its stderr read to the end (`OutputReaders::settle`).
+    async fn settle_stderr(&self) {
+        let mut readers = std::mem::take(&mut *self.readers.borrow_mut());
+        readers.settle().await;
     }
 
     fn diagnosis(&self, what: &str, turns: usize, extra: &str) -> String {
@@ -360,6 +368,7 @@ fn add_lifecycle_methods<M: UserDataMethods<Session>>(methods: &mut M) {
             Ok(Err(e)) => Err(err(format!("wait: {e}"))),
             Ok(Ok(status)) => {
                 this.lease.borrow_mut().take(); // exited — nothing left to sweep
+                this.settle_stderr().await;
                 Ok(status.code())
             }
         }
@@ -375,6 +384,7 @@ fn add_lifecycle_methods<M: UserDataMethods<Session>>(methods: &mut M) {
             // (docs/design/verifiers.md#conduct-process-group-reaping).
             crate::lease::kill_group(this.pid);
             let _ = child.kill().await;
+            this.settle_stderr().await;
         }
         this.lease.borrow_mut().take();
         Ok(())
@@ -434,8 +444,9 @@ fn spawn_fn(lua: &Lua) -> mlua::Result<Function> {
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let stderr_buf: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+        let mut readers = super::shell::OutputReaders::default();
         if let Some(e) = child.stderr.take() {
-            super::shell::spawn_output_reader(e, stderr_buf.clone());
+            readers.read(e, stderr_buf.clone());
         }
 
         let ud = lua.create_userdata(Session {
@@ -444,6 +455,7 @@ fn spawn_fn(lua: &Lua) -> mlua::Result<Function> {
             stdout: Rc::new(RefCell::new(stdout)),
             buf: Rc::new(RefCell::new(Vec::new())),
             stderr: stderr_buf,
+            readers: Rc::new(RefCell::new(readers)),
             transcript: Rc::new(RefCell::new(Vec::new())),
             framing,
             codec,

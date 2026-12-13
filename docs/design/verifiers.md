@@ -344,6 +344,13 @@ spelling of the same narrowing). (Substrate field report, 2026-08-11.)
 <!-- claim: timeout-reaps-the-conduct recorded=2026-08-12 -->
 **A timed-out conduct is dead, not merely reported dead.** Every bound `shell.run` enforces — the wall-clock `timeout`, `idle_timeout`, and their composition — kills the child process when it fires. A bound that only abandons the wait leaks the conduct: the run reports red while the child keeps running, holding exactly the locks the report just claimed were released (the observed shape: an orphaned nextest holding the cargo target lock against the next invocation). Direct child only; process-group reaping is the successor item.
 
+<!-- claim: an-ended-process-has-said-everything recorded=2026-12-13 -->
+**A process that `wait` or `stop` says has ended has said everything it said.** An exit and the last output reach
+prova together, in either order, so `proc:wait()` could answer while the process's last line was still unread, and a
+proof reading `proc:output()` next saw it cut short (a `prova lock` that printed how long it waited and exited, red on
+a busy Linux runner). `shell.spawn`'s `wait` and `stop`, and a stdio session's, now let the readers reach the end of
+the output first. A descendant that keeps the pipe open can't hold them: past 1 s they answer with what was read.
+
 <!-- claim: conduct-process-group-reaping recorded=2026-08-12 -->
 **A conduct dies as a tree: every kill path reaps its process group, never just the shell.**
 Each `shell.run`/`shell.spawn` child spawns into its own process group (unix), and every

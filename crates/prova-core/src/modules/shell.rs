@@ -269,6 +269,8 @@ struct Process {
     // Combined stdout+stderr, captured by reader tasks into a bounded buffer (oldest dropped),
     // so a failed boot is never blind: `proc:output()` returns what the app said.
     output: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    // The tasks filling `output`, until `wait` or `stop` has let them finish.
+    readers: OutputReaders,
     // Held while the process runs; dropped when it is stopped or reaped, so prova's own death
     // sweeps a still-live spawn (docs/design/verifiers.md#conduct-lease-survives-prova-death).
     lease: Option<crate::lease::Lease>,
@@ -280,10 +282,43 @@ struct Process {
 /// Cap for a spawned process's captured output. Old bytes drop first.
 pub(super) const SPAWN_OUTPUT_CAP: usize = 64 * 1024;
 
-pub(super) fn spawn_output_reader(
+/// How long an ended process's output readers may take to reach its end. A process's own last words are in the pipe when
+/// it exits and are read at once; only a descendant still holding the pipe open keeps a reader past this, and what it
+/// says later still lands in the buffer.
+// timer: ceiling: a reader whose pipe a surviving descendant holds open
+const READERS_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The tasks reading a spawned process's output. An exit and the last output arrive together, in either order, so an
+/// output read as soon as the process ended can be missing its end: `settle` first.
+#[derive(Default)]
+pub(super) struct OutputReaders(Vec<tokio::task::JoinHandle<()>>);
+
+impl OutputReaders {
+    /// Read `stream` into `buf` until it ends.
+    pub(super) fn read(
+        &mut self,
+        stream: impl tokio::io::AsyncRead + Unpin + Send + 'static,
+        buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    ) {
+        self.0.push(spawn_output_reader(stream, buf));
+    }
+
+    /// Once the process has ended: wait until everything it wrote is in the buffer, at most [`READERS_WITHIN`].
+    /// Asked again, it answers at once.
+    pub(super) async fn settle(&mut self) {
+        let ended = async {
+            for reader in self.0.drain(..) {
+                let _ = reader.await;
+            }
+        };
+        let _ = tokio::time::timeout(READERS_WITHIN, ended).await;
+    }
+}
+
+fn spawn_output_reader(
     stream: impl tokio::io::AsyncRead + Unpin + Send + 'static,
     buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
-) {
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         use tokio::io::AsyncReadExt;
         let mut stream = stream;
@@ -301,7 +336,7 @@ pub(super) fn spawn_output_reader(
                 }
             }
         }
-    });
+    })
 }
 
 impl UserData for Process {
@@ -350,24 +385,22 @@ impl UserData for Process {
                 crate::lease::kill_group(this.pid);
                 let _ = child.kill().await;
                 this.lease.take();
+                this.readers.settle().await;
             }
             Ok(())
         });
         // Wait for exit; returns the exit code, as often as it is asked (nil if a signal ended it, or
         // `stop` did).
         methods.add_async_method_mut("wait", |_, mut this, ()| async move {
-            match this.child.take() {
-                Some(mut child) => {
-                    let status = child
-                        .wait()
-                        .await
-                        .map_err(|e| mlua::Error::RuntimeError(format!("process wait failed: {e}")))?;
-                    this.lease.take(); // exited on its own — nothing left to sweep
-                    this.exited = status.code();
-                    Ok(this.exited)
-                }
-                None => Ok(this.exited),
+            if let Some(mut child) = this.child.take() {
+                let status =
+                    child.wait().await.map_err(|e| mlua::Error::RuntimeError(format!("process wait failed: {e}")))?;
+                this.lease.take(); // exited on its own — nothing left to sweep
+                this.exited = status.code();
             }
+            // Its last words are read before anyone is told it ended, `running()` having reaped it or not.
+            this.readers.settle().await;
+            Ok(this.exited)
         });
         // Is the process still running? Reaps it if it has already exited, keeping its code for `wait`.
         methods.add_method_mut("running", |_, this, ()| {
@@ -944,13 +977,14 @@ pub(crate) fn make_shell(lua: &Lua, progress: &Arc<dyn Progress>) -> mlua::Resul
             let pid = child.id();
             let lease = Some(crate::lease::Lease::register(&command, pid));
             let output = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let mut readers = OutputReaders::default();
             if let Some(out) = child.stdout.take() {
-                spawn_output_reader(out, output.clone());
+                readers.read(out, output.clone());
             }
             if let Some(err) = child.stderr.take() {
-                spawn_output_reader(err, output.clone());
+                readers.read(err, output.clone());
             }
-            lua.create_userdata(Process { child: Some(child), pid, output, lease, exited: None })
+            lua.create_userdata(Process { child: Some(child), pid, output, readers, lease, exited: None })
         })?,
     )?;
 
