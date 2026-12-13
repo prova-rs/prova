@@ -236,7 +236,7 @@ pub fn store(home: &Option<Home>, record: &Record, also: Option<&Path>) {
                 let mut kept: std::collections::BTreeSet<String> =
                     state.keys(StateKind::Runs).unwrap_or_default().into_iter().collect();
                 kept.insert(record.run_id.clone());
-                prova_core::sweep_attachments(&home.dir, &kept);
+                prova_core::sweep_attachments(&var::path(home), &kept);
             }
         }
     }

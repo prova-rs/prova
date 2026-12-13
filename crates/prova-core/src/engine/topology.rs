@@ -158,6 +158,7 @@ pub(super) fn load_topology(
         progress: std::sync::Arc::clone(config.progress()),
         project_dir: config.project_dir.clone(),
         run_id: None,
+        attachments: super::attach::root(None),
         // A holder PROVISIONS; it never resolves through a pool. This is the state the run-wide
         // pool's own holder thread runs in, so routing it back through the pool would have a
         // topology wait on itself.
@@ -412,6 +413,7 @@ impl HeldTopology {
                 progress: std::sync::Arc::clone(self.config.progress()),
                 project_dir: self.config.project_dir.clone(),
                 run_id: None,
+                attachments: super::attach::root(None),
                 interned: self.config.interned.clone(),
             });
 
@@ -482,6 +484,7 @@ impl HeldTopology {
             progress: std::sync::Arc::clone(self.config.progress()),
             project_dir: self.config.project_dir.clone(),
             run_id: None,
+            attachments: super::attach::root(None),
             interned: None,
         });
         if let Some(&id) = self.col.borrow().topologies.get(&self.name) {

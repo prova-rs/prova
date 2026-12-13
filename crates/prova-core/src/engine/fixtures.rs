@@ -203,6 +203,8 @@ pub(super) struct RunState {
     pub(super) project_dir: Option<PathBuf>,
     /// This run's identity, when it has one: names the run's attachment directory ([`super::attach`]).
     pub(super) run_id: Option<String>,
+    /// Where every run's attachments live ([`super::attach::root`]).
+    pub(super) attachments: PathBuf,
     /// The run-wide topology pool, when this run has one
     /// (docs/design/topologies.md#run-wide-topology-is-provisioned-once): a declaring file's
     /// `t:use` of a run-wide name binds the pool's single instance instead of running the factory.
