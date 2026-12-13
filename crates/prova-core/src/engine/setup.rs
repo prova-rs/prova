@@ -381,31 +381,27 @@ fn install_utilities(lua: &Lua, prova: &Table) -> mlua::Result<()> {
                 .transpose()?
                 .unwrap_or(crate::barrier::DEFAULT_TIMEOUT);
             let root = std::env::current_dir().ok();
-            let (path, position) =
+            let mut inside =
                 crate::barrier::join(&token, parties, root.as_deref()).map_err(mlua::Error::RuntimeError)?;
+            let position = inside.position;
 
             let started = std::time::Instant::now();
-            loop {
-                if position >= parties
-                    || crate::barrier::released(&path, &token, parties).map_err(mlua::Error::RuntimeError)?
-                {
-                    // The last one out leaves nothing behind, so the next barrier on this token
-                    // counts from zero instead of inheriting a satisfied one.
-                    if position >= parties {
-                        crate::barrier::release(&path);
-                    }
-                    return Ok(position);
-                }
+            // Dropped mid-wait (this test cancelled at its own timeout), `inside` takes its arrival back.
+            while !inside.met().map_err(mlua::Error::RuntimeError)? {
                 if started.elapsed() >= timeout {
-                    return Err(crate::timed_out::timeout(crate::barrier::timeout_message(
-                        &token,
-                        parties,
-                        crate::barrier::arrived(&path, &token),
-                        started.elapsed(),
-                    )));
+                    return match inside.give_up().map_err(mlua::Error::RuntimeError)? {
+                        None => Ok(position),
+                        Some(arrived) => Err(crate::timed_out::timeout(crate::barrier::timeout_message(
+                            &token,
+                            parties,
+                            arrived,
+                            started.elapsed(),
+                        ))),
+                    };
                 }
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
+            Ok(position)
         })?,
     )?;
 

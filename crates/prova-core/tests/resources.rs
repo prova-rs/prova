@@ -59,14 +59,29 @@ impl Drop for Scratch {
     }
 }
 
-/// Every row in this file takes this for its whole body. One row points the machine-wide lock
-/// directory at its own scratch through a process-wide variable; nextest gives each row its own
-/// process, but `cargo test` (the release gate) runs rows as threads of one, where that row's
-/// variable and exclusive hold reached its siblings' runs and their readers stopped meeting.
+/// Every row in this file takes this for its whole body ([`serial`]). It points the machine-wide lock directory at the
+/// row's own scratch through a process-wide variable; nextest gives each row its own process, but `cargo test` (the
+/// release gate) runs rows as threads of one, where one row's variable and exclusive hold reached its siblings' runs and
+/// their readers stopped meeting.
 static SERIAL: Mutex<()> = Mutex::new(());
 
-fn serial() -> std::sync::MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+/// A row's turn, with a machine-wide lock directory of its own. A port is a machine-wide token whatever project holds it
+/// (`prova.port`), so without one resource_remode's two readers of port 8080 shared a lock with resource_exclusive's two
+/// writers of it in another process: a writer queued between the readers, held the second out until the first's barrier
+/// had passed its 20 s (a full suite's run, 2026-12-13).
+struct Serial {
+    _unset: Unset,
+    machine: Scratch,
+    _turn: std::sync::MutexGuard<'static, ()>,
+}
+
+fn serial() -> Serial {
+    let turn = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let machine = Scratch::new("prova-resources-machine");
+    // SAFETY: every row holds SERIAL, so no other thread of this process reads the environment now.
+    unsafe { std::env::set_var(prova_core::scratch::BASE_ENV, &machine.0) };
+    // Fields drop in order: the variable is cleared, the directory removed, and only then the turn given back.
+    Serial { _unset: Unset(prova_core::scratch::BASE_ENV), machine, _turn: turn }
 }
 
 /// Unsets the machine-directory override when the row that set it ends, a panic included.
@@ -95,18 +110,12 @@ fn interval(events: &[String], name: &str) -> (usize, usize) {
 #[cfg(unix)] // the stand-in hold is a flock on a raw fd
 #[test]
 fn a_runs_tokens_are_its_projects_and_a_machine_hold_never_reaches_them() {
-    let _serial = serial();
+    // The hold below is a stand-in for another process's, in this row's own machine directory, never the host's (L
+    // m/22011).
+    let serial = serial();
     use std::os::fd::AsRawFd;
-    // The machine-wide directory moved to one of this row's own (scratch::BASE_ENV), so the hold
-    // below is a stand-in for another process's and never the host's shared state (L m/22011).
-    // SERIAL keeps every other row of this process out while the variable is set, and `_unset`
-    // clears it before the lock is released (declared after `_serial`, so it drops first).
-    let machine = Scratch::new("prova-resources-machine");
-    // SAFETY: every row holds SERIAL, so no other thread of this process reads the environment now.
-    unsafe { std::env::set_var(prova_core::scratch::BASE_ENV, &machine.0) };
-    let _unset = Unset(prova_core::scratch::BASE_ENV);
     let path = prova_core::locks::lock_path("db", false, None).expect("db's machine-wide lock file");
-    assert!(path.starts_with(&machine.0), "the stand-in machine directory: {}", path.display());
+    assert!(path.starts_with(&serial.machine.0), "the stand-in machine directory: {}", path.display());
     std::fs::create_dir_all(path.parent().expect("its directory")).expect("the lock directory");
     let held = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).expect("the lock file");
     // SAFETY: flock on an open descriptor we own; the hold ends when `held` drops.
@@ -115,6 +124,21 @@ fn a_runs_tokens_are_its_projects_and_a_machine_hold_never_reaches_them() {
     drop(held);
     assert_eq!(summary.passed, 4, "the readers met though another process held db: {events:?}");
     assert_overlap(&events, "ra", "rb", true);
+}
+
+/// The same for a port, machine-wide whatever project holds it: another process's hold on port 8080 in the HOST's
+/// directory never reaches a row here. Red when a row's machine directory is the host's: the readers wait it out.
+#[cfg(unix)]
+#[test]
+fn a_rows_port_is_its_own_and_the_hosts_hold_never_reaches_it() {
+    let hosts = {
+        let _turn = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        prova_core::locks::lock_path("port:8080", true, None).expect("the host's lock file for the port")
+    };
+    let serial = serial();
+    let own = prova_core::locks::lock_path("port:8080", true, None).expect("this row's");
+    assert_ne!(own, hosts, "never the host's file");
+    assert!(own.starts_with(&serial.machine.0), "{}", own.display());
 }
 
 /// Two exclusive holders of the same token must serialize even with concurrency headroom: the
