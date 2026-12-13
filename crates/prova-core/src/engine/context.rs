@@ -42,6 +42,9 @@ pub(super) struct Ctx {
     /// topology stood up by `prova up`. It keys the fixture's own tempdirs: two fixtures of one scope
     /// share that scope's state, and an unnamed `ctx:tempdir()` must still be each fixture's own.
     pub(super) fixture: Option<String>,
+    /// The leaf this context's test is, `None` where no one test owns it (`prova eval`, a topology stood up by `prova
+    /// up`): `t:attach` keys its directory on it. A fixture built for a test carries that test's.
+    pub(super) leaf: Option<String>,
 }
 
 impl Ctx {
@@ -196,6 +199,7 @@ pub(super) async fn resolve_use(lua: &Lua, this: &Ctx, target: Value) -> mlua::R
         own_scope: def.scope,
         case: None,
         fixture: Some(def.name.clone()),
+        leaf: this.leaf.clone(),
         file: match def.scope {
             ScopeKind::Test | ScopeKind::File => this.file,
             _ => None,
@@ -310,6 +314,7 @@ async fn resolve_run_scoped(lua: &Lua, this: &Ctx, def: &FixtureDef) -> mlua::Re
         topology: def.is_topology,
         file: None,
         fixture: Some(def.name.clone()),
+        leaf: this.leaf.clone(),
         ..this.clone()
     };
     let child_ud = lua.create_userdata(child)?;
@@ -451,6 +456,14 @@ impl UserData for Ctx {
             Ok(())
         });
 
+        // ctx:on_failure(fn): when a test inside this context's scope fails, call fn(t) with that test's context
+        // before its teardown, so what fn attaches or logs lands on the failing test. A run-scoped fixture is refused,
+        // as for defer.
+        methods.add_method("on_failure", |_, this, f: Function| {
+            this.own_scope_state()?.borrow_mut().on_failure.push(f);
+            Ok(())
+        });
+
         // ctx:manage(resource) — tie a resource's lifecycle to this scope: on teardown, call its
         // `stop()` (containers, processes) or `close()` (connections). Returns the resource, so
         // `local pg = ctx:manage(docker.run{...})` both provisions and registers cleanup in one line.
@@ -499,6 +512,56 @@ impl UserData for Ctx {
             state.tempdirs.push(path);
             state.tempdirs_by_key.insert(key, s.clone());
             Ok(s)
+        });
+
+        // t:attach(name, text | { path = p }): copy it into the run's attachment directory now, and report it beside
+        // this test's verdict. Returns the copy's path.
+        methods.add_method("attach", |_, this, (name, what): (String, Value)| {
+            let rt = |m: String| mlua::Error::RuntimeError(m);
+            let leaf = this
+                .leaf
+                .as_deref()
+                .ok_or_else(|| rt("t:attach belongs to a test: this context has none (prova eval, prova up)".into()))?;
+            let source = match what {
+                Value::String(s) => super::attach::Source::Text(s.as_bytes().to_vec()),
+                Value::Table(t) => match t.get::<Option<String>>("path")? {
+                    Some(p) => super::attach::Source::Path(p.into()),
+                    None => return Err(rt("t:attach(name, { path = p }): the table names no path".into())),
+                },
+                other => {
+                    return Err(rt(format!(
+                        "t:attach(name, what): what is text or {{ path = p }}, not a {}",
+                        other.type_name()
+                    )))
+                }
+            };
+            let root = this.state.project_dir.clone().unwrap_or_else(std::env::temp_dir).join(".prova/var/attachments");
+            let file = this.file.and_then(|f| this.state.file_path_str(f));
+            let run_dir = super::attach::run_dir(
+                &root,
+                this.state.run_id.as_deref().unwrap_or("unnamed"),
+                std::time::SystemTime::now(),
+            );
+            let dir = super::attach::leaf_dir(&run_dir, file.as_deref(), leaf);
+            let stored = match super::attach::store(&run_dir, &dir, &name, source).map_err(rt)? {
+                super::attach::Outcome::Stored(s) => s,
+                super::attach::Outcome::RunCap => {
+                    let cap = super::attach::RUN_AT_MOST >> 20;
+                    let said = format!("t:attach {name}: dropped, this run's attachments reached their {cap} MiB cap");
+                    prova_expect::lock(&this.run).logs.push(said);
+                    return Ok(None);
+                }
+            };
+            let mut run = prova_expect::lock(&this.run);
+            if stored.left_out > 0 {
+                run.logs.push(format!(
+                    "t:attach {name}: kept its last {} bytes, {} left out",
+                    super::attach::AT_MOST,
+                    stored.left_out
+                ));
+            }
+            run.attachments.push((name, stored.file.clone()));
+            Ok(Some(stored.file))
         });
 
         methods.add_method("log", |_, this, msg: String| {
