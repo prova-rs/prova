@@ -154,6 +154,39 @@ return M
   t:expect(value.svc.url):equals("http://127.0.0.1:19999")
 end)
 
+prova.test("ps says each topology's plain fields under its endpoints, and --json gives the whole value",
+  { covers = "docs/design/topologies.md#ps-shows-the-value" }, function(t)
+  local root = t:use(scratch)()
+  registered(root)
+  fs.write(root .. "/plugins/kitchen.lua", [[
+local M = {}
+function M.orders(ctx)
+  return {
+    svc = { url = "http://127.0.0.1:19999" },
+    kubeconfig = "/tmp/kind-a.kubeconfig",
+    cluster = { name = "kind-a", exec = function() end },
+    token = os.getenv("DEMO_API_TOKEN"),
+  }
+end
+return M
+]])
+  local secret = { DEMO_API_TOKEN = "s3cr3t-ps-proof-value-41c" }
+  run(root, "start orders", secret)
+  t:defer(function() run(root, "down orders") end)
+  local ps = run(root, "ps", secret)
+  t:expect(ps.stdout, "a secret in the value is masked"):never():contains("s3cr3t-ps-proof-value-41c")
+  t:expect(ps.stdout, "the field still said"):contains("    token = ")
+  t:expect(ps.stdout, "where the kubeconfig is"):contains("    kubeconfig = /tmp/kind-a.kubeconfig")
+  t:expect(ps.stdout, "a nested field by its path"):contains("    cluster.name = kind-a")
+  t:expect(ps.stdout, "the endpoint's url said once"):never():contains("svc.url")
+  local listed = run(root, "ps --json")
+  t:expect(listed.code, listed.stdout):equals(0)
+  local all = json.decode(listed.stdout)
+  t:expect(all[1].name):equals("orders")
+  t:expect(all[1].value.kubeconfig):equals("/tmp/kind-a.kubeconfig")
+  t:expect(all[1].endpoints[1].url):equals("http://127.0.0.1:19999")
+end)
+
 -- ── the detached supervisor ──────────────────────────────────────────────────────────────────
 
 prova.test("start leaves it running, ps sees it, and down runs the same teardown in the child",
