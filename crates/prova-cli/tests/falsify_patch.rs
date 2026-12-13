@@ -95,7 +95,9 @@ impl Repo {
             .env_remove("PROVA_PLANT")
             // A conduct's build goes with the scratch repository, never to the host's shared build dirs.
             .env("CARGO_TARGET_DIR", self.base.join("target"))
-            .env("CARGO_BUILD_BUILD_DIR", self.base.join("target"));
+            .env("CARGO_BUILD_BUILD_DIR", self.base.join("target"))
+            // A crate of one file takes none of the host's build slots: these rows would wait behind its real builds.
+            .env("PROVA_HORAI", "0");
         command
     }
 
