@@ -123,7 +123,7 @@ impl Session {
     /// Once the process has ended: its stderr read to the end (`OutputReaders::settle`).
     async fn settle_stderr(&self) {
         let mut readers = std::mem::take(&mut *self.readers.borrow_mut());
-        readers.settle().await;
+        readers.settle(self.pid).await;
     }
 
     fn diagnosis(&self, what: &str, turns: usize, extra: &str) -> String {

@@ -304,14 +304,20 @@ impl OutputReaders {
     }
 
     /// Once the process has ended: wait until everything it wrote is in the buffer, at most [`READERS_WITHIN`].
-    /// Asked again, it answers at once.
-    pub(super) async fn settle(&mut self) {
+    /// Past that it says so, since the process's output may then be missing its end. Asked again, it answers at once.
+    pub(super) async fn settle(&mut self, pid: Option<u32>) {
         let ended = async {
             for reader in self.0.drain(..) {
                 let _ = reader.await;
             }
         };
-        let _ = tokio::time::timeout(READERS_WITHIN, ended).await;
+        if tokio::time::timeout(READERS_WITHIN, ended).await.is_err() {
+            let pid = pid.map_or_else(String::new, |pid| format!(" (pid {pid})"));
+            eprintln!(
+                "prova: a spawned process{pid} has ended, but something it started still holds its output open: what was \
+                 read of it may be missing its end"
+            );
+        }
     }
 }
 
@@ -385,7 +391,8 @@ impl UserData for Process {
                 crate::lease::kill_group(this.pid);
                 let _ = child.kill().await;
                 this.lease.take();
-                this.readers.settle().await;
+                let pid = this.pid;
+                this.readers.settle(pid).await;
             }
             Ok(())
         });
@@ -399,7 +406,8 @@ impl UserData for Process {
                 this.exited = status.code();
             }
             // Its last words are read before anyone is told it ended, `running()` having reaped it or not.
-            this.readers.settle().await;
+            let pid = this.pid;
+            this.readers.settle(pid).await;
             Ok(this.exited)
         });
         // Is the process still running? Reaps it if it has already exited, keeping its code for `wait`.
