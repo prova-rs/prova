@@ -141,8 +141,9 @@ pub struct TestRun {
     /// What `t:advise{ family, was, now }` recorded: an advisory measure that moved, reported beside the
     /// test's outcome and never changing it, so a reader (Herald) can act on it by kind, not by words.
     pub advice: Vec<Advice>,
-    /// What `ctx:log(msg)` wrote, in order: reported beside the test's outcome (prova's JUnit `<system-out>`).
-    pub logs: Vec<String>,
+    /// What `ctx:log(msg)` wrote, in order and bounded ([`Logs`]): reported beside the test's outcome (prova's JUnit
+    /// `<system-out>`).
+    pub logs: Logs,
     /// Inside `t:expect_all(...)`, a failed assertion is collected here instead of aborting, so the
     /// block reports *every* failure. `soft` is the active flag; `soft_failures` accumulates.
     pub soft: bool,
@@ -150,6 +151,45 @@ pub struct TestRun {
     /// Snapshot context for `matches_snapshot` (where `.snap` files live, the key base, update mode,
     /// and a per-test counter for auto-named snapshots). `None` when the test has no source file path.
     pub snapshot: Option<SnapshotCtx>,
+}
+
+/// A test's `ctx:log` lines, bounded so a row that logs in a loop holds neither memory nor a report of every line:
+/// the first [`Logs::KEPT`] and the last [`Logs::KEPT`] are kept, with how many were left out between, and each line
+/// is cut at [`Logs::LINE`] characters.
+#[derive(Default, Debug)]
+pub struct Logs {
+    head: Vec<String>,
+    tail: std::collections::VecDeque<String>,
+    left_out: usize,
+}
+
+impl Logs {
+    /// Lines kept at each end.
+    pub const KEPT: usize = 100;
+    /// The longest line kept, in characters; a longer one is cut and says so.
+    pub const LINE: usize = 2000;
+
+    pub fn push(&mut self, line: String) {
+        let line = match line.char_indices().nth(Self::LINE) {
+            Some((at, _)) => format!("{}… (cut at {} characters)", &line[..at], Self::LINE),
+            None => line,
+        };
+        if self.head.len() < Self::KEPT {
+            self.head.push(line);
+            return;
+        }
+        self.tail.push_back(line);
+        if self.tail.len() > Self::KEPT {
+            self.tail.pop_front();
+            self.left_out += 1;
+        }
+    }
+
+    /// The kept lines in order, a `… N lines left out` line where any were.
+    pub fn lines(&self) -> Vec<String> {
+        let gap = (self.left_out > 0).then(|| format!("… {} lines left out", self.left_out));
+        self.head.iter().cloned().chain(gap).chain(self.tail.iter().cloned()).collect()
+    }
 }
 
 /// One advisory measure a test reports: `family` went from `was` to `now`. It changes no verdict: a
@@ -209,4 +249,29 @@ pub fn parse_duration(s: &str) -> Option<Duration> {
         return x.trim().parse::<f64>().ok().map(|m| Duration::from_secs_f64(m * 60.0));
     }
     s.parse::<f64>().ok().map(Duration::from_secs_f64)
+}
+
+#[cfg(test)]
+mod logs_tests {
+    use super::Logs;
+
+    /// The first and last [`Logs::KEPT`] lines are kept with the count left out between; a short log is kept whole.
+    #[test]
+    fn a_long_log_keeps_both_ends_and_says_what_it_left_out() {
+        let mut short = Logs::default();
+        (1..=3).for_each(|i| short.push(format!("l{i}")));
+        assert_eq!(short.lines(), ["l1", "l2", "l3"]);
+        let mut long = Logs::default();
+        (1..=Logs::KEPT * 2 + 7).for_each(|i| long.push(format!("l{i}")));
+        let lines = long.lines();
+        assert_eq!(lines.len(), Logs::KEPT * 2 + 1);
+        assert_eq!(lines[0], "l1");
+        assert_eq!(lines[Logs::KEPT - 1], format!("l{}", Logs::KEPT));
+        assert_eq!(lines[Logs::KEPT], "… 7 lines left out");
+        assert_eq!(lines[Logs::KEPT + 1], format!("l{}", Logs::KEPT + 8));
+        assert_eq!(lines.last().map(String::as_str), Some(format!("l{}", Logs::KEPT * 2 + 7).as_str()));
+        let mut wide = Logs::default();
+        wide.push("é".repeat(Logs::LINE + 1));
+        assert_eq!(wide.lines()[0], format!("{}… (cut at {} characters)", "é".repeat(Logs::LINE), Logs::LINE));
+    }
 }

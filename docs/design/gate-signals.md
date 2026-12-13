@@ -27,7 +27,9 @@ kept: a nested run's broken environment stays the environment's in the outer run
 Each case carries what its test wrote with `ctx:log`, in order, as its own `<system-out>`, the element
 every JUnit reader shows as a case's output, so a red case on a dashboard shows what the test was doing
 when it failed, a test its bound stopped included. A test that logged nothing writes none, and a quiet pass
-stays a bare `<testcase/>`.
+stays a bare `<testcase/>`. The lines are redacted wherever they go, the JSON stream's `log` event too, and
+bounded: the first 100 and the last 100 are kept, with how many were left out between, and a line is cut at
+2000 characters.
 
 ## The record names its commit
 

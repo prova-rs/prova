@@ -52,7 +52,8 @@ function Context:tempdir(name) end
 
 ---Write a line to stderr and keep it on the current test's record. A test's lines, in order, are sent as one `log`
 ---event (`{type, path, lines}`) just before its `node_finished`, and are its JUnit case's `<system-out>`. A
----fixture's lines land on the test whose request built it.
+---fixture's lines land on the test whose request built it. Reported lines are redacted, and bounded: the first and
+---last 100 are kept, with how many were left out, and a line is cut at 2000 characters.
 ---@param msg string
 function Context:log(msg) end
 

@@ -104,6 +104,33 @@ prova.test("hangs", { timeout = "300ms" }, function(t) t:log("waiting on the que
   end
 end)
 
+prova.test("a test's ctx:log lines are redacted in the JSON stream and the JUnit, and bounded at each end", {
+  covers = "docs/design/gate-signals.md#junit-system-out",
+}, function(t)
+  local root = project(t, [[
+prova.test("leaks", function(t) t:log("curl -H token:s3cr3t-proof-value-9f2 /api") t:expect(1):equals(1) end)
+prova.test("chatty", function(t)
+  for i = 1, 250 do t:log("line " .. i) end
+  t:log(string.rep("x", 2500))
+  t:expect(1):equals(1)
+end)
+]])
+  local junit_path = root .. "/report.xml"
+  local e = { DEMO_API_TOKEN = "s3cr3t-proof-value-9f2" }
+  for k, v in pairs(QUIET) do e[k] = v end
+  local r = shell.run({ prova.bin, "--json", "--junit", junit_path }, { cwd = root, env = e, timeout = "120s" })
+  t:expect(r.code, r.stderr):equals(0)
+  local xml = fs.read(junit_path)
+  t:expect(r.stdout, "the JSON stream carries the log event"):contains('"type":"log"')
+  t:expect(r.stdout, "never the secret"):never():contains("s3cr3t-proof-value-9f2")
+  t:expect(xml, "nor the JUnit"):never():contains("s3cr3t-proof-value-9f2")
+  t:expect(xml, "the first lines kept"):contains("<system-out>line 1\nline 2\n")
+  t:expect(xml, "the gap said"):contains("line 100\n… 51 lines left out\nline 152\n")
+  t:expect(xml, "the last kept"):contains("line 250\nxx")
+  t:expect(xml, "a long line cut"):contains("… (cut at 2000 characters)</system-out>")
+  t:expect(xml, "never the line whole"):never():contains(string.rep("x", 2001))
+end)
+
 prova.test("the record names the commit: a pull request's head, else GITHUB_SHA", {
   covers = "docs/design/gate-signals.md#record-commit",
 }, function(t)

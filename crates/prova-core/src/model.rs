@@ -624,7 +624,12 @@ pub fn event_to_json(event: &Event) -> serde_json::Value {
         Event::Advised { path, family, was, now } => {
             json!({ "type": "advice", "path": path, "family": family, "was": was, "now": now })
         }
-        Event::Logged { path, lines } => json!({ "type": "log", "path": path, "lines": lines }),
+        // Redacted here as every artifact writer redacts (crate::redact): a gate keeps this stream as its evidence, and a
+        // test may log a command line or an environment.
+        Event::Logged { path, lines } => {
+            let lines: Vec<String> = lines.iter().map(|l| crate::redact::artifact(l, [*path])).collect();
+            json!({ "type": "log", "path": path, "lines": lines })
+        }
         Event::NodeReused { path, from, by_inputs, file, line, tags } => json!({
             "type": "node_reused",
             "path": path,
