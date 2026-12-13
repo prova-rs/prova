@@ -27,7 +27,9 @@ for _, row in ipairs({
     covers = "docs/design/verifiers.md#an-ended-process-has-said-everything",
     requires = { "sh" },
   }, function(t)
-    t:expect(said(row.script)):contains("read: its last words")
+    local out = said(row.script)
+    t:expect(out):contains("read: its last words")
+    t:expect(out, "and nothing is said of a whole output"):never():contains("holds its output open")
   end)
 end
 
@@ -58,9 +60,14 @@ prova.test("a descendant that keeps the pipe open can't hold wait", {
     local proc = shell.spawn({ "sh", "-c", "sleep 20 & echo its last words" })
     local began = os.time()
     proc:wait()
-    io.write("read: " .. proc:output() .. "within " .. tostring(os.time() - began < 10))
+    io.write("pid " .. proc.pid .. ", read: " .. proc:output() .. "within " .. tostring(os.time() - began < 10))
     proc:stop()
   ]])
   t:expect(out):contains("read: its last words")
   t:expect(out, "long before the descendant ends"):contains("within true")
+  local pid = out:match("pid (%d+), read")
+  t:expect(out, "and says whose output may be cut"):contains("prova: a spawned process (pid " .. tostring(pid)
+    .. ") has ended, but something it started still holds its output open")
+  local _, times = out:gsub("still holds its output open", "")
+  t:expect(times, "once, though wait and stop both asked"):equals(1)
 end)

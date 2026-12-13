@@ -349,7 +349,8 @@ spelling of the same narrowing). (Substrate field report, 2026-08-11.)
 prova together, in either order, so `proc:wait()` could answer while the process's last line was still unread, and a
 proof reading `proc:output()` next saw it cut short (a `prova lock` that printed how long it waited and exited, red on
 a busy Linux runner). `shell.spawn`'s `wait` and `stop`, and a stdio session's, now let the readers reach the end of
-the output first. A descendant that keeps the pipe open can't hold them: past 1 s they answer with what was read.
+the output first. A descendant that keeps the pipe open can't hold them: past 1 s they answer with what was read, and
+prova says on stderr, with the process's pid, that its end may be missing.
 
 <!-- claim: conduct-process-group-reaping recorded=2026-08-12 -->
 **A conduct dies as a tree: every kill path reaps its process group, never just the shell.**
