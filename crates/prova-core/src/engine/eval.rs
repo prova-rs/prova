@@ -309,43 +309,79 @@ pub(super) fn eval_with_state(
 /// non-finite numbers — degrades to its `tostring()` string. The eval already succeeded; reporting
 /// its value must never raise or panic.
 pub(super) fn eval_value_to_json(lua: &Lua, v: &Value, depth: usize) -> serde_json::Value {
+    project(lua, v, depth, Opaque::Tostring).unwrap_or(serde_json::Value::Null)
+}
+
+/// A topology's value as plain data, the projection a holder records (`running/<name>.json`) and a
+/// run-wide instance hands its suites: as [`eval_value_to_json`], but a function, userdata or thread
+/// has no plain form, so it is left out (an object's key dropped, an array's slot `null`, the whole
+/// value `null`), and so is a table that held only such values, such as a nested handle's methods.
+/// Clients attach by url; a method's `function: 0x…` told them nothing.
+pub(super) fn plain_value_to_json(lua: &Lua, v: &Value) -> serde_json::Value {
+    project(lua, v, 0, Opaque::Drop).unwrap_or(serde_json::Value::Null)
+}
+
+/// What [`project`] does with a value that has no JSON form.
+#[derive(Clone, Copy, PartialEq)]
+enum Opaque {
+    /// Its `tostring()`, for a reader who asked to see it (`prova eval`).
+    Tostring,
+    /// Left out, for a record of plain data.
+    Drop,
+}
+
+/// `v` as JSON, or `None` when `opaque` is [`Opaque::Drop`] and `v` has no plain form.
+fn project(lua: &Lua, v: &Value, depth: usize, opaque: Opaque) -> Option<serde_json::Value> {
     use serde_json::Value as J;
     if depth > 64 {
-        return J::String("<table nested too deeply (or cyclic)>".into());
+        return Some(J::String("<table nested too deeply (or cyclic)>".into()));
     }
-    match v {
+    Some(match v {
         Value::Nil => J::Null,
         Value::Boolean(b) => J::Bool(*b),
         Value::Integer(i) => J::Number((*i).into()),
         Value::Number(n) => serde_json::Number::from_f64(*n).map(J::Number).unwrap_or_else(|| J::String(n.to_string())), // NaN/±inf have no JSON number form
         Value::String(s) => J::String(s.to_string_lossy().to_string()),
-        Value::Table(t) => {
-            let len = t.raw_len();
-            let pairs: Vec<(Value, Value)> = t.clone().pairs::<Value, Value>().filter_map(|p| p.ok()).collect();
-            // A pure sequence (keys are exactly 1..#t) is a JSON array; anything else an object.
-            if len > 0 && pairs.len() == len {
-                J::Array(
-                    (1..=len)
-                        .map(|i| {
-                            let item = t.raw_get::<Value>(i).unwrap_or(Value::Nil);
-                            eval_value_to_json(lua, &item, depth + 1)
-                        })
-                        .collect(),
-                )
-            } else {
-                let mut map = serde_json::Map::new();
-                for (k, val) in pairs {
-                    let key = match &k {
-                        Value::String(s) => s.to_string_lossy().to_string(),
-                        other => eval_tostring(lua, other),
-                    };
-                    map.insert(key, eval_value_to_json(lua, &val, depth + 1));
-                }
-                J::Object(map)
+        Value::Table(t) => return project_table(lua, t, depth, opaque),
+        _ if opaque == Opaque::Drop => return None,
+        other => J::String(eval_tostring(lua, other)),
+    })
+}
+
+/// A table as a JSON array (a pure sequence, keys exactly 1..#t) or object. Under [`Opaque::Drop`] an
+/// array's opaque slot is `null`, an object's opaque entry is left out, and a non-empty table none of
+/// whose values survive is `None`.
+fn project_table(lua: &Lua, t: &mlua::Table, depth: usize, opaque: Opaque) -> Option<serde_json::Value> {
+    use serde_json::Value as J;
+    let len = t.raw_len();
+    let pairs: Vec<(Value, Value)> = t.clone().pairs::<Value, Value>().filter_map(|p| p.ok()).collect();
+    let mut kept = 0;
+    let projected = if len > 0 && pairs.len() == len {
+        J::Array(
+            (1..=len)
+                .map(|i| {
+                    let item = t.raw_get::<Value>(i).unwrap_or(Value::Nil);
+                    let item = project(lua, &item, depth + 1, opaque);
+                    kept += usize::from(item.is_some());
+                    item.unwrap_or(J::Null)
+                })
+                .collect(),
+        )
+    } else {
+        let mut map = serde_json::Map::new();
+        for (k, val) in &pairs {
+            let key = match k {
+                Value::String(s) => s.to_string_lossy().to_string(),
+                other => eval_tostring(lua, other),
+            };
+            if let Some(val) = project(lua, val, depth + 1, opaque) {
+                map.insert(key, val);
+                kept += 1;
             }
         }
-        other => J::String(eval_tostring(lua, other)),
-    }
+        J::Object(map)
+    };
+    (pairs.is_empty() || kept > 0).then_some(projected)
 }
 
 /// `tostring(v)` through Lua (honors `__tostring`), with a typename fallback if even that raises.

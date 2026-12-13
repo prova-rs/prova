@@ -178,7 +178,7 @@ pub(super) async fn provision_and_hold(
     let (value, endpoints) = provision(lua, state, id, topo_name).await?;
     // The holder's record carries a JSON projection of the factory's returned value — the
     // rehydration payload an attaching run seeds instead of provisioning (see `json_to_lua`).
-    let snapshot = eval_value_to_json(lua, &value, 0);
+    let snapshot = plain_value_to_json(lua, &value);
     on_ready(&endpoints, &snapshot);
     wait_for_shutdown().await;
     Ok(())
@@ -214,7 +214,7 @@ pub(super) async fn provision(
 }
 
 /// Rehydrate a recorded JSON value into a Lua value — the inverse of the projection a holder
-/// records (`eval_value_to_json`). Attach seeds the result into scope caches, so what a test's
+/// records (`plain_value_to_json`). Attach seeds the result into scope caches, so what a test's
 /// `t:use(<topology>)` sees is exactly the JSON-representable structure the holder's factory
 /// returned: urls, hosts, ports, network vantages, plain data. Closures and userdata did not
 /// survive the projection — by design, the grammar's answer is "clients attach by url".
@@ -337,7 +337,7 @@ impl HeldTopology {
     /// declaring suite through the pool. Same projection, same rule: closures and userdata do not
     /// survive it, because clients attach by `url`.
     pub fn snapshot(&self) -> serde_json::Value {
-        eval_value_to_json(&self.lua, &self.value, 0)
+        plain_value_to_json(&self.lua, &self.value)
     }
 
     /// A **warm run**: re-read `files` from disk (edits since `up` take effect), collect them into

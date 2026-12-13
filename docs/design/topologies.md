@@ -295,6 +295,12 @@ in its `running/<name>.json` record, and an attaching run **rehydrates** that pr
 it at the same seam. Closures and userdata do not survive the projection, and must not — the
 resource grammar's standing answer is that clients attach by `url`.
 
+<!-- claim: projection-is-plain-data -->
+The projection is plain data. A function, userdata or thread is left out, never written as its
+`function: 0x…` string: an object's key is dropped, an array's slot is `null`, and a table that held
+only such values (a nested client handle's methods) is dropped with them. So a factory may return a
+handle beside its data, and the record keeps the data (a kubeconfig path, a cluster's name).
+
 Testing the *current state of things* is the point: hold the stack, swap a work-in-progress SUT
 into it (Tilt, by hand), and the same suite that gates CI judges the live instance.
 Idempotency under accumulation is **test design**, not framework mechanics — upsert-or-error
