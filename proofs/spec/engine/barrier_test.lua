@@ -58,6 +58,19 @@ prova.test("a completed barrier leaves nothing that would satisfy the next one",
   end
 end)
 
+prova.test("one that gave up is never who a late one met: two units that can't overlap both fail", {
+  covers = "docs/design/agent-ergonomics.md#every-wait-is-bounded",
+  proves = "an arrival that outlived its participant let the second of two serialized units pass alone, '2 of 2' with nobody else inside — so a suite that could never overlap read as one failure and one proof of concurrency",
+}, function(t)
+  -- One exclusive token, so the second starts only once the first has timed out and gone.
+  local r = ran(t, "late", [[
+prova.test("a", { locks = { prova.writes("one") } }, function(t) prova.barrier("late", 2, { timeout = "300ms" }) t:expect(1):equals(1) end)
+prova.test("b", { locks = { prova.writes("one") } }, function(t) prova.barrier("late", 2, { timeout = "300ms" }) t:expect(1):equals(1) end)
+]], { "-j", "4" })
+  t:expect(r.stdout, "neither met anybody"):contains("0 passed, 2 failed")
+  t:expect(r.stdout, "each saw only itself"):never():contains("2 arrived")
+end)
+
 prova.test("the barrier's own options are closed, like every other module table", {
   covers = "docs/design/agent-ergonomics.md#module-opts-silently-ignored",
   proves = "a typo'd `timeout` on a WAIT is the worst possible silent drop — the call would fall back to the default patience while the author believes they set a different one, and the symptom is a run that is slower or flakier than it reads",
