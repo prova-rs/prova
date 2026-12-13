@@ -155,3 +155,40 @@ end)
   t:expect(xml, "the second, cut off too"):contains("ctx:on_failure handler 2 cut off")
   t:expect(r.stdout, "the run ended well inside the handler's 20 s"):never():matches("in [0-9][0-9]%.[0-9]+s")
 end)
+
+prova.test("an attachment's text is redacted before it is written, and a name a test already attached is refused by name", {
+  covers = "docs/design/on-failure.md#attach",
+}, function(t)
+  local root = project(t, [[
+prova.test("describes", function(t)
+  t:attach("describe", "env: DEMO_API_TOKEN=s3cr3t-proof-value-9f2")
+  local ok, err = pcall(function() t:attach("describe", "again") end)
+  t:log(ok and "second attach accepted" or tostring(err))
+  t:expect(1):equals(2)
+end)
+]])
+  local e = { DEMO_API_TOKEN = "s3cr3t-proof-value-9f2" }
+  for k, v in pairs(QUIET) do e[k] = v end
+  local r = shell.run({ prova.bin, "--junit", root .. "/report.xml" }, { cwd = root, env = e, merge_stderr = true, timeout = "120s" })
+  t:expect(r.code, r.stdout):equals(1)
+  local f = failure(root, "describes")
+  t:expect(#f.attachments, "only the first kept"):equals(1)
+  local kept = fs.read(f.attachments[1].file)
+  t:expect(kept, "the secret masked in the file"):never():contains("s3cr3t-proof-value-9f2")
+  t:expect(kept, "the rest kept"):contains("env: DEMO_API_TOKEN=")
+  t:expect(fs.read(root .. "/report.xml"), "the second refused by name"):contains("already attached &quot;describe&quot;")
+end)
+
+prova.test("a run's attachments go when its record does: a green run's are swept by the next run", {
+  covers = "docs/design/on-failure.md#attach",
+}, function(t)
+  local root = project(t, [[
+prova.test("notes", function(t) t:attach("note", "kept while this run is the last") t:expect(1):equals(1) end)
+]])
+  t:expect(run(root).code):equals(0)
+  local first = json.decode(fs.read(root .. "/.prova/var/last-run.json")).run_id
+  local dir = root .. "/.prova/var/attachments/" .. first
+  t:expect(fs.exists(dir), "the last run's attachments are there"):equals(true)
+  t:expect(run(root).code):equals(0)
+  t:expect(fs.exists(dir), "gone with its record, once a later run replaced it"):equals(false)
+end)
