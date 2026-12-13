@@ -1046,9 +1046,11 @@ fn execute_collected(
 ) -> mlua::Result<Summary> {
     // Where this run's commands build, watched in its own Lua state: never another run's in the same process.
     crate::cargo_deps::watch(lua, config.project_dir());
-    let (plan, deselected, dropped, reused, switched_off, pulled_in, state) = {
+    let (plan, deselected, (dropped, claims_held_back), reused, switched_off, pulled_in, state) = {
         let col = col.borrow();
         let plan = build_plan(&col, &config.capabilities)?;
+        // Read before any filter: a leaf held back is gone from the plan, and its tags with it.
+        let whole = carried_leaves(&plan, &col.file_paths);
         // Switches first: held-back classes are not part of this run's membership at all, so the
         // selection below never counts them among what `-k` deselected.
         let (plan, switch_deselected, switch_dropped, switched_off) =
@@ -1061,6 +1063,7 @@ fn execute_collected(
         dropped.extend(falsify_dropped);
         dropped.extend(spec_dropped);
         let dropped = qualify_all(dropped, &col.file_paths);
+        let claims_held_back = claims_of(&whole, &dropped);
         // Last, over exactly what would otherwise execute: a reused leaf is one this run was going
         // to run, so it never counts among what the selection left out.
         // Input-keyed reuse joins the same filter, so dependency closure and flow atomicity hold
@@ -1107,6 +1110,7 @@ fn execute_collected(
             project_dir: config.project_dir.clone(),
             interned: config.interned.clone(),
         });
+        let dropped = (dropped, claims_held_back);
         (plan, deselected, dropped, (reused, reused_inputs, input_keys), switched_off, pulled_in, state)
     };
     let (reused, reused_inputs, input_keys) = reused;
@@ -1142,6 +1146,7 @@ fn execute_collected(
     let mut summary = Summary {
         deselected,
         deselected_paths: dropped,
+        claims_held_back,
         pulled_in_paths: pulled_in,
         reused: reused.len(),
         reused_paths: reused,

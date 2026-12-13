@@ -1108,6 +1108,7 @@ fn store_run_record(
         plant: None,
         claims,
         claims_narrowed: !config.selection.is_empty(),
+        claims_not_run: Some(summary.claims_held_back.clone()),
         pulled_in: summary.pulled_in_paths.clone(),
         measurements: record::measurement_rows(measurements),
         reports: record::report_rows(&drain(&accounts.reports)),

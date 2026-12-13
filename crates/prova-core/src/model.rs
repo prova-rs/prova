@@ -369,6 +369,9 @@ pub struct Summary {
     /// record needs "which", because a selection is the cheapest way of all to report green having
     /// tested nothing in particular.
     pub deselected_paths: Vec<String>,
+    /// Each claim (a `claim:<id>` tag) that a deselected leaf speaks for, and those leaves by the same paths: a leaf
+    /// that never ran emits no event to carry its tags.
+    pub claims_held_back: std::collections::BTreeMap<String, Vec<String>>,
     /// The file-qualified path of every leaf in the run only because a selected one depends on it: it ran as a gate,
     /// and nothing the run was asked to judge rests on it (docs/design/lifecycle.md#falsify-judges-the-selected).
     pub pulled_in_paths: Vec<String>,
@@ -1114,6 +1117,7 @@ mod tests {
             promised: 1,
             deselected: 0,
             deselected_paths: Vec::new(),
+            claims_held_back: std::collections::BTreeMap::new(),
             pulled_in_paths: Vec::new(),
             reused: 0,
             reused_paths: Vec::new(),
