@@ -35,6 +35,14 @@ local settings = {
   -- The longest a hold may wait for its capacity, beside the run's own bound and never out of it: another leg may hold
   -- that capacity for longer than half of this run's timeout, and a wait that ends first loses the run to the queue.
   hold_wait = "50m",
+  -- The workspace's own programs that the tests start (a daemon, a server), each run once between the build and the
+  -- run: a name, run as `<name> --version`, or an argv (`{ "demod", "help" }`). An operating system may examine a
+  -- freshly built program the first time it runs (macOS does, for an unsigned one: 16 to 19 s has been seen), and a
+  -- test that starts it meets that wait inside its own start bound. The test binaries need no entry: nextest runs each
+  -- once itself, to list its tests.
+  first_run = {},
+  -- How long each first run may take. Past it the host hasn't let the program start, so it is infra kind "host".
+  first_run_within = "120s",
   -- A conduct that writes no junit and whose own output carries one of these is the host's, never the change's: said
   -- by prova.infra (kind "host"), so a gate asks again rather than calling it red (ergon:E/prova-eintr-fixture-infra).
   -- The default is the operating system's own words for an interrupted call (ld's "errno=4 (Interrupted system call)",
@@ -58,10 +66,18 @@ local settings = {
 function cargo.configure(opts)
   for k, v in pairs(opts or {}) do
     if settings[k] == nil then
-      error("prova.cargo.configure: unknown option " .. tostring(k) .. " (profile, junit, args, run, hold, hold_wait, infra_signs, host_load)", 2)
+      error("prova.cargo.configure: unknown option " .. tostring(k) .. " (profile, junit, args, run, hold, hold_wait, first_run, first_run_within, infra_signs, host_load)", 2)
     end
-    if k == "hold_wait" and prova.seconds(v) == nil then
-      error("prova.cargo.configure: hold_wait is a bound, as \"600s\", \"50m\" or seconds, not " .. tostring(v), 2)
+    if (k == "hold_wait" or k == "first_run_within") and prova.seconds(v) == nil then
+      error("prova.cargo.configure: " .. k .. " is a bound, as \"600s\", \"50m\" or seconds, not " .. tostring(v), 2)
+    end
+    if k == "first_run" then
+      for i, entry in ipairs(type(v) == "table" and v or { false }) do
+        if type(entry) ~= "string" and (type(entry) ~= "table" or type(entry[1]) ~= "string") then
+          error("prova.cargo.configure: first_run is a list of programs, each a name or an argv; entry " .. i
+            .. " is neither", 2)
+        end
+      end
     end
     settings[k] = v
   end
@@ -238,6 +254,50 @@ local function target_of(opts)
   return cwd .. "/target"
 end
 
+--- The directory under a target dir where the build `argv` puts its programs: the profile's (`debug`, `release`, or a
+--- custom one by its name), under the triple's when one is named. Pure.
+local function profile_dir(argv)
+  local profile, triple = "debug", nil
+  for i, a in ipairs(argv) do
+    if a == "--" then break end
+    if a == "--release" or a == "-r" then profile = "release" end
+    local named = a:match("^%-%-cargo%-profile=(.+)$") or (a == "--cargo-profile" and argv[i + 1])
+      or (argv[2] == "build" and (a:match("^%-%-profile=(.+)$") or (a == "--profile" and argv[i + 1]))) or nil
+    if named then profile = (named == "dev" or named == "test") and "debug" or named == "bench" and "release" or named end
+    triple = a:match("^%-%-target=(.+)$") or (a == "--target" and argv[i + 1]) or triple
+  end
+  return triple and (triple .. "/" .. profile) or profile
+end
+
+--- Run each of `settings.first_run` once, from where the build `argv` put it, so the host's first look at a fresh
+--- program is over before a test starts it. What the program answers is not judged: having run at all is the point,
+--- and a broken one is its tests' to say. A name the build didn't make is an error, since nothing was readied; one that
+--- outruns `first_run_within` is infra kind "host", after `on_host` when given.
+local function first_runs(argv, opts, on_host)
+  if #settings.first_run == 0 then return end
+  local target = target_of(opts)
+  if not target then
+    error("prova.cargo: first_run needs the run's target dir, and `prova dirs` couldn't say it", 0)
+  end
+  local dir = target .. "/" .. profile_dir(argv)
+  for _, entry in ipairs(settings.first_run) do
+    local line = type(entry) == "string" and { entry, "--version" } or { table.unpack(entry) }
+    local name = line[1]
+    line[1] = dir .. "/" .. name
+    if not fs.exists(line[1]) then
+      error(string.format("prova.cargo: first_run names %s, and the build made no %s. Name a [[bin]] of a package this "
+        .. "build covers (for a nextest run, one with integration tests).", name, line[1]), 0)
+    end
+    local ok, r = pcall(shell.run, line, { cwd = opts.cwd, env = opts.env, timeout = settings.first_run_within })
+    if not ok then
+      if prova.timed_out(r) ~= "timeout" then error(r, 0) end
+      if on_host then on_host() end
+      prova.infra(string.format("prova.cargo: this host hadn't let %s start and finish within %s of its first run, so "
+        .. "no test was run (no verdict on the change)", name, tostring(settings.first_run_within)), { kind = "host" })
+    end
+  end
+end
+
 --- A shape's face, checked: { argv, cwd, env } as cargo.last and cargo.finished take it, refused by name otherwise.
 local function shape_of(site, shape)
   if type(shape) ~= "table" or type(shape.argv) ~= "table" or #shape.argv == 0 then
@@ -319,7 +379,8 @@ end
 ---   cargo.configure{ hold = { "anemnez-swarm-slot", "hold", "--" } }
 ---   cargo.conduct({ "cargo", "nextest", "run", "--workspace", "--profile", "prova" }, { cwd = prova.root, timeout = "1800s" })
 ---
---- With no hold configured it is `shell.run(argv, opts)`. With one, the tests are built first, unheld (the same argv
+--- With no hold configured and no `first_run` it is `shell.run(argv, opts)`. With `first_run` alone, the build phase
+--- below, each program's first run, then the run. With a hold, the tests are built first, unheld (the same argv
 --- less `--no-fail-fast`, plus `--no-run`), so no hold is spent on a compile, and a failed build is returned as the
 --- conduct's result. Then `hold .. argv` runs, handed the run's bound (`opts.timeout`) in whole seconds as
 --- PROVA_CONDUCT_TIMEOUT_SECS and its longest wait as PROVA_CONDUCT_WAIT_SECS. The two are bounded apart: the conduct's
@@ -355,10 +416,10 @@ function cargo.conduct(argv, opts, extra)
     end
     hold = extra.hold
   end
-  -- Plain shell.run only for a file with no hold configured and none given. A hold given, {} too, keeps the unheld
+  -- Plain shell.run only for a file with no hold configured, none given, and no first_run to fit between the phases. A hold given, {} too, keeps the unheld
   -- build phase with its own bound and its cold/warm typing (H's should empty-hold-keeps-the-build-phase), so a leg that
   -- holds no slot still builds under its own bound, cold the host's and warm the change's.
-  if #hold == 0 and extra.hold == nil then
+  if #hold == 0 and extra.hold == nil and #settings.first_run == 0 then
     return shell.run(argv, opts)
   end
   local build = {}
@@ -422,6 +483,8 @@ function cargo.conduct(argv, opts, extra)
   -- A finished build makes the target warm for its shape, with how long it took. Best effort: a record that can't be
   -- written leaves the next overrun read as cold, the host's, as today.
   pcall(cargo.finished, { argv = build, cwd = opts.cwd, env = opts.env, seconds = built.duration or 0 })
+  -- Unheld, as the build is: no capacity is spent on the host's first look at a program.
+  first_runs(argv, opts, extra.on_no_capacity)
   -- The run's bound and the hold's wait, each handed by name, and the wall around both their sum, so the wait for
   -- capacity ends, exit 75, inside it (D's should the-holds-wait-sits-inside-the-conducts-bound): never killed mid-wait
   -- with no junit, read as red. A hold that doesn't know the wait caps itself at half the run's bound, as before.
@@ -470,13 +533,17 @@ end
 --- Build the workspace (`cargo build --workspace`, then `opts.args`), as a proof's boot surface does before it drives
 --- the built binaries. A failure whose output carries a host's sign fails as prova.infra kind "host", so a gate asks
 --- again rather than bouncing the change; any other failure is an error naming cargo's own last lines. `opts.timeout`
---- bounds it (default 1800s). Returns the command's result.
+--- bounds it (default 1800s). Each of cargo.configure's `first_run` is then run once, as cargo.conduct does. Returns the
+--- command's result.
 function cargo.build(opts)
   opts = opts or {}
   local argv = { "cargo", "build", "--workspace" }
   for _, a in ipairs(opts.args or {}) do argv[#argv + 1] = a end
   local r = shell.run(argv, { cwd = prova.root, merge_stderr = false, timeout = opts.timeout or "1800s" })
-  if r.code == 0 then return r end
+  if r.code == 0 then
+    first_runs(argv, {})
+    return r
+  end
   local said = (r.stdout or "") .. "\n" .. (r.stderr or "")
   local sign = cargo.host_fault(r.stdout, r.stderr)
   if sign then
