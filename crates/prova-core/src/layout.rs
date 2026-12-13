@@ -64,9 +64,14 @@ impl XdgSystemLayout {
     /// Build the layout from the environment. Errors only if the home directory cannot be found and
     /// no `XDG_*` override supplies the corresponding base.
     pub fn new() -> std::io::Result<Self> {
-        let home = dirs::home_dir();
+        Self::of(&|name| std::env::var_os(name), dirs::home_dir())
+    }
+
+    /// [`XdgSystemLayout::new`] with the environment and the home handed in: a process has one environment, so a test
+    /// that set it would race every other test reading it.
+    fn of(env: &dyn Fn(&str) -> Option<std::ffi::OsString>, home: Option<PathBuf>) -> std::io::Result<Self> {
         let base = |env_key: &str, default: &str| -> std::io::Result<PathBuf> {
-            match std::env::var_os(env_key) {
+            match env(env_key) {
                 Some(v) if !v.is_empty() => Ok(PathBuf::from(v)),
                 _ => home.clone().map(|h| h.join(default)).ok_or_else(|| {
                     std::io::Error::new(
@@ -137,16 +142,15 @@ mod tests {
 
     #[test]
     fn xdg_layout_honors_env_overrides() {
-        // Set all three so the test never touches the real home directory.
-        std::env::set_var("XDG_CONFIG_HOME", "/xdg/config");
-        std::env::set_var("XDG_CACHE_HOME", "/xdg/cache");
-        std::env::set_var("XDG_DATA_HOME", "/xdg/data");
-        let layout = XdgSystemLayout::new().expect("build layout");
+        let env = |name: &str| match name {
+            "XDG_CONFIG_HOME" => Some("/xdg/config".into()),
+            "XDG_CACHE_HOME" => Some("/xdg/cache".into()),
+            _ => None,
+        };
+        let layout = XdgSystemLayout::of(&env, Some(PathBuf::from("/home/probe"))).expect("build layout");
         assert_eq!(layout.config_dir(), PathBuf::from("/xdg/config/prova"));
         assert_eq!(layout.cache_dir(), PathBuf::from("/xdg/cache/prova"));
-        assert_eq!(layout.data_dir(), PathBuf::from("/xdg/data/prova"));
-        std::env::remove_var("XDG_CONFIG_HOME");
-        std::env::remove_var("XDG_CACHE_HOME");
-        std::env::remove_var("XDG_DATA_HOME");
+        assert_eq!(layout.data_dir(), PathBuf::from("/home/probe/.local/share/prova"), "unset: under the home");
+        assert!(XdgSystemLayout::of(&env, None).is_err(), "no home, and one base unset: refused, never guessed");
     }
 }

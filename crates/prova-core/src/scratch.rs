@@ -21,6 +21,7 @@
 //! Both needs are served by one base plus a naming convention: a root is named for the process
 //! that owns it, so anyone can tell a live owner's scratch from a dead one's without a registry.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// Override for the base, for a caller that must place it explicitly (a sandbox, a test, a CI
@@ -44,14 +45,20 @@ pub const BASE_ENV: &str = "PROVA_SCRATCH_DIR";
 /// few megabytes on a CI runner — which is perfect for a directory of empty lock files and
 /// catastrophic for anything that holds real bytes. See [`scratch_base`].
 pub fn contract_base() -> PathBuf {
-    if let Some(dir) = std::env::var_os(BASE_ENV).filter(|v| !v.is_empty()) {
+    contract_base_in(&|name| std::env::var_os(name))
+}
+
+/// [`contract_base`] with the environment handed in: a process has one environment, so a test that set it would
+/// race every other test reading it.
+fn contract_base_in(env: &dyn Fn(&str) -> Option<OsString>) -> PathBuf {
+    if let Some(dir) = env(BASE_ENV).filter(|v| !v.is_empty()) {
         return PathBuf::from(dir).join("prova");
     }
     #[cfg(target_os = "macos")]
     if let Some(dir) = darwin_user_temp_dir() {
         return dir.join("prova");
     }
-    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+    if let Some(dir) = env("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
         return PathBuf::from(dir).join("prova");
     }
     fixed_per_user_base()
@@ -80,7 +87,12 @@ fn fixed_per_user_base() -> PathBuf {
 /// files. If two runs resolve different bases, each sweeps its own — marginally less thorough,
 /// and nothing breaks. Trading that for a filesystem that cannot hold a build is a bad trade.
 pub fn scratch_base() -> PathBuf {
-    if let Some(dir) = std::env::var_os(BASE_ENV).filter(|v| !v.is_empty()) {
+    scratch_base_in(&|name| std::env::var_os(name))
+}
+
+/// [`scratch_base`] with the environment handed in, as [`contract_base_in`].
+fn scratch_base_in(env: &dyn Fn(&str) -> Option<OsString>) -> PathBuf {
+    if let Some(dir) = env(BASE_ENV).filter(|v| !v.is_empty()) {
         return PathBuf::from(dir).join("prova");
     }
     std::env::temp_dir().join("prova")
@@ -244,7 +256,7 @@ mod tests {
         // With XDG_RUNTIME_DIR meaningful on Linux, the contract base may sit on a tmpfs; scratch
         // must follow the ordinary temp filesystem instead. The observable difference: scratch
         // tracks `temp_dir()`, the contract base does not have to.
-        let scratch = scratch_base();
+        let scratch = scratch_base_in(&|_| None);
         assert!(
             scratch.starts_with(std::env::temp_dir()),
             "scratch must follow the real temp filesystem, got {scratch:?}"
@@ -255,16 +267,11 @@ mod tests {
     /// a half-moved base is how a sandboxed run writes into the developer's real directories.
     #[test]
     fn the_override_moves_both_bases() {
-        // Serialized implicitly: this is the only test that touches the variable.
-        let prev = std::env::var_os(BASE_ENV);
-        // SAFETY: single-threaded within this test; restored before returning.
-        unsafe { std::env::set_var(BASE_ENV, "/tmp/prova-override-probe") };
-        assert!(contract_base().starts_with("/tmp/prova-override-probe"));
-        assert!(scratch_base().starts_with("/tmp/prova-override-probe"));
-        match prev {
-            Some(v) => unsafe { std::env::set_var(BASE_ENV, v) },
-            None => unsafe { std::env::remove_var(BASE_ENV) },
-        }
+        let env = |name: &str| (name == BASE_ENV).then(|| OsString::from("/tmp/prova-override-probe"));
+        assert_eq!(contract_base_in(&env), PathBuf::from("/tmp/prova-override-probe/prova"));
+        assert_eq!(scratch_base_in(&env), PathBuf::from("/tmp/prova-override-probe/prova"));
+        let empty = |name: &str| (name == BASE_ENV).then(OsString::new);
+        assert_eq!(scratch_base_in(&empty), scratch_base_in(&|_| None), "an empty override is none");
     }
 
     /// A pid that cannot exist is dead, or nothing would ever be reaped.
