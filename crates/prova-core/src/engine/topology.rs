@@ -376,9 +376,10 @@ impl HeldTopology {
             exec_topology_registrations(&self.lua, &cfg)?;
         }
 
-        let (plan, deselected, dropped, switched_off, pulled_in, state) = {
+        let (plan, deselected, (dropped, claims_held_back), switched_off, pulled_in, state) = {
             let col = self.col.borrow();
             let plan = build_plan(&col, &self.config.capabilities)?;
+            let whole = carried_leaves(&plan, &col.file_paths);
             // Same order as the cold path: held-back classes leave the membership before selection.
             let (plan, switch_deselected, switch_dropped, switched_off) =
                 apply_switch_filter(plan, &self.config.switches, selection);
@@ -391,6 +392,7 @@ impl HeldTopology {
             dropped.extend(falsify_dropped);
             dropped.extend(spec_dropped);
             let dropped = qualify_all(dropped, &col.file_paths);
+            let claims_held_back = claims_of(&whole, &dropped);
             let pulled_in = qualify_all(pulled_in(&plan), &col.file_paths);
 
             // A fresh run state — the run's own scopes, so its teardown reaps only what it built.
@@ -425,7 +427,7 @@ impl HeldTopology {
             for idx in 0..=files.len() {
                 state.file_scope(idx).borrow_mut().cache.insert(id, self.value.clone());
             }
-            (plan, deselected, dropped, switched_off, pulled_in, state)
+            (plan, deselected, (dropped, claims_held_back), switched_off, pulled_in, state)
         };
 
         let mut config = self.config.clone();
@@ -435,6 +437,7 @@ impl HeldTopology {
         let mut summary = Summary {
             deselected,
             deselected_paths: dropped,
+            claims_held_back,
             pulled_in_paths: pulled_in,
             switched_off,
             ..Summary::default()

@@ -480,6 +480,7 @@ mod tests {
             plant: None,
             claims: BTreeMap::new(),
             claims_narrowed: false,
+            claims_not_run: None,
             pulled_in: Vec::new(),
             verdict: "green".into(),
             flakes: vec![],

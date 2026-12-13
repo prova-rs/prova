@@ -301,6 +301,7 @@ fn run_sequential(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunCon
                 summary.promised += s.promised;
                 summary.deselected += s.deselected;
                 summary.deselected_paths.extend(s.deselected_paths);
+                hold_back(&mut summary, s.claims_held_back);
                 summary.pulled_in_paths.extend(s.pulled_in_paths);
                 summary.reused += s.reused;
                 summary.reused_paths.extend(s.reused_paths);
@@ -352,6 +353,7 @@ fn run_pooled(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunConfig)
                         // the same shape: not nodes, so no event ever carries them.
                         let _ = dtx.send(PlanFacts {
                             deselected_paths: s.deselected_paths,
+                            claims_held_back: s.claims_held_back,
                             pulled_in_paths: s.pulled_in_paths,
                             reused_paths: s.reused_paths,
                             reused_inputs: s.reused_inputs,
@@ -398,6 +400,7 @@ fn run_pooled(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunConfig)
     for facts in drx.iter() {
         summary.deselected += facts.deselected_paths.len();
         summary.deselected_paths.extend(facts.deselected_paths);
+        hold_back(&mut summary, facts.claims_held_back);
         summary.pulled_in_paths.extend(facts.pulled_in_paths);
         summary.reused += facts.reused_paths.len();
         summary.reused_paths.extend(facts.reused_paths);
@@ -414,6 +417,15 @@ fn run_pooled(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunConfig)
     summary
 }
 
+/// Join one suite's held-back claims to the run's: two suites may each hold back a leaf of one claim.
+fn hold_back(summary: &mut Summary, claims: std::collections::BTreeMap<String, Vec<String>>) {
+    for (claim, leaves) in claims {
+        let held = summary.claims_held_back.entry(claim).or_default();
+        held.extend(leaves);
+        held.sort();
+    }
+}
+
 /// What a pooled suite's PLAN decided, which no node event carries: the leaves it deselected, the
 /// passes it carried forward under `--resume`, the switched-off class counts, and how many
 /// reminders it declared (not tests — see `Summary::reminders_declared`). A struct and not a tuple
@@ -421,6 +433,7 @@ fn run_pooled(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunConfig)
 /// waiting to happen.
 struct PlanFacts {
     deselected_paths: Vec<String>,
+    claims_held_back: std::collections::BTreeMap<String, Vec<String>>,
     pulled_in_paths: Vec<String>,
     reused_paths: Vec<String>,
     /// Which of those input-keyed reuse carried (path → origin run), and every computed input key.

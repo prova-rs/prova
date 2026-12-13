@@ -591,6 +591,23 @@ pub(super) fn pulled_in(plan: &Plan) -> Vec<(String, usize)> {
     items.filter(|item| item.dependency_only).map(|item| (item.path.clone(), item.file)).collect()
 }
 
+/// Each claim that a leaf of `plan` named in `held` (file-qualified paths) speaks for by its `claim:<id>` tag, and those
+/// leaves, sorted. Empty when nothing held back spoke for a claim.
+pub(super) fn claims_of(plan: &BTreeMap<String, CarriedLeaf>, held: &[String]) -> BTreeMap<String, Vec<String>> {
+    let mut claims: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for path in held {
+        let Some(leaf) = plan.get(path) else { continue };
+        for claim in leaf.tags.iter().filter_map(|tag| crate::ledger::claim_of(tag)) {
+            claims.entry(claim.to_string()).or_default().push(path.clone());
+        }
+    }
+    for leaves in claims.values_mut() {
+        leaves.sort();
+        leaves.dedup();
+    }
+    claims
+}
+
 /// Qualify a batch of `(path, file index)` pairs against the collector's file table.
 pub(super) fn qualify_all(dropped: Vec<(String, usize)>, file_paths: &[PathBuf]) -> Vec<String> {
     dropped

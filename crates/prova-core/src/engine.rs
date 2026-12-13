@@ -1036,6 +1036,37 @@ pub fn collect_switch_census(
     census
 }
 
+/// Held-topology attach (docs/design/topologies.md#attach-binds-by-name): rehydrate each
+/// offered holder's recorded value and seed it into the scope caches exactly the way the warm
+/// path does (see `run_warm`) — keyed by NAME, re-resolved against THIS collection's fixture
+/// id, seeded into the suite scope and every file scope, with no teardown registered so the
+/// holder stays the one true reaper. A name the collection does not declare is not this run's
+/// business and is skipped silently.
+fn seed_attached(lua: &Lua, col: &SharedCollector, state: &RunState, config: &RunConfig) -> mlua::Result<()> {
+    if config.attached.is_empty() {
+        return Ok(());
+    }
+    let (topologies, n_files) = {
+        let c = col.borrow();
+        (c.topologies.clone(), c.file_paths.len())
+    };
+    for att in &config.attached {
+        let Some(&id) = topologies.get(&att.name) else {
+            continue;
+        };
+        let value = json_to_lua(lua, &att.value)?;
+        state.suite.borrow_mut().cache.insert(id, value.clone());
+        for idx in 0..=n_files {
+            state.file_scope(idx).borrow_mut().cache.insert(id, value.clone());
+        }
+        if let Some(reg) = &config.attached_registry {
+            // Recover a poisoned lock: the registry is a plain Vec of names, valid at every step.
+            reg.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(att.name.clone());
+        }
+    }
+    Ok(())
+}
+
 /// Build plan → run → tear down (every file scope, then the suite). Shared by the single-file and
 /// multi-file loaders once the collector is populated.
 fn execute_collected(
@@ -1046,9 +1077,11 @@ fn execute_collected(
 ) -> mlua::Result<Summary> {
     // Where this run's commands build, watched in its own Lua state: never another run's in the same process.
     crate::cargo_deps::watch(lua, config.project_dir());
-    let (plan, deselected, dropped, reused, switched_off, pulled_in, state) = {
+    let (plan, deselected, (dropped, claims_held_back), reused, switched_off, pulled_in, state) = {
         let col = col.borrow();
         let plan = build_plan(&col, &config.capabilities)?;
+        // Read before any filter: a leaf held back is gone from the plan, and its tags with it.
+        let whole = carried_leaves(&plan, &col.file_paths);
         // Switches first: held-back classes are not part of this run's membership at all, so the
         // selection below never counts them among what `-k` deselected.
         let (plan, switch_deselected, switch_dropped, switched_off) =
@@ -1061,6 +1094,7 @@ fn execute_collected(
         dropped.extend(falsify_dropped);
         dropped.extend(spec_dropped);
         let dropped = qualify_all(dropped, &col.file_paths);
+        let claims_held_back = claims_of(&whole, &dropped);
         // Last, over exactly what would otherwise execute: a reused leaf is one this run was going
         // to run, so it never counts among what the selection left out.
         // Input-keyed reuse joins the same filter, so dependency closure and flow atomicity hold
@@ -1107,41 +1141,18 @@ fn execute_collected(
             project_dir: config.project_dir.clone(),
             interned: config.interned.clone(),
         });
+        let dropped = (dropped, claims_held_back);
         (plan, deselected, dropped, (reused, reused_inputs, input_keys), switched_off, pulled_in, state)
     };
     let (reused, reused_inputs, input_keys) = reused;
 
-    // Held-topology attach (docs/design/topologies.md#attach-binds-by-name): rehydrate each
-    // offered holder's recorded value and seed it into the scope caches exactly the way the warm
-    // path does (see `run_warm`) — keyed by NAME, re-resolved against THIS collection's fixture
-    // id, seeded into the suite scope and every file scope, with no teardown registered so the
-    // holder stays the one true reaper. A name the collection does not declare is not this run's
-    // business and is skipped silently.
-    if !config.attached.is_empty() {
-        let (topologies, n_files) = {
-            let c = col.borrow();
-            (c.topologies.clone(), c.file_paths.len())
-        };
-        for att in &config.attached {
-            let Some(&id) = topologies.get(&att.name) else {
-                continue;
-            };
-            let value = json_to_lua(lua, &att.value)?;
-            state.suite.borrow_mut().cache.insert(id, value.clone());
-            for idx in 0..=n_files {
-                state.file_scope(idx).borrow_mut().cache.insert(id, value.clone());
-            }
-            if let Some(reg) = &config.attached_registry {
-                // Recover a poisoned lock: the registry is a plain Vec of names, valid at every step.
-                reg.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(att.name.clone());
-            }
-        }
-    }
+    seed_attached(lua, col, &state, config)?;
 
     let rt = new_runtime()?;
     let mut summary = Summary {
         deselected,
         deselected_paths: dropped,
+        claims_held_back,
         pulled_in_paths: pulled_in,
         reused: reused.len(),
         reused_paths: reused,

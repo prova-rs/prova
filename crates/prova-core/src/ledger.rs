@@ -612,6 +612,13 @@ pub struct Record {
     /// spoke there, so a reader that judges claims reads a run of the whole package or profile. Skipped when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub claims_narrowed: bool,
+    /// Each claim this run held a leaf of back from (a switch not thrown, a profile's tags, a selection), and those
+    /// leaves: the claims in no `claims` row are here, and one in both was judged by only some of its leaves. So a
+    /// reader judges each claim by value, where `claims_narrowed` says only that some claim may be short. Empty: no
+    /// leaf of any claim was held back. Absent: a prova from before this field wrote the record, and nobody said. A
+    /// file the run never loaded (one scoped by named paths) isn't known here, as for `claims`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claims_not_run: Option<BTreeMap<String, Vec<String>>>,
     /// The rows in the run only because a selected one depends on them, as they came out: a plant inverts and judges
     /// none of them (docs/design/lifecycle.md#falsify-judges-the-selected). Defaulted, and skipped when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -985,6 +992,7 @@ mod tests {
             plant: None,
             claims: BTreeMap::new(),
             claims_narrowed: false,
+            claims_not_run: None,
             pulled_in: Vec::new(),
             verdict: String::new(),
             flakes: Vec::new(),

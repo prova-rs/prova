@@ -1057,6 +1057,7 @@ end)
                 plant: None,
                 claims: Default::default(),
                 claims_narrowed: false,
+                claims_not_run: None,
                 pulled_in: Vec::new(),
                 verdict: String::new(),
                 flakes: Vec::new(),
