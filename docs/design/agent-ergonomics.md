@@ -1880,10 +1880,12 @@ subsystem.
 **`prova.timed_out(err)` says which bound passed, by the error's type.** A caller that must tell a silent peer from
 one that hung up had only the message to read (`recv: timed out after`), so rewording it would have turned an
 environment's silence into a red of the code's. Prova's own build conduct did the same over `shell.run`'s words.
-Now every wait raises one typed error: `recv`, `expect`, `wait`, `accept`, an `http` request, each `wait_for`,
-`prova.retry`, `prova.barrier` and `shell.run`. The answer names the bound's own option, `"timeout"`, or
-`"idle_timeout"` and `"first_byte"` for `shell.run`, so slow, hung and never-started stay apart. Anything else is
-nil: an ended stream, a refused connection, a message that quotes the words. The messages read as they did.
+Now every wait raises one typed error: `recv`, `expect`, `wait`, a terminal's `wait_stable`, `accept`, an `http`
+request, each `wait_for`, `prova.retry`, `prova.barrier`, `shell.run` and `docker.build`. The answer names the bound's
+own option, `"timeout"`, or `"idle_timeout"` and `"first_byte"` where a conduct takes them, so slow, hung and
+never-started stay apart. Anything else is nil: an ended stream, a refused connection, a message that quotes the words.
+`docker.run`'s container that isn't ready in time is nil too: it is `prova.infra`'s, the environment's answer. The
+messages read as they did.
 
 It follows `prova.infra`: the type is the cause, so the value survives a re-raise (`error(e, 0)`) and its text
 (`tostring(e)`) doesn't. A docker container not ready in time stays `prova.infra`'s, kind `docker-not-ready`.

@@ -1,5 +1,5 @@
 //! A wait whose bound passed, told by its error's type (`prova.timed_out`), never by its words
-//! (docs/design/verifiers.md#a-timeout-is-told-by-kind).
+//! (docs/design/agent-ergonomics.md#a-timeout-is-told-by-kind).
 
 /// The error of a wait that ran past a bound it was given.
 #[derive(Debug)]
