@@ -312,8 +312,8 @@ cold shelf — one obligation gets one address, and a satisfied backlog item tha
 as work still owed.
 
 Kept because the *witness* is the durable part, and it is the reason this shipped when it did:
-surfaced by prova-ybor-studio's live E2E lane — the first suite to drive a **deployed** target (the
-dev Studio gateway, https-only) rather than a topology-local `http://localtest.me` service. That is
+surfaced by an adopter's live E2E lane — the first suite to drive a **deployed** target (the
+adopter's dev gateway, https-only) rather than a topology-local `http://localtest.me` service. That is
 the direction every suite eventually travels, and the workaround it forced (curl via `shell.run`,
 bearer and body smuggled through env so they never reach argv) gave up the driver's response
 ergonomics (`:json()`, `status`, `wait_for`) and re-opened exactly the quoting and secret-handling

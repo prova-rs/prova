@@ -1,7 +1,7 @@
 --- A topology that is COMING UP is visible, guarded, and not bindable
 --- (docs/design/agent-ergonomics.md §38).
 ---
---- The field report (2026-08-25, ybor-studio): an agent's `prova start` was mid-`kind create` when
+--- The field report (2026-08-25, an adopter's suite): an agent's `prova start` was mid-`kind create` when
 --- a human ran the same verb. The second start was not told "already starting" — it raced into the
 --- factory and died on kind's own `node(s) already exist for a cluster with the name "…"`. In
 --- between, `prova ps` said **no topologies running**, which was true by the letter (the record

@@ -1135,7 +1135,7 @@ pub(crate) fn parse_topology_args(
 /// `--fresh` over a LIVE holder: this run provisions its own instance of a name something else is
 /// already holding (docs/design/topologies.md#fresh-over-a-holder-is-announced). Harmless when the
 /// definition names its resources per-instance — two random-port stacks coexist — and destructive
-/// when it does not: a fixed-name cluster (`kind create --name ybor-studio`) collides on creation,
+/// when it does not: a fixed-name cluster (`kind create --name demo`) collides on creation,
 /// and this run's teardown then reaps the HOLDER's cluster, because both spell the same name.
 ///
 /// A warning rather than a refusal: prova cannot see from here whether the definition uses fixed

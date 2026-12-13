@@ -527,8 +527,8 @@ right for the local-container mission and wrong the moment a real system under t
 certificate: v1's `http.get("https://…")` failed with reqwest's *"invalid URL, scheme is not
 http"*, which names neither TLS nor the way out.
 
-**Found in the field, not by inspection.** prova-ybor-studio's live E2E lane was the first suite to
-drive a **deployed** target — the dev Studio gateway, https-only — rather than a topology-local
+**Found in the field, not by inspection.** An adopter's live E2E lane was the first suite to
+drive a **deployed** target — its dev gateway, https-only — rather than a topology-local
 `http://localtest.me` service, and it could not reach it at all. That is the direction every suite
 eventually travels, which is what makes this a capability and not a nicety: the workaround was curl
 through `shell.run`, with the bearer and body smuggled via env so they stayed out of argv, and it

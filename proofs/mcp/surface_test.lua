@@ -237,7 +237,7 @@ end)
 
 prova.test("status takes a package, and reports a DETACHED hold the server never provisioned", {
   covers = "docs/design/agent-ergonomics.md#mcp-status-cannot-be-aimed-at-a-package",
-  proves = "a held ybor-studio-k8s was invisible to `status` from a server started in the user's home (where an agent harness's per-user MCP config puts it) while `prova --topology` attached to it warm from the package directory in the same minute; `{\"held\": []}` reads as 'safe to provision' and costs a cold stand-up of something already up",
+  proves = "a held demo-k8s was invisible to `status` from a server started in the user's home (where an agent harness's per-user MCP config puts it) while `prova --topology` attached to it warm from the package directory in the same minute; `{\"held\": []}` reads as 'safe to provision' and costs a cold stand-up of something already up",
 }, function(t)
   local root = t:use(scratch)()
   registered(root)

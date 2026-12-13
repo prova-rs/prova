@@ -87,8 +87,6 @@ being a coarse signal** (below).
   docker/network/kafka/pulsar binaries behind a shared docker semaphore.
 - **jj `main` can drift** when a release chore runs `jj new`/commits in *another* repo (run-action):
   `jj new 'main@origin'` to re-sync the checkout before working.
-- **gh has two keyring accounts** (`jimmiebfulton` personal ↔ `jimmiefulton-ybor` work); prova-rs
-  dispatches need the **personal** one: `gh auth switch -u jimmiebfulton` → dispatch → switch back.
 - **mcp-loader stringifies tool `arguments`** — a harness bug; use direct JSONL batches to drive
   `prova mcp` outside a real MCP client. Native `mcp__prova__*` tools do NOT have this bug.
 

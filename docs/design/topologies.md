@@ -189,8 +189,8 @@ topology* path and its comment claimed the happy path was "verified via the CLI"
 Worse than dead: it had no double-provision guard. `up` refuses when a live record exists; `watch`
 went straight to the factory, so running it beside a held topology provisioned a **second** instance.
 On a fixed-name definition that is the collision [[fresh-over-a-holder-is-announced]] warns about —
-observed for real against a live `ybor-studio` kind cluster, where `kind create cluster --name
-ybor-studio` failed with "node(s) already exist". The cluster survived only because that definition
+observed for real against a live `demo` kind cluster, where `kind create cluster --name
+demo` failed with "node(s) already exist". The cluster survived only because that definition
 registers its `ctx:defer(kind delete cluster)` *after* the create returns; register the cleanup first
 — the more defensive-looking order — and the interrupted watcher's teardown would have deleted a
 cluster another process was holding. It was also invisible to `ps`/`down`, having never registered
@@ -331,7 +331,7 @@ provenance is durable where `attest`/`evidence` read.
 
 A `prova.topology(...)` in a proof file is a **fixture**, local to the files that declare it. So a
 package whose proofs span several files, each declaring the same registered topology, built that
-environment **once per file**. Measured on ybor-studio: three proof files declaring the docker
+environment **once per file**. Measured on an adopter's suite: three proof files declaring the docker
 topology and two declaring the kind topology turned an eleven-container world into **33 container
 creations plus a cluster** for one bare `prova` — 364s to answer one question. The machine-scoped
 locks serialized the duplicates, which made the waste safe and also made it slower.
@@ -392,7 +392,7 @@ reaps nothing it did not create. Ownership stays a single rule at every layer: t
 <!-- claim: fresh-over-a-holder-is-announced -->
 `--fresh` beside a live holder is **announced**. It means "provision my own", which is harmless for
 a definition whose resources are per-instance (two random-port stacks coexist) and destructive for
-one that is not: a fixed-name cluster (`kind create --name ybor-studio`) collides on creation, and
+one that is not: a fixed-name cluster (`kind create --name demo`) collides on creation, and
 then this run's teardown reaps the *holder's* cluster, because both spell the same name. Prova
 cannot see from here which kind of definition it has, so it warns rather than refuses, and names
 both exits (`prova down <name>`, or drop `--fresh`). Run-wide sharing reduces the multiplicity of

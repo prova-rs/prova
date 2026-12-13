@@ -538,7 +538,7 @@ writing the first-byte proof; only the conductor-vs-subject discipline caught it
 that into the loud, accurate "this proof needs a newer prova" it always was.
 
 **Some wrong calls deserve more than a denial.** `shell.spawn("kubectl", { args = {…} })` ran
-kubectl with NO arguments (field evidence 2026-08-14, prova 0.22.0, ybor-studio topology): `spawn`
+kubectl with NO arguments (field evidence 2026-08-14, prova 0.22.0, an adopter's topology): `spawn`
 reads `cwd` and `env` only, so `args` was dropped, and `spawn` is the worst possible host because
 the process still STARTS — a bare `kubectl` printed usage into a discarded stdout and the run
 failed minutes later waiting for an effect nobody had requested. `args` is what every other process
@@ -1581,7 +1581,7 @@ the package the call names (defaulting to the server's startup affinity) plus ev
 server already holds something for, and `packages` in the result names it. An empty `packages` is
 the wrong-room case, stated in a `note` rather than implied by an empty list.
 
-Found live: a held `ybor-studio-k8s` (terminal `prova up`) that `status` could not see from an
+Found live: a held `demo-k8s` (terminal `prova up`) that `status` could not see from an
 MCP server started in the user's home; the warm `--topology` attach from the package directory
 worked in the same minute.
 
@@ -1693,7 +1693,7 @@ declaring file binds that instance** (docs/design/topologies.md#run-wide-topolog
 `prova learn topologies` states the default plainly: a `prova.topology(...)` in a proof file "is a
 fixture — local to the files that declare it". At suite scale that meant a package whose proofs
 span several files, each declaring the same registered topology, provisioned that environment once
-per file. Measured on ybor-studio via `docker events`: three proof files declaring the docker
+per file. Measured on an adopter's suite via `docker events`: three proof files declaring the docker
 topology and two declaring the kind topology turned an eleven-container world into **33 container
 creations plus a cluster**, 364s, for one bare `prova`. The machine-scoped locks serialized the
 duplicates, which made the waste safe and also made it slower.
@@ -1717,10 +1717,10 @@ the value each file sees becomes the JSON projection (a `client` userdata does n
 Both are real trades, and only the package's own author can make them — so the intent lives in the
 manifest, one line, per package.
 
-Found live: `prova` on ybor-studio after the suite grew its second kind-topology file; the author's
+Found live: `prova` on an adopter's suite after it grew its second kind-topology file; the author's
 own report was "it appears to create the same topology more than once — ideally this would be run
 wide." The same report surfaced a neighbour, now warned about rather than discovered:
-`--fresh` beside a live holder of a FIXED-name topology (`kind create --name ybor-studio`) collides
+`--fresh` beside a live holder of a FIXED-name topology (`kind create --name demo`) collides
 on creation, and the fresh run's teardown then reaps the holder's cluster
 (docs/design/topologies.md#fresh-over-a-holder-is-announced).
 
@@ -1738,7 +1738,7 @@ data-only projection wants to leave open), or omitting the field entirely (nil f
 reach at the source instead of two layers later). The debug string is the one wrong choice —
 it is the shape of usable data with none of its meaning.
 
-Found adapting ybor-studio to scope = "run": the workaround is factory-exported id scalars
+Found adapting an adopter's suite to scope = "run": the workaround is factory-exported id scalars
 (`containers = { crdb = crdb.container.id }`), which works but re-states per package what the
 projection could state once.
 
@@ -1784,10 +1784,10 @@ detached teardown is one story, told once, when job objects land for the windows
 
 ## 38. A starting topology is invisible, so two starts race the world
 
-Field evidence (2026-08-25, ybor-studio): one agent ran `prova start ybor-studio`; while its
+Field evidence (2026-08-25, an adopter's suite): one agent ran `prova start demo`; while its
 holder was mid-`kind create`, a human ran the same verb. The second start was not told "already
 starting" — it raced straight into the factory and died on kind's own
-`node(s) already exist for a cluster with the name "ybor-studio"`. In between, `prova ps` said
+`node(s) already exist for a cluster with the name "demo"`. In between, `prova ps` said
 **no topologies running**, which is true by the letter (the hold record lands only when the
 holder reaches ready) and useless in the moment: the machine was very much occupied, and the
 one tool that answers "what is up?" had no idea.
