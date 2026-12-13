@@ -171,7 +171,7 @@ fn add_drive_methods<M: UserDataMethods<TermUd>>(methods: &mut M) {
                 // separate those, so the first recurrence explains itself instead of
                 // needing a bisect.
                 let stall = this.session.borrow_mut().diagnose();
-                return Err(err(format!(
+                return Err(crate::timed_out::timeout(format!(
                     "expect {:?}: not observed within {dur:?}\n\
                          -- pty: {} bytes read, reader {}, child {} --{}\n\
                          -- screen --\n{}",
@@ -215,7 +215,7 @@ fn add_observe_methods<M: UserDataMethods<TermUd>>(methods: &mut M) {
                 return Ok(());
             }
             if tokio::time::Instant::now() >= deadline {
-                return Err(err(format!("wait_stable: output never settled within {dur:?}")));
+                return Err(crate::timed_out::timeout(format!("wait_stable: output never settled within {dur:?}")));
             }
         }
     });
@@ -254,7 +254,7 @@ fn add_lifecycle_methods<M: UserDataMethods<TermUd>>(methods: &mut M) {
                 return Ok(t);
             }
             if tokio::time::Instant::now() >= deadline {
-                return Err(err(format!("wait: child still running after {dur:?}")));
+                return Err(crate::timed_out::timeout(format!("wait: child still running after {dur:?}")));
             }
             tokio::time::sleep(POLL).await;
         }

@@ -36,6 +36,14 @@ end)
 says("websocket recv <timeout>", function(t)
 	websocket.connect(t, { url = websocket.mock(t).url }):recv({ timeout = "200ms" })
 end)
+local function screen(t, cmd) return terminal.spawn(t, { cmd = cmd }) end
+says("terminal expect <timeout>", function(t) screen(t, { "cat" }):expect("ready", { timeout = "200ms" }) end)
+says("terminal wait_stable <timeout>", function(t)
+	screen(t, { "sh", "-c", "while :; do echo tick; sleep 0.01; done" }):wait_stable({ timeout = "300ms" })
+end)
+says("terminal wait <timeout>", function(t) screen(t, { "cat" }):wait({ timeout = "200ms" }) end)
+-- The `docker` on this run's PATH is a stand-in that says nothing: a wedged builder, with no daemon asked.
+says("docker.build <first_byte>", function() docker.build({ tag = "never", context = ".", first_byte = "300ms" }) end)
 says("http refused <nil>", function() http.get("http://127.0.0.1:1/", { timeout = "10s" }) end)
 says("http wait_for <timeout>", function()
 	http.wait_for("http://127.0.0.1:1/", { timeout = "200ms", every = "50ms" })
@@ -65,6 +73,10 @@ prova.test("the words are what they were", function(t)
 	t:expect(tostring(e)):contains("runtime error: recv: timed out after 200ms")
 end)
 ]])
+	fs.write(proj .. "/Dockerfile", "FROM scratch\n")
+	fs.mkdir(proj .. "/bin")
+	fs.write(proj .. "/bin/docker", "#!/bin/sh\nexec sleep 20\n")
+	shell.run({ "chmod", "+x", proj .. "/bin/docker" }, { check = true })
 	return proj
 end)
 
@@ -73,7 +85,9 @@ prova.test("every wait's timeout names the bound that passed, and nothing else d
 	covers = "docs/design/agent-ergonomics.md#a-timeout-is-told-by-kind",
 	tags = { "claim:agent-ergonomics/a-timeout-is-told-by-kind" },
 }, function(t)
-	local r = shell.run({ prova.bin }, { cwd = t:use(sandbox), merge_stderr = true, timeout = "120s" })
+	local proj = t:use(sandbox)
+	local r = shell.run({ prova.bin }, { cwd = proj, merge_stderr = true, timeout = "120s",
+		env = { PATH = proj .. "/bin:" .. os.getenv("PATH") } })
 	t:expect(r.code, r.stdout):equals(0)
-	t:expect(r.stdout):contains("25 passed, 0 failed")
+	t:expect(r.stdout):contains("29 passed, 0 failed")
 end)

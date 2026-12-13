@@ -466,14 +466,17 @@ async fn build(spec: BuildSpec) -> mlua::Result<String> {
             super::shell::Supervised::Finished(output) => output,
             super::shell::Supervised::Mute => {
                 let bound = spec.first_byte.unwrap_or(DEFAULT_BUILD_FIRST_BYTE);
-                return Err(derr(format!(
-                    "docker.build: the builder produced no output at all within {bound:?} — BuildKit \
+                return Err(crate::timed_out::past(
+                    "first_byte",
+                    format!(
+                        "docker: docker.build: the builder produced no output at all within {bound:?} — BuildKit \
                  prints `load build definition` within seconds on a healthy builder, so this is a \
                  wedged builder, not a slow build. Restart it (Docker Desktop: restart the app or \
                  `docker buildx rm`), then re-run. Other daemon ops (`docker pull`, `docker ps`) \
                  can stay healthy while buildkitd is wedged, so a green capability probe does not \
                  clear it. Pass `first_byte = \"0s\"` to build unbounded."
-                )));
+                    ),
+                ));
             }
             // No idle or wall bound is set here, so the supervisor cannot answer with either.
             super::shell::Supervised::Idle { .. } | super::shell::Supervised::Wall { .. } => {
