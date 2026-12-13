@@ -1680,7 +1680,8 @@ function Term:send(data) end
 ---@param pattern string
 ---@param opts? { timeout?: string }
 function Term:expect(pattern, opts) end
---- Settle the frame: returns once output has been quiet for a beat (or at EOF). The anti-sleep.
+--- Settle the frame: returns once the program has written and its output has been quiet for a beat (or at EOF). The
+--- anti-sleep. A program that writes nothing has no frame to settle, so it raises at its timeout (default 10s).
 ---@param opts? { timeout?: string }
 function Term:wait_stable(opts) end
 --- A frozen frame of the screen — plain data, safe to assert on.

@@ -42,6 +42,35 @@ prova.test("the screen model observes styled cells, not just bytes",
   t:expect(s:cell(0, 4).fg):never():equals("red")   -- the reset took
 end)
 
+-- Through `prova.bin`: the wait is the engine's, so it is the subject's to show, never the conductor's.
+prova.test("wait_stable waits for the program's first frame, however late the host starts it",
+  { requires = { "unix" },
+    proves = "tier-a/terminal: the quiet window opens with the program's first output, so a screen nothing was drawn on is never a settled frame (a busy host read one as line 0 == \"\")" }, function(t)
+  local dir = t:tempdir("frame")
+  fs.write(dir .. "/prova.toml", '[run]\nproofs = ["."]\n')
+  fs.write(dir .. "/frame_test.lua", [==[
+local function screen(t, cmd) return terminal.spawn(t, { cmd = cmd, cols = 80, rows = 24 }) end
+prova.test("late", function(t)
+  local late = screen(t, { "sh", "-c", "sleep 0.5; printf LATE; sleep 5" })
+  late:wait_stable()
+  t:expect(late:screen():line(0)):equals("LATE")
+end)
+prova.test("silent", function(t)
+  local silent = screen(t, { "sleep", "5" })
+  local ok, why = pcall(function() silent:wait_stable({ timeout = "400ms" }) end)
+  t:expect(ok, "a program that never draws has no frame to settle"):is_false()
+  t:expect(prova.timed_out(why)):equals("timeout")
+  t:expect(tostring(why)):contains("wrote nothing within 400ms")
+end)
+prova.test("ended", function(t)
+  screen(t, { "true" }):wait_stable({ timeout = "8s" })   -- nothing more can come, so it has settled
+end)
+]==])
+  local ran = shell.run({ prova.bin, "frame_test.lua" }, { cwd = dir, merge_stderr = true, timeout = "60s" })
+  t:expect(ran.code, ran.stdout):equals(0)
+  t:expect(ran.stdout):contains("3 passed, 0 failed")
+end)
+
 prova.test("line(n) is a grid row — a soft-wrapped line spans rows, as its cells do",
   { requires = { "unix" },
     proves = "tier-a/terminal: line(n) addresses the grid; until 2026-09-19 it read the logical line, so a wrapped row returned the whole line while cell(r, c) addressed the grid (the kernel oracle's wrap/text)" }, function(t)
