@@ -535,15 +535,11 @@ impl UserData for Ctx {
                     )))
                 }
             };
-            let root = this.state.project_dir.clone().unwrap_or_else(std::env::temp_dir).join(".prova/var/attachments");
+            let root = super::attach::root(this.state.project_dir.as_deref());
             let file = this.file.and_then(|f| this.state.file_path_str(f));
-            let run_dir = super::attach::run_dir(
-                &root,
-                this.state.run_id.as_deref().unwrap_or("unnamed"),
-                std::time::SystemTime::now(),
-            );
+            let run_dir = super::attach::run_dir(&root, this.state.run_id.as_deref().unwrap_or("unnamed"));
             let dir = super::attach::leaf_dir(&run_dir, file.as_deref(), leaf);
-            let stored = match super::attach::store(&run_dir, &dir, &name, source).map_err(rt)? {
+            let stored = match super::attach::store(&run_dir, &dir, &name, source, leaf).map_err(rt)? {
                 super::attach::Outcome::Stored(s) => s,
                 super::attach::Outcome::RunCap => {
                     let cap = super::attach::RUN_AT_MOST >> 20;
