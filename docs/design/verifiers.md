@@ -74,7 +74,10 @@ with `includeProjectInTestName` (`[project] Describe › … › title`, the spe
 claim bound to the JUnit names holds over either file. Its outcomes are Playwright's own: a test that
 failed and then passed on retry is `flaky`, which its JUnit writes as a plain pass. A failure's message
 is its error's first line without terminal colour codes, and a skip's is its `skip` or `fixme`
-annotation.
+annotation. Only a test Playwright says is `expected` passes: a status prova doesn't know, or none, is an
+`error` that names it. What failed outside any test (a global setup or teardown that threw, a spec file
+that would not load) is in the report's top-level `errors`, and each is an `error` case named for where
+it was thrown, so a run whose setup failed is red by value, never fewer cases all green.
 
 <!-- claim: verify-freshness -->
 When `junit.verify` is given `run`, it enforces freshness: result files must be newer than the

@@ -237,6 +237,38 @@ prova.test("junit.load reads Playwright's JSON report, its retry flakes said fla
   t:expect(by["[admin] Users › Bulk › skipped with a reason"].message):equals("Fewer than two users to select")
 end)
 
+-- A real Playwright 1.66 JSON report of a run whose globalSetup threw: no suites at all, the failure only in the
+-- report's top-level `errors` (a spec that fails to import lands there too). Its paths scrubbed.
+local PLAYWRIGHT_SETUP_ERROR = prova.root .. "/proofs/spec/engine/playwright-1.66-global-setup-error.json"
+
+prova.test("a Playwright run that failed outside any test is red by value, never fewer cases all green", {
+  covers = "docs/design/verifiers.md#playwright-json",
+}, function(t)
+  local root = t:use(scratch)
+  fs.write(root .. "/report.json", fs.read(PLAYWRIGHT_SETUP_ERROR))
+  local report = junit.load(root .. "/report.json")
+  t:expect(report.total, "the setup's failure is a case"):equals(1)
+  t:expect(report.errors):equals(1)
+  t:expect(report.passed):equals(0)
+  local case = report.cases[1]
+  t:expect(case.name, "named where it was thrown"):equals("Playwright error at global-setup.ts:1")
+  t:expect(case.outcome):equals("error")
+  t:expect(case.message, "the error's first line"):equals("database seed refused: connection reset")
+  -- A gate verifying it (its deputy writes the report) is red, the setup's failure named.
+  local proj = root .. "/pw-setup"
+  fs.mkdir(proj .. "/proofs")
+  fs.write(proj .. "/setup.json", fs.read(PLAYWRIGHT_SETUP_ERROR))
+  fs.write(proj .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(proj .. "/proofs/gate_test.lua", [=[
+prova.test("the gate", function(t)
+  junit.verify(t, { run = "cp setup.json report.json", results = "report.json" })
+end)
+]=])
+  local run = shell.run({ prova.bin }, { cwd = proj, merge_stderr = true, timeout = "60s" })
+  t:expect(run.code, run.stdout):equals(1)
+  t:expect(run.stdout, "the cause is said"):contains("database seed refused: connection reset")
+end)
+
 prova.test("a claim bound by JUnit name holds over Playwright's JSON, a retry flake said FLAKY in the record", {
   covers = { "docs/design/verifiers.md#playwright-json", "docs/design/verifiers.md#claim-discharged-by-cases" },
 }, function(t)

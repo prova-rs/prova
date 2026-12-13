@@ -47,17 +47,62 @@ pub(super) fn parse(json: &str, file: &str, cases: &mut Vec<Case>) -> Result<(),
             cases.push(case_of(test, spec, &path, file));
         }
     }
+    // What failed outside any test: a global setup that threw, a spec file that failed to import.
+    // Playwright reports it only here, with `suites` short or empty, so without it the run reads as
+    // fewer cases, all green. Each is a case of its own, an error, so the report is red by value.
+    let root = doc.pointer("/config/rootDir").and_then(Value::as_str).unwrap_or_default();
+    for error in doc.get("errors").and_then(Value::as_array).into_iter().flatten() {
+        cases.push(run_error(error, root, file));
+    }
     Ok(())
+}
+
+/// One of the report's top-level `errors` as a case: outcome `error`, named for where it was thrown
+/// (relative to the test directory, or the file's name when it lies outside it, as a global setup
+/// does), its message the error's first line.
+fn run_error(error: &Value, root: &str, file: &str) -> Case {
+    let full = error.get("message").and_then(Value::as_str).map(strip_ansi).unwrap_or_default();
+    let location = error.get("location").and_then(|l| {
+        let path = l.get("file").and_then(Value::as_str)?;
+        let shown = path
+            .strip_prefix(root)
+            .filter(|_| !root.is_empty())
+            .map(|rest| rest.trim_start_matches('/'))
+            .unwrap_or_else(|| path.rsplit('/').next().unwrap_or(path));
+        Some(match l.get("line").and_then(Value::as_u64) {
+            Some(line) => format!("{shown}:{line}"),
+            None => shown.to_string(),
+        })
+    });
+    Case {
+        suite: String::new(),
+        name: match location {
+            Some(at) => format!("Playwright error at {at}"),
+            None => "Playwright error".to_string(),
+        },
+        outcome: "error",
+        message: Some(headline(&full)).filter(|m| !m.is_empty()),
+        kind: None,
+        output: full,
+        time_ms: None,
+        file: file.to_string(),
+        reused_from: None,
+        flaky_from: None,
+        failed_tries: 0,
+        skip_reason: None,
+    }
+}
+
+/// A failure's headline: its first non-empty line, without the `Error: ` every JS error leads with.
+fn headline(full: &str) -> String {
+    let line = full.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+    capped(line.strip_prefix("Error: ").unwrap_or(line).to_owned())
 }
 
 /// One test of one project as a case: its name, outcome, message and timing (see [`parse`]).
 fn case_of(test: &Value, spec: &Value, path: &[&str], file: &str) -> Case {
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
     let error_text = |r: &Value| r.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).map(strip_ansi);
-    let headline = |full: &str| {
-        let line = full.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
-        capped(line.strip_prefix("Error: ").unwrap_or(line).to_owned())
-    };
 
     let project = test.get("projectName").and_then(Value::as_str).unwrap_or_default();
     let prefix = if project.is_empty() { String::new() } else { format!("[{project}] ") };
@@ -99,7 +144,17 @@ fn case_of(test: &Value, spec: &Value, path: &[&str], file: &str) -> Case {
         }
         Some("skipped") => case.outcome = "skipped",
         Some("expected") if expected == Some("skipped") => case.outcome = "skipped",
-        _ => {}
+        Some("expected") => {}
+        // Only `expected` passes. A status prova doesn't know (a later Playwright's, a truncated report's)
+        // or none at all is an error that names what it couldn't read, never a pass by default.
+        other => {
+            case.outcome = "error";
+            case.message = Some(match other {
+                Some(status) => format!("Playwright test status {status:?} is not one prova reads"),
+                None => "Playwright test has no status".to_string(),
+            });
+            case.output = failed.iter().rev().find_map(|r| error_text(r)).unwrap_or_default();
+        }
     }
     if case.outcome == "skipped" {
         case.message = test
@@ -172,5 +227,40 @@ mod tests {
         let refused = parse_document(r#"{"tests": []}"#, "other.json", &mut none).unwrap_err();
         assert!(refused.contains("Playwright's"), "{refused}");
         assert!(parse_document("{ not json", "bad.json", &mut none).unwrap_err().contains("malformed JSON"));
+    }
+
+    #[test]
+    fn a_spec_that_failed_to_import_is_an_error_named_relative_to_the_test_dir() {
+        // As Playwright 1.66 writes it: no suites, the failure in `errors`, located under rootDir.
+        let json = r#"{"config":{"rootDir":"/work/pw/tests"},"suites":[],"errors":[{
+            "message":"Error: Cannot find module './missing-helper'\nRequire stack:\n- /work/pw/tests/b.spec.ts",
+            "location":{"file":"/work/pw/tests/b.spec.ts","line":1,"column":42}}]}"#;
+        let cases = slice(json, "report.json");
+        assert_eq!(cases.len(), 1);
+        assert_eq!(cases[0].outcome, "error");
+        assert_eq!(cases[0].name, "Playwright error at b.spec.ts:1");
+        assert_eq!(cases[0].message.as_deref(), Some("Cannot find module './missing-helper'"));
+        assert!(cases[0].output.contains("Require stack"), "the whole text is kept as output");
+    }
+
+    #[test]
+    fn only_expected_passes_an_unknown_status_or_none_is_an_error_that_says_so() {
+        let json = r#"{"suites":[{"title":"a.spec.ts","file":"a.spec.ts","specs":[
+            {"title":"interrupted","file":"a.spec.ts","tests":[{"projectName":"","status":"interrupted","results":[]}]},
+            {"title":"no status","file":"a.spec.ts","tests":[{"projectName":"","results":[
+                {"status":"failed","duration":3,"error":{"message":"Error: boom"}}]}]},
+            {"title":"fine","file":"a.spec.ts","tests":[{"projectName":"","status":"expected","results":[
+                {"status":"passed","duration":1}]}]}]}]}"#;
+        let cases = slice(json, "report.json");
+        let by = |name: &str| cases.iter().find(|c| c.name == name).expect(name);
+        assert_eq!(by("interrupted").outcome, "error");
+        assert_eq!(
+            by("interrupted").message.as_deref(),
+            Some("Playwright test status \"interrupted\" is not one prova reads")
+        );
+        assert_eq!(by("no status").outcome, "error");
+        assert_eq!(by("no status").message.as_deref(), Some("Playwright test has no status"));
+        assert!(by("no status").output.contains("boom"), "its failure's text is kept");
+        assert_eq!(by("fine").outcome, "passed");
     }
 }
