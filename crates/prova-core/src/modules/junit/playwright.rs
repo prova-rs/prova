@@ -65,9 +65,10 @@ fn run_error(error: &Value, root: &str, file: &str) -> Case {
     let location = error.get("location").and_then(|l| {
         let path = l.get("file").and_then(Value::as_str)?;
         let shown = path
-            .strip_prefix(root)
+            // A directory's own files: the slash after it too, so `tests` never takes `tests-old/`.
+            .strip_prefix(root.trim_end_matches('/'))
             .filter(|_| !root.is_empty())
-            .map(|rest| rest.trim_start_matches('/'))
+            .and_then(|rest| rest.strip_prefix('/'))
             .unwrap_or_else(|| path.rsplit('/').next().unwrap_or(path));
         Some(match l.get("line").and_then(Value::as_u64) {
             Some(line) => format!("{shown}:{line}"),
@@ -262,5 +263,16 @@ mod tests {
         assert_eq!(by("no status").message.as_deref(), Some("Playwright test has no status"));
         assert!(by("no status").output.contains("boom"), "its failure's text is kept");
         assert_eq!(by("fine").outcome, "passed");
+    }
+
+    #[test]
+    fn an_error_beside_the_test_dir_is_not_named_as_inside_it() {
+        // E's nit on 6349114: `/work/pw/tests` is not a prefix of `/work/pw/tests-old/a.spec.ts`'s directory.
+        let json = r#"{"config":{"rootDir":"/work/pw/tests"},"suites":[],"errors":[
+            {"message":"Error: x","location":{"file":"/work/pw/tests-old/a.spec.ts","line":2}},
+            {"message":"Error: y","location":{"file":"/work/pw/tests/sub/b.spec.ts","line":3}}]}"#;
+        let cases = slice(json, "report.json");
+        assert_eq!(cases[0].name, "Playwright error at a.spec.ts:2");
+        assert_eq!(cases[1].name, "Playwright error at sub/b.spec.ts:3");
     }
 }
