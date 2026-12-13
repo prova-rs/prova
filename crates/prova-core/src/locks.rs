@@ -65,7 +65,6 @@ pub fn take_stalled() -> Duration {
 /// paths — there is only one, and it is `Drop`.
 #[derive(Debug)]
 pub struct Hold {
-    /// Dropping this releases the flock. Declared second so it drops after [`Hold::drop`] runs.
     record: Option<PathBuf>,
     file: std::fs::File,
 }
@@ -87,6 +86,8 @@ impl Drop for Hold {
         if let Some(path) = self.record.take() {
             holder::unregister(&path);
         }
+        // Closing the file isn't enough: see `unlock`.
+        unlock(&self.file);
     }
 }
 
@@ -428,13 +429,14 @@ fn wait_for_flock(
     std::thread::Builder::new().name(format!("prova-lock-{token}")).spawn(move || {
         let outcome = flock(&file, shared, true).map(|_| file);
         // Abandoning must never leak a hold: whoever gave up is gone, so a lock won after the
-        // fact is released here rather than held by nobody. (The send-loses-the-race path is
-        // equally safe — the receiver is dropped, the `File` rides back in the `SendError`, and
-        // dropping it releases.)
+        // fact is released here rather than held by nobody, as is one won just as the receiver
+        // went: the `File` rides back in the `SendError`.
         match outcome {
-            Ok(f) if signal.load(Ordering::SeqCst) => drop(f),
+            Ok(f) if signal.load(Ordering::SeqCst) => unlock(&f),
             other => {
-                let _ = tx.send(other);
+                if let Err(std::sync::mpsc::SendError(Ok(f))) = tx.send(other) {
+                    unlock(&f);
+                }
             }
         }
     })?;
@@ -507,8 +509,13 @@ pub fn survey(machine: bool, project_dir: Option<&Path>) -> Vec<LockStatus> {
         let name = entry.file_name();
         let Some(token) = name.to_str().and_then(|n| n.strip_suffix(".lock")) else { continue };
         let path = entry.path();
-        let held = match open_lock(&path).and_then(|f| flock(&f, false, false)) {
-            Ok(acquired) => !acquired,
+        let held = match open_lock(&path).and_then(|f| Ok((flock(&f, false, false)?, f))) {
+            Ok((acquired, probe)) => {
+                if acquired {
+                    unlock(&probe);
+                }
+                !acquired
+            }
             // Unreadable is not free (docs/design/agent-ergonomics.md#unparseable-runstate-record-
             // reads-as-no-hold, the same fail-closed direction): a token we cannot probe is
             // reported as held rather than volunteered as available.
@@ -561,6 +568,21 @@ pub fn try_lock_settled(file: &std::fs::File, shared: bool) -> std::io::Result<b
         std::thread::sleep(SETTLE_PAUSE);
     }
     flock(file, shared, false)
+}
+
+/// Release `file`'s flock now. A flock belongs to the open file, and a child another thread is starting holds a copy
+/// of it from its fork to its exec, so a lock released only by closing this end stays held until that child's exec: a
+/// waiter is refused a free lock, and a survey names one held. Unlocking releases every copy at once. A failure is
+/// ignored: the close that follows releases it, as before.
+fn unlock(file: &std::fs::File) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: flock on a descriptor this process holds open for the call.
+        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+    }
+    #[cfg(not(unix))]
+    let _ = file;
 }
 
 #[cfg(unix)]
@@ -641,6 +663,19 @@ mod tests {
         assert!(try_hold("t", false, false, Some(&dir)).unwrap().is_none(), "writer waits on readers");
     }
 
+    /// A child being started holds a copy of every open file until its exec, so a hold released by a close alone is
+    /// still held through that copy. Here the copy is a duplicate kept past the release. Red with the hold only closed.
+    #[test]
+    #[cfg(unix)]
+    fn a_released_hold_is_free_though_a_child_mid_start_still_has_its_file() {
+        let dir = crate::engine::make_tempdir().unwrap();
+        let hold = try_hold("t", false, false, Some(&dir)).unwrap().expect("free");
+        let childs = hold.file().try_clone().unwrap();
+        drop(hold);
+        assert!(try_hold("t", false, false, Some(&dir)).unwrap().is_some(), "released for everyone");
+        drop(childs);
+    }
+
     /// Taking a hold registers who took it, and releasing takes the record with it. The record's
     /// lifetime is the hold's — there is no release path that forgets it, because there is one
     /// release path.
@@ -680,7 +715,7 @@ mod tests {
             }
             other => panic!("expected one token, got {other:?}"),
         }
-        drop(raw);
+        unlock(&raw);
         let after = survey(false, Some(&dir));
         assert!(!after[0].held, "a released token reads as free");
     }
