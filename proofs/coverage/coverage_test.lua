@@ -639,9 +639,13 @@ local BASIS = {
   --            gate signals, artifact redaction and the registry-refusal classifier (~830 source lines). A warm
   --            conduct with E's target-dir fix (a7d8354): unit 31905 (75.37%), merged 35007 (82.70%), blackbox
   --            26499/34464 (76.89%, +0.8%, within tolerance). The percentages hold, so only the basis moves.
-  unit     = 42331,
-  blackbox = 34176,
-  merged   = 42331,
+  --            Re-banked 2026-12-13 for 0.30.29: blackbox read 35120 (+2.8%, past the tolerance) and unit and merged
+  --            43106 (+1.8%) after leaves_nothing, the typed timeouts and the bounded hold (src grew 2464 net lines
+  --            since the 12-09 bank). The percentages hold or rise (unit 32465, 75.31%; blackbox 27216, 77.49%; merged
+  --            35824, 83.11%), so only the basis moves.
+  unit     = 43106,
+  blackbox = 35120,
+  merged   = 43106,
 }
 
 --- How far the basis may drift before the percentages stop being comparable. Small on purpose:
