@@ -881,6 +881,9 @@ fn render_slot(slot: Slot, env: &RenderEnv, transport: Transport) -> String {
                         crate::manifest::SpecSource::Package { package, path } => {
                             format!("`{path}` in package `{package}` (read-only)")
                         }
+                        crate::manifest::SpecSource::Pinned { pins, .. } => {
+                            format!("the pages `{pins}` pins (read-only; readable copies under `.prova/var/specs/`)")
+                        }
                     })
                     .collect();
                 format!(

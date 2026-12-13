@@ -6,15 +6,63 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use prova_core::ledger::claims::{self, Claim, Owed};
 
+use crate::home::Home;
 use crate::manifest::Manifest;
 use crate::packages::ResolvedPackages;
 
 /// External schemes prova reads in `covers`. A package named like one would make `jira:X#y` read as
 /// that package's address, so the declaration is refused, naming the clash (E m/81629).
 const SCHEMES: &[&str] = &["jira", "junit", "http", "https", "github"];
+
+/// Why the claims couldn't be read, and whose fault that is: the exit code says it (crate::exit).
+#[derive(Debug)]
+pub(crate) struct Unread {
+    why: String,
+    exit: u8,
+}
+
+impl Unread {
+    /// The change's: an anchor, a pin or a doc that is wrong.
+    pub(crate) fn red(why: String) -> Unread {
+        Unread { why, exit: crate::exit::EXIT_RED }
+    }
+
+    /// The host's: a page no place answered with. It says nothing of the change.
+    pub(crate) fn infra(why: String) -> Unread {
+        Unread { why: format!("infra: {why}"), exit: crate::exit::EXIT_HOST }
+    }
+
+    /// The configuration's: a manifest or a pins file that doesn't read.
+    pub(crate) fn config(why: String) -> Unread {
+        Unread { why, exit: crate::exit::EXIT_CONFIG }
+    }
+
+    pub(crate) fn code(&self) -> ExitCode {
+        ExitCode::from(self.exit)
+    }
+}
+
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
+impl From<String> for Unread {
+    fn from(why: String) -> Unread {
+        Unread::red(why)
+    }
+}
+
+impl From<Unread> for String {
+    fn from(unread: Unread) -> String {
+        unread.why
+    }
+}
 
 /// One package source, resolved: its canonical name (the address prefix), and the checkout its
 /// `path` is read under.
@@ -32,7 +80,7 @@ pub(crate) fn package_sources(manifest: &Manifest, resolved: &ResolvedPackages) 
     let mut out = Vec::new();
     let declared_sources = specs.source.iter().filter_map(|s| match s {
         crate::manifest::SpecSource::Package { package, path } => Some((package.clone(), path.clone())),
-        crate::manifest::SpecSource::Directory { .. } => None,
+        crate::manifest::SpecSource::Directory { .. } | crate::manifest::SpecSource::Pinned { .. } => None,
     });
     for (declared, path) in declared_sources {
         let Some(entry) = resolved.named.get(&declared) else {
@@ -67,10 +115,33 @@ fn qualified(canonical: &str, address: &str) -> String {
     format!("{canonical}:{address}")
 }
 
+/// The package's own claims, strict: its directories' and its pinned pages'. A file beside its page holds the same
+/// bytes (crate::pinned::pages refuses any other), so its claims are counted once, as the page's.
+pub(crate) fn scan_own(home: &Home, manifest: &Manifest) -> Result<Vec<Claim>, Unread> {
+    let pages = crate::pinned::pages(home, manifest)?;
+    let mut all = claims::scan(&home.dir, &crate::cmd_specs::spec_scan_roots(manifest)).map_err(|e| e.to_string())?;
+    all.retain(|c| !pages.iter().any(|p| c.file == Path::new(&p.address)));
+    all.extend(claims::scan_pages(&pages).map_err(|e| e.to_string())?);
+    Ok(all)
+}
+
+/// [`scan_own`] for the report verbs: a malformed anchor is a row, as [`claims::scan_reporting`] has it.
+pub(crate) fn scan_own_reporting(home: &Home, manifest: &Manifest) -> Result<(Vec<Claim>, Vec<Owed>), Unread> {
+    let pages = crate::pinned::pages(home, manifest)?;
+    let (mut all, mut malformed) =
+        claims::scan_reporting(&home.dir, &crate::cmd_specs::spec_scan_roots(manifest)).map_err(|e| e.to_string())?;
+    all.retain(|c| !pages.iter().any(|p| c.file == Path::new(&p.address)));
+    malformed.retain(|o| !pages.iter().any(|p| o.subject.starts_with(&format!("{}:", p.address))));
+    let (found, bad) = claims::scan_pages_reporting(&pages);
+    all.extend(found);
+    malformed.extend(bad);
+    Ok((all, malformed))
+}
+
 /// Every claim, strict ([`claims::scan`]): the package's own, then each package source's, addressed
 /// by the package's canonical name.
-pub(crate) fn scan(home: &Path, manifest: &Manifest, resolved: &ResolvedPackages) -> Result<Vec<Claim>, String> {
-    let mut all = claims::scan(home, &crate::cmd_specs::spec_scan_roots(manifest)).map_err(|e| e.to_string())?;
+pub(crate) fn scan(home: &Home, manifest: &Manifest, resolved: &ResolvedPackages) -> Result<Vec<Claim>, Unread> {
+    let mut all = scan_own(home, manifest)?;
     for source in package_sources(manifest, resolved)? {
         let found = claims::scan(&source.root, std::slice::from_ref(&source.path))
             .map_err(|e| format!("package `{}`: {e}", source.canonical))?;
@@ -81,12 +152,11 @@ pub(crate) fn scan(home: &Path, manifest: &Manifest, resolved: &ResolvedPackages
 
 /// [`scan`] for the report verbs: a malformed anchor is a row, as [`claims::scan_reporting`] has it.
 pub(crate) fn scan_reporting(
-    home: &Path,
+    home: &Home,
     manifest: &Manifest,
     resolved: &ResolvedPackages,
-) -> Result<(Vec<Claim>, Vec<Owed>), String> {
-    let (mut all, mut malformed) =
-        claims::scan_reporting(home, &crate::cmd_specs::spec_scan_roots(manifest)).map_err(|e| e.to_string())?;
+) -> Result<(Vec<Claim>, Vec<Owed>), Unread> {
+    let (mut all, mut malformed) = scan_own_reporting(home, manifest)?;
     for source in package_sources(manifest, resolved)? {
         let (found, bad) = claims::scan_reporting(&source.root, std::slice::from_ref(&source.path))
             .map_err(|e| format!("package `{}`: {e}", source.canonical))?;

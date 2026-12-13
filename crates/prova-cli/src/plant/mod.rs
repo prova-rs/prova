@@ -17,7 +17,7 @@
 
 /// A plant as a named job (`prova mcp`'s `run { falsify, patch }`).
 pub(crate) mod job;
-mod journal;
+pub(crate) mod journal;
 mod owner;
 mod patch;
 /// What a plant proved, on its runs' records.

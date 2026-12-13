@@ -60,8 +60,8 @@ fn tracked(vcs: &Vcs, var: Option<&Path>) -> Result<(PathBuf, Vec<String>), Stri
     };
     // Bounded like a revision's reads (rule 4): a hung jj or git is named, never a run that never starts.
     cmd.current_dir(root);
-    let stdout =
-        bounded_output(&mut cmd, None, VCS_PATIENCE).map_err(|why| format!("{tool} in {}: {why}", root.display()))?;
+    let stdout = crate::bounded::output(&mut cmd, None, VCS_PATIENCE)
+        .map_err(|why| format!("{tool} in {}: {why}", root.display()))?;
     let paths: Vec<String> = stdout
         .split(|b| *b == split)
         .filter(|p| !p.is_empty())
@@ -130,8 +130,8 @@ pub fn dirty_paths(start: &Path) -> Result<Vec<String>, String> {
         }
     };
     cmd.current_dir(root);
-    let out =
-        bounded_output(&mut cmd, None, VCS_PATIENCE).map_err(|why| format!("{tool} in {}: {why}", root.display()))?;
+    let out = crate::bounded::output(&mut cmd, None, VCS_PATIENCE)
+        .map_err(|why| format!("{tool} in {}: {why}", root.display()))?;
     let mut paths = match vcs {
         Vcs::Jj(_) => String::from_utf8_lossy(&out).lines().map(str::to_string).filter(|l| !l.is_empty()).collect(),
         Vcs::Git(_) => porcelain_paths(&out),
@@ -182,7 +182,7 @@ fn local_commit(start: &Path) -> Option<String> {
         }
     };
     cmd.current_dir(root);
-    let out = bounded_output(&mut cmd, None, VCS_PATIENCE).ok()?;
+    let out = crate::bounded::output(&mut cmd, None, VCS_PATIENCE).ok()?;
     let text = String::from_utf8_lossy(&out);
     let mut ids = text.lines().map(str::trim).filter(|l| !l.is_empty());
     match (ids.next(), ids.next()) {
@@ -294,7 +294,7 @@ fn rev_fingerprint(start: &Path, rev: &str, var: Option<&Path>, patience: Durati
     let git = |args: &[&str], input: Option<Vec<u8>>| {
         let mut cmd = Command::new("git");
         cmd.args(args).current_dir(root);
-        bounded_output(&mut cmd, input, patience).map_err(|why| format!("git {}: {why}", args.join(" ")))
+        crate::bounded::output(&mut cmd, input, patience).map_err(|why| format!("git {}: {why}", args.join(" ")))
     };
     let listing = git(&["ls-tree", "-r", "-z", "--full-tree", rev], None)
         .map_err(|why| format!("revision {rev} can't be read: {why}"))?;
@@ -452,50 +452,6 @@ fn normalized(base: &str, target: &str) -> Option<String> {
         }
     }
     Some(parts.join("/"))
-}
-
-/// `cmd`'s stdout, `input` written to its stdin, within `patience`: past it the child is killed and
-/// the wait is an error naming the bound, never a hang. A nonzero exit is an error with its first
-/// stderr line. The wait is a channel receive with a deadline, never a poll.
-fn bounded_output(cmd: &mut Command, input: Option<Vec<u8>>, patience: Duration) -> Result<Vec<u8>, String> {
-    use std::io::{Read, Write};
-    use std::process::Stdio;
-    cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| format!("could not start: {e}"))?;
-    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(&input);
-        });
-    }
-    let mut stdout = child.stdout.take().ok_or("no stdout")?;
-    let mut stderr = child.stderr.take().ok_or("no stderr")?;
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut out = Vec::new();
-        let read = stdout.read_to_end(&mut out).map(|_| out);
-        let _ = tx.send(read);
-    });
-    let errs = std::thread::spawn(move || {
-        let mut err = String::new();
-        let _ = stderr.read_to_string(&mut err);
-        err
-    });
-    let out = match rx.recv_timeout(patience) {
-        Ok(read) => read.map_err(|e| format!("reading its output: {e}"))?,
-        Err(_) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!("gave no answer within {patience:?}, so it was stopped"));
-        }
-    };
-    let status = child.wait().map_err(|e| format!("waiting on it: {e}"))?;
-    let err = errs.join().unwrap_or_default();
-    if !status.success() {
-        return Err(format!("{status}: {}", err.lines().next().unwrap_or("")));
-    }
-    Ok(out)
 }
 
 /// [`digest_entries`] over the working copy: each of `paths` read from under `root`.
@@ -690,15 +646,6 @@ mod tests {
         let err = rev_fingerprint(&dir, "--output=x", None, VCS_PATIENCE).unwrap_err();
         assert!(err.contains("isn't a revision"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A command past its bound is stopped and named, never waited on.
-    #[test]
-    fn a_command_past_its_bound_is_stopped_and_named() {
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", "exec sleep 30"]);
-        let err = bounded_output(&mut cmd, None, Duration::from_millis(50)).unwrap_err();
-        assert!(err.contains("within 50ms"), "{err}");
     }
 
     #[test]
