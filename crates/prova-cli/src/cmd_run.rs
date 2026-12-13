@@ -596,6 +596,13 @@ fn parse_lock_args(args: Vec<String>) -> Result<Option<LockRequest>, ExitCode> {
     Ok(Some((token, shared, machine, policy, command)))
 }
 
+/// What `prova lock` says once its command ends: how long it waited and how long the command ran, whenever it waited at
+/// all, however briefly. `None` when the token was free and no wait was said.
+fn waited_said(token: &str, waited: Option<std::time::Duration>, ran: std::time::Duration) -> Option<String> {
+    let waited = waited?;
+    Some(format!("prova: waited {:.1}s for lock {token:?}, ran {:.1}s", waited.as_secs_f64(), ran.as_secs_f64()))
+}
+
 /// `prova lock <token> [--reads] [--machine] -- <command…>` — the shell-portable spelling of
 /// the lock contract (docs/design/architecture.md#lock-wrapper-verb): hold the token, run the
 /// command, forward its exit code, release on exit. The suite's own vocabulary: a bare token
@@ -621,7 +628,9 @@ pub(crate) fn lock_subcommand(args: Vec<String>) -> ExitCode {
     // Try without blocking first, purely so a wait is SAID — then block for real. The first line
     // now names the holder rather than just the fact of a queue: "held elsewhere" was true for
     // fourteen hours once and pointed at nobody (docs/plans/lock-starvation.md).
-    let mut waited = std::time::Duration::ZERO;
+    // Set once the wait is said, by the clock, so a wait that was said always ends by saying how long it was: a
+    // holder that lets go in the same millisecond leaves nothing on the stall counter.
+    let mut waited = None;
     let held = match prova_core::locks::try_hold(&token, shared, machine, project_dir) {
         Ok(Some(f)) => Ok(f),
         _ => {
@@ -631,9 +640,9 @@ pub(crate) fn lock_subcommand(args: Vec<String>) -> ExitCode {
                 }
                 None => eprintln!("prova: waiting for lock {token:?}…"),
             }
-            let before = prova_core::locks::stalled();
+            let since = std::time::Instant::now();
             prova_core::locks::hold_with(&token, shared, machine, project_dir, &policy)
-                .inspect(|_| waited = prova_core::locks::stalled().saturating_sub(before))
+                .inspect(|_| waited = Some(since.elapsed()))
         }
     };
     let _held = match held {
@@ -659,12 +668,8 @@ pub(crate) fn lock_subcommand(args: Vec<String>) -> ExitCode {
             // The split is the whole point (docs/design/agent-ergonomics.md#narrate-lock-waits):
             // this wrapper is where an operator watches a queued build, and "done in 841.8s"
             // sends them to profile a command that ran for 190s.
-            if !waited.is_zero() {
-                eprintln!(
-                    "prova: waited {:.1}s for lock {token:?}, ran {:.1}s",
-                    waited.as_secs_f64(),
-                    ran_from.elapsed().as_secs_f64()
-                );
+            if let Some(said) = waited_said(&token, waited, ran_from.elapsed()) {
+                eprintln!("{said}");
             }
             ExitCode::from(status.code().unwrap_or(1) as u8)
         }
@@ -678,6 +683,19 @@ pub(crate) fn lock_subcommand(args: Vec<String>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `prova lock` says "waiting for lock", and a holder that lets go at once still leaves that line answered: a run
+    /// that queued says so at its end, and one that never queued says nothing.
+    #[test]
+    fn a_wait_that_was_said_is_always_answered() {
+        use std::time::Duration;
+        let ran = Duration::from_millis(1200);
+        assert_eq!(
+            waited_said("cargo", Some(Duration::ZERO), ran).as_deref(),
+            Some("prova: waited 0.0s for lock \"cargo\", ran 1.2s")
+        );
+        assert_eq!(waited_said("cargo", None, ran), None, "no wait was said, so none is answered");
+    }
 
     /// One manifest `bin` for every OS: the subject is found whether the file carries the
     /// platform's executable suffix or not, so freshness reads the binary just built.
