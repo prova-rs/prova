@@ -354,6 +354,10 @@ fn attest_deputed(home: &home::Home, address: &str, rest: &str) -> ExitCode {
                     recorded.deputed.len()
                 );
             }
+            // A resumed run adopts nothing for a leaf it carried: the case may be in the run that did.
+            for (leaf, at) in &recorded.deputed_elsewhere {
+                println!("    ({leaf} was carried: run {} holds the {} cases it adopted)", at.run, at.cases);
+            }
             ExitCode::FAILURE
         }
     }
@@ -1047,6 +1051,7 @@ end)
                 reports: Vec::new(),
                 reminders: vec![],
                 deputed_narrowed: false,
+                deputed_elsewhere: std::collections::BTreeMap::new(),
                 deputed_output_unkept: 0,
                 build_dir: None,
                 plant: None,

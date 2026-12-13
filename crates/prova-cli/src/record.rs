@@ -474,6 +474,7 @@ mod tests {
             reminders: vec![],
             deputed: vec![],
             deputed_narrowed: false,
+            deputed_elsewhere: BTreeMap::new(),
             deputed_output_unkept: 0,
             build_dir: None,
             plant: None,
@@ -532,6 +533,7 @@ mod tests {
             reused_from: None,
             flaky_from: None,
             output: None,
+            node: None,
         }]);
         assert_eq!(deputed[0].verifier, "junit");
         assert_eq!(deputed[0].outcome, "failed");
@@ -548,6 +550,7 @@ mod tests {
             reused_from: None,
             flaky_from: None,
             output: Some("thread 'red' panicked: the node stopped".into()),
+            node: None,
         };
         let row = deputed_rows(std::slice::from_ref(&red)).remove(0);
         let json = serde_json::to_value(&row).unwrap();
@@ -822,6 +825,7 @@ mod tests {
             run_id: "run-1000000000001-1".into(),
             at: "2026-12-01T00:00:00Z".into(),
             reads: Some(Reads { paths: vec!["src/a.rs".into()], env: vec!["CARGO".into()], digest: "d".into() }),
+            adopted: 0,
         };
         before::reuse_record(&old_dir.join("reuse"), &key, &entry).unwrap();
         let reuse = prova_core::FileStore::new(new_dir.join("unused-var"), new_dir.join("reuse"));

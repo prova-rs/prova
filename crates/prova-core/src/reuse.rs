@@ -66,6 +66,16 @@ pub struct Entry {
     /// A lookup re-digests it, and an entry without it never carries such a key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reads: Option<Reads>,
+    /// How many cases the leaf adopted from a deputy when it passed: a run that carries it adopts none, and says
+    /// where they are by this. 0 in an entry an older build filed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub adopted: u64,
+}
+
+/// Whether a count is 0, so it is left unwritten.
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde hands it a reference
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// What one passing execution read: the paths (root-relative, or absolute outside the root), the
@@ -274,7 +284,7 @@ pub fn file_passes(
     store: &dyn StateStore,
     root: Option<&Path>,
     keys: &BTreeMap<String, String>,
-    passed: &BTreeSet<String>,
+    passed: &BTreeMap<String, u64>,
     run_id: &str,
     (run_began, elsewhere): (SystemTime, Option<&str>),
 ) -> StateResult<usize> {
@@ -283,9 +293,10 @@ pub fn file_passes(
     let env = |v: &str| std::env::var(v).ok();
     let mut reads: Option<Result<Reads, String>> = None;
     let mut n = 0;
-    for (path, key) in keys.iter().filter(|(p, _)| passed.contains(*p)) {
-        let mut entry =
-            Entry { schema: 1, path: path.clone(), run_id: run_id.to_string(), at: at.clone(), reads: None };
+    for (path, key) in keys {
+        let Some(&adopted) = passed.get(path) else { continue };
+        let (path, run_id, at) = (path.clone(), run_id.to_string(), at.clone());
+        let mut entry = Entry { schema: 1, path, run_id, at, reads: None, adopted };
         if key.ends_with(READS_SUFFIX) {
             let r = reads.get_or_insert_with(|| {
                 let root = root.ok_or_else(|| "no package root".to_string())?;
@@ -341,7 +352,14 @@ mod tests {
     }
 
     fn entry(path: &str, run: &str) -> Entry {
-        Entry { schema: 1, path: path.into(), run_id: run.into(), at: "2026-10-29T00:00:00Z".into(), reads: None }
+        Entry {
+            schema: 1,
+            path: path.into(),
+            run_id: run.into(),
+            at: "2026-10-29T00:00:00Z".into(),
+            reads: None,
+            adopted: 0,
+        }
     }
 
     /// Every part of the key is part of the question: change any one and no stored pass matches.
@@ -446,7 +464,7 @@ mod tests {
             .into_iter()
             .map(|(p, k)| (p.to_string(), k.to_string()))
             .collect();
-        let passed: BTreeSet<String> = ["f › ok".to_string(), "f › res".to_string()].into();
+        let passed: BTreeMap<String, u64> = [("f › ok".to_string(), 3), ("f › res".to_string(), 0)].into();
         assert_eq!(file_passes(&files(&store), None, &keys, &passed, "run-1", (SystemTime::now(), None)).unwrap(), 2);
         assert!(lookup(&files(&store), "k-red", "f › red").is_none(), "a failure is never reusable");
 

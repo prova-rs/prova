@@ -1101,6 +1101,7 @@ fn store_run_record(
         reminders: reminders.clone(),
         deputed,
         deputed_narrowed: !config.selection.is_empty(),
+        deputed_elsewhere: settled.deputed_elsewhere,
         deputed_output_unkept,
         build_dir: reporter.build_dir.clone(),
         // A plant's runs are stamped together, once it is over (crate::plant::stamp).

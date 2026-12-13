@@ -73,6 +73,16 @@ pub struct Row {
     /// the key and lends it, as it always did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause: Option<String>,
+    /// How many cases the leaf adopted from a deputy, in the run that executed it: a resume adopts none for it, and
+    /// says by this where they are. 0 in a row an older build wrote.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub adopted: u64,
+}
+
+/// Whether a count is 0, so it is left unwritten.
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde hands it a reference
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// A journal as read back.
@@ -107,6 +117,12 @@ impl Journal {
             }
         }
         out
+    }
+
+    /// How many deputed cases each leaf adopted when it last settled, leaves that adopted none left out.
+    pub fn adopted(&self) -> std::collections::BTreeMap<String, u64> {
+        let last: std::collections::BTreeMap<_, _> = self.rows.iter().map(|r| (r.path.clone(), r.adopted)).collect();
+        last.into_iter().filter(|(_, n)| *n > 0).collect()
     }
 
     /// Every failure this journal records, keyed by path: the run that failed it and its first
@@ -277,6 +293,7 @@ mod tests {
             from: from.map(str::to_string),
             first_failure: None,
             cause: None,
+            adopted: 0,
         }
     }
 

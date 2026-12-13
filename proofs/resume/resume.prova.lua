@@ -136,6 +136,70 @@ end)
   t:expect(#rec.claims["x/flow"].proofs, "by both its steps"):equals(2)
 end)
 
+-- R m/87582: the resumed record's `deputed` was [], and nothing said the green rested on cases another run holds.
+prova.test("a resumed record says which run holds the deputed cases its carried leaves adopted", {
+  proves = "a resumed run's empty deputed account read as no cases at all",
+  requires = { "git" },
+}, function(t)
+  local pkg, marker = t:tempdir("deputed") .. "/pkg", t:tempdir("marker") .. "/ready"
+  fs.write(pkg .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(pkg .. "/in.txt", "1")
+  fs.write(pkg .. "/junit.xml", '<testsuites><testsuite name="s"><testcase classname="s" name="a"/>'
+    .. '<testcase classname="s" name="b"/></testsuite></testsuites>')
+  fs.write(pkg .. "/proofs/deputy_test.lua", string.format([[
+local junit = require("junit")
+prova.test("adopts", function(t) junit.verify(t, { results = prova.root .. "/junit.xml" }) end)
+prova.test("adopts by inputs", { inputs = { "in.txt" } }, function(t)
+  junit.verify(t, { results = prova.root .. "/junit.xml" })
+end)
+prova.test("plain", function(t) t:expect(1):equals(1) end)
+prova.test("needs the host", function(t)
+  if not fs.exists(%q) then prova.infra("the host was busy") end
+  t:expect(1):equals(1)
+end)
+]], marker))
+  shell.run({ "git", "init", "-q" }, { cwd = pkg, check = true })
+  shell.run({ "git", "add", "-A" }, { cwd = pkg, check = true })
+  local function go(...)
+    return shell.run({ prova.bin, ... }, { cwd = pkg, env = { PROVA_VAR_DIR = "" }, merge_stderr = true })
+  end
+  local function last() return json.decode(fs.read(pkg .. "/.prova/var/last-run.json")) end
+  local BY_TREE, BY_INPUTS = "deputy_test › adopts", "deputy_test › adopts by inputs"
+
+  local first = go()
+  t:expect(first.code, first.stdout):equals(2)
+  local origin = last()
+  t:expect(#origin.deputed, "each adopter adopts both cases"):equals(4)
+  t:expect(origin.deputed_elsewhere, "nothing was carried"):equals(nil)
+
+  -- A resume of a resume: the first run is named by both, as reused_from names it.
+  for _, which in ipairs({ "a resume", "a resume of it" }) do
+    local r = go("--resume")
+    t:expect(r.code, which .. ": " .. r.stdout):equals(2)
+    local rec = last()
+    t:expect(#rec.deputed, which .. " adopts none"):equals(0)
+    for _, leaf in ipairs({ BY_TREE, BY_INPUTS }) do
+      local at = (rec.deputed_elsewhere or {})[leaf] or {}
+      t:expect(at.run, which .. ", " .. leaf):equals(origin.run_id)
+      t:expect(at.cases, which .. ", " .. leaf):equals(2)
+    end
+    t:expect(rec.deputed_elsewhere["deputy_test › plain"], "a leaf that adopted none says none"):equals(nil)
+  end
+  t:expect(go("attest", "junit:s#a").stdout, "attest names the run to read"):contains(origin.run_id)
+
+  -- Another tree, so only the declared inputs carry: the same two facts, from the store.
+  fs.write(marker, "")
+  fs.write(pkg .. "/proofs/more_test.lua", 'prova.test("more", function(t) t:expect(1):equals(1) end)\n')
+  shell.run({ "git", "add", "-A" }, { cwd = pkg, check = true })
+  local r = go("--reuse")
+  t:expect(r.code, r.stdout):equals(0)
+  local rec = last()
+  t:expect(rec.deputed_elsewhere[BY_INPUTS].run, "carried by its inputs"):equals(origin.run_id)
+  t:expect(rec.deputed_elsewhere[BY_INPUTS].cases):equals(2)
+  t:expect(rec.deputed_elsewhere[BY_TREE], "it ran again here"):equals(nil)
+  t:expect(#rec.deputed, "and adopted its own"):equals(2)
+end)
+
 prova.test("a conduct sees its own run id, and — only when resuming — the run it resumes", {
   requires = { "git" },
 }, function(t)

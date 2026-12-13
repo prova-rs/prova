@@ -105,6 +105,13 @@ impl Watch {
         }
     }
 
+    /// How many cases the leaf at `key` (file-qualified) has adopted from its deputies in this run.
+    pub(crate) fn adopted_by(&self, key: &str) -> u64 {
+        let Some(account) = &self.deputed else { return 0 };
+        let cases = account.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        cases.iter().filter(|c| c.node.as_deref() == Some(key)).count() as u64
+    }
+
     /// No history and no deputed account: a watch that can still be asked, and never finds anything.
     pub(crate) fn inert() -> Watch {
         Watch::new(History::default(), crate::journal::new_run_id(), None, String::new(), false, None)
@@ -258,6 +265,7 @@ mod tests {
             reused_from: None,
             flaky_from: flaky_from.map(str::to_string),
             output: None,
+            node: None,
         }
     }
 
