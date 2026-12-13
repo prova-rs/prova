@@ -32,9 +32,16 @@ local settings = {
   -- The hold is handed the run's bound (`run.timeout`), in whole seconds, as PROVA_CONDUCT_TIMEOUT_SECS, and the
   -- longest it may wait before the run begins as PROVA_CONDUCT_WAIT_SECS (`hold_wait`).
   hold = {},
+  -- The nextest test groups the hold is for, by their names in .config/nextest.toml (`{ "db" }`). Set, a run goes in
+  -- two legs: every row outside them first, with no hold, then theirs under one hold, the two accounts joined in the
+  -- one junit. So capacity is held only while what needs it runs, and a wait that ends with none loses those rows
+  -- alone. A row that takes the capacity itself belongs in a group: outside one it runs beside others, unheld.
+  hold_groups = {},
   -- The longest a hold may wait for its capacity, beside the run's own bound and never out of it: another leg may hold
   -- that capacity for longer than half of this run's timeout, and a wait that ends first loses the run to the queue.
-  hold_wait = "50m",
+  -- Unsaid, "50m", or "15m" with `hold_groups`, where a wait that ends loses only the groups' rows and costs the
+  -- whole run's place on the host while it lasts.
+  hold_wait = false,
   -- The workspace's own programs that the tests start (a daemon, a server), each run once between the build and the
   -- run: a name, run as `<name> --version`, or an argv (`{ "demod", "help" }`). An operating system may examine a
   -- freshly built program the first time it runs (macOS does, for an unsigned one: 16 to 19 s has been seen), and a
@@ -66,10 +73,17 @@ local settings = {
 function cargo.configure(opts)
   for k, v in pairs(opts or {}) do
     if settings[k] == nil then
-      error("prova.cargo.configure: unknown option " .. tostring(k) .. " (profile, junit, args, run, hold, hold_wait, first_run, first_run_within, infra_signs, host_load)", 2)
+      error("prova.cargo.configure: unknown option " .. tostring(k) .. " (profile, junit, args, run, hold, hold_groups, hold_wait, first_run, first_run_within, infra_signs, host_load)", 2)
     end
     if (k == "hold_wait" or k == "first_run_within") and prova.seconds(v) == nil then
       error("prova.cargo.configure: " .. k .. " is a bound, as \"600s\", \"50m\" or seconds, not " .. tostring(v), 2)
+    end
+    if k == "hold_groups" then
+      for _, g in ipairs(type(v) == "table" and v or { false }) do
+        if type(g) ~= "string" then
+          error("prova.cargo.configure: hold_groups is a list of nextest test groups' names", 2)
+        end
+      end
     end
     if k == "first_run" then
       for i, entry in ipairs(type(v) == "table" and v or { false }) do
@@ -360,15 +374,335 @@ cargo.WAIT_MARGIN = 60
 --- `longest`, shortened to fit what is left of the row (`left`, nil when unbounded) after the whole run, and to end
 --- inside an `idle` bound, since a hold that waits may say nothing. A row too short for more than the hold's own rule
 --- would wait keeps that rule, so it never ends sooner than it did.
+--- `alone` is a wait with nothing to fall back on (a split run's, whose first leg is done): always said, however short.
 local function longest_wait(opts)
-  local wait, own = opts.longest, (opts.run or 0) / 2
+  local wait, own = opts.longest, opts.alone and 0 or (opts.run or 0) / 2
   if opts.left then
     if not opts.run then return nil end
     wait = math.min(wait, opts.left - opts.run - cargo.WAIT_MARGIN)
   end
+  if opts.alone then wait = math.max(wait, 1) end
   if wait <= own then return nil end
   if opts.idle then wait = math.min(wait, math.max(opts.idle - cargo.WAIT_MARGIN, 1)) end
   return math.floor(wait)
+end
+
+--- Run `argv` under `hold`, its wait for capacity and its own bound handed to the hold apart. Answers the run's result
+--- and, when the hold had no capacity so nothing ran, why. `split` says this is a split run's second leg.
+local function run_held(hold, argv, opts, extra, split)
+  -- The run's bound and the hold's wait, each handed by name, and the wall around both their sum, so the wait for
+  -- capacity ends, exit 75, inside it (D's should the-holds-wait-sits-inside-the-conducts-bound): never killed mid-wait
+  -- with no junit, read as red. A hold that doesn't know the wait caps itself at half the run's bound, as before.
+  local bound = seconds_of(opts.timeout)
+  local held_opts = {}
+  for k, v in pairs(opts) do held_opts[k] = v end
+  local env = {}
+  for k, v in pairs(opts.env or {}) do env[k] = v end
+  if type(bound) == "number" then
+    env.PROVA_CONDUCT_TIMEOUT_SECS = tostring(math.floor(bound))
+  end
+  local wait = #hold > 0 and longest_wait{ run = bound, left = prova.time_left(),
+    idle = seconds_of(opts.idle_timeout), alone = split,
+    longest = seconds_of(settings.hold_wait or (split and "15m" or "50m")) } or nil
+  if wait then
+    env.PROVA_CONDUCT_WAIT_SECS = tostring(wait)
+    if bound then held_opts.timeout = string.format("%ds", math.ceil(bound) + wait + cargo.WAIT_MARGIN / 2) end
+  end
+  held_opts.env = env
+  local held = {}
+  for _, a in ipairs(hold) do held[#held + 1] = a end
+  for _, a in ipairs(argv) do held[#held + 1] = a end
+  local ran = shell.run(held, held_opts)
+  -- Exit 75 is the hold's "no capacity" only under a hold: unheld, it is the run's own exit.
+  if #hold > 0 and ran.code == 75 and not (extra.artifact and fs.exists(extra.artifact)) then
+    local said = (ran.stderr and ran.stderr ~= "") and ran.stderr or (ran.stdout or "")
+    return ran, string.format("prova.cargo: the conduct's hold (%s) exited 75, EX_TEMPFAIL: it had no capacity, "
+      .. "so nothing ran (no verdict on the change):\n%s", table.concat(hold, " "), tail(said, 20))
+  end
+  -- The hold ended the run at the run's own bound: the same red a bounded run gives unheld.
+  if wait and ran.code == 124 and not (extra.artifact and fs.exists(extra.artifact)) then
+    error(string.format("prova.cargo: the conduct's run outran its timeout %s, counted from when it was held:\n%s",
+      tostring(opts.timeout), tail((ran.stderr and ran.stderr ~= "") and ran.stderr or (ran.stdout or ""), 20)), 0)
+  end
+  return ran
+end
+
+-- ── Two legs of one run ──────────────────────────────────────────────────────────────────────────────────────────
+-- A hold is for the rows that need it: held around a whole suite, one host's one
+-- slot kept every other suite waiting for tests that never touch what it guards. With `hold_groups`, a conduct runs
+-- every other row first, unheld, then the groups' rows under one hold, and joins the two accounts into one.
+
+--- nextest's options that pick tests, build, or find configuration, so `list` takes them as `run` does; every other
+--- option is the runner's or the reporter's, and `list` refuses it. The value says whether the option takes one.
+local LIST_TAKES = {
+  ["-p"] = true, ["--package"] = true, ["--workspace"] = false, ["--all"] = false, ["--exclude"] = true,
+  ["--lib"] = false, ["--bins"] = false, ["--bin"] = true, ["--examples"] = false, ["--example"] = true,
+  ["--tests"] = false, ["--test"] = true, ["--benches"] = false, ["--bench"] = true, ["--all-targets"] = false,
+  ["-F"] = true, ["--features"] = true, ["--all-features"] = false, ["--no-default-features"] = false,
+  ["--build-jobs"] = true, ["-r"] = false, ["--release"] = false, ["--cargo-profile"] = true, ["--target"] = true,
+  ["--target-dir"] = true, ["--manifest-path"] = true, ["--locked"] = false, ["--offline"] = false,
+  ["--frozen"] = false, ["--config"] = true, ["-Z"] = true, ["--run-ignored"] = true, ["--partition"] = true,
+  ["--ignore-default-filter"] = false, ["-P"] = true, ["--profile"] = true, ["--config-file"] = true,
+  ["--tool-config-file"] = true,
+}
+local FILTER = { ["-E"] = true, ["--filterset"] = true, ["--filter-expr"] = true }
+--- The runner's and reporter's options that take a value, so a value is never read as a test's name.
+local RUN_VALUE = {
+  ["-j"] = true, ["--test-threads"] = true, ["--jobs"] = true, ["--retries"] = true, ["--max-fail"] = true,
+  ["--no-tests"] = true, ["--failure-output"] = true, ["--success-output"] = true, ["--status-level"] = true,
+  ["--final-status-level"] = true, ["--message-format"] = true, ["--message-format-version"] = true,
+  ["--show-progress"] = true, ["--color"] = true, ["--cargo-message-format"] = true,
+}
+
+--- A `cargo nextest run` argv read once: where its options start (`from`), its filtersets, its profile, its config
+--- files (the repo's, then each tool's), what it says of failing fast (nil when it doesn't), and `without_filters`,
+--- the argv less its filtersets. Nil for any other command. Pure.
+local function read_run(argv, env)
+  local at = argv[1] and argv[1]:match("[^/]+$") == "cargo" and 2 or nil
+  if at and (argv[at] or ""):sub(1, 1) == "+" then at = at + 1 end
+  if not at or argv[at] ~= "nextest" or (argv[at + 1] ~= "run" and argv[at + 1] ~= "r") then return nil end
+  local r = { at = at + 1, filters = {}, tools = {}, without = {}, list = {},
+    profile = (env or {}).NEXTEST_PROFILE or os.getenv("NEXTEST_PROFILE") }
+  for i = 1, at do r.without[i] = argv[i]; r.list[i] = argv[i] end
+  r.without[at + 1] = "run"
+  r.list[at + 1] = "list"
+  local i = at + 2
+  while i <= #argv do
+    local a = argv[i]
+    if a == "--" then
+      r.tail = { table.unpack(argv, i) }
+      break
+    end
+    local flag, value, words = a, nil, 1
+    if a:match("^%-%-[^=]+=") then
+      flag, value = a:match("^(%-%-[^=]+)=(.*)$")
+    elseif a:match("^%-[%a]..*") and not a:match("^%-%-") then
+      flag, value = a:sub(1, 2), a:sub(3):gsub("^=", "")
+    elseif FILTER[a] or LIST_TAKES[a] or RUN_VALUE[a] then
+      value, words = argv[i + 1], 2
+    end
+    local takes = LIST_TAKES[flag]
+    if FILTER[flag] then
+      r.filters[#r.filters + 1] = value
+    else
+      for n = i, i + words - 1 do r.without[#r.without + 1] = argv[n] end
+      if takes ~= nil or a:sub(1, 1) ~= "-" then
+        for n = i, i + words - 1 do r.list[#r.list + 1] = argv[n] end
+      end
+      if flag == "--profile" or flag == "-P" then r.profile = value end
+      if flag == "--config-file" then r.config = value end
+      if flag == "--tool-config-file" then r.tools[#r.tools + 1] = (value or ""):match("^[^:]+:(.*)$") end
+      if flag == "--no-fail-fast" or flag == "--nff" then r.fail_fast = false end
+      if flag == "--fail-fast" or flag == "--ff" or flag == "--max-fail" then r.fail_fast = value ~= "all" end
+    end
+    i = i + words
+  end
+  r.profile = r.profile or "default"
+  return r
+end
+
+--- `words` with one more filterset, `and`ed to those the run already had, before its `--`. Pure.
+local function narrowed(run, words, filter)
+  local out = { table.unpack(words) }
+  local expr = filter
+  if #run.filters > 0 then
+    local any = "(" .. table.concat(run.filters, ") | (") .. ")"
+    expr = expr and ("(" .. any .. ") & (" .. expr .. ")") or any
+  end
+  if expr then out[#out + 1] = "-E"; out[#out + 1] = expr end
+  for _, a in ipairs(run.tail or {}) do out[#out + 1] = a end
+  return out
+end
+
+--- The filterset of the rows nextest puts in any of `groups`, from the run's own configuration, so a row is listed
+--- once, where its group is given; and whether the profile fails fast. An override is nextest's: the first that names
+--- a group for a row wins, the profile's before the default's, the repo's file before a tool's.
+local function group_rows(run, groups, cwd)
+  local repo = run.config or (cwd .. "/.config/nextest.toml")
+  if repo:sub(1, 1) ~= "/" then repo = cwd .. "/" .. repo end
+  local files = { repo, table.unpack(run.tools) }
+  local configs = {}
+  for _, path in ipairs(files) do
+    if fs.exists(path) then configs[#configs + 1] = prova.toml.decode(fs.read(path)) end
+  end
+  local function each_profile(name, visit)
+    local parent
+    for _, c in ipairs(configs) do
+      local p = (c.profile or {})[name]
+      if p then
+        visit(p)
+        parent = parent or p.inherits
+      end
+    end
+    if name ~= "default" then each_profile(parent or "default", visit) end
+  end
+  local wanted, used = {}, {}
+  for _, g in ipairs(groups) do wanted[g] = true end
+  local mine, others, fail_fast = {}, {}, nil
+  each_profile(run.profile, function(p)
+    if fail_fast == nil and p["fail-fast"] ~= nil then
+      local said = p["fail-fast"]
+      fail_fast = type(said) == "table" and said["max-fail"] ~= "all" or said == true
+    end
+    for _, o in ipairs(p.overrides or {}) do
+      local group = o["test-group"]
+      if group then
+        if o.platform and wanted[group] then
+          error("prova.cargo: hold_groups: an override giving group " .. group .. " names a platform, which no "
+            .. "filterset can say: say it in the override's filter, or leave the group out", 0)
+        end
+        local rows = "(" .. (o.filter or "all()") .. ")"
+        if wanted[group] then
+          used[group] = true
+          mine[#mine + 1] = #others > 0 and ("(" .. rows .. " - (" .. table.concat(others, " | ") .. "))") or rows
+        elseif not o.platform then
+          others[#others + 1] = rows
+        end
+      end
+    end
+  end)
+  for _, g in ipairs(groups) do
+    if not used[g] then
+      error(string.format("prova.cargo: hold_groups names %s, and no override of profile %s gives a test that group "
+        .. "(read: %s)", g, run.profile, table.concat(files, ", ")), 0)
+    end
+  end
+  return table.concat(mine, " | "), fail_fast ~= false
+end
+
+--- The tests nextest would run for `argv`, as a set of "<binary id> <test>" and how many. The build is done, so the
+--- listing only asks each test program for its names.
+local function listed(argv, opts)
+  local line = { table.unpack(argv) }
+  local at = #line + 1
+  for i, a in ipairs(line) do if a == "--" then at = i; break end end
+  table.insert(line, at, "--message-format=json")
+  local r = shell.run(line, { cwd = opts.cwd, env = opts.env, merge_stderr = false, timeout = cargo.BUILD_TIMEOUT })
+  local said = r.code == 0 and ("\n" .. r.stdout):match("\n(%b{})")
+  if not said then
+    local sign = cargo.host_fault(r.stdout, r.stderr)
+    local why = string.format("prova.cargo: nextest couldn't list the run's tests (exit %s), so no leg was run:\n%s",
+      tostring(r.code), tail(r.stderr, 20))
+    if sign then prova.infra(why, { kind = "host" }) end
+    error(why, 0)
+  end
+  local set, n = {}, 0
+  for id, suite in pairs(json.decode(said)["rust-suites"] or {}) do
+    for name, case in pairs(suite.testcases or {}) do
+      if case["filter-match"].status == "matches" then
+        set[id .. " " .. name] = { suite = id, name = name }
+        n = n + 1
+      end
+    end
+  end
+  return set, n
+end
+
+--- The rows of a set, in one order.
+local function sorted(set)
+  local out = {}
+  for key in pairs(set) do out[#out + 1] = key end
+  table.sort(out)
+  return out
+end
+
+local function xml(text)
+  return (text:gsub("[&<>\"]", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;" }))
+end
+
+--- An account saying each of `rows` never had its capacity, typed as a row's own wait is, so its readers hold the run
+--- as the host's and the rows that did run keep their verdicts.
+local function write_unheld(path, rows, why)
+  local out = { '<testsuites name="prova-no-capacity">' }
+  for _, key in ipairs(sorted(rows)) do
+    local row = rows[key]
+    out[#out + 1] = string.format('<testsuite name="%s" tests="1"><testcase name="%s" classname="%s">'
+      .. '<error type="capacity wait" message="%s"/></testcase></testsuite>', xml(row.suite), xml(row.name),
+      xml(row.suite), xml("capacity wait: " .. why))
+  end
+  out[#out + 1] = "</testsuites>"
+  fs.write(path, table.concat(out, "\n"))
+end
+
+--- How long nextest says the run at `path` took, in seconds, or nil.
+local function ran_for(path)
+  return tonumber(fs.read(path):match("<testsuites[^>]-%stime=\"([%d%.]+)\""))
+end
+
+--- Refuse an account that isn't exactly the run's own list: a row neither leg ran would be lost without a word.
+local function check_whole(path, want)
+  local have, lost = {}, {}
+  for _, c in ipairs(junit.load(path).cases) do have[c.suite .. " " .. c.name] = true end
+  for _, key in ipairs(sorted(want)) do if not have[key] then lost[#lost + 1] = key end end
+  if #lost > 0 then
+    error(string.format("prova.cargo: %d test(s) nextest lists were run by neither leg, held or unheld:\n  %s", #lost,
+      table.concat(lost, "\n  ", 1, math.min(#lost, 20))), 0)
+  end
+end
+
+--- The run in two legs: `unheld(argv, opts)` for every row outside the hold's groups, then `held(argv, opts)` for
+--- theirs. Both share the run's bound, so the leg is no longer than it was. Nil when the run isn't split: no groups,
+--- no nextest run, or no row in one of the two (then `whole` says which one it all is).
+local function in_legs(argv, opts, extra, held)
+  local run = #settings.hold_groups > 0 and read_run(argv, opts.env) or nil
+  if not run then return nil end
+  local groups, fail_fast = group_rows(run, settings.hold_groups, opts.cwd or run_root())
+  if run.fail_fast ~= nil then fail_fast = run.fail_fast end
+  local all, total = listed(narrowed(run, run.list), opts)
+  local theirs, held_count = listed(narrowed(run, run.list, groups), opts)
+  if held_count == 0 then return shell.run(argv, opts) end
+  if held_count == total then return nil end
+  local artifact = extra.artifact
+  if not artifact then
+    error("prova.cargo.conduct: a run split by hold_groups writes two accounts and joins them: say where its junit is, "
+      .. "cargo.conduct(argv, opts, { artifact = \"…/junit.xml\" })", 0)
+  end
+  -- One file of capacity notes for both legs, kept apart from the run's own, which each nextest empties as it starts.
+  local env, notes = {}, (opts.env or {}).PROVA_INFRA_FILE
+  for k, v in pairs(opts.env or {}) do env[k] = v end
+  if not notes then
+    notes = artifact .. ".capacity-notes.tsv"
+    fs.remove_all(notes)
+    env.PROVA_INFRA_FILE = notes
+  end
+  local leg_opts = {}
+  for k, v in pairs(opts) do leg_opts[k] = v end
+  leg_opts.env = env
+  fs.remove_all(artifact)
+  local first = shell.run(narrowed(run, run.without, "not (" .. groups .. ")"), leg_opts)
+  -- No account: nextest never ran its tests, and the caller says so of the run as it would of a whole one.
+  if not fs.exists(artifact) then return first end
+  local took = first.duration or 0
+  io.stderr:write(string.format("prova.cargo: %d test(s) ran with no hold in %.0f s; %d wait for it\n",
+    total - held_count, took, held_count))
+  if first.code ~= 0 and fail_fast then return first end
+  local aside = artifact .. ".unheld"
+  fs.copy(artifact, aside)
+  fs.remove_all(artifact)
+  local bound = seconds_of(opts.timeout)
+  if bound then leg_opts.timeout = string.format("%ds", math.max(math.floor(bound - took), 1)) end
+  local started = os.time()
+  local second, why = held(narrowed(run, run.without, groups), leg_opts)
+  if why then
+    write_unheld(artifact, theirs, why)
+    io.stderr:write(string.format("prova.cargo: the hold waited %.0f s and had no capacity, so %d test(s) never ran\n",
+      os.time() - started, held_count))
+  elseif not fs.exists(artifact) then
+    return second
+  else
+    local ran = ran_for(artifact) or 0
+    io.stderr:write(string.format("prova.cargo: the hold waited about %.0f s, then %d test(s) ran in %.0f s\n",
+      math.max((second.duration or 0) - ran, 0), held_count, ran))
+  end
+  junit.capacity(aside, notes, { out = aside })
+  junit.capacity(artifact, notes, { out = artifact })
+  junit.union({ aside, artifact }, { out = artifact })
+  -- Every row ran when neither leg stopped at a red: 100 is nextest's own for a run with failures.
+  local ended = { [0] = true, [100] = not fail_fast }
+  if why or (ended[first.code] and ended[second.code]) then check_whole(artifact, all) end
+  fs.remove_all(aside)
+  if why then return { code = 75, stdout = first.stdout, stderr = first.stderr, duration = first.duration } end
+  return first.code ~= 0 and first or second
 end
 
 --- Conduct `cargo nextest run …` (`argv`, with `shell.run` options `opts`) under the configured hold, the one
@@ -485,44 +819,17 @@ function cargo.conduct(argv, opts, extra)
   pcall(cargo.finished, { argv = build, cwd = opts.cwd, env = opts.env, seconds = built.duration or 0 })
   -- Unheld, as the build is: no capacity is spent on the host's first look at a program.
   first_runs(argv, opts, extra.on_no_capacity)
-  -- The run's bound and the hold's wait, each handed by name, and the wall around both their sum, so the wait for
-  -- capacity ends, exit 75, inside it (D's should the-holds-wait-sits-inside-the-conducts-bound): never killed mid-wait
-  -- with no junit, read as red. A hold that doesn't know the wait caps itself at half the run's bound, as before.
-  local bound = seconds_of(opts.timeout)
-  local held_opts = {}
-  for k, v in pairs(opts) do held_opts[k] = v end
-  local env = {}
-  for k, v in pairs(opts.env or {}) do env[k] = v end
-  if type(bound) == "number" then
-    env.PROVA_CONDUCT_TIMEOUT_SECS = tostring(math.floor(bound))
+  if #hold > 0 then
+    local ran = in_legs(argv, opts, extra, function(line, leg) return run_held(hold, line, leg, extra, true) end)
+    if ran then return ran end
   end
-  local wait = #hold > 0 and longest_wait{ run = bound, left = prova.time_left(),
-    idle = seconds_of(opts.idle_timeout), longest = seconds_of(settings.hold_wait) } or nil
-  if wait then
-    env.PROVA_CONDUCT_WAIT_SECS = tostring(wait)
-    if bound then held_opts.timeout = string.format("%ds", math.ceil(bound) + wait + cargo.WAIT_MARGIN / 2) end
-  end
-  held_opts.env = env
-  local held = {}
-  for _, a in ipairs(hold) do held[#held + 1] = a end
-  for _, a in ipairs(argv) do held[#held + 1] = a end
-  local ran = shell.run(held, held_opts)
-  -- Exit 75 is the hold's "no capacity" only under a hold: unheld, it is the run's own exit.
-  if #hold > 0 and ran.code == 75 and not (extra.artifact and fs.exists(extra.artifact)) then
+  local ran, why = run_held(hold, argv, opts, extra, false)
+  if why then
     if extra.on_no_capacity then extra.on_no_capacity() end
-    local said = (ran.stderr and ran.stderr ~= "") and ran.stderr or (ran.stdout or "")
-    prova.infra(string.format("prova.cargo: the conduct's hold (%s) exited 75, EX_TEMPFAIL: it had no capacity, "
-      .. "so nothing ran (no verdict on the change):\n%s", table.concat(hold, " "), tail(said, 20)),
-      { kind = "host" })
-  end
-  -- The hold ended the run at the run's own bound: the same red a bounded run gives unheld.
-  if wait and ran.code == 124 and not (extra.artifact and fs.exists(extra.artifact)) then
-    error(string.format("prova.cargo: the conduct's run outran its timeout %s, counted from when it was held:\n%s",
-      tostring(opts.timeout), tail((ran.stderr and ran.stderr ~= "") and ran.stderr or (ran.stdout or ""), 20)), 0)
+    prova.infra(why, { kind = "host" })
   end
   return ran
 end
-
 function cargo.host_fault(stdout, stderr)
   for _, sign in ipairs(settings.infra_signs) do
     if (stdout or ""):find(sign, 1, true) or (stderr or ""):find(sign, 1, true) then return sign end
