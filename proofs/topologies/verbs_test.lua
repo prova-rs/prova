@@ -117,6 +117,43 @@ prova.test("a running topology self-registers pid and endpoints, and clean teard
   t:expect(fs.exists(record_path), "clean teardown removes the record"):equals(false)
 end)
 
+prova.test("the running record's value is plain data: functions, userdata and method-only tables are left out",
+  { covers = "docs/design/topologies.md#projection-is-plain-data" }, function(t)
+  local root = t:use(scratch)()
+  registered(root)
+  fs.write(root .. "/plugins/kitchen.lua", [[
+local M = {}
+function M.orders(ctx)
+  return {
+    svc = { url = "http://127.0.0.1:19999" },
+    kubeconfig = "/tmp/kind-a.kubeconfig",
+    kubectl = function() end,
+    cluster = { name = "kind-a", exec = function() end, logs = function() end },
+    methods = { a = function() end },
+    argv = { "get", function() end, "pods" },
+    ctx = ctx,
+  }
+end
+return M
+]])
+  run(root, "start orders")
+  t:defer(function() run(root, "down orders") end)
+  local record_path = root .. "/.prova/var/running/orders.json"
+  t:expect(record_path):exists()
+  local text = fs.read(record_path)
+  t:expect(text, "no function or userdata written as its tostring"):never():contains("function: ")
+  t:expect(text, "no userdata either"):never():contains("Ctx")
+  local value = json.decode(text).value
+  t:expect(value.kubeconfig, "plain data kept"):equals("/tmp/kind-a.kubeconfig")
+  t:expect(value.cluster.name, "a handle's data kept"):equals("kind-a")
+  t:expect(value.cluster.exec, "its method left out"):equals(nil)
+  t:expect(value.kubectl, "a function left out"):equals(nil)
+  t:expect(value.methods, "a table of methods only, left out"):equals(nil)
+  t:expect(value.ctx, "userdata left out"):equals(nil)
+  t:expect(value.argv[3], "an array keeps its places"):equals("pods")
+  t:expect(value.svc.url):equals("http://127.0.0.1:19999")
+end)
+
 -- ── the detached supervisor ──────────────────────────────────────────────────────────────────
 
 prova.test("start leaves it running, ps sees it, and down runs the same teardown in the child",
