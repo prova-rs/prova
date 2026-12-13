@@ -659,6 +659,7 @@ pub(crate) fn make(lua: &Lua, deputed: Option<DeputedRegistry>, accounts: Option
                     reused_from: c.get("reused_from")?,
                     flaky_from: c.get("flaky_from")?,
                     output: c.get::<Option<String>>("output")?.map(|o| bounded_tail(&o)),
+                    node: crate::engine::running_leaf(),
                 });
             }
             let n = rows.len();

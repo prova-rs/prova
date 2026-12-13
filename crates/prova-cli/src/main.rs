@@ -894,6 +894,7 @@ impl Reporter for FailureRecorder {
                 from: None,
                 first_failure: None,
                 cause: None,
+                adopted: self.flakes.adopted_by(&key),
             };
             match outcome {
                 prova_core::Outcome::Failed => {

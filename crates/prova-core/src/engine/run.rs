@@ -231,7 +231,8 @@ async fn drive_bounded(
     let (wall, idle) =
         bounds((state.timeout_cap, item.timeout, item.idle_timeout), (falsify_judges(item, state), state.planted));
 
-    let call = super::row_bound::within(wall, call);
+    let leaf = qualify_leaf_path(&item.path, state.file_paths.get(item.file).map(std::path::PathBuf::as_path));
+    let call = super::row_bound::within(wall, leaf, call);
     if wall.is_none() && idle.is_none() {
         return Ok(call.await);
     }

@@ -205,6 +205,7 @@ pub(crate) fn make(lua: &Lua, deputed: Option<DeputedRegistry>) -> mlua::Result<
                     reused_from: None,
                     flaky_from: None,
                     output: None,
+                    node: crate::engine::running_leaf(),
                 });
             }
             let n = rows.len();

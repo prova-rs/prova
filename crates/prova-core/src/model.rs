@@ -248,6 +248,8 @@ pub struct DeputedCase {
     /// `OUTPUT_MAX_BYTES`): the evidence a red is read by without the artifact file at hand, as when
     /// the run was on another host (E m/21943). `None` for a pass.
     pub output: Option<String>,
+    /// The leaf whose body adopted it, file-qualified; `None` when none was running.
+    pub node: Option<String>,
 }
 
 /// Where a run's ingested deputed cases accumulate — shared across workers, drained by the caller

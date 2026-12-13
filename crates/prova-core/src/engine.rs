@@ -850,6 +850,7 @@ mod capabilities;
 pub use capabilities::*;
 
 mod row_bound;
+pub(crate) use row_bound::leaf as running_leaf;
 mod run;
 use run::*;
 
@@ -1074,6 +1075,8 @@ fn execute_collected(
         let (plan, _reused_leaves, reused) = apply_reuse_filter(plan, &offered, &col.file_paths);
         let reused = qualify_all(reused, &col.file_paths);
         for path in &reused {
+            // Both are read from one plan, so a carried path is always one of its leaves (H m/87299).
+            debug_assert!(said.contains_key(path), "{path} is carried, and the plan has no such leaf to say it by");
             let by_inputs = offered_by_inputs.get(path);
             if let (Some(leaf), Some(from)) = (said.get(path), by_inputs.or_else(|| config.reuse.get(path))) {
                 reporter.event(&Event::NodeReused {

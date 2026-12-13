@@ -15,6 +15,8 @@ pub(super) struct JournalPlan {
     roots: Vec<std::path::PathBuf>,
     /// The offered passes: file-qualified path → the run that executed it. Empty without `--resume`.
     reuse: BTreeMap<String, String>,
+    /// Of those, how many deputed cases each adopted in that run.
+    adopted: BTreeMap<String, u64>,
     /// What earlier runs on this tree and binary recorded as failing — the flake check's history,
     /// loaded with or without `--resume`, BEFORE this run's journal replaces the previous one.
     history: crate::flakes::History,
@@ -178,11 +180,11 @@ pub(super) fn plan_journal(
     };
     let key = journal_key(cli, config);
     let binary = record::binary_fingerprint();
-    let (reuse, resumed_from) = if cli.resume {
+    let (reuse, adopted, resumed_from) = if cli.resume {
         let (reuse, prior) = carried(h, &key, &tree, &binary)?;
-        (reuse, Some(prior))
+        (reuse, prior.adopted(), Some(prior.header.run_id))
     } else {
-        (BTreeMap::new(), None)
+        (BTreeMap::new(), BTreeMap::new(), None)
     };
     let history = flake_history(h, &key, &tree, &binary);
     let run_id = journal::new_run_id();
@@ -198,6 +200,7 @@ pub(super) fn plan_journal(
         },
         roots,
         reuse,
+        adopted,
         history,
     }))
 }
@@ -303,7 +306,7 @@ fn plan_input_reuse(
     Ok(())
 }
 
-/// The passes the previous run of this key lends a resume, and that run's id — or the refusal that
+/// The passes the previous run of this key lends a resume, and that run's journal — or the refusal that
 /// says why it lends none: nothing journaled, the tree changed since or during it, or prova itself
 /// changed.
 fn carried(
@@ -311,7 +314,7 @@ fn carried(
     key: &[String],
     tree: &str,
     binary: &str,
-) -> Result<(BTreeMap<String, String>, String), ExitCode> {
+) -> Result<(BTreeMap<String, String>, journal::Journal), ExitCode> {
     let Some(prior) = journal::load(home, key) else {
         return nothing_to_resume(format!(
             "no earlier run of this lane ({}) is journaled here — run it once without --resume",
@@ -351,7 +354,7 @@ fn carried(
         reuse.len(),
         if reuse.len() == 1 { "" } else { "es" }
     );
-    Ok((reuse, prior.header.run_id))
+    Ok((reuse, prior))
 }
 
 /// Open the journal a planned run keeps. The offered passes go in first, so a run killed before its
@@ -372,6 +375,7 @@ pub(super) fn open_journal(
             from: Some(from.clone()),
             first_failure: None,
             cause: None,
+            adopted: plan.adopted.get(path).copied().unwrap_or(0),
         });
     }
     Some(writer)
@@ -385,6 +389,8 @@ pub(super) struct Settled {
     pub(super) reused_from: BTreeMap<String, String>,
     /// The reused leaves `--reuse` carried, each with the input key it matched.
     pub(super) reused_inputs: BTreeMap<String, String>,
+    /// Where the deputed cases of each carried leaf that adopted some are.
+    pub(super) deputed_elsewhere: BTreeMap<String, prova_core::ledger::DeputedElsewhere>,
 }
 
 /// Close the journal and settle the record's account of it.
@@ -435,19 +441,32 @@ pub(super) fn settle(
     let mut executed = std::mem::take(&mut reporter.executed);
     let mut reused_from = BTreeMap::new();
     let mut reused_inputs = BTreeMap::new();
+    let mut adopted = BTreeMap::new();
     for path in &summary.reused_paths {
         executed.insert(path.clone(), record::Executed::Reused);
         if let Some(from) = summary.reused_inputs.get(path) {
             reused_from.insert(path.clone(), from.clone());
             let key = summary.input_keys.get(path).cloned().unwrap_or_default();
+            let filed =
+                config.input_reuse.as_ref().and_then(|ir| prova_core::reuse::lookup(ir.store.as_ref(), &key, path));
+            adopted.insert(path.clone(), filed.filter(|e| e.run_id == *from).map_or(0, |e| e.adopted));
             reused_inputs.insert(path.clone(), key);
         } else if let Some(from) = plan.and_then(|p| p.reuse.get(path)) {
             reused_from.insert(path.clone(), from.clone());
+            adopted.insert(path.clone(), plan.and_then(|p| p.adopted.get(path)).copied().unwrap_or(0));
         }
     }
+    let deputed_elsewhere = adopted
+        .into_iter()
+        .filter(|(_, cases)| *cases > 0)
+        .filter_map(|(path, cases)| {
+            let run = reused_from.get(&path)?.clone();
+            Some((path, prova_core::ledger::DeputedElsewhere { run, cases }))
+        })
+        .collect();
     let run_id = plan.map(|p| p.header.run_id.clone()).unwrap_or_else(|| reporter.flakes.run_id.clone());
-    file_input_passes(cli, config, summary, &executed, &run_id);
-    Settled { run_id, tree, executed, reused_from, reused_inputs }
+    file_input_passes(cli, config, summary, &executed, (&run_id, &reporter.flakes));
+    Settled { run_id, tree, executed, reused_from, reused_inputs, deputed_elsewhere }
 }
 
 /// File this run's EXECUTED passes of input-declaring leaves (docs/plans/resume.md#phase-2), and
@@ -458,7 +477,7 @@ fn file_input_passes(
     config: &prova_core::RunConfig,
     summary: &prova_core::Summary,
     executed: &BTreeMap<String, record::Executed>,
-    run_id: &str,
+    (run_id, watch): (&str, &crate::flakes::Watch),
 ) {
     let Some(ir) = config.input_reuse.as_ref() else { return };
     if cli.reuse {
@@ -474,8 +493,12 @@ fn file_input_passes(
     if !config.local_render_registry().lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty() {
         return; // it rendered unpushed checkouts: no later run may carry its passes (H m/81652)
     }
-    let passed: std::collections::BTreeSet<String> =
-        executed.iter().filter(|(_, e)| **e == record::Executed::Passed).map(|(p, _)| p.clone()).collect();
+    // Each pass with how many deputed cases it adopted, read before the run record drains that account.
+    let passed: BTreeMap<String, u64> = executed
+        .iter()
+        .filter(|(_, e)| **e == record::Executed::Passed)
+        .map(|(p, _)| (p.clone(), watch.adopted_by(p)))
+        .collect();
     // When the run began, handed to the dep-info expansion (rule 3): its duration back from now,
     // a second earlier for the clock's grain, so a file touched during the run never reads as older.
     let now = std::time::SystemTime::now();

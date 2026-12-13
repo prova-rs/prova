@@ -55,6 +55,8 @@ same lane over the same tree. Every other leaf is **reused**.
   executes: `{path, outcome: "reused", from, warrant: "same-tree" | "inputs", file, line, tags}`. It is never a
   `node_finished`, so a reader that doesn't know it can't count it as a pass this run made. A conduct's deputed
   cases stay in the record of the run `from` names: a carried leaf conducts nothing, so this run adopts none.
+  The record says where they are: `deputed_elsewhere` gives, for each carried leaf that had adopted some, that run
+  and how many, so an empty `deputed` is never read as no cases. `attest junit:…` names the run too.
 - **What a resume refuses to do.** It will not update baselines (`--update-baseline`), since a
   reused leaf took no measurement. It does not re-evaluate reminders, carrying the prior rows
   forward as a narrowed run does.

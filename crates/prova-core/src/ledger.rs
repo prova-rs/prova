@@ -215,6 +215,13 @@ pub struct DeputedRow {
     pub output: Option<String>,
 }
 
+/// Where a carried leaf's deputed cases are: the run that conducted them, and how many it adopted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeputedElsewhere {
+    pub run: String,
+    pub cases: u64,
+}
+
 /// The most output, summed over every deputed row's `output`, that one record keeps (D m/21985):
 /// a record crosses hosts inside one swarm value, and the store caps a value at 64 KiB, so the
 /// evidence is bounded where it is kept. Room is left for the record's other fields.
@@ -567,6 +574,12 @@ pub struct Record {
     /// leaves alone, so a reader that judges a whole account reads a run of the whole package or profile.
     #[serde(default)]
     pub deputed_narrowed: bool,
+    /// For each leaf this run carried that had adopted deputed cases: the run whose `deputed` holds them, and how
+    /// many (R m/87582). A carried leaf conducts nothing, so `deputed` has none of its cases, and without this an
+    /// empty one reads as no cases at all. Skipped when empty, so older records and readers are unchanged; a leaf
+    /// carried from a run whose journal or store an older build wrote isn't here.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deputed_elsewhere: BTreeMap<String, DeputedElsewhere>,
     /// How many failed deputed cases' output tails were NOT kept, past [`DEPUTED_OUTPUT_BUDGET`]:
     /// the record crosses hosts in one swarm value, so its output is bounded as a whole, the first
     /// failed cases in record order keeping theirs (D m/21985). Their junit artifact has them.
@@ -966,6 +979,7 @@ mod tests {
             reminders: Vec::new(),
             deputed: Vec::new(),
             deputed_narrowed: false,
+            deputed_elsewhere: BTreeMap::new(),
             deputed_output_unkept: 0,
             build_dir: None,
             plant: None,
