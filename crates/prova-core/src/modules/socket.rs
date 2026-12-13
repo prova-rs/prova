@@ -287,7 +287,10 @@ impl UserData for Conn {
             match res {
                 // Naming the skipped count separates "nothing arrived" from "turns arrived and
                 // none was the one asked for" — the same failure with opposite causes.
-                Err(_) => Err(err(format!("recv: timed out after {dur:?}{}", super::turn::waited(skipped)))),
+                Err(_) => Err(crate::timed_out::timeout(format!(
+                    "recv: timed out after {dur:?}{}",
+                    super::turn::waited(skipped)
+                ))),
                 Ok(Err(e)) => Err(e),
                 Ok(Ok(None)) => Err(err(format!("recv: connection closed{}", super::turn::waited(skipped)))),
                 Ok(Ok(Some(payload))) => this.codec.decode(&lua, &payload),
@@ -361,7 +364,7 @@ impl UserData for ListenerUd {
             let res = tokio::time::timeout(dur, acc.accept()).await;
             *this.acceptor.borrow_mut() = Some(acc);
             match res {
-                Err(_) => Err(err(format!("accept: timed out after {dur:?}"))),
+                Err(_) => Err(crate::timed_out::timeout(format!("accept: timed out after {dur:?}"))),
                 Ok(Err(e)) => Err(err(format!("accept: {e}"))),
                 Ok(Ok(stream)) => Ok(Conn::new(stream, this.framing.clone(), this.codec)),
             }

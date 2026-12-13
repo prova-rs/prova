@@ -112,7 +112,10 @@ impl UserData for ClientUd {
             .await;
             *this.ws.borrow_mut() = Some(ws);
             match res {
-                Err(_) => Err(err(format!("recv: timed out after {dur:?}{}", super::turn::waited(skipped)))),
+                Err(_) => Err(crate::timed_out::timeout(format!(
+                    "recv: timed out after {dur:?}{}",
+                    super::turn::waited(skipped)
+                ))),
                 Ok(Err(e)) => Err(e),
                 Ok(Ok(b)) => this.codec.decode(&lua, &b),
             }

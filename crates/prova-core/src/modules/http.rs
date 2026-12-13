@@ -140,7 +140,7 @@ impl UserData for HttpClient {
                         }
                     }
                     if Instant::now() >= deadline {
-                        return Err(mlua::Error::RuntimeError(format!(
+                        return Err(crate::timed_out::timeout(format!(
                             "http client wait_for timed out after {timeout:?} waiting for {expected} at {url}"
                         )));
                     }
@@ -388,6 +388,15 @@ fn why(e: &(dyn std::error::Error + 'static)) -> String {
     parts.join(": ")
 }
 
+/// A request's failure, typed when it was its own `timeout` that passed.
+fn failed(e: &reqwest::Error, message: String) -> mlua::Error {
+    if e.is_timeout() {
+        crate::timed_out::timeout(message)
+    } else {
+        mlua::Error::RuntimeError(message)
+    }
+}
+
 async fn send(prepared: Prepared) -> mlua::Result<HttpResponse> {
     // The redirect policy AND the certificate policy are both CLIENT properties in reqwest, not
     // per-request ones, so a request that bounds either builds its own client. The default path
@@ -419,14 +428,13 @@ async fn send(prepared: Prepared) -> mlua::Result<HttpResponse> {
     if let Some(timeout) = prepared.timeout {
         req = req.timeout(timeout);
     }
-    let resp = req.send().await.map_err(|e| mlua::Error::RuntimeError(format!("http request failed: {}", why(&e))))?;
+    let resp = req.send().await.map_err(|e| failed(&e, format!("http request failed: {}", why(&e))))?;
     let status = resp.status().as_u16();
     let headers =
         resp.headers().iter().map(|(k, v)| (k.to_string(), v.to_str().unwrap_or_default().to_string())).collect();
     // `bytes()`, never `text()`: `text()` is a LOSSY UTF-8 conversion that silently rewrites every
     // invalid byte to U+FFFD (docs/design/agent-ergonomics.md#http-binary-response-corrupted).
-    let body =
-        resp.bytes().await.map_err(|e| mlua::Error::RuntimeError(format!("reading http response body: {e}")))?.to_vec();
+    let body = resp.bytes().await.map_err(|e| failed(&e, format!("reading http response body: {e}")))?.to_vec();
     Ok(HttpResponse { status, body, headers })
 }
 
@@ -459,7 +467,7 @@ fn wait_for_fn(lua: &Lua) -> mlua::Result<Function> {
                     }
                 }
                 if Instant::now() >= deadline {
-                    return Err(mlua::Error::RuntimeError(format!(
+                    return Err(crate::timed_out::timeout(format!(
                         "http.wait_for timed out after {timeout:?} waiting for {expected} at {url}"
                     )));
                 }

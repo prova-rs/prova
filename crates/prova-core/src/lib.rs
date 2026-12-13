@@ -43,6 +43,7 @@ pub mod state_time;
 pub mod state_wire;
 pub mod suggest;
 mod suite;
+mod timed_out;
 
 /// The reserved-name registry (api-freeze §2): every bundled namespace name, including kernel
 /// transports that are designed but not yet shipped — reserving ahead of the implementation is

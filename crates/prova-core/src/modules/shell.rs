@@ -777,17 +777,20 @@ async fn run_command(cmd: &CommandSpec, o: &RunOpts, progress: &Arc<dyn Progress
             Supervised::Finished(output) => output,
             Supervised::Idle { stdout, stderr } => {
                 let idle = o.idle_timeout.unwrap_or_default();
-                return Err(mlua::Error::RuntimeError(format!(
-                    "shell.run: no output and no CPU progress for {idle:?} (idle_timeout) — \
+                return Err(crate::timed_out::past(
+                    "idle_timeout",
+                    format!(
+                        "shell.run: no output and no CPU progress for {idle:?} (idle_timeout) — \
                      killed as dead: {cmd}\n\
                      --- stderr tail ---\n{}\n--- stdout tail ---\n{}",
-                    tail(&String::from_utf8_lossy(&stderr), 4096),
-                    tail(&String::from_utf8_lossy(&stdout), 4096),
-                )));
+                        tail(&String::from_utf8_lossy(&stderr), 4096),
+                        tail(&String::from_utf8_lossy(&stdout), 4096),
+                    ),
+                ));
             }
             Supervised::Wall { stdout, stderr } => {
                 let budget = o.timeout.unwrap_or_default();
-                return Err(mlua::Error::RuntimeError(format!(
+                return Err(crate::timed_out::timeout(format!(
                     "shell.run timed out after {budget:?}: {cmd}\n\
                      --- stderr tail ---\n{}\n--- stdout tail ---\n{}",
                     tail(&String::from_utf8_lossy(&stderr), 4096),
@@ -799,10 +802,13 @@ async fn run_command(cmd: &CommandSpec, o: &RunOpts, progress: &Arc<dyn Progress
             // "never answered" send an operator to different places.
             Supervised::Mute => {
                 let bound = o.first_byte.unwrap_or_default();
-                return Err(mlua::Error::RuntimeError(format!(
-                    "shell.run: no output at all within {bound:?} (first_byte) — the command never \
+                return Err(crate::timed_out::past(
+                    "first_byte",
+                    format!(
+                        "shell.run: no output at all within {bound:?} (first_byte) — the command never \
                      answered, so it never started: {cmd}"
-                )));
+                    ),
+                ));
             }
         }
     } else {
