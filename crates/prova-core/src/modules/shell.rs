@@ -733,6 +733,48 @@ pub(super) async fn run_supervised(
     }
 }
 
+/// The output of a bounded command that finished, or the bound that ended it, as an error naming its kind.
+fn finished(supervised: Supervised, cmd: &CommandSpec, o: &RunOpts) -> mlua::Result<std::process::Output> {
+    match supervised {
+        Supervised::Finished(output) => Ok(output),
+        Supervised::Idle { stdout, stderr } => {
+            let idle = o.idle_timeout.unwrap_or_default();
+            Err(crate::timed_out::past(
+                "idle_timeout",
+                format!(
+                    "shell.run: no output and no CPU progress for {idle:?} (idle_timeout) — \
+                     killed as dead: {cmd}\n\
+                     --- stderr tail ---\n{}\n--- stdout tail ---\n{}",
+                    tail(&String::from_utf8_lossy(&stderr), 4096),
+                    tail(&String::from_utf8_lossy(&stdout), 4096),
+                ),
+            ))
+        }
+        Supervised::Wall { stdout, stderr } => {
+            let budget = o.timeout.unwrap_or_default();
+            Err(crate::timed_out::timeout(format!(
+                "shell.run timed out after {budget:?}: {cmd}\n\
+                 --- stderr tail ---\n{}\n--- stdout tail ---\n{}",
+                tail(&String::from_utf8_lossy(&stderr), 4096),
+                tail(&String::from_utf8_lossy(&stdout), 4096),
+            )))
+        }
+        // No tails to show, and their absence IS the report: this command never spoke, so it
+        // never started. Said as a different sentence from a timeout on purpose — "slow" and
+        // "never answered" send an operator to different places.
+        Supervised::Mute => {
+            let bound = o.first_byte.unwrap_or_default();
+            Err(crate::timed_out::past(
+                "first_byte",
+                format!(
+                    "shell.run: no output at all within {bound:?} (first_byte) — the command never \
+                     answered, so it never started: {cmd}"
+                ),
+            ))
+        }
+    }
+}
+
 /// One `shell.run` conduct: build the command, bracket the blocking region with progress, drive
 /// it under the stdin/timeout policy, and fold the streams per `merge_stderr`.
 async fn run_command(cmd: &CommandSpec, o: &RunOpts, progress: &Arc<dyn Progress>) -> mlua::Result<ShellResult> {
@@ -773,38 +815,7 @@ async fn run_command(cmd: &CommandSpec, o: &RunOpts, progress: &Arc<dyn Progress
         )
         .await
         .map_err(|e| spawn_failed(cmd, &e))?;
-        match supervised {
-            Supervised::Finished(output) => output,
-            Supervised::Idle { stdout, stderr } => {
-                let idle = o.idle_timeout.unwrap_or_default();
-                return Err(mlua::Error::RuntimeError(format!(
-                    "shell.run: no output and no CPU progress for {idle:?} (idle_timeout) — \
-                     killed as dead: {cmd}\n\
-                     --- stderr tail ---\n{}\n--- stdout tail ---\n{}",
-                    tail(&String::from_utf8_lossy(&stderr), 4096),
-                    tail(&String::from_utf8_lossy(&stdout), 4096),
-                )));
-            }
-            Supervised::Wall { stdout, stderr } => {
-                let budget = o.timeout.unwrap_or_default();
-                return Err(mlua::Error::RuntimeError(format!(
-                    "shell.run timed out after {budget:?}: {cmd}\n\
-                     --- stderr tail ---\n{}\n--- stdout tail ---\n{}",
-                    tail(&String::from_utf8_lossy(&stderr), 4096),
-                    tail(&String::from_utf8_lossy(&stdout), 4096),
-                )));
-            }
-            // No tails to show, and their absence IS the report: this command never spoke, so it
-            // never started. Said as a different sentence from a timeout on purpose — "slow" and
-            // "never answered" send an operator to different places.
-            Supervised::Mute => {
-                let bound = o.first_byte.unwrap_or_default();
-                return Err(mlua::Error::RuntimeError(format!(
-                    "shell.run: no output at all within {bound:?} (first_byte) — the command never \
-                     answered, so it never started: {cmd}"
-                )));
-            }
-        }
+        finished(supervised, cmd, o)?
     } else {
         // Unbounded: the buffered wait, isolated and leased like every conduct, so prova's own
         // death still sweeps the group even though no bound will ever fire here.

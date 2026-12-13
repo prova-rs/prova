@@ -269,7 +269,7 @@ fn install_retry(lua: &Lua, prova: &Table) -> mlua::Result<()> {
                     Ok(v) if truthy(&v) && (timeout.is_zero() || Instant::now() <= deadline) => return Ok(v),
                     Ok(v) if truthy(&v) => {
                         let base = message.map(|m| format!("{m}: ")).unwrap_or_default();
-                        return Err(mlua::Error::RuntimeError(format!(
+                        return Err(crate::timed_out::timeout(format!(
                             "{base}prova.retry: the condition was met only after {:.1?}, past its timeout of \
                              {timeout:?}: the attempt in flight outlasted it. Give the call inside a shorter timeout \
                              of its own, or raise retry's",
@@ -292,7 +292,7 @@ fn install_retry(lua: &Lua, prova: &Table) -> mlua::Result<()> {
                 }
                 if Instant::now() >= deadline {
                     let base = message.unwrap_or_else(|| format!("prova.retry: condition not met within {timeout:?}"));
-                    return Err(mlua::Error::RuntimeError(match last_err {
+                    return Err(crate::timed_out::timeout(match last_err {
                         Some(e) => format!("{base} (last error: {e})"),
                         // Nothing raised, so the closure simply never returned anything truthy. Say
                         // which of the two it was: "condition not met" alone reads as "the system
@@ -327,6 +327,16 @@ fn install_utilities(lua: &Lua, prova: &Table) -> mlua::Result<()> {
                 None => None,
             };
             Err(mlua::Error::external(InfraCause(msg, kind)))
+        })?,
+    )?;
+    // prova.timed_out(err): the bound that passed, when a caught error is a wait's timeout, by its type.
+    prova.set(
+        "timed_out",
+        lua.create_function(|_, err: Value| {
+            Ok(match &err {
+                Value::Error(e) => crate::timed_out::bound_of(e),
+                _ => None,
+            })
         })?,
     )?;
     // prova.seconds(bound) — a bound in seconds by the one duration grammar every timeout rides
@@ -387,7 +397,7 @@ fn install_utilities(lua: &Lua, prova: &Table) -> mlua::Result<()> {
                     return Ok(position);
                 }
                 if started.elapsed() >= timeout {
-                    return Err(mlua::Error::RuntimeError(crate::barrier::timeout_message(
+                    return Err(crate::timed_out::timeout(crate::barrier::timeout_message(
                         &token,
                         parties,
                         crate::barrier::arrived(&path, &token),
