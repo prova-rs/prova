@@ -359,6 +359,9 @@ pub struct RunConfig {
     /// the minimum is the point — the flag exists to rescue a run whose declared bounds are
     /// themselves the problem, and a cap that lost to a generous declaration could not do that.
     pub timeout_cap: Option<std::time::Duration>,
+    /// The package's state directory as the CLI resolves it (`PROVA_VAR_DIR` honoured): a run's attachments go under
+    /// it. `None` with no package: they go under this process's scratch root.
+    pub var_dir: Option<std::path::PathBuf>,
     /// A suite's Lua `print` writes to stderr (E, 2026-11-19): set when stdout is a machine report (`--format json`
     /// or `tap`), one record per line, where a printed line is a corrupt record. Off for the console, where a
     /// suite's print interleaves with its PASS lines in order, as readers of the console expect.
@@ -483,6 +486,7 @@ impl Default for RunConfig {
             run_id: None,
             resumed_from: None,
             timeout_cap: None,
+            var_dir: None,
             print_to_stderr: false,
             leaves: None,
             switches: std::collections::BTreeSet::new(),
@@ -643,6 +647,12 @@ impl RunConfig {
     /// Cap every unit's wall clock for this run, overriding what each declares.
     pub fn with_timeout_cap(mut self, cap: Option<std::time::Duration>) -> Self {
         self.timeout_cap = cap;
+        self
+    }
+
+    /// The package's state directory, where a run's attachments go.
+    pub fn with_var_dir(mut self, var_dir: Option<std::path::PathBuf>) -> Self {
+        self.var_dir = var_dir;
         self
     }
 
@@ -853,10 +863,10 @@ mod row_bound;
 /// `t:attach`: what a test hands the report beside its verdict, copied into the run's own directory.
 mod attach;
 
-/// Remove every run's attachments under `project_dir` but those of the runs in `kept`: the run record calls it as it
-/// prunes records, so a run's attachments go when its record does.
-pub fn sweep_attachments(project_dir: &std::path::Path, kept: &std::collections::BTreeSet<String>) {
-    attach::sweep(&attach::root(Some(project_dir)), kept);
+/// Remove every run's attachments under the package's state directory `var_dir` but those of the runs in `kept` and of
+/// runs still going: the run record calls it as it prunes records, so a run's attachments go when its record does.
+pub fn sweep_attachments(var_dir: &std::path::Path, kept: &std::collections::BTreeSet<String>) {
+    attach::sweep(&attach::root(Some(var_dir)), kept);
 }
 pub(crate) use row_bound::leaf as running_leaf;
 mod run;
@@ -1146,6 +1156,7 @@ fn execute_collected(
             progress: std::sync::Arc::clone(config.progress()),
             project_dir: config.project_dir.clone(),
             run_id: config.run_id.clone(),
+            attachments: attach::root(config.var_dir.as_deref()),
             interned: config.interned.clone(),
         });
         let dropped = (dropped, claims_held_back);
