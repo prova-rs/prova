@@ -80,6 +80,7 @@ fn an_infra_failed_leaf_leaves_it_unjudged_never_red() {
         line: None,
         cause: Some(CAUSE_INFRA.into()),
         infra_kind: None,
+        attachments: Vec::new(),
     };
     let plain = Failure { cause: None, ..infra.clone() };
     let failures: BTreeMap<String, Failure> =

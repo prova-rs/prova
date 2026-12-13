@@ -110,7 +110,10 @@ snapshot matcher already has an LCS line diff (`engine.rs:1309`) to model the re
 This matcher is not remotely K8s-specific — it is what you want for asserting on any JSON API
 response where you care about three fields out of forty. Chainsaw just makes its absence unmissable.
 
-### Gap 2 — On-failure diagnostic hook  **(strong nice-to-have; the debuggability half of parity)**
+### Gap 2 — On-failure diagnostic hook  **(CLOSED — [on-failure.md](on-failure.md))**
+
+`ctx:on_failure(fn)` and `t:attach(name, text | { path = p })` landed as designed below; ctx:log reaches
+the JUnit case's `<system-out>`.
 
 Chainsaw auto-dumps events / `describe` / pod logs when a step fails, so a red test explains itself.
 Prova today has **one flat `message: Option<&str>`** on `Event::NodeFinished` (`model.rs:109`) and

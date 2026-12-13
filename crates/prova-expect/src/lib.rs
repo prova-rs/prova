@@ -144,6 +144,8 @@ pub struct TestRun {
     /// What `ctx:log(msg)` wrote, in order and bounded ([`Logs`]): reported beside the test's outcome (prova's JUnit
     /// `<system-out>`).
     pub logs: Logs,
+    /// What `t:attach` stored, in order: each attachment's name and the path of its copy.
+    pub attachments: Vec<(String, String)>,
     /// Inside `t:expect_all(...)`, a failed assertion is collected here instead of aborting, so the
     /// block reports *every* failure. `soft` is the active flag; `soft_failures` accumulates.
     pub soft: bool,
