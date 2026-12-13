@@ -12,7 +12,8 @@
 ---@field run? table          # extra `shell.run` options for the conduct: `env`, `sample`, `idle_timeout`
 ---@field infra_signs? string[] # words in a failed build's or conduct's output that make it the host's (prova.infra kind "host")
 ---@field hold? string[]       # an argv prefix ending in `--` the conduct's run phase is held under (a host's capacity hold)
----@field hold_wait? string|number # the longest a hold may wait for its capacity, beside the run's own bound (default "50m"), shortened to fit what is left of the row
+---@field hold_groups? string[] # the nextest test groups the hold is for (`{ "db" }`); every other row runs first, unheld
+---@field hold_wait? string|number # the longest a hold may wait for its capacity, beside the run's own bound (default "50m", or "15m" with hold_groups), shortened to fit what is left of the row
 ---@field host_load? fun(): number?, number? # the host's one-minute load and CPU count, nil when unread; a row hands its own (default: read from the host)
 
 ---@class prova.CargoBuildOpts
@@ -79,6 +80,15 @@ function cargo.host_fault(stdout, stderr) end
 --- the change's red. One that doesn't waits out of the run's own bound.
 --- `opts.timeout` bounds each phase, not the leg: the unheld build and the held run each get it whole, and the wait
 --- comes between them, so a leg can take up to twice it and `hold_wait`. Size the window above it knowing that.
+---
+--- With `hold_groups`, only the rows nextest gives one of those groups run under the hold. Every other row runs first,
+--- unheld; then theirs, held; and the two accounts become one at `extra.artifact`, which such a run must name. Both legs
+--- share `opts.timeout`. A run with none of those rows never asks for the hold. A hold with no capacity loses its own
+--- rows alone, each in the account as a capacity wait, and the call answers code 75. A first leg that fails where the
+--- profile fails fast ends the run before the hold is asked. A group that no override gives a test is refused by name,
+--- and so is a run in which a listed row ran in neither leg. Groups are read from the repo's nextest configuration, so a
+--- row that takes the capacity itself but sits in none of them runs unheld beside the others: have the suite prove that
+--- each such row is in its group before it names one here.
 --- ```lua
 --- local cargo = require("prova.cargo")
 --- cargo.configure{ hold = { "anemnez-swarm-slot", "hold", "--" } }

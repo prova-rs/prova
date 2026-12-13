@@ -969,6 +969,11 @@ fn render_account(cases: &[Case]) -> String {
                 "flaky" => xml.push_str(&format!("      <flakyFailure{message}/>\n")),
                 _ => {}
             }
+            // A red's evidence goes with it: an account made from another is the only one its readers see.
+            if matches!(c.outcome, "failed" | "error") && !c.output.trim().is_empty() {
+                let said = c.output.trim_end();
+                xml.push_str(&format!("      <system-out>{}</system-out>\n", escape(said)));
+            }
             let cause = (c.outcome == "infra").then(|| INFRA.to_owned());
             let props: Vec<String> = [(REUSED_FROM, &c.reused_from), (FLAKY_FROM, &c.flaky_from), (CAUSE, &cause)]
                 .into_iter()
@@ -1159,6 +1164,19 @@ mod tests {
     <skipped/>
   </testcase>
 </testsuite>"#;
+
+    /// A red in a joined account keeps its output, so the tail a triage reads isn't lost with the slice it came from.
+    #[test]
+    fn a_joined_account_keeps_a_reds_output() {
+        let red = slice(
+            "<testsuites><testsuite name=\"s\"><testcase name=\"t\"><failure message=\"it broke\"/>\
+             <system-out>left: 1 &lt; 2\nright: 3</system-out></testcase></testsuite></testsuites>",
+            "a.xml",
+        );
+        let again = slice(&union_accounts(vec![red]).unwrap(), "joined.xml");
+        assert_eq!(again[0].message.as_deref(), Some("it broke"));
+        assert!(again[0].output.contains("left: 1 < 2\nright: 3"), "{}", again[0].output);
+    }
 
     #[test]
     fn parses_the_stable_core_of_a_surefire_document() {
