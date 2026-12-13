@@ -143,6 +143,10 @@ pub(super) struct ScopeState {
     /// within one instance except the clock.
     pub(super) poisoned: HashMap<usize, (String, Option<crate::ledger::Infra>)>,
     pub(super) teardowns: Vec<Function>,
+    /// `ctx:on_failure(fn)` handlers registered in this scope instance: each test that fails inside the scope calls
+    /// them, with its own context, before its teardown ([`super::run::on_failure`]). Kept, not taken: a file's or a
+    /// suite's handlers answer every failing test in it.
+    pub(super) on_failure: Vec<Function>,
     pub(super) tempdirs: Vec<PathBuf>,
     /// This scope instance's temporary directories, one per key
     /// (docs/design/agent-ergonomics.md#context-tempdir-not-idempotent). `ctx:tempdir()` is the
@@ -197,6 +201,8 @@ pub(super) struct RunState {
     pub(super) conducts: crate::engine::ConductRegistry,
     /// The package root, for resolving a declared identity's relative input globs.
     pub(super) project_dir: Option<PathBuf>,
+    /// This run's identity, when it has one: names the run's attachment directory ([`super::attach`]).
+    pub(super) run_id: Option<String>,
     /// The run-wide topology pool, when this run has one
     /// (docs/design/topologies.md#run-wide-topology-is-provisioned-once): a declaring file's
     /// `t:use` of a run-wide name binds the pool's single instance instead of running the factory.
@@ -297,6 +303,7 @@ pub(super) fn teardown_results(
         .map(|message| NodeResult {
             advice: Vec::new(),
             logs: Vec::new(),
+            attachments: Vec::new(),
             path: format!("{label} ⟶ teardown"),
             tags: Vec::new(),
             outcome: Outcome::Failed,

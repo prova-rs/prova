@@ -42,6 +42,14 @@ pub(super) fn flake_watch(
     crate::flakes::Watch::new(history, run_id, tree, binary, cli.resume, Some(deputed.clone()))
 }
 
+/// A run with no tree to journal is still named, by its flake watch, on its record: the engine names its attachment
+/// directory by the same id, so a record's attachments sit under its own run. A journaled run is named already.
+pub(super) fn name_untreed_run(config: &mut prova_core::RunConfig, flakes: &crate::flakes::Watch) {
+    if config.run_id.is_none() {
+        config.run_id = Some(flakes.run_id.clone());
+    }
+}
+
 /// The failures earlier runs recorded over `tree` by `binary`: the previous journal of this lane (a
 /// leaf's verdicts), and the previous run record (the deputed account, whatever lane wrote it). A
 /// journal whose tree moved during its run belongs to no single tree and lends nothing.

@@ -849,6 +849,9 @@ mod capabilities;
 pub use capabilities::*;
 
 mod row_bound;
+
+/// `t:attach`: what a test hands the report beside its verdict, copied into the run's own directory.
+mod attach;
 pub(crate) use row_bound::leaf as running_leaf;
 mod run;
 use run::*;
@@ -1089,9 +1092,7 @@ fn execute_collected(
         let (plan, falsify_deselected, falsify_dropped) = apply_falsify_filter(plan, config.falsify_narrows());
         let (plan, spec_deselected, spec_dropped) = apply_specs_filter(plan, config.promises_only, config.proofs_only);
         deselected += switch_deselected + falsify_deselected + spec_deselected;
-        dropped.extend(switch_dropped);
-        dropped.extend(falsify_dropped);
-        dropped.extend(spec_dropped);
+        dropped.extend(switch_dropped.into_iter().chain(falsify_dropped).chain(spec_dropped));
         let dropped = qualify_all(dropped, &col.file_paths);
         let claims_held_back = claims_of(&whole, &dropped);
         // Last, over exactly what would otherwise execute: a reused leaf is one this run was going
@@ -1138,6 +1139,7 @@ fn execute_collected(
             conducts: config.conducts.clone(),
             progress: std::sync::Arc::clone(config.progress()),
             project_dir: config.project_dir.clone(),
+            run_id: config.run_id.clone(),
             interned: config.interned.clone(),
         });
         let dropped = (dropped, claims_held_back);
