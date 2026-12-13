@@ -487,7 +487,7 @@ local conduct = prova.fixture("layered-coverage", Scope.File, function()
   -- Layer 2, deputed: unit tests. Reported alone (the suite's profraws are staged aside); the
   -- test binaries this builds join the denominator from here on, which is honest for a layer
   -- whose own tests are what run.
-  shell.run({ "cargo", "llvm-cov", "nextest", "--workspace", "--no-report" },
+  require("deputies").conduct({ "cargo", "llvm-cov", "nextest", "--workspace", "--no-report" },
     { cwd = prova.root, timeout = "1800s" })
   local stale = stale_objects(cov_build, stamp)
   if #stale > 0 then

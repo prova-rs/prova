@@ -419,8 +419,8 @@ fn mock_fn(lua: &Lua) -> mlua::Result<Function> {
             return Err(err("terminal.mock: `as` is a command NAME, not a path"));
         }
         // One shim dir per mock, first on PATH — teardown removes it.
-        let dir = std::env::temp_dir().join(format!("prova-term-mock-{}-{}", std::process::id(), name));
-        std::fs::create_dir_all(&dir).map_err(|e| err(format!("terminal.mock: mkdir {}: {e}", dir.display())))?;
+        let dir =
+            crate::scratch::run_dir(&name).map_err(|e| err(format!("terminal.mock: the shim's directory: {e}")))?;
         let shim = dir.join(&name);
         let state = Rc::new(RefCell::new(MockCliState { dir: dir.clone(), shim, pairs: Vec::new() }));
         write_shim(&state.borrow())?;
@@ -584,8 +584,8 @@ fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
             return Err(err("terminal.proxy: recording needs an `upstream`"));
         }
 
-        let dir = std::env::temp_dir().join(format!("prova-term-proxy-{}-{}", std::process::id(), name));
-        std::fs::create_dir_all(&dir).map_err(|e| err(format!("terminal.proxy: mkdir {}: {e}", dir.display())))?;
+        let dir =
+            crate::scratch::run_dir(&name).map_err(|e| err(format!("terminal.proxy: the shim's directory: {e}")))?;
         let state = TermProxyState {
             shim: dir.join(&name),
             raw: dir.join("raw"),

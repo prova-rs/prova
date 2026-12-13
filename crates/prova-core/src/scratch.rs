@@ -23,6 +23,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Override for the base, for a caller that must place it explicitly (a sandbox, a test, a CI
 /// image with a tmpfs it wants used). The one escape hatch, named so it cannot be set by accident.
@@ -132,6 +133,63 @@ pub fn locks_dir() -> PathBuf {
 /// alone, with no file to have failed to write.
 pub fn owned_root(kind: &str) -> PathBuf {
     scratch_base().join(format!("{kind}-{}", std::process::id()))
+}
+
+/// A fresh directory of this run's own, `label` in its name: what every module and plugin that needs scratch takes,
+/// so a dead run's bytes are found under one root and swept ([`boot`]), never scattered over `$TMPDIR`
+/// (ergon:E/prova-bytes-under-job-root: 21,317 render destinations and 1,600 shim dirs in ten days on one host).
+///
+/// No path here may grow much: a stdio shim's socket lives in one, and macOS caps a socket path at 104 bytes.
+///
+/// The label is what makes a failed run's scratch tree readable: a proof holding three sandboxes
+/// leaves `0-plugin`, `1-consumer` and `2-registry` rather than three
+/// indistinguishable names, so "which one did it read?" is answered by `ls` instead of by
+/// re-deriving the proof. That question is precisely what
+/// docs/design/agent-ergonomics.md#context-tempdir-not-idempotent cost an hour to.
+///
+/// The label is sanitized to `[A-Za-z0-9_]`, with every other run of characters collapsed to a
+/// single `-` and the ends trimmed. It arrives from Lua and lands in a filesystem path, so a `/`
+/// would silently nest the directory somewhere else — but rejecting only the dangerous characters
+/// is not enough. `"../escape hatch"` sanitized character-by-character yields `..-escape-hatch`,
+/// which is *safe* (one component, not a traversal) and unreadable: nobody scanning a temp root
+/// can tell at a glance that it did not escape. A name whose safety needs explaining is a bad
+/// name, so the collapse produces `escape-hatch` and the guarantee is visible.
+///
+/// Empty after sanitizing is fine — it degrades to the unlabeled name.
+pub fn run_dir(label: &str) -> std::io::Result<PathBuf> {
+    static NTH: AtomicU64 = AtomicU64::new(0);
+    let label = safe_label(label);
+    let root = run_root()?;
+    loop {
+        let nth = NTH.fetch_add(1, Ordering::Relaxed);
+        let dir = root.join(if label.is_empty() { nth.to_string() } else { format!("{nth}-{label}") });
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            // A dead run that had our pid left it: never ours to use, so the next number.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// This run's scratch root, `run-<pid>` under [`scratch_base`]. The sweep isn't here: a run that never makes a
+/// directory must sweep too ([`boot`]).
+pub fn run_root() -> std::io::Result<PathBuf> {
+    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    ensure(ROOT.get_or_init(|| owned_root("run")).clone())
+}
+
+/// `label` as one path component ([`run_dir`]).
+fn safe_label(label: &str) -> String {
+    let mut safe = String::new();
+    for c in label.chars().take(64) {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            safe.push(c);
+        } else if !safe.ends_with('-') {
+            safe.push('-');
+        }
+    }
+    safe.trim_matches('-').to_owned()
 }
 
 /// Remove every `<kind>-<pid>` root under the base whose pid is no longer alive.

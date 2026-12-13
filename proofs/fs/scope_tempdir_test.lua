@@ -192,6 +192,51 @@ end)
   t:expect(fs.exists(scratch), "…and the dead run's scratch is gone"):is_false()
 end)
 
+prova.test("everything a run writes to the temp directory is under its own root, so nothing is left for good", {
+  requires = { "unix" },
+  covers = "docs/design/agent-ergonomics.md#scope-tempdirs-outlive-a-run-that-never-tears-down",
+  proves = "the sweep only reaches the run's own root, and five writers never used it: a render with no destination, the stdio, terminal and shell shims, and the capacity notes. 21,317 render directories in ten days on one host, with nothing that would ever take them (ergon:E/prova-bytes-under-job-root)",
+}, function(t)
+  -- A short temp root: the mock's socket lives in it, and macOS caps a socket path at 104 bytes.
+  local tmp = shell.run({ "mktemp", "-d", "/tmp/prova.XXXXXX" }, { check = true }).stdout:match("%S+")
+  t:defer(function() fs.remove_all(tmp) end)
+  local pkg = t:tempdir("pkg")
+  fs.write(pkg .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(pkg .. "/arch/archetype.yaml", '---\ndescription: "a probe"\nrequires:\n  archetect: "3.0.0"\n')
+  fs.write(pkg .. "/arch/archetype.lua", 'directory.render("contents", Context.new())\n')
+  fs.write(pkg .. "/arch/contents/marker.txt", "rendered\n")
+  -- A `cargo` that writes one note where the run told it to, as a row that never got its slot does.
+  fs.write(pkg .. "/bin/cargo", '#!/bin/sh\nprintf "exe\\ttest\\twhy\\n" > "$PROVA_INFRA_FILE"\necho "NOTES=$PROVA_INFRA_FILE"\n')
+  shell.run({ "chmod", "+x", pkg .. "/bin/cargo" }, { check = true })
+  fs.write(pkg .. "/proofs/writers_test.lua", [[
+prova.test("each writer once", function(t)
+  local out = archetect.render({ source = prova.root .. "/arch", defaults = true })
+  print("RENDER=" .. out.path)
+  t:expect(fs.exists(out.path .. "/marker.txt"), "rendered"):is_true()
+  stdio.mock(t, { as = "one", framing = "line", codec = "json" })
+  stdio.proxy(t, { as = "two", upstream = { "/bin/cat" }, framing = "line" })
+  terminal.mock(t, { as = "three" })
+  terminal.proxy(t, { as = "four", upstream = "/bin/echo" })
+  local first, second = shell.proxy(t, { as = "five", upstream = "/bin/echo" }), shell.proxy(t, { as = "five" })
+  t:expect(first.env.PATH, "two proxies of one name each have their own directory"):never():equals(second.env.PATH)
+  local notes = shell.run({ "cargo", "nextest", "run" }, { env = { PATH = prova.root .. "/bin:/usr/bin:/bin" } })
+  print(notes.stdout)
+end)
+]])
+  -- PROVA_SCRATCH_DIR unset: the run's root is under the $TMPDIR it was given, as on a real host.
+  local env = { TMPDIR = tmp .. "/", PROVA_SCRATCH_DIR = "", PROVA_GATE_TMPDIR = "" }
+  local r = shell.run({ prova.bin }, { cwd = pkg, env = env, merge_stderr = true, timeout = "60s" })
+  t:expect(r.code, "the subject ran each writer: " .. r.stdout):equals(0)
+  t:expect(r.stdout:match("RENDER=(%S+)"), "the render says where it is"):contains("/prova/run-")
+  t:expect(r.stdout:match("NOTES=(%S+)"), "the notes were handed over"):contains("/prova/run-")
+  t:expect(table.concat(fs.glob(tmp, "*"), " "), "the temp directory holds the one root"):equals(tmp .. "/prova")
+
+  local later = shell.run({ prova.bin, "eval", 'print("swept")' },
+    { cwd = pkg, env = env, merge_stderr = true, timeout = "60s" })
+  t:expect(later.code, later.stdout):equals(0)
+  t:expect(fs.glob(tmp, "prova/run-*"), "and the next run leaves nothing of the last"):is_empty()
+end)
+
 prova.test("a LIVE run's scratch is never reaped by another run", {
   covers = "docs/design/agent-ergonomics.md#scope-tempdirs-outlive-a-run-that-never-tears-down",
   proves = "the negative control, and the only way this change could be worse than the leak it replaces: a sweep that cannot tell live from dead deletes the scratch of a run that is still using it — a data race with someone else's test, caused by housekeeping",

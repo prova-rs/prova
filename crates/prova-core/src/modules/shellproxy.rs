@@ -292,7 +292,7 @@ pub(crate) fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
         let redact = opts.get::<Option<Vec<String>>>("redact")?.unwrap_or_default();
         let mode_str = opts.get::<Option<String>>("mode")?.unwrap_or_else(|| "passthrough".to_string());
 
-        let dir = std::env::temp_dir().join(format!("prova-shell-proxy-{}-{}", std::process::id(), name));
+        let dir = crate::scratch::run_dir(&name).map_err(|e| err(format!("shell.proxy: the shim's directory: {e}")))?;
         let spool = dir.join("journal");
         std::fs::create_dir_all(&spool).map_err(|e| err(format!("shell.proxy: mkdir {}: {e}", spool.display())))?;
 

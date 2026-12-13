@@ -1247,6 +1247,13 @@ eval` — the verb an agent runs most — is exactly such a run. A leak collecte
 happens to need scratch is not a startup sweep. The proof caught it, by killing a run and then
 watching an `eval` fail to clean up after it.
 
+**Every writer takes its directory there, and five didn't** (2026-12-13). The sweep reaches one root, so a module that
+named its own path under `$TMPDIR` leaked as before: a render with no destination (21,317 directories in ten days on one
+host), the stdio, terminal and shell shims, and a run's capacity notes. `scratch::run_dir(label)` is now the one way to
+take one, `ctx:tempdir` included: `<base>/run-<pid>/<n>[-<label>]`, a number of its own each time, so two proxies of one
+name no longer share a directory. The name stays short because a shim's socket lives in it, and macOS caps a socket
+path at 104 bytes. A host that sets `TMPDIR` or `PROVA_GATE_TMPDIR` for a job then has all of the run's bytes under it.
+
 Two things deliberately NOT done. The `prova reap` registration: that sidecar's protocol is process
 groups, and the sweep already makes every invocation self-healing, so prompt removal at the instant
 the parent dies is a nicety rather than the fix. And the pre-existing `$TMPDIR/prova-<pid>-…`

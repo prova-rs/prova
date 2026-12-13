@@ -82,7 +82,7 @@ static RUN_NOTES_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 /// handed as [`PROVA_INFRA_FILE`], whoever conducts it (prova.cargo's own, or a repo's hand-rolled `shell.run`), so a
 /// row that never had the host's slot reads as infra through `junit.load` too, never only through `junit.capacity`.
 fn run_notes() -> PathBuf {
-    std::env::temp_dir().join(format!("prova-capacity-notes-{}.tsv", std::process::id()))
+    crate::scratch::owned_root("run").join("capacity-notes.tsv")
 }
 
 /// The run-scoped notes file, emptied for a `cargo nextest run` about to spawn: what `shell.run` hands it (a caller's
@@ -90,6 +90,9 @@ fn run_notes() -> PathBuf {
 /// holds the latest conduct's notes: a lost note reads red, and a stale one never reads as infra (fail-safe).
 pub(crate) fn fresh_run_notes() -> PathBuf {
     let path = run_notes();
+    // Its directory is the run's own, which a run that needed no scratch yet hasn't made. Not made is a note with
+    // nowhere to go: the row reads red, never infra.
+    let _ = crate::scratch::run_root();
     let _ = std::fs::remove_file(&path);
     RUN_NOTES_HANDED.store(true, std::sync::atomic::Ordering::SeqCst);
     RUN_NOTES_SAID.store(false, std::sync::atomic::Ordering::SeqCst);

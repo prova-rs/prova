@@ -12,9 +12,7 @@
 //! default, or `defaults = true` to take every default.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use archetect_api::{ClientMessage, ContextValue, ExistingFilePolicy, IoError, ScriptIoHandle, ScriptMessage};
 
@@ -169,7 +167,8 @@ fn render(lua: &Lua, opts: Table) -> mlua::Result<Table> {
     let answers = parse_answers(opts.get::<Option<Table>>("answers")?)?;
     let destination = match opts.get::<Option<String>>("destination")? {
         Some(d) => PathBuf::from(d),
-        None => temp_destination().map_err(|e| mlua::Error::RuntimeError(format!("archetect.render tempdir: {e}")))?,
+        None => prova_core::scratch::run_dir("render")
+            .map_err(|e| mlua::Error::RuntimeError(format!("archetect.render tempdir: {e}")))?,
     };
     let local =
         local_mode(opts.get::<Option<bool>>("local")?, |k| std::env::var(k).ok()).map_err(mlua::Error::RuntimeError)?;
@@ -679,16 +678,6 @@ fn path_handle(lua: &Lua, path: String) -> mlua::Result<Table> {
 
 fn join(base: &str, rel: &str) -> String {
     Path::new(base).join(rel).to_string_lossy().into_owned()
-}
-
-fn temp_destination() -> std::io::Result<PathBuf> {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let mut path = std::env::temp_dir();
-    path.push(format!("prova-render-{}-{}-{}", std::process::id(), nanos, n));
-    std::fs::create_dir_all(&path)?;
-    Ok(path)
 }
 
 #[cfg(test)]

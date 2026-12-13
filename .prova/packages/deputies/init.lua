@@ -7,6 +7,19 @@
 -- MIGHT conduct must hold the token the conduct contends on.
 local M = {}
 
+-- `shell.run(cmd, opts)` with a temp directory of the conduct's own as its TMPDIR, gone once it ends: unit tests write
+-- under the system temp directory by name, and what one leaves there nothing ever takes (25 names, 158 of each on one
+-- host in ten days; ergon:E/prova-bytes-under-job-root). It sits right under the run's own root, so after a kill the
+-- next run's sweep takes it. One short component: a test's socket path must stay within macOS's 104 bytes.
+function M.conduct(cmd, opts)
+  local dir = fs.tempdir():match("^(.*)[/\\][^/\\]+$") .. "/ut"
+  fs.mkdir(dir)
+  opts.env = { TMPDIR = dir .. "/" }
+  local ran = shell.run(cmd, opts)
+  pcall(fs.remove_all, dir)
+  return ran
+end
+
 -- One `cargo nextest` of the whole workspace, emitting the junit artifact every reader parses.
 -- Liveness-supervised, not wall-priced (verifiers.md#conduct-heartbeat-not-deadline) — but
 -- priced honestly: cargo is chatty while TESTS run, yet a single big crate's codegen is SILENT
@@ -32,7 +45,7 @@ M.nextest = prova.fixture("nextest-junit", Scope.Run, function()
       cmd[#cmd + 1] = "test(" .. k .. ")"
     end
   end
-  local ran = shell.run(cmd, { cwd = prova.root, merge_stderr = true, idle_timeout = "600s", timeout = "1800s" })
+  local ran = M.conduct(cmd, { cwd = prova.root, merge_stderr = true, idle_timeout = "600s", timeout = "1800s" })
   -- No artifact is a deputy that died before emitting (a compile error, a crash): its output is
   -- then the only evidence, so its tail is the error. Dropping it left CI saying "zero cases
   -- parsed" over a Windows compile failure nobody could read (Build, windows, 2026-11-02).

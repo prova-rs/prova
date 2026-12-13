@@ -536,19 +536,14 @@ fn sh_quote(s: &str) -> String {
 
 /// One shim dir per spawnable INSTANCE, first on PATH; the socket lives beside the shim.
 ///
-/// Keyed on a per-process counter rather than on the shadowed name, because two spawnables can
+/// Numbered ([`crate::scratch::run_dir`]) rather than keyed on the shadowed name, because two spawnables can
 /// legitimately shadow the same name — a record proxy and the replay proxy that succeeds it are
 /// the ordinary case. Sharing a directory made them share a socket PATH, and `Acceptor`'s `Drop`
 /// reaps that path: the first proxy's teardown, landing asynchronously after the second had
 /// already bound, deleted the socket out from under it. The SUT then failed to connect to a mock
 /// that was listening perfectly well.
-fn shim_dir(what: &str, name: &str) -> mlua::Result<std::path::PathBuf> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NTH: AtomicU64 = AtomicU64::new(0);
-    let nth = NTH.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("prova-{what}-{}-{nth}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).map_err(|e| err(format!("stdio: mkdir {}: {e}", dir.display())))?;
-    Ok(dir)
+fn shim_dir(name: &str) -> mlua::Result<std::path::PathBuf> {
+    crate::scratch::run_dir(name).map_err(|e| err(format!("stdio: a shim's directory: {e}")))
 }
 
 /// The PATH-prefixed environment to hand whatever spawns the SUT.
@@ -638,7 +633,7 @@ fn mock_fn(lua: &Lua) -> mlua::Result<Function> {
         }
         let codec = Codec::parse("stdio.mock", opts.get::<Option<Value>>("codec")?)?;
 
-        let dir = shim_dir("stdio-mock", &name)?;
+        let dir = shim_dir(&name)?;
         let sock_path = dir.join("mock.sock");
         let _ = std::fs::remove_file(&sock_path); // a dead run's socket must not block the bind
         let (acceptor, addr) = super::socket::bind_at(&format!("unix://{}", sock_path.display()))?;
@@ -826,7 +821,7 @@ fn proxy_fn(lua: &Lua) -> mlua::Result<Function> {
         let state =
             Rc::new(RefCell::new(ProxyState { transcript: Vec::new(), recorder, latency: None, dropped: false }));
 
-        let dir = shim_dir("stdio-proxy", &name)?;
+        let dir = shim_dir(&name)?;
         let sock_path = dir.join("proxy.sock");
         let _ = std::fs::remove_file(&sock_path);
         let (acceptor, addr) = super::socket::bind_at(&format!("unix://{}", sock_path.display()))?;
