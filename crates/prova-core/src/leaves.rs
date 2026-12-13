@@ -240,6 +240,19 @@ pub(crate) fn mark(command: &str) -> Option<String> {
 pub(crate) struct Group {
     known: Arc<Mutex<Known>>,
     pgid: i32,
+    /// The [`Proc::id`] of the child that leads it; `None` when it had ended before it could be read.
+    leader: Option<u64>,
+}
+
+/// Who of `found`, the pid and [`Proc::id`] of each process in the group `pgid`, is still in the group `leader` led.
+///
+/// The number is the child's pid, and once the child is reaped and its group is empty another may be given it. Whoever
+/// is makes a new group only by leading it, so a leader that isn't ours says the whole group is a stranger's.
+pub(crate) fn still_ours(pgid: i32, leader: Option<u64>, found: &[(i32, u64)]) -> Vec<u64> {
+    if found.iter().any(|(pid, id)| *pid == pgid && Some(*id) != leader) {
+        return Vec::new();
+    }
+    found.iter().map(|(_, id)| *id).collect()
 }
 
 impl Group {
@@ -250,7 +263,7 @@ impl Group {
             let from = marks.and_then(|m| k.marked(m));
             k.groups.insert(pgid, from);
         });
-        Some(Group { known, pgid })
+        Some(Group { known, pgid, leader: host::id_of(pgid) })
     }
 }
 
@@ -258,7 +271,7 @@ impl Drop for Group {
     /// The child is done: whoever is still in its group is held by identity from here, for its number is free to be
     /// another's once the last of them goes.
     fn drop(&mut self) {
-        let in_group = host::in_group(self.pgid);
+        let in_group = still_ours(self.pgid, self.leader, &host::in_group(self.pgid));
         with(&self.known, |k| {
             let from = k.groups.remove(&self.pgid).flatten();
             k.left.extend(in_group.into_iter().map(|id| (id, from)));

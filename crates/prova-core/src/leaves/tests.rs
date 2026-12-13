@@ -49,6 +49,15 @@ fn an_unmarked_one_is_found_by_the_group_held_or_by_the_identity_left_in_it() {
 }
 
 #[test]
+fn a_group_whose_number_was_given_again_is_a_strangers() {
+    let ours = still_ours(40, Some(1), &[(40, 1), (41, 2)]);
+    assert_eq!(ours, [1, 2], "its leader still there, or not yet reaped");
+    assert_eq!(still_ours(40, Some(1), &[(41, 2)]), [2], "its leader gone, and one it started still in it");
+    assert_eq!(still_ours(40, Some(1), &[(40, 9), (41, 10)]), [0u64; 0], "another leads that number now");
+    assert_eq!(still_ours(40, None, &[(40, 9)]), [0u64; 0], "ours had ended before it was read, so this is another");
+}
+
+#[test]
 fn what_descends_from_a_survivor_is_one_however_deep_and_however_listed() {
     let mut known = known();
     known.left.insert(1001, Some(0));
@@ -105,5 +114,5 @@ fn this_process_is_read_with_its_group_and_command() {
     let procs = host::processes().expect("read");
     let mine = procs.iter().find(|p| p.pid == me).expect("this process is listed");
     assert!(mine.command.contains("prova_core"), "{mine:?}");
-    assert!(host::in_group(mine.group).contains(&mine.id), "its group lists it");
+    assert!(host::in_group(mine.group).contains(&(mine.pid, mine.id)), "its group lists it");
 }

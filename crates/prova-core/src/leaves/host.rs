@@ -21,6 +21,8 @@ mod imp {
     }
     const PROC_PIDUNIQIDENTIFIERINFO: i32 = 17;
     const SZOMB: u32 = 5;
+    /// ARG_MAX: the most a process's arguments and environment come to.
+    const ARGS_MAX: usize = 1 << 20;
 
     /// One `proc_pidinfo` answer, whole or not at all.
     fn info<T: Default>(pid: i32, flavor: i32) -> Option<T> {
@@ -65,16 +67,15 @@ mod imp {
     }
 
     /// `KERN_PROCARGS2`: argc, the program's path, its arguments, then its environment.
-    fn args(pid: i32) -> Option<Vec<u8>> {
+    /// Read into `buf`, one for a whole listing.
+    fn args(pid: i32, buf: &mut [u8]) -> Option<&[u8]> {
         let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
-        let mut size = 1 << 20;
-        let mut buf = vec![0u8; size];
+        let mut size = buf.len();
         // SAFETY: `mib` is three ints and `buf` is `size` writable bytes; the kernel sets `size` to what it wrote.
         let rc = unsafe {
             libc::sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr().cast::<c_void>(), &raw mut size, std::ptr::null_mut(), 0)
         };
-        buf.truncate(size);
-        (rc == 0).then_some(buf)
+        buf.get(..size).filter(|_| rc == 0)
     }
 
     /// The command line and the [`super::super::MARKS_ENV`] in a `KERN_PROCARGS2` answer.
@@ -88,7 +89,7 @@ mod imp {
         Some((command, super::marks_in(words.map(|w| w.into_owned()))))
     }
 
-    fn id_of(pid: i32) -> Option<Unique> {
+    fn unique(pid: i32) -> Option<Unique> {
         info::<Unique>(pid, PROC_PIDUNIQIDENTIFIERINFO)
     }
 
@@ -96,11 +97,12 @@ mod imp {
         // SAFETY: geteuid takes nothing and cannot fail.
         let me = unsafe { libc::geteuid() };
         let mut out = Vec::new();
+        let mut buf = vec![0u8; ARGS_MAX];
         for pid in pids()? {
             // One that can't be read is another user's, or ended since the listing.
             let Some(b) = bsd(pid).filter(|b| b.pbi_uid == me && b.pbi_status != SZOMB) else { continue };
-            let Some(unique) = id_of(pid) else { continue };
-            let (command, marks) = args(pid).and_then(|a| read_args(&a)).unwrap_or_default();
+            let Some(unique) = unique(pid) else { continue };
+            let (command, marks) = args(pid, &mut buf).and_then(read_args).unwrap_or_default();
             out.push(Proc {
                 pid,
                 id: unique.id,
@@ -113,13 +115,17 @@ mod imp {
         Ok(out)
     }
 
-    pub(super) fn in_group(pgid: i32) -> Vec<u64> {
+    pub(super) fn id_of(pid: i32) -> Option<u64> {
+        unique(pid).map(|u| u.id)
+    }
+
+    pub(super) fn in_group(pgid: i32) -> Vec<(i32, u64)> {
         let mut pids = [0i32; 1024];
         let bytes = i32::try_from(std::mem::size_of_val(&pids)).unwrap_or(0);
         // SAFETY: `pids` is `bytes` writable bytes.
         let n = unsafe { libc::proc_listpgrppids(pgid, pids.as_mut_ptr().cast::<c_void>(), bytes) };
         let n = usize::try_from(n).unwrap_or(0).min(pids.len());
-        pids.iter().take(n).filter_map(|p| id_of(*p)).map(|u| u.id).collect()
+        pids.iter().take(n).filter_map(|p| Some((*p, id_of(*p)?))).collect()
     }
 }
 
@@ -177,8 +183,24 @@ mod imp {
         Ok(out)
     }
 
-    pub(super) fn in_group(pgid: i32) -> Vec<u64> {
-        processes().unwrap_or_default().into_iter().filter(|p| p.group == pgid).map(|p| p.id).collect()
+    fn stat(pid: i32) -> Option<(char, i32, u64)> {
+        read_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+    }
+
+    pub(super) fn id_of(pid: i32) -> Option<u64> {
+        stat(pid).map(|(_, _, started)| id(pid, started))
+    }
+
+    /// From each `stat` alone: asked once for every command a run starts.
+    pub(super) fn in_group(pgid: i32) -> Vec<(i32, u64)> {
+        let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
+        entries
+            .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<i32>().ok())
+            .filter_map(|pid| {
+                let (state, group, started) = stat(pid)?;
+                (group == pgid && state != 'Z').then(|| (pid, id(pid, started)))
+            })
+            .collect()
     }
 }
 
@@ -190,7 +212,11 @@ mod imp {
         Err(io::Error::new(io::ErrorKind::Unsupported, "prova reads a run's leftovers on macOS and Linux only"))
     }
 
-    pub(super) fn in_group(_pgid: i32) -> Vec<u64> {
+    pub(super) fn id_of(_pid: i32) -> Option<u64> {
+        None
+    }
+
+    pub(super) fn in_group(_pgid: i32) -> Vec<(i32, u64)> {
         Vec::new()
     }
 }
@@ -205,8 +231,13 @@ pub(super) fn processes() -> io::Result<Vec<Proc>> {
     imp::processes()
 }
 
-/// The [`Proc::id`] of each process in the group `pgid`.
-pub(super) fn in_group(pgid: i32) -> Vec<u64> {
+/// The [`Proc::id`] of `pid`, while it is there to be read.
+pub(super) fn id_of(pid: i32) -> Option<u64> {
+    imp::id_of(pid)
+}
+
+/// The pid and the [`Proc::id`] of each process in the group `pgid`.
+pub(super) fn in_group(pgid: i32) -> Vec<(i32, u64)> {
     imp::in_group(pgid)
 }
 
