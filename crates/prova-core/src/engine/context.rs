@@ -501,9 +501,11 @@ impl UserData for Ctx {
             Ok(s)
         });
 
-        methods.add_method("log", |_, _this, msg: String| {
-            // stderr keeps stdout clean for the JSON protocol; will become a Log event later.
+        methods.add_method("log", |_, this, msg: String| {
+            // stderr keeps stdout clean for the JSON protocol; the line is also kept on the test's record and
+            // reported as `Event::Logged` before its `NodeFinished` (the JUnit case's `<system-out>`).
             eprintln!("    · {msg}");
+            prova_expect::lock(&this.run).logs.push(msg);
             Ok(())
         });
 

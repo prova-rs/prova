@@ -50,7 +50,9 @@ function Context:manage(resource) end
 ---@return string path
 function Context:tempdir(name) end
 
----Attach a structured log line to the current test/fixture in the report.
+---Write a line to stderr and keep it on the current test's record. A test's lines, in order, are sent as one `log`
+---event (`{type, path, lines}`) just before its `node_finished`, and are its JUnit case's `<system-out>`. A
+---fixture's lines land on the test whose request built it.
 ---@param msg string
 function Context:log(msg) end
 

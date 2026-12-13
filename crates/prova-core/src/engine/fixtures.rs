@@ -296,6 +296,7 @@ pub(super) fn teardown_results(
         .into_iter()
         .map(|message| NodeResult {
             advice: Vec::new(),
+            logs: Vec::new(),
             path: format!("{label} ⟶ teardown"),
             tags: Vec::new(),
             outcome: Outcome::Failed,

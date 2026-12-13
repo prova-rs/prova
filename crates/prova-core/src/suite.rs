@@ -64,6 +64,10 @@ enum OwnedEvent {
         was: i64,
         now: i64,
     },
+    Logged {
+        path: String,
+        lines: Vec<String>,
+    },
     NodeReused {
         path: String,
         from: String,
@@ -99,6 +103,7 @@ impl Reporter for ChannelReporter {
             Event::Advised { path, family, was, now } => {
                 OwnedEvent::Advised { path: (*path).to_string(), family: (*family).to_string(), was: *was, now: *now }
             }
+            Event::Logged { path, lines } => OwnedEvent::Logged { path: (*path).to_string(), lines: lines.to_vec() },
             Event::NodeReused { path, from, by_inputs, file, line, tags } => OwnedEvent::NodeReused {
                 path: (*path).to_string(),
                 from: (*from).to_string(),
@@ -435,6 +440,7 @@ fn forward(reporter: &mut dyn Reporter, summary: &mut Summary, event: OwnedEvent
         OwnedEvent::Advised { path, family, was, now } => {
             reporter.event(&Event::Advised { path: &path, family: &family, was, now });
         }
+        OwnedEvent::Logged { path, lines } => reporter.event(&Event::Logged { path: &path, lines: &lines }),
         OwnedEvent::NodeReused { path, from, by_inputs, file, line, tags } => {
             reporter.event(&Event::NodeReused {
                 path: &path,

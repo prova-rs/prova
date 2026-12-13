@@ -7,6 +7,8 @@ pub(super) struct NodeResult {
     pub(super) path: String,
     /// What the test advised (`t:advise`): reported as `Event::Advised` before its `NodeFinished`.
     pub(super) advice: Vec<prova_expect::Advice>,
+    /// What the test wrote with `ctx:log`: reported as `Event::Logged` before its `NodeFinished`.
+    pub(super) logs: Vec<String>,
     pub(super) outcome: Outcome,
     pub(super) duration: Duration,
     pub(super) assertions: usize,
@@ -271,6 +273,33 @@ async fn drive_bounded(
 }
 
 /// Returns the test's own node, plus a `⟶ teardown` node per teardown failure (usually none).
+/// A test that failed before its body could end (no context, or a bound fired): red with `message`, keeping what
+/// its record holds so far, its assertions and its `ctx:log` lines (a test that hung is when they matter most).
+fn failed_early(
+    item: &PlanItem,
+    file: Option<String>,
+    message: String,
+    duration: Duration,
+    run: &RunHandle,
+) -> NodeResult {
+    let r = lock(run);
+    NodeResult {
+        advice: Vec::new(),
+        logs: r.logs.clone(),
+        path: item.path.clone(),
+        tags: item.tags.clone(),
+        outcome: Outcome::Failed,
+        duration,
+        assertions: r.assertions,
+        message: Some(message),
+        file,
+        line: item.line,
+        teardown: false,
+        promises: None,
+        cause: None,
+    }
+}
+
 pub(super) async fn run_one(
     lua: &Lua,
     item: &PlanItem,
@@ -300,20 +329,8 @@ pub(super) async fn run_one(
         // No context, no test: report the failure as this node's result instead of panicking
         // the whole worker — the one honest outcome a broken allocation has.
         Err(e) => {
-            return vec![NodeResult {
-                advice: Vec::new(),
-                path: item.path.clone(),
-                tags: item.tags.clone(),
-                outcome: Outcome::Failed,
-                duration: std::time::Duration::ZERO,
-                assertions: 0,
-                message: Some(format!("cannot create the test context: {e}")),
-                file: state.file_path_str(item.file),
-                line: item.line,
-                teardown: false,
-                promises: None,
-                cause: None,
-            }];
+            let message = format!("cannot create the test context: {e}");
+            return vec![failed_early(item, state.file_path_str(item.file), message, std::time::Duration::ZERO, &run)];
         }
     };
 
@@ -327,24 +344,11 @@ pub(super) async fn run_one(
     let result = match drive_bounded(call, item, state, &run).await {
         Ok(r) => r,
         Err(exceeded) => {
-            let assertions = lock(&run).assertions;
             // Teardown still runs after a bound fires — and a wedged test is exactly when a
             // cleanup is most likely to raise, so its errors are reported rather than dropped.
             let errors = teardown_scope(&test_scope).await;
-            let mut out = vec![NodeResult {
-                advice: Vec::new(),
-                path: item.path.clone(),
-                tags: item.tags.clone(),
-                outcome: Outcome::Failed,
-                duration: start.elapsed(),
-                assertions,
-                message: Some(exceeded.message(falsify_judges(item, state))),
-                file: file.clone(),
-                line: item.line,
-                teardown: false,
-                promises: None,
-                cause: None,
-            }];
+            let message = exceeded.message(falsify_judges(item, state));
+            let mut out = vec![failed_early(item, file.clone(), message, start.elapsed(), &run)];
             out.extend(teardown_results(&item.path, errors, file.as_deref(), item.line));
             // RETURNED HERE, never falling through to `invert_for_falsify`
             // (docs/design/lifecycle.md#falsify-bounds-a-hanging-mutant). Under falsify a red body
@@ -357,7 +361,7 @@ pub(super) async fn run_one(
     };
     let duration = start.elapsed();
 
-    let (outcome, message, assertions, advice) = {
+    let (outcome, message, assertions, advice, logs) = {
         let r = lock(&run);
         let (outcome, message) = if r.skip.is_some() {
             (Outcome::Skipped, r.skip.clone())
@@ -366,7 +370,7 @@ pub(super) async fn run_one(
         } else {
             (Outcome::Passed, None)
         };
-        (outcome, message, r.assertions, r.advice.clone())
+        (outcome, message, r.assertions, r.advice.clone(), r.logs.clone())
     };
 
     let falsifying = falsify_judges(item, state) && (state.planted || item.falsifier.is_some());
@@ -386,6 +390,7 @@ pub(super) async fn run_one(
         path: item.path.clone(),
         tags: item.tags.clone(),
         advice,
+        logs,
         outcome,
         duration,
         assertions,
@@ -413,6 +418,7 @@ pub(super) async fn run_flow(lua: &Lua, steps: &[PlanItem], state: &Rc<RunState>
         if let Some(reason) = &cascade {
             results.push(NodeResult {
                 advice: Vec::new(),
+                logs: Vec::new(),
                 path: step.path.clone(),
                 tags: step.tags.clone(),
                 outcome: Outcome::Skipped,
@@ -489,6 +495,7 @@ pub(super) fn skip_leaf(unit: &PlanUnit, reason: &str, state: &RunState) -> Vec<
         .into_iter()
         .map(|item| NodeResult {
             advice: Vec::new(),
+            logs: Vec::new(),
             path: item.path.clone(),
             tags: item.tags.clone(),
             outcome: Outcome::Skipped,
@@ -523,6 +530,7 @@ fn infra_leaf(unit: &PlanUnit, state: &RunState, kind: &str, line: impl Fn(&str)
             let line = line(&item.path);
             NodeResult {
                 advice: Vec::new(),
+                logs: Vec::new(),
                 path: item.path.clone(),
                 tags: item.tags.clone(),
                 outcome: Outcome::Failed,
@@ -544,6 +552,9 @@ pub(super) fn emit_finished(reporter: &mut dyn Reporter, summary: &mut Summary, 
         summary.tally(result.outcome);
         for a in &result.advice {
             reporter.event(&Event::Advised { path: &result.path, family: &a.family, was: a.was, now: a.now });
+        }
+        if !result.logs.is_empty() {
+            reporter.event(&Event::Logged { path: &result.path, lines: &result.logs });
         }
         reporter.event(&Event::NodeFinished {
             path: &result.path,
@@ -958,6 +969,7 @@ mod tests {
     fn node(path: &str, outcome: Outcome, teardown: bool) -> NodeResult {
         NodeResult {
             advice: Vec::new(),
+            logs: Vec::new(),
             path: path.to_string(),
             tags: Vec::new(),
             outcome,
