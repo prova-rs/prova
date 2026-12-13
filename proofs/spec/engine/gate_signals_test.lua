@@ -60,10 +60,18 @@ prova.test("the JUnit report writes an infra failure as <error>, typed by its ki
   t:expect(xml, "the suite counts each"):contains('failures="1" errors="1"')
   t:expect(xml, "its headline in the attribute"):contains('<error message="infra: docker hub refused the pull" type="infra">')
   t:expect(xml, "the assertion stays a failure"):contains("<failure")
-  -- Read back the reader's way: prova's own JUnit reader sees an error, not a failure.
+  -- Read back the reader's way: prova's own JUnit reader sees the environment's, not a failure, and not a red
+  -- error either. A nested run's infra stays infra in the outer run's record, its kind kept.
   local report = junit.load(junit_path)
-  t:expect(report.errors):equals(1)
+  t:expect(report.infra, "the inner run's infra reads back as infra"):equals(1)
+  t:expect(report.errors, "never a plain error"):equals(0)
   t:expect(report.failed):equals(1)
+  for _, c in ipairs(report.cases) do
+    if c.outcome == "infra" then
+      t:expect(c.name):equals("host broke")
+      t:expect(c.kind, "its kind kept"):equals("infra")
+    end
+  end
 end)
 
 prova.test("the record names the commit: a pull request's head, else GITHUB_SHA", {

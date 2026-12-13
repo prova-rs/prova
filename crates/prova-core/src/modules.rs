@@ -53,7 +53,7 @@ mod format_names {
 mod cassette;
 mod date;
 mod ingest;
-mod junit;
+pub(crate) mod junit;
 mod measure;
 mod report;
 mod sarif;

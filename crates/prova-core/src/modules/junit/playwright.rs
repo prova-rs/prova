@@ -91,6 +91,7 @@ fn run_error(error: &Value, root: &str, file: &str) -> Case {
         flaky_from: None,
         failed_tries: 0,
         skip_reason: None,
+        infra_cause: false,
     }
 }
 
@@ -127,6 +128,7 @@ fn case_of(test: &Value, spec: &Value, path: &[&str], file: &str) -> Case {
         flaky_from: None,
         failed_tries: failed.len() as u32,
         skip_reason: None,
+        infra_cause: false,
     };
     let expected = test.get("expectedStatus").and_then(Value::as_str);
     match test.get("status").and_then(Value::as_str) {

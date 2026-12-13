@@ -817,6 +817,13 @@ fn write_junit_case<W: Write>(w: &mut W, c: &JUnitCase) {
                         xml_escape(kind),
                         xml_escape(msg)
                     );
+                    // Marked as prova's, so prova's own reader maps it back to infra whatever its kind.
+                    let _ = writeln!(
+                        w,
+                        "      <properties><property name=\"{}\" value=\"{}\"/></properties>",
+                        crate::modules::junit::CAUSE,
+                        crate::modules::junit::INFRA
+                    );
                 }
                 None => {
                     let msg = c.message.as_deref().unwrap_or("assertion failed");

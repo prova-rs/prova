@@ -54,6 +54,9 @@ struct Case {
     /// Playwright writes `test.skip(cond, reason)`'s reason as `<property name="skip" value="…">` (a `fixme`
     /// likewise). Becomes the skipped case's message when it closes with none of its own.
     skip_reason: Option<String>,
+    /// The case carries prova's own [`CAUSE`] property set to `infra`: a nested prova judged it the environment's,
+    /// so its `<error>`, whatever kind it is typed by, reads back as infra when the case closes.
+    infra_cause: bool,
 }
 
 /// nextest's `type` on an `<error>` for a case it could not execute (its binary gone or unspawnable): the case
@@ -114,6 +117,11 @@ fn apply_run_notes(cases: &mut [Case]) -> usize {
 const REUSED_FROM: &str = "prova.reused_from";
 /// The testcase property that names the run a `flaky` case failed in, written by `junit.merge`.
 const FLAKY_FROM: &str = "prova.flaky_from";
+/// The testcase property prova writes beside a failure `prova.infra` raised (value [`INFRA`]), so its own reader
+/// maps that `<error>` back to infra whatever kind types it (`registry-refused`). Public: the run report writes it.
+pub const CAUSE: &str = "prova.cause";
+/// [`CAUSE`]'s value for a failure that was the environment's.
+pub const INFRA: &str = "infra";
 /// The testcase properties that say why a case was skipped (Playwright's `skip` and `fixme` annotations).
 const SKIP_REASONS: &[&str] = &["skip", "fixme"];
 
@@ -311,6 +319,7 @@ fn apply_property(case: &mut Case, name: Option<&str>, value: Option<String>) {
     match name {
         Some(REUSED_FROM) => case.reused_from = value,
         Some(FLAKY_FROM) => case.flaky_from = value,
+        Some(CAUSE) => case.infra_cause = value.as_deref() == Some(INFRA),
         Some(name) if SKIP_REASONS.contains(&name) && case.skip_reason.is_none() => {
             case.skip_reason = value.filter(|v| !v.trim().is_empty());
         }
@@ -318,9 +327,12 @@ fn apply_property(case: &mut Case, name: Option<&str>, value: Option<String>) {
     }
 }
 
-/// A case as its `</testcase>` closes it: a skip with no message of its own takes its skip property's
+/// A case as its `</testcase>` closes it: an `<error>` prova marked as the environment's is infra ([`CAUSE`]), a skip with no message of its own takes its skip property's
 /// reason, and a failure is labelled ([`label`]).
 fn close(case: &mut Case) {
+    if case.outcome == "error" && case.infra_cause {
+        case.outcome = "infra";
+    }
     if case.outcome == "skipped" && case.message.is_none() {
         case.message = case.skip_reason.take();
     }
@@ -387,6 +399,7 @@ fn parse_document(xml: &str, file: &str, cases: &mut Vec<Case>) -> Result<(), St
             flaky_from: None,
             failed_tries: 0,
             skip_reason: None,
+            infra_cause: false,
         }
     };
 
@@ -463,6 +476,9 @@ fn report_table(lua: &Lua, files: &[PathBuf], cases: &[Case]) -> mlua::Result<Ta
         row.set("suite", c.suite.as_str())?;
         row.set("name", c.name.as_str())?;
         row.set("outcome", c.outcome)?;
+        if let Some(k) = c.kind.as_deref().filter(|k| !k.is_empty()) {
+            row.set("kind", k)?;
+        }
         if let Some(m) = &c.message {
             row.set("message", m.as_str())?;
         }
@@ -940,8 +956,8 @@ fn render_account(cases: &[Case]) -> String {
                 "error" => xml.push_str(&format!("      <error{message}/>\n")),
                 // Written back as the deputy typed it, so a merged account reads as infra again.
                 "infra" => {
-                    let kind = if c.kind.as_deref() == Some(CAPACITY_WAIT) { CAPACITY_WAIT } else { EXECUTION_FAILURE };
-                    xml.push_str(&format!("      <error type=\"{kind}\"{message}/>\n"));
+                    let kind = c.kind.as_deref().filter(|k| !k.is_empty()).unwrap_or(EXECUTION_FAILURE);
+                    xml.push_str(&format!("      <error type=\"{}\"{message}/>\n", escape(kind)));
                 }
                 "skipped" => xml.push_str("      <skipped/>\n"),
                 // nextest's own spelling of failed-then-passed, so every JUnit reader that knows
@@ -949,7 +965,8 @@ fn render_account(cases: &[Case]) -> String {
                 "flaky" => xml.push_str(&format!("      <flakyFailure{message}/>\n")),
                 _ => {}
             }
-            let props: Vec<String> = [(REUSED_FROM, &c.reused_from), (FLAKY_FROM, &c.flaky_from)]
+            let cause = (c.outcome == "infra").then(|| INFRA.to_owned());
+            let props: Vec<String> = [(REUSED_FROM, &c.reused_from), (FLAKY_FROM, &c.flaky_from), (CAUSE, &cause)]
                 .into_iter()
                 .filter_map(|(name, v)| {
                     v.as_ref().map(|v| format!("<property name=\"{name}\" value=\"{}\"/>", escape(v)))
@@ -1055,6 +1072,34 @@ mod tests {
         let mut both = slice(xml, "a.xml");
         assert_eq!(capacity_notes(&mut both, &format!("{note}{note}")), 1, "both tries noted");
         assert_eq!(both[0].outcome, "infra");
+    }
+
+    /// An `<error>` prova marked as the environment's (its `prova.cause` property) is infra whatever kind types it,
+    /// the property before or after the error; the same error unmarked stays a red error. A merged account writes it
+    /// back with its kind and the mark, so it reads as infra again.
+    #[test]
+    fn an_error_prova_marked_as_infra_reads_back_as_infra_with_its_kind() {
+        let mark = r#"<properties><property name="prova.cause" value="infra"/></properties>"#;
+        let prior = slice(
+            &format!(
+                r#"<testsuites><testsuite name="k"><testcase name="pull" classname="k"><error message="refused" type="registry-refused">refused</error>{mark}</testcase><testcase name="seed" classname="k">{mark}<error message="no db" type="infra"/></testcase><testcase name="plain" classname="k"><error message="refused" type="registry-refused"/></testcase></testsuite></testsuites>"#
+            ),
+            "p.xml",
+        );
+        let read: Vec<(&str, Option<String>)> = prior.iter().map(|c| (c.outcome, c.kind.clone())).collect();
+        assert_eq!(
+            read,
+            [
+                ("infra", Some("registry-refused".into())),
+                ("infra", Some("infra".into())),
+                ("error", Some("registry-refused".into()))
+            ]
+        );
+        let kept = merge_accounts(prior, Vec::new(), "run-0");
+        let reread = slice(&kept, "k.xml");
+        let again: Vec<(&str, Option<String>)> = reread.iter().map(|c| (c.outcome, c.kind.clone())).collect();
+        assert_eq!(again[..2], read[..2], "{kept}");
+        assert_eq!(again[2].0, "error", "unmarked stays red: {kept}");
     }
 
     /// A case nextest could not execute is infra by nextest's own type; any other `<error>` stays an error. A merged

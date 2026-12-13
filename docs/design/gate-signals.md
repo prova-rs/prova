@@ -19,7 +19,9 @@ naming the cause that repeated.
 The JUnit report keeps the distinction too, in JUnit's own terms: a failure `prova.infra` raised is
 an `<error>`, typed by its kind (`registry-refused`, or `infra` when it names none), and counted in
 `errors`, while an assertion's is a `<failure>` counted in `failures`. A dashboard that reads the
-standard shows a broken environment apart from a broken change.
+standard shows a broken environment apart from a broken change. Each such case carries the property
+`prova.cause` = `infra`, so prova's own reader (`junit.load`) reads that `<error>` back as infra, its kind
+kept: a nested run's broken environment stays the environment's in the outer run's record.
 
 ## The record names its commit
 
