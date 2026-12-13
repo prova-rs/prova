@@ -9,13 +9,19 @@ while the system that produced it is still standing.
 <!-- claim: attach -->
 `t:attach(name, text)` or `t:attach(name, { path = p })` copies the text or the file into the run's own
 directory at once, `.prova/var/attachments/<run id>/<leaf>/<name>`, and returns the copy's path. Copying
-at once means a teardown that removes the source loses nothing. The run id is the record's own, so a
-record's attachments sit under its run. A name is made one safe path segment, and a name used twice by one
-test keeps both (`name-2`). One attachment keeps at most its last 10 MiB (a log ends where it failed) and
-says on the test's log what it left out. A run's attachments together hold at most 256 MiB, so a failure
-loop over many leaves can't fill the host's disk: past it an attachment is dropped, `t:attach` returns nil,
-and the test's log says so. When a run first attaches, every run directory older than the reuse store's
-age (30 days) is removed: attachments are kept as long as their record can be read again, never forever.
+at once means a teardown that removes the source loses nothing. The path is absolute, and the run id is the
+record's own, so a record's attachments sit under its run. Text, any bytes that are UTF-8, is redacted as
+every artifact is before it is written: a describe or a pod log is where a secret turns up, and the file is
+uploaded as a CI artifact. Other bytes are stored as they are. A name is made one safe path segment, each
+leaf has its own directory (its readable name plus a short hash of its file and path), and a name a test
+already attached is refused by name, never overwritten. One attachment keeps at most its last 10 MiB (a
+log ends where it failed) and says on the test's log what it left out.
+
+A run's attachments together hold at most 256 MiB, so a failure loop over many leaves can't fill the host's
+disk: past it an attachment is dropped, `t:attach` returns nil, and the test's log says so. A run's
+attachments go when its record does: each time a run's record is written, every run's attachments are
+removed but the last run's and those of each record kept by id (the newest not-green runs). So
+`.prova/var` never grows for good.
 
 Each attachment is reported beside the test's verdict: the record's failure names it (`attachments`, each
 `{ name, file }`), the console prints `attached: <name> → <file>` under the failure, the JSON stream sends
