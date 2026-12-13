@@ -38,9 +38,8 @@ says("websocket recv <timeout>", function(t)
 end)
 local function screen(t, cmd) return terminal.spawn(t, { cmd = cmd }) end
 says("terminal expect <timeout>", function(t) screen(t, { "cat" }):expect("ready", { timeout = "200ms" }) end)
-says("terminal wait_stable <timeout>", function(t)
-	screen(t, { "sh", "-c", "while :; do echo tick; sleep 0.01; done" }):wait_stable({ timeout = "300ms" })
-end)
+-- Sooner than the quiet window, so nothing settles in time however slow the host is.
+says("terminal wait_stable <timeout>", function(t) screen(t, { "cat" }):wait_stable({ timeout = "100ms" }) end)
 says("terminal wait <timeout>", function(t) screen(t, { "cat" }):wait({ timeout = "200ms" }) end)
 -- The `docker` on this run's PATH is a stand-in that says nothing: a wedged builder, with no daemon asked.
 says("docker.build <first_byte>", function() docker.build({ tag = "never", context = ".", first_byte = "300ms" }) end)
