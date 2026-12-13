@@ -380,16 +380,14 @@ fn install_utilities(lua: &Lua, prova: &Table) -> mlua::Result<()> {
                 })
                 .transpose()?
                 .unwrap_or(crate::barrier::DEFAULT_TIMEOUT);
-            let root = std::env::current_dir().ok();
-            let mut inside =
-                crate::barrier::join(&token, parties, root.as_deref()).map_err(mlua::Error::RuntimeError)?;
+            let inside = crate::barrier::join(&token, parties).map_err(mlua::Error::RuntimeError)?;
             let position = inside.position;
 
             let started = std::time::Instant::now();
             // Dropped mid-wait (this test cancelled at its own timeout), `inside` takes its arrival back.
-            while !inside.met().map_err(mlua::Error::RuntimeError)? {
+            while !inside.met() {
                 if started.elapsed() >= timeout {
-                    return match inside.give_up().map_err(mlua::Error::RuntimeError)? {
+                    return match inside.give_up() {
                         None => Ok(position),
                         Some(arrived) => Err(crate::timed_out::timeout(crate::barrier::timeout_message(
                             &token,

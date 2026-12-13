@@ -837,20 +837,17 @@ simply say; and where the environment does not survive, neither does the pid nam
 make the answer meaningful.
 
 <!-- backlog: file-locking-is-a-no-op-on-windows recorded=2026-08-16 -->
-**Two subsystems take file locks, and on Windows both compile to nothing.** `locks.rs` has said so
+**`locks.rs` takes file locks, and on Windows they compile to nothing.** It has said so
 since it was written — the `LockFileEx` twin "lands with the Windows runner", and until then a
 cross-instance lock is run-scoped there, which is the pre-lock behavior. `barrier.rs` then
 hand-rolled its own `libc::flock` instead of reusing that shape, and so did not COMPILE for
-windows-x86_64 at all; it now carries the same documented no-op, which is what unblocked v0.24.0's
-release matrix.
+windows-x86_64 at all; the same documented no-op there is what unblocked v0.24.0's release matrix.
 
-What the no-op costs, per site. For `locks`, a house rule like "one cargo at a time" simply does
-not bind across instances on Windows. For `barrier`, arrivals are a read-modify-write of one small
-file, so two simultaneous arrivals can lose an increment — and that direction is the safe one: a
-lost increment TIMES OUT, reporting fewer arrivals than came, which is loud. It cannot manufacture
-a vacuous pass, because that needs an increment nobody made.
+What the no-op costs: a house rule like "one cargo at a time" simply does not bind across instances
+on Windows. `barrier` no longer pays it: since 2026-12-13 its arrivals are a table in the process,
+which is all they were ever shared by, so it counts the same on every platform.
 
-Do it as ONE piece of work across both sites, and do it where it can be run. Writing a lock
+Do it where it can be run. Writing a lock
 implementation blind is the unverified-claim problem with a worse blast radius than usual: a lock
 that silently fails to exclude produces exactly the races it was added to prevent, and no local
 test can tell you. Same prerequisite as [[windows-ut-relink-denied]] — someone on the platform.

@@ -19,7 +19,7 @@ pub(super) struct PlanItem {
     pub(super) file: usize,
     /// Declaration line in that file (captured at registration), for reported source locations.
     pub(super) line: Option<u32>,
-    /// Its effective tags (its own, then its flow's and groups', as selection reads them), reported on its
+    /// Its effective tags (its groups' and flow's, then its own, as selection reads them), reported on its
     /// `node_finished` so a reader can count a passed row by its tag (D m/80582: `claim:<id>`).
     pub(super) tags: Vec<String>,
     /// In the run only because a selected leaf depends on it (`narrow_plan`'s closure): it gates its dependents as on
