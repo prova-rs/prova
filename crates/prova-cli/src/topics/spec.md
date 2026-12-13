@@ -8,8 +8,8 @@ the proofs. A spec is not a leg you run; it is the medium the legs live in.
 ## The manifest entry
 
 `[specs]` declares where your spec prose lives — its **sources**. Each source is explicit: a local
-`directory` (a folder scanned for anchors, or a single markdown file, read/write), or a declared
-dependency's docs (`package`, read-only):
+`directory` (a folder scanned for anchors, or a single markdown file, read/write), a declared
+dependency's docs (`package`, read-only), or pages kept outside the repository (`pinned`, read-only):
 
 ```toml
 [[specs.source]]
@@ -21,6 +21,12 @@ A `package` source answers for a standards package's claims in your repository: 
 `package = "<dependency>"`, `path = "docs"`. Its claims are addressed `<package>:docs/x.md#id`, and the
 package's own proofs back them with no change, so `prova attest` and `prova owed` see them here.
 Promote or reword them in the package's repository.
+
+A `pinned` source reads pages from wherever your team keeps them, each bound to the sha256 of its bytes by a
+pins file in this repository: `type = "pinned"`, `pins = "specs.toml"`, and `fetch`, the commands that print a
+page (`{sha256}`, or `{page}` and `{version}`). Proofs cover `docs/x.md#id` as if it were a file. Read a page at
+`.prova/var/specs/<address>`; change it where it is kept, then move its pin. A page no place answers with exits
+2 (the host's), never red.
 
 Add a `[[specs.source]]` per source — more than one is fine. **Absent by default**, and absence is
 the whole point: no `[specs]`, no scan, and no feature you did not ask for. prova favors

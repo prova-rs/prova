@@ -378,11 +378,11 @@ fn resolve_claim_address(
     }
     // Every claim the package answers for, its package sources' too: a bare `go-vet` that only a
     // package source carries resolves to `<package>:<path>#go-vet`, on every face (H m/82058).
-    let scanned = match crate::spec_sources::scan(&home.dir, manifest, packages_resolved) {
+    let scanned = match crate::spec_sources::scan(home, manifest, packages_resolved) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("prova: {e}");
-            return Err(ExitCode::FAILURE);
+            return Err(e.code());
         }
     };
     let matches = claims::matching_id(&scanned, &address);
@@ -451,7 +451,7 @@ pub(crate) fn evaluate_run_reminders(
     let reconciled = (|| -> Result<(usize, Vec<prova_core::SpecItem>), String> {
         let (manifest, packages_resolved) =
             resolve_for_obligations(home, cli_packages).map_err(|_| "could not resolve the package".to_string())?;
-        let claims = crate::spec_sources::scan(&home.dir, &manifest, &packages_resolved)?;
+        let claims = crate::spec_sources::scan(home, &manifest, &packages_resolved)?;
         let proofs = collect_obligations(home, &manifest, &packages_resolved)?;
         let owed = claims::reconcile(&claims, &proofs).len();
         let specs = claims
@@ -554,11 +554,11 @@ pub(crate) fn attest_all(
     manifest: &Manifest,
     packages_resolved: &packages::ResolvedPackages,
 ) -> ExitCode {
-    let scanned = match crate::spec_sources::scan(&home.dir, manifest, packages_resolved) {
+    let scanned = match crate::spec_sources::scan(home, manifest, packages_resolved) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("prova: {e}");
-            return ExitCode::FAILURE;
+            return e.code();
         }
     };
     // The CI gate is a gate on claims. Backlog items are unbound by definition and muted from every
@@ -677,9 +677,9 @@ fn joint_addresses(
         }
         Some(a) => resolve_claim_address(home, manifest, packages_resolved, a).map(|a| vec![a]),
         None => {
-            let scanned = crate::spec_sources::scan(&home.dir, manifest, packages_resolved).map_err(|e| {
+            let scanned = crate::spec_sources::scan(home, manifest, packages_resolved).map_err(|e| {
                 eprintln!("prova: {e}");
-                ExitCode::FAILURE
+                e.code()
             })?;
             Ok(scanned.iter().filter(|c| c.kind == claims::Kind::Claim).map(|c| c.address.clone()).collect())
         }
@@ -761,7 +761,7 @@ pub(crate) fn evidence_account(
     packages_resolved: &packages::ResolvedPackages,
 ) -> Result<prova_core::ledger::Account, String> {
     // A report, so a malformed anchor is a MALFORMED debt, never a refusal of the whole account.
-    let (claims, malformed) = crate::spec_sources::scan_reporting(&home.dir, manifest, packages_resolved)?;
+    let (claims, malformed) = crate::spec_sources::scan_reporting(home, manifest, packages_resolved)?;
     let proofs = collect_obligations(home, manifest, packages_resolved)?;
     // Tolerant on purpose, and `.ok()` is the whole of it: a missing record and an unreadable one
     // both mean "no evidence of a run", which the account already renders as an absence rather than
@@ -935,7 +935,7 @@ pub(crate) fn collect_obligations(
     // claim still counts, while a doc that can't be read is said, never taken as no own claims: an
     // empty set would qualify every package-declared cover, and a helper-made consumer test would
     // dangle with nothing saying why (H m/82058).
-    let local = claims::scan_reporting(&home.dir, &spec_scan_roots(manifest))
+    let local = crate::spec_sources::scan_own_reporting(home, manifest)
         .map(|(cs, _malformed)| cs.into_iter().map(|c| c.address).collect())
         .map_err(|e| format!("this package's own claims: {e}"))?;
     crate::spec_sources::qualify(&mut out, &local);

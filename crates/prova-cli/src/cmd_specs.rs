@@ -56,11 +56,11 @@ pub(crate) fn owed_subcommand(args: Vec<String>) -> ExitCode {
     // A malformed anchor or a duplicate id is a MALFORMED row, never a refusal of the whole
     // ledger: one bad line must not leave every other claim unanswered. Package sources' claims
     // come in addressed by their package (docs/plans/package-spec-sources.md).
-    let (claims, malformed) = match crate::spec_sources::scan_reporting(&home.dir, &manifest, &packages_resolved) {
+    let (claims, malformed) = match crate::spec_sources::scan_reporting(&home, &manifest, &packages_resolved) {
         Ok(scanned) => scanned,
         Err(e) => {
             eprintln!("prova: {e}");
-            return ExitCode::FAILURE;
+            return e.code();
         }
     };
 
@@ -215,6 +215,12 @@ pub(crate) fn capture_anchor(
         ));
     }
 
+    if let Some((pin, _)) =
+        crate::pinned::pinned(home_dir, manifest)?.iter().find(|(p, _)| rel == std::path::Path::new(&p.address))
+    {
+        return Err(format!("{pin} is a pinned page: capture it where the page is kept, then move its pin"));
+    }
+
     let scanned = claims::scan(home_dir, &docs).map_err(|e| e.to_string())?;
     if let Some(existing) = claims::matching_id(&scanned, id).first() {
         return Err(format!(
@@ -359,12 +365,11 @@ pub(crate) fn promote_claim(id: Option<String>) -> ExitCode {
         );
         return crate::exit::config();
     }
-    let docs = spec_scan_roots(&manifest);
-    let scanned = match claims::scan(&home.dir, &docs) {
+    let scanned = match crate::spec_sources::scan_own(&home, &manifest) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("prova: {e}");
-            return ExitCode::FAILURE;
+            return e.code();
         }
     };
     // Resolve by full address when the arg carries a `#`, else by bare id — the courtesy `attest`
@@ -389,6 +394,21 @@ pub(crate) fn promote_claim(id: Option<String>) -> ExitCode {
             return crate::exit::config();
         }
     };
+    // A pinned page is written where it is kept, never from here (docs/design/pinned-specs.md).
+    let pinned = match crate::pinned::pinned(&home.dir, &manifest) {
+        Ok(pinned) => pinned,
+        Err(e) => {
+            eprintln!("prova: {e}");
+            return e.code();
+        }
+    };
+    if let Some((pin, _)) = pinned.iter().find(|(p, _)| target.file == std::path::Path::new(&p.address)) {
+        eprintln!(
+            "prova: promote {}: {pin} is a pinned page: promote it where the page is kept, then move its pin",
+            target.address
+        );
+        return crate::exit::config();
+    }
     if target.kind == claims::Kind::Claim {
         println!("prova: {} is already a claim — nothing to promote", target.address);
         return ExitCode::SUCCESS;
@@ -459,6 +479,7 @@ fn parse_specs_args(args: &[String]) -> Result<(Option<claims::Kind>, bool), Exi
                      \x20      prova specs capture <id> \"<prose>\" --file <doc> [--claim]\n\
                      \x20                                  write an anchor, verified (the MCP `capture` tool's CLI spelling)\n\
                      \x20      prova specs promote <id>    thaw a backlog item into a claim, in place\n\
+                     \x20      prova specs fetch <sha256>  the path of a checked copy of a pinned page's bytes\n\
                      \x20      prova specs backfill        proofs no claim backs — the reverse of `owed`\n\n\
                      Claims and backlog are the two states of one prose obligation, sharing the\n\
                      `[specs]` sources. Promotion is a keyword flip: the id and prose stay put.\n\
@@ -489,6 +510,9 @@ pub(crate) fn specs_subcommand(args: Vec<String>) -> ExitCode {
         }
         if first == "capture" {
             return capture_subcommand(rest.to_vec());
+        }
+        if first == "fetch" {
+            return crate::pinned::fetch_subcommand(rest);
         }
         if first == "backfill" {
             let mut full = vec!["--backfill".to_string()];
@@ -527,11 +551,11 @@ pub(crate) fn specs_subcommand(args: Vec<String>) -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let scanned = match crate::spec_sources::scan(&home.dir, &manifest, &packages_resolved) {
+    let scanned = match crate::spec_sources::scan(&home, &manifest, &packages_resolved) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("prova: {e}");
-            return ExitCode::FAILURE;
+            return e.code();
         }
     };
     let items: Vec<&claims::Claim> = scanned

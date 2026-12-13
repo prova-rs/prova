@@ -243,7 +243,42 @@ pub fn scan_reporting(root: &Path, docs: &[String]) -> Result<(Vec<Claim>, Vec<O
     let mut claims = Vec::new();
     let mut problems = Vec::new();
     collect(root, docs, &mut claims, &mut problems)?;
-    let rows = problems
+    Ok((claims, malformed(problems)))
+}
+
+/// One page's text, and the address its claims take (`<address>#<id>`): a spec whose bytes are no file in the package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Page {
+    pub address: String,
+    pub text: String,
+}
+
+/// [`scan`] over `pages`.
+pub fn scan_pages(pages: &[Page]) -> Result<Vec<Claim>, ClaimError> {
+    let (claims, problems) = collect_pages(pages);
+    match problems.into_iter().next() {
+        Some(first) => Err(first),
+        None => Ok(claims),
+    }
+}
+
+/// [`scan_reporting`] over `pages`.
+pub fn scan_pages_reporting(pages: &[Page]) -> (Vec<Claim>, Vec<Owed>) {
+    let (claims, problems) = collect_pages(pages);
+    (claims, malformed(problems))
+}
+
+fn collect_pages(pages: &[Page]) -> (Vec<Claim>, Vec<ClaimError>) {
+    let (mut claims, mut problems) = (Vec::new(), Vec::new());
+    for page in pages {
+        collect_text(PathBuf::from(&page.address), &page.text, &mut claims, &mut problems);
+    }
+    (claims, problems)
+}
+
+/// Each unreadable anchor as its `MALFORMED` row.
+fn malformed(problems: Vec<ClaimError>) -> Vec<Owed> {
+    problems
         .into_iter()
         .map(|p| match p {
             ClaimError::Malformed { ref file, line, ref reason } => Owed {
@@ -258,8 +293,7 @@ pub fn scan_reporting(root: &Path, docs: &[String]) -> Result<(Vec<Claim>, Vec<O
             },
             ClaimError::Io { .. } => unreachable!("collect returns Io as its error"),
         })
-        .collect();
-    Ok((claims, rows))
+        .collect()
 }
 
 fn collect(
@@ -307,8 +341,12 @@ fn collect_file(
     problems: &mut Vec<ClaimError>,
 ) -> Result<(), ClaimError> {
     let text = std::fs::read_to_string(path).map_err(|source| ClaimError::Io { path: path.to_path_buf(), source })?;
-    let relative = path.strip_prefix(root).unwrap_or(path).to_path_buf();
+    collect_text(path.strip_prefix(root).unwrap_or(path).to_path_buf(), &text, out, problems);
+    Ok(())
+}
 
+/// The anchors of one doc's `text`, addressed by `relative`.
+fn collect_text(relative: PathBuf, text: &str, out: &mut Vec<Claim>, problems: &mut Vec<ClaimError>) {
     let all: Vec<&str> = text.lines().collect();
     // One namespace across both states: an id anchored twice is ambiguous whether the second is a
     // claim or a backlog item, so the duplicate check spans them. It is also what makes promotion a
@@ -364,7 +402,6 @@ fn collect_file(
             ),
         });
     }
-    Ok(())
 }
 
 /// A fence line (CommonMark's ``` or ~~~, three or more, after any indent): its character, its run, and

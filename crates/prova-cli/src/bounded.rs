@@ -1,0 +1,128 @@
+//! A command asked one question, within a bound: what version control says of a tree, and the bytes of a pinned page.
+
+use std::io::{Read, Write};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{channel, Receiver};
+use std::time::{Duration, Instant};
+
+/// `cmd`'s stdout, `input` written to its stdin, within `patience`: past it the command, and whatever it started, is
+/// killed and the wait is an error naming the bound, never a hang. A nonzero exit is an error with its first stderr line.
+pub(crate) fn output(cmd: &mut Command, input: Option<Vec<u8>>, patience: Duration) -> Result<Vec<u8>, String> {
+    cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        cmd.process_group(0);
+    }
+    let deadline = Instant::now() + patience;
+    let mut child = cmd.spawn().map_err(|e| format!("could not start: {e}"))?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+        });
+    }
+    let out = read_aside(child.stdout.take().ok_or("no stdout")?);
+    let err = read_aside(child.stderr.take().ok_or("no stderr")?);
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let stopped = |child: &mut Child| {
+        kill_group(child);
+        let _ = child.wait();
+        format!("gave no answer within {patience:?}, so it was stopped")
+    };
+    let Ok(read) = out.recv_timeout(left()) else { return Err(stopped(&mut child)) };
+    let Some(status) = ended_by(&mut child, deadline)? else { return Err(stopped(&mut child)) };
+    let out = read.map_err(|e| format!("reading its output: {e}"))?;
+    if status.success() {
+        return Ok(out);
+    }
+    // A child it left behind may keep stderr open: the words are worth that wait, never more than the bound.
+    let said = err.recv_timeout(left()).ok().and_then(Result::ok).unwrap_or_default();
+    Err(format!("{status}: {}", String::from_utf8_lossy(&said).lines().next().unwrap_or("")))
+}
+
+/// Everything `from` gives, read to its end on a thread of its own.
+fn read_aside(mut from: impl Read + Send + 'static) -> Receiver<std::io::Result<Vec<u8>>> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let read = from.read_to_end(&mut out).map(|_| out);
+        // Unheard only once the asker has stopped waiting.
+        let _ = tx.send(read);
+    });
+    rx
+}
+
+/// How `child` ended, or `None` when it is still running at `deadline`. Its output is already at its end, so it has
+/// nearly always ended too: the poll is for one that closes its output and runs on.
+fn ended_by(child: &mut Child, deadline: Instant) -> Result<Option<ExitStatus>, String> {
+    loop {
+        match child.try_wait().map_err(|e| format!("waiting on it: {e}"))? {
+            Some(status) => return Ok(Some(status)),
+            None if Instant::now() >= deadline => return Ok(None),
+            None => std::thread::sleep(Duration::from_millis(5)),
+        }
+    }
+}
+
+/// Kill `child` and everything in the group it leads.
+fn kill_group(child: &mut Child) {
+    #[cfg(unix)]
+    if let Ok(pid) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: the group is the one `output` made this child lead, and the child isn't reaped yet, so its id is
+        // still its own; a group already gone answers ESRCH.
+        unsafe {
+            libc::killpg(pid, libc::SIGKILL);
+        }
+        return;
+    }
+    let _ = child.kill();
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn sh(script: &str, patience: Duration) -> Result<Vec<u8>, String> {
+        output(Command::new("sh").args(["-c", script]), None, patience)
+    }
+
+    /// A command past its bound is stopped and named, never waited on.
+    #[test]
+    fn a_command_past_its_bound_is_stopped_and_named() {
+        let err = sh("exec sleep 30", Duration::from_millis(50)).unwrap_err();
+        assert!(err.contains("within 50ms"), "{err}");
+    }
+
+    /// One that closes its output and runs on is past its bound too. Red with the wait after the output unbounded.
+    #[test]
+    fn a_command_that_closes_its_output_and_runs_on_is_stopped() {
+        let err = sh("exec >&- 2>&-; exec sleep 30", Duration::from_millis(50)).unwrap_err();
+        assert!(err.contains("within 50ms"), "{err}");
+    }
+
+    /// What it started goes with it. Red with only the child killed: its sleep keeps the fifo's write end open, so the
+    /// read of it never ends.
+    #[test]
+    fn what_a_stopped_command_started_is_stopped_too() {
+        let fifo = std::env::temp_dir().join(format!("prova-bounded-ut-{}", std::process::id()));
+        let _ = std::fs::remove_file(&fifo);
+        assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let (tx, held) = channel();
+        let read = fifo.clone();
+        std::thread::spawn(move || tx.send(std::fs::read(read).map(|_| ())));
+        let err = sh(&format!("sleep 30 > '{}' & wait", fifo.display()), Duration::from_millis(300)).unwrap_err();
+        assert!(err.contains("so it was stopped"), "{err}");
+        assert!(held.recv_timeout(Duration::from_secs(10)).is_ok(), "the sleep it left holds the fifo open");
+        let _ = std::fs::remove_file(&fifo);
+    }
+
+    /// A refusal carries the command's own first word on it.
+    #[test]
+    fn a_refusal_says_its_first_stderr_line() {
+        let err = sh("echo 'no such page' >&2; echo more >&2; exit 3", Duration::from_secs(10)).unwrap_err();
+        assert!(err.contains("no such page") && !err.contains("more"), "{err}");
+        assert_eq!(sh("printf abc", Duration::from_secs(10)).unwrap(), b"abc");
+    }
+}

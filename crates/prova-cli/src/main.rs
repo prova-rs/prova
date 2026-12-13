@@ -19,6 +19,7 @@
 //! home discovery anchors at the named paths, so a file runs the same from anywhere.
 
 mod annotations;
+mod bounded;
 mod broker;
 mod gate_tmpdir;
 // `claims` moved to prova-core (`prova_core::ledger::claims`) so an embedding host can
@@ -42,6 +43,7 @@ mod learn;
 mod manifest;
 mod mcp;
 mod packages;
+mod pinned;
 mod placement;
 /// `prova tests falsify --patch`: plant a defect, run, invert, restore (and restore a dead run's plant).
 mod plant;
