@@ -140,6 +140,8 @@ end)
 ```
 
 - **Session surface:** `:send`, `:expect`, `:wait_stable`, `:screen`, `:resize`, `:signal`, `:wait`.
+  `:wait_stable` counts quiet only from the program's first output: a screen nothing was drawn on is not a settled
+  frame, so a program that writes nothing raises at the bound, and one that ended has settled.
 - **`Screen` type:** `:text`, `:line(n)` (a grid row), `:cell(r,c)` (char + fg/bg + every SGR
   attribute, `conceal` included), `:contains`, `:matches_snapshot`; the fields `.cursor`
   (position, visibility, DECSCUSR shape, blink), `.title`, `.alternate_screen`, `.modes`. The

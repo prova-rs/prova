@@ -194,27 +194,31 @@ fn add_drive_methods<M: UserDataMethods<TermUd>>(methods: &mut M) {
 
 /// Whether a frame quiet since `quiet_since` has settled by `now`: yes once [`QUIET`] has passed, no once `deadline` has,
 /// `None` while neither has. With both passed, the one that came first answers, so a host that wakes this late never
-/// turns a timeout into a settled frame.
+/// turns a timeout into a settled frame. `quiet_since` is `None` until the program first writes: a screen nothing was
+/// drawn on isn't a settled frame, however long a busy host takes to start the program.
 fn settled(
-    quiet_since: tokio::time::Instant,
+    quiet_since: Option<tokio::time::Instant>,
     deadline: tokio::time::Instant,
     now: tokio::time::Instant,
 ) -> Option<bool> {
+    let Some(quiet_since) = quiet_since else { return (now >= deadline).then_some(false) };
     let quiet_at = quiet_since + QUIET;
     (now >= quiet_at.min(deadline)).then_some(quiet_at <= deadline)
 }
 
 /// Observing the frame: `:wait_stable`, `:screen()` snapshots, `:resize` (a real SIGWINCH).
 fn add_observe_methods<M: UserDataMethods<TermUd>>(methods: &mut M) {
-    // Settle the frame: done when no new output for a quiet window. The anti-sleep.
+    // Settle the frame: done when the program has written and then no new output comes for a quiet window, or it ended.
+    // The anti-sleep.
     methods.add_async_method("wait_stable", |_, this, opts: Option<Table>| async move {
         let dur = opt_timeout(&opts, DEFAULT_WAIT)?;
         let deadline = tokio::time::Instant::now() + dur;
         let mut last_len = this.session.borrow().activity().bytes;
-        let mut quiet_since = tokio::time::Instant::now();
+        // Nothing written yet is nothing to settle: the window opens with the program's first output.
+        let mut quiet_since = (last_len > 0).then(tokio::time::Instant::now);
         loop {
             // Wake on new output, or when the quiet window (or the deadline) would close.
-            let wake_at = (quiet_since + QUIET).min(deadline);
+            let wake_at = quiet_since.map_or(deadline, |since| (since + QUIET).min(deadline));
             tokio::select! {
                 () = this.wake.notified() => {}
                 () = tokio::time::sleep_until(wake_at) => {}
@@ -222,14 +226,20 @@ fn add_observe_methods<M: UserDataMethods<TermUd>>(methods: &mut M) {
             let now = this.session.borrow().activity();
             if now.bytes != last_len {
                 last_len = now.bytes;
-                quiet_since = tokio::time::Instant::now();
+                quiet_since = Some(tokio::time::Instant::now());
             } else if now.ended {
                 return Ok(());
             }
             match settled(quiet_since, deadline, tokio::time::Instant::now()) {
                 Some(true) => return Ok(()),
                 Some(false) => {
-                    return Err(crate::timed_out::timeout(format!("wait_stable: output never settled within {dur:?}")));
+                    let what = match quiet_since {
+                        Some(_) => format!("output never settled within {dur:?}"),
+                        None => format!(
+                            "the program wrote nothing within {dur:?}, so there is no frame to settle (it is still running)"
+                        ),
+                    };
+                    return Err(crate::timed_out::timeout(format!("wait_stable: {what}")));
                 }
                 None => {}
             }
@@ -629,11 +639,13 @@ mod tests {
     fn a_late_wake_answers_the_bound_that_came_first() {
         let quiet_since = tokio::time::Instant::now();
         let at = |ms| quiet_since + Duration::from_millis(ms);
-        assert_eq!(settled(quiet_since, at(100), at(99)), None, "neither has passed");
-        assert_eq!(settled(quiet_since, at(100), at(100)), Some(false));
-        assert_eq!(settled(quiet_since, at(100), at(900)), Some(false), "woken long after both");
-        assert_eq!(settled(quiet_since, at(300), at(149)), None);
-        assert_eq!(settled(quiet_since, at(300), at(900)), Some(true), "and the quiet window first");
+        assert_eq!(settled(Some(quiet_since), at(100), at(99)), None, "neither has passed");
+        assert_eq!(settled(Some(quiet_since), at(100), at(100)), Some(false));
+        assert_eq!(settled(Some(quiet_since), at(100), at(900)), Some(false), "woken long after both");
+        assert_eq!(settled(Some(quiet_since), at(300), at(149)), None);
+        assert_eq!(settled(Some(quiet_since), at(300), at(900)), Some(true), "and the quiet window first");
+        assert_eq!(settled(None, at(300), at(299)), None, "nothing written yet: no quiet window runs");
+        assert_eq!(settled(None, at(300), at(300)), Some(false), "and the deadline answers alone");
     }
 
     #[test]
