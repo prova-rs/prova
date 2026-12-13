@@ -153,7 +153,9 @@ freshly-hopped server came up speaking into an abandoned pipe. The reframe: the 
 whole purpose was TESTING, so testing is the only thing that pays for it. A **run** provisions
 the declared subject just in time (`build`, skipped while `sources` are older than the LATER of
 the provision stamp and the bin's own mtime — a direct `cargo build` of the subject IS a
-provision; `-U` forces; failure is a loud exit 2 and nothing judges) and injects it as
+provision; the stamp lives in the target dir the bin is built into, following `CARGO_TARGET_DIR`
+as the bin does, so a build into one never vouches for the binary in another; a bin that isn't
+there is built; `--reprovision` forces; failure is a loud exit 2 and nothing judges) and injects it as
 `prova.bin`, so nested proofs judge this tree's build. **Everything else** — query verbs,
 the `prova mcp` handshake and its query tools, the tool in your hand — answers as the binary you
 invoked, immediately; a human refreshes their own tools deliberately (`cargo xtask install`). An

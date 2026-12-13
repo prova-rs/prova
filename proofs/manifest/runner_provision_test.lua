@@ -70,6 +70,51 @@ prova.test("a run provisions the subject and injects it as prova.bin — the con
   t:expect(provisions(dir), "a stale subject rebuilds for a run"):equals(2)
 end)
 
+prova.test("a build into one target dir never vouches for the binary in another", {
+  covers = "docs/design/manifest.md#runner-is-the-subject-not-the-conductor",
+  proves = "a build into target/ left its stamp there, and the next run, with CARGO_TARGET_DIR set, read that stamp "
+    .. "beside a binary two releases old and judged it: a fixed proof stayed red, and a broken one could have stayed green",
+}, function(t)
+  local dir = sandbox(t)
+  fs.write(dir .. "/prova.toml", table.concat({
+    '[run]', 'proofs = ["proofs"]', '',
+    '[runner]',
+    "build   = 'd=\"${CARGO_TARGET_DIR:-target}/debug\"; mkdir -p \"$d\" && echo built >> build.log && cp \"$PROVA_SRC\" \"$d/prova\"'",
+    'bin     = "target/debug/prova"',
+    'sources = ["src"]',
+  }, "\n"))
+  local other = t:tempdir("elsewhere")
+  local function into(target)
+    local r = shell.run({ prova.bin }, {
+      cwd = dir, timeout = "120s", merge_stderr = true,
+      env = { PROVA_RUN_DEPTH = "", PROVA_SUBJECT_BIN = "", PROVA_SRC = prova.bin, CARGO_TARGET_DIR = target },
+    })
+    t:expect(r.code, r.stdout):equals(0)
+  end
+  into(other)
+  t:expect(provisions(dir), "built elsewhere"):equals(1)
+  prova.sleep(1100) -- mtime granularity
+  fs.write(dir .. "/src/marker.txt", "v2\n")
+  into("")
+  t:expect(provisions(dir), "the new sources built into target/"):equals(2)
+  into(other)
+  t:expect(provisions(dir), "elsewhere is still the old build, so it is built again"):equals(3)
+  t:expect(fs.read(dir .. "/subject.txt"), "and it is what is judged"):contains("elsewhere")
+  into(other)
+  t:expect(provisions(dir), "now it is current"):equals(3)
+end)
+
+prova.test("a subject that is gone is built again, whatever its stamp says", {
+  covers = "docs/design/manifest.md#runner-is-the-subject-not-the-conductor",
+  proves = "a stamp with no binary beside it read as current, so every nested proof ran a file that wasn't there",
+}, function(t)
+  local dir = sandbox(t)
+  invoke(dir, {})
+  fs.remove_all(dir .. "/bin/prova")
+  invoke(dir, {})
+  t:expect(provisions(dir), "built again"):equals(2)
+end)
+
 prova.test("-U leaves a fresh provision untouched; --reprovision is the provision's own distrust", {
   covers = "docs/design/manifest.md#provision-refresh-respelling",
   proves = "a provision is a build product of the working tree, not a cached remote asset — a run under -U that also rebuilt the subject was paying a build for a flag about caches, and the flag that names the distrust must name which thing is distrusted",

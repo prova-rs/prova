@@ -215,26 +215,36 @@ fn declared_under(home: &std::path::Path, bin: &str, cargo_target_dir: Option<&s
     }
 }
 
+/// Where the provision stamp is: in the target dir the subject is built into, so it speaks for that
+/// build alone. A stamp kept in `target/` whatever `CARGO_TARGET_DIR` said let a build into one
+/// directory vouch for an old binary in another, and a suite judged a prova two releases behind.
+/// A `bin` outside `target/` never moves, and neither does its stamp.
+fn stamp_path(home: &Home, bin: &str, cargo_target_dir: Option<&std::ffi::OsStr>) -> std::path::PathBuf {
+    let follows = cargo_target_dir.filter(|_| std::path::Path::new(bin).starts_with("target"));
+    declared_under(&home.dir, "target/.prova-runner-stamp", follows)
+}
+
 /// When the subject was last made current: the LATER of the provision stamp and the bin's own
 /// mtime. A direct `cargo build` of the subject produces exactly the artifact `prova.bin`
 /// injects — it IS a provision, and the stamp not knowing about it once sent an MCP handshake
 /// into a redundant multi-second build (measured live, under the retired re-exec model).
-fn provision_reference(home: &Home, runner: &crate::manifest::RunnerSection) -> Option<std::time::SystemTime> {
-    let read = |p: std::path::PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let stamp = read(home.dir.join("target").join(".prova-runner-stamp"));
-    let bin = read(subject_path(home, &runner.bin));
-    match (stamp, bin) {
-        (Some(a), Some(b)) => Some(a.max(b)),
-        (a, b) => a.or(b),
-    }
+/// `None` when there is no bin: whatever the stamp says, a subject that isn't there is never current.
+fn provision_reference(
+    home: &Home,
+    runner: &crate::manifest::RunnerSection,
+    stamp: &std::path::Path,
+) -> Option<std::time::SystemTime> {
+    let read = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let bin = read(&subject_path(home, &runner.bin))?;
+    Some(read(stamp).map_or(bin, |stamped| stamped.max(bin)))
 }
 
 fn provision_runner(home: &Home, runner: &crate::manifest::RunnerSection, force: bool) -> Option<ExitCode> {
     let build = runner.build.as_deref()?;
-    let stamp = home.dir.join("target").join(".prova-runner-stamp");
+    let stamp = stamp_path(home, &runner.bin, std::env::var_os("CARGO_TARGET_DIR").as_deref());
     let fresh = !force
         && !runner.sources.is_empty()
-        && provision_reference(home, runner)
+        && provision_reference(home, runner, &stamp)
             .map(|stamped| {
                 let mut roots: Vec<std::path::PathBuf> = runner.sources.iter().map(|s| home.dir.join(s)).collect();
                 roots.push(home.manifest.clone());
