@@ -14,7 +14,9 @@ local M = {}
 function M.conduct(cmd, opts)
   local dir = fs.tempdir():match("^(.*)[/\\][^/\\]+$") .. "/ut"
   fs.mkdir(dir)
-  opts.env = { TMPDIR = dir .. "/" }
+  local env = { TMPDIR = dir .. "/" }
+  for k, v in pairs(opts.env or {}) do env[k] = v end -- the caller's own stands, TMPDIR too
+  opts.env = env
   local ran = shell.run(cmd, opts)
   pcall(fs.remove_all, dir)
   return ran
