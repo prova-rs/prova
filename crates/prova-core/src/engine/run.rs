@@ -274,24 +274,18 @@ async fn drive_bounded(
     }
 }
 
-/// The most one failure's `ctx:on_failure` handlers may take together. Gathering a cluster's events and logs takes
-/// seconds; a handler still running when the budget ends is cut off and said, and the test's teardown still runs.
-const ON_FAILURE_BOUND: Duration = Duration::from_secs(60);
-
-/// What one failure's handlers may take together, nested inside the test's own bound (rule 4: inner shorter): the
-/// smaller of [`ON_FAILURE_BOUND`] and what is left of the test's wall bound since `started`. A test its bound already
-/// stopped (`started` is `None`) has none left, and its diagnostics have [`ON_FAILURE_BOUND`] alone.
-fn failure_budget(item: &PlanItem, state: &RunState, started: Option<Instant>) -> Duration {
-    let (wall, _) =
-        bounds((state.timeout_cap, item.timeout, item.idle_timeout), (falsify_judges(item, state), state.planted));
-    match (wall, started) {
-        (Some(wall), Some(started)) => wall.saturating_sub(started.elapsed()).min(ON_FAILURE_BOUND),
-        _ => ON_FAILURE_BOUND,
-    }
+/// What one failure's `ctx:on_failure` handlers may take together: a fresh 60 s, outside the test's own bound, so a
+/// test that fails near its bound still has the time to explain itself, and one its bound stopped the same. A handler
+/// still running when it ends is cut off and said, and the test's teardown still runs. A proof shortens it with
+/// `PROVA_PROOF_ON_FAILURE_BOUND_MS` (never lengthens it), so a cut-off is proven without a minute's wait.
+fn on_failure_bound() -> Duration {
+    const BOUND: Duration = Duration::from_secs(60);
+    let proof = std::env::var("PROVA_PROOF_ON_FAILURE_BOUND_MS").ok().and_then(|v| v.parse::<u64>().ok());
+    proof.map_or(BOUND, |ms| Duration::from_millis(ms).min(BOUND))
 }
 
 /// Call every `ctx:on_failure` handler a failing test sees, innermost scope first (test, flow, file, suite), each with
-/// the test's own context, all within one `budget` ([`failure_budget`]). A handler that raises, or is still running
+/// the test's own context, all within one `budget` ([`on_failure_bound`]). A handler that raises, or is still running
 /// when the budget ends, is said as a line on the test's log; neither changes the verdict.
 pub(super) async fn on_failure(ctx_ud: &mlua::AnyUserData, run: &RunHandle, budget: Duration) {
     let handlers: Vec<Function> = match ctx_ud.borrow::<Ctx>() {
@@ -405,7 +399,7 @@ pub(super) async fn run_one(
         Err(exceeded) => {
             // A wedged test is when its diagnostics matter most; a hanging mutant needs none.
             if !falsify_judges(item, state) {
-                on_failure(&ctx_ud, &run, failure_budget(item, state, None)).await;
+                on_failure(&ctx_ud, &run, on_failure_bound()).await;
             }
             // Teardown still runs after a bound fires — and a wedged test is exactly when a
             // cleanup is most likely to raise, so its errors are reported rather than dropped.
@@ -447,7 +441,7 @@ pub(super) async fn run_one(
         if inverts { invert_for_falsify(outcome, message, falsifier_error) } else { (outcome, message) };
     let cause = infra.filter(|_| outcome == Outcome::Failed && !inverts);
     if outcome == Outcome::Failed && !falsifying {
-        on_failure(&ctx_ud, &run, failure_budget(item, state, Some(start))).await;
+        on_failure(&ctx_ud, &run, on_failure_bound()).await;
     }
     let (logs, attachments) = {
         let r = lock(&run);

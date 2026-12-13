@@ -419,7 +419,8 @@ pub(crate) fn engine_config(
     // Surface where the package is (`prova.root` / `prova.home`) so repo-local plugins can find
     // repo artifacts. Absent when there is no manifest.
     if let Some(h) = home {
-        config = config.with_project(h.dir.clone());
+        // A run's attachments go under the package's state directory, wherever `PROVA_VAR_DIR` puts it.
+        config = config.with_project(h.dir.clone()).with_var_dir(Some(crate::var::path(h)));
     }
     // Surface the running binary (`prova.bin`) so a suite that drives prova recursively names the
     // build under test. Unlike `prova.root` this is available with or without a manifest — it
