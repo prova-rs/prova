@@ -1019,3 +1019,130 @@ return tostring(cargo.last{ argv = { "cargo", "build" }, cwd = %q })]], b, b)
   t:expect(fs.exists(a_target .. "/" .. "." .. "prova-conduct-warm"), "nothing in A's target"):equals(false)
   t:expect(#fs.glob(space .. "/unregistered", "checkout-*/target/.prova-conduct-warm/*"), "in B's own space"):equals(1)
 end)
+
+--- Capacity held for the rows that need it (ergon:E/slot-for-swarm-rows-only): with `hold_groups`, every row outside
+--- the named nextest groups runs first with no hold, then theirs under one, and the two accounts are one. The stand-in
+--- hold logs what it is handed. A hold with no capacity loses its own rows alone; a run with none of them asks for
+--- nothing; a first leg that stops at a red never asks; and a row neither leg ran is refused by name.
+local GROUPED = [=[
+local cargo = require("prova.cargo")
+cargo.configure{ hold = { os.getenv("PROVA_TEST_HOLD"), "--" }, hold_groups = { os.getenv("PROVA_TEST_GROUP") or "db" } }
+local deputy = prova.fixture("nextest-junit", Scope.File, function()
+  local artifact = prova.root .. "/target/nextest/prova/junit.xml"
+  local argv = { "cargo", "nextest", "run", "--profile", "prova", "-j", "2" }
+  local filter = os.getenv("PROVA_TEST_FILTER")
+  if filter then argv[#argv + 1] = "-E"; argv[#argv + 1] = filter end
+  cargo.conduct(argv, { cwd = prova.root, merge_stderr = true, timeout = "1200s" }, { artifact = artifact })
+  return artifact
+end)
+local hold = { prova.writes("cargo") }
+prova.test("the whole account", { locks = hold }, function(t)
+  local r = junit.verify(t, { results = t:use(deputy) })
+  local names = {}
+  for _, c in ipairs(r.cases) do names[#names + 1] = c.name:gsub("^tests::", "") end
+  table.sort(names)
+  print("ACCOUNT " .. table.concat(names, " "))
+end)
+prova.test("the plain row's claim", { locks = hold }, function(t) junit.claim(t, t:use(deputy), { "tests::plain" }) end)
+]=]
+
+local grouped = prova.fixture("grouped-conduct", Scope.Test, function(ctx)
+  local root = ctx:tempdir() .. "/grouped"
+  for _, d in ipairs({ "/src", "/proofs", "/.config" }) do fs.mkdir(root .. d) end
+  fs.write(root .. "/Cargo.toml", '[package]\nname = "grouped"\nversion = "0.1.0"\nedition = "2021"\n')
+  fs.write(root .. "/src/lib.rs", [=[
+#[cfg(test)]
+mod tests {
+    #[test] fn plain() { if std::env::var_os("PROVA_TEST_RED").is_some() { println!("seen before it broke"); panic!("broke"); } }
+    #[test] fn db_one() {}
+    #[test] fn db_two() {}
+    #[test] fn db_lone() {}
+}
+]=])
+  -- db_lone is the profile's own group's, which nextest reads before the default's, so it is none of db's.
+  fs.write(root .. "/.config/nextest.toml", [=[
+[test-groups]
+db = { max-threads = 1 }
+lone = { max-threads = 1 }
+[profile.prova]
+fail-fast = true
+junit = { path = "junit.xml" }
+[[profile.prova.overrides]]
+filter = "test(db_lone)"
+test-group = "lone"
+[[profile.default.overrides]]
+filter = '''
+  test(/db_/)
+'''
+test-group = "db"
+]=])
+  fs.write(root .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(root .. "/proofs/ut_test.lua", GROUPED)
+  shell.run({ "cargo", "generate-lockfile", "--offline" }, { cwd = root, check = true })
+  return root
+end)
+
+local LISTED = "ACCOUNT db_lone db_one db_two plain"
+for _, case in ipairs({
+  { case = "the groups' rows alone run under it", holds = 1, says = LISTED, wait = 900 },
+  { case = "one with no capacity loses their rows alone", holds = 1, body = "echo 'infra: no slot' >&2; exit 75",
+    infra = 1, says = "2 deputed case(s) never ran" },
+  { case = "a run with none of their rows asks for none", holds = 0, env = { PROVA_TEST_FILTER = "not test(/db_(one|two)/)" },
+    says = "ACCOUNT db_lone plain" },
+  { case = "a run of their rows alone is held whole", holds = 1, env = { PROVA_TEST_FILTER = "test(/db_(one|two)/)" },
+    red = "tests::plain is missing from the account", says = "ACCOUNT db_one db_two" },
+  { case = "a first leg that stops at a red never asks", holds = 0, env = { PROVA_TEST_RED = "1" }, red = "broke",
+    says = "seen before it broke" },
+  { case = "a red first leg that doesn't stop asks, and both are told", holds = 1, env = { PROVA_TEST_RED = "1" },
+    goes_on = true, red = "broke", says = "seen before it broke" },
+  { case = "a row neither leg ran is refused by name", holds = 1, body = 'exec "$@" -- --skip db_two',
+    red = "grouped tests::db_two", says = "were run by neither leg" },
+  { case = "a group no test is given is refused by name", holds = 0, env = { PROVA_TEST_GROUP = "bd" },
+    red = "hold_groups names bd", says = "no override of profile prova" },
+  { case = "its wait ends inside the runner's own end", holds = 1, ends = 1200 + 60 + 300, says = LISTED,
+    wait = 300 },
+}) do
+prova.test("a hold for named groups: " .. case.case, {
+  requires = { "cargo", "cargo-nextest", "sh" },
+  covers = "docs/plans/module-proofs.md#2-the-adapter-answers-one-question",
+  timeout = "900s",
+}, function(t)
+  local root, dir = t:use(grouped), t:tempdir()
+  if case.goes_on then
+    local cfg = root .. "/.config/nextest.toml"
+    fs.write(cfg, (fs.read(cfg):gsub("fail%-fast = true", "fail-fast = false")))
+  end
+  local hold, log = dir .. "/hold", dir .. "/held.log"
+  fs.write(hold, string.format('#!/bin/sh\necho "wait=$PROVA_CONDUCT_WAIT_SECS $*" | tr "\\n" " " >> %q\necho >> %q\n[ "$1" = -- ] && shift\n%s\n',
+    log, log, case.body or 'exec "$@"'))
+  shell.run({ "chmod", "+x", hold }, { check = true })
+  -- PROVA_HORAI=0, as reuse.prova.lua's sandboxes say it: four tests' build never queues for the host's build slots, so
+  -- the waits read here are the hold's alone.
+  local env = { PROVA_TEST_HOLD = hold, PROVA_HORAI = "0" }
+  for k, v in pairs(case.env or {}) do env[k] = v end
+  if case.ends then env.PROVA_RUN_ENDS_AT = tostring(os.time() + case.ends) end
+  local r = run(root, "--format json", env)
+  local held = fs.exists(log) and fs.read(log) or ""
+  local _, holds = held:gsub("\n", "")
+  t:expect(holds, "how many holds were asked for:\n" .. held .. "\n--- the run:\n" .. r.stdout):equals(case.holds)
+  t:expect(r.stdout, "what the run says"):contains(case.says)
+  if case.red or case.infra then
+    t:expect(r.code, "not green:\n" .. r.stdout):never():equals(0)
+  else
+    t:expect(r.code, "green:\n" .. r.stdout):equals(0)
+  end
+  if case.red then t:expect(r.stdout, "the red, by name"):contains(case.red) end
+  local _, infra = r.stdout:gsub('"cause":"infra"', "")
+  if case.infra then
+    t:expect(infra, "the whole account is the host's:\n" .. r.stdout):gte(1)
+    t:expect(r.stdout, "the plain row's claim holds"):matches('"outcome":"passed","path":"the plain row\'s claim"')
+  else
+    t:expect(infra, "never infra:\n" .. r.stdout):equals(0)
+  end
+  if case.wait then
+    local waited = tonumber(held:match("wait=(%d+)"))
+    t:expect(waited, "the longest wait it is handed"):lte(case.wait)
+    t:expect(waited, "no shorter than the build took"):gt(case.wait - 200)
+  end
+end)
+end
