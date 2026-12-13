@@ -13,3 +13,17 @@ fail-fast = false
 
 [profile.prova.junit]
 path = "junit.xml"
+
+# The tests that start containers take one lock in turn (crates/prova-core/tests/common/mod.rs, docker_guard): one
+# daemon's answers under contention are no verdict. Here nextest does the queueing, so a test that waits for its turn
+# holds no test slot and its time is its own: all eleven started together, and the last said 143 s for about 6 of work.
+# The lock stays, for `cargo test` and for a test that takes it and isn't named here.
+[test-groups]
+docker = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = '''
+  (package(prova-core) & binary(/^(container|docker|topology_network|grpc$|requires_version$)/))
+    | test(=manifest_plugin_provisions_and_ctx_tears_down)
+'''
+test-group = "docker"
