@@ -230,6 +230,14 @@ pub fn store(home: &Option<Home>, record: &Record, also: Option<&Path>) {
             if record.verdict != "green" || planted {
                 keep(state.as_ref(), &record.run_id, &text);
             }
+            // A run's attachments go when its record does: kept are this run's (the last run) and each kept record's.
+            // A planted run never becomes the last run, so it leaves the clean run's attachments as they are.
+            if !planted {
+                let mut kept: std::collections::BTreeSet<String> =
+                    state.keys(StateKind::Runs).unwrap_or_default().into_iter().collect();
+                kept.insert(record.run_id.clone());
+                prova_core::sweep_attachments(&home.dir, &kept);
+            }
         }
     }
     if let Some(dest) = also {

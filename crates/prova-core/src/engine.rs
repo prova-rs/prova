@@ -853,6 +853,12 @@ mod row_bound;
 
 /// `t:attach`: what a test hands the report beside its verdict, copied into the run's own directory.
 mod attach;
+
+/// Remove every run's attachments under `project_dir` but those of the runs in `kept`: the run record calls it as it
+/// prunes records, so a run's attachments go when its record does.
+pub fn sweep_attachments(project_dir: &std::path::Path, kept: &std::collections::BTreeSet<String>) {
+    attach::sweep(&attach::root(Some(project_dir)), kept);
+}
 pub(crate) use row_bound::leaf as running_leaf;
 mod run;
 use run::*;

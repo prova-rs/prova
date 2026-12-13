@@ -44,24 +44,26 @@ pub(super) fn safe_name(name: &str) -> String {
     }
 }
 
-/// The directory a run's attachments go to, `<root>/<run>`. Made the first time, and then every other run's older than
-/// the reuse store keeps its records ([`crate::reuse::MAX_AGE`]) is removed: attachments are evidence of a run, kept
-/// as long as its record can be read again, never forever.
-pub(super) fn run_dir(root: &Path, run: &str, now: std::time::SystemTime) -> PathBuf {
-    let dir = root.join(safe_name(run));
-    if !dir.exists() {
-        prune(root, crate::reuse::MAX_AGE, now);
-    }
-    dir
+/// Where every run's attachments live: `<package>/.prova/var/attachments`, absolute, so `[[ATTACHMENT|…]]` names a path
+/// Jenkins can open. One spelling for the engine that writes them and the record that prunes them.
+pub(crate) fn root(project_dir: Option<&Path>) -> PathBuf {
+    let base = project_dir.map(Path::to_path_buf).unwrap_or_else(std::env::temp_dir);
+    let root = base.join(".prova").join("var").join("attachments");
+    std::path::absolute(&root).unwrap_or(root)
 }
 
-/// Remove each run directory under `root` last written more than `max_age` before `now`. Best-effort: a prune that
-/// fails costs disk, never a verdict.
-fn prune(root: &Path, max_age: std::time::Duration, now: std::time::SystemTime) {
+/// The directory a run's attachments go to, `<root>/<run>`.
+pub(super) fn run_dir(root: &Path, run: &str) -> PathBuf {
+    root.join(safe_name(run))
+}
+
+/// Remove every run's attachments under `root` but those of the runs in `kept`: a run's attachments go when its record
+/// does, so the directory never grows for good. Best-effort: a sweep that fails costs disk, never a verdict.
+pub(crate) fn sweep(root: &Path, kept: &std::collections::BTreeSet<String>) {
     let Ok(runs) = std::fs::read_dir(root) else { return };
     for run in runs.flatten() {
-        let modified = run.metadata().and_then(|m| m.modified()).ok();
-        if modified.and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > max_age) {
+        let name = run.file_name().to_string_lossy().into_owned();
+        if !kept.iter().any(|id| safe_name(id) == name) {
             drop(std::fs::remove_dir_all(run.path()));
         }
     }
@@ -90,9 +92,11 @@ fn size_of(dir: &Path) -> u64 {
 }
 
 /// Copy `source` into `dir` (a leaf's, under `run_dir`) as `name` (made safe), keeping at most [`AT_MOST`] bytes, its
-/// tail, unless the run's attachments would pass [`RUN_AT_MOST`] with it. A name used twice by one leaf gets `-2`,
-/// `-3`, … rather than overwriting the first.
-pub(super) fn store(run_dir: &Path, dir: &Path, name: &str, source: Source) -> Result<Outcome, String> {
+/// tail, unless the run's attachments would pass [`RUN_AT_MOST`] with it. Text (any bytes that are UTF-8) is redacted
+/// as every artifact is, sparing `identity` (the leaf's path), since a describe or a pod log is where a secret turns up
+/// and the file is uploaded as a CI artifact; other bytes are stored as they are. A name the leaf already attached is
+/// refused by name, never overwritten.
+pub(super) fn store(run_dir: &Path, dir: &Path, name: &str, source: Source, identity: &str) -> Result<Outcome, String> {
     let (bytes, left_out) = match source {
         Source::Text(b) => {
             let cut = (b.len() as u64).saturating_sub(AT_MOST);
@@ -100,16 +104,17 @@ pub(super) fn store(run_dir: &Path, dir: &Path, name: &str, source: Source) -> R
         }
         Source::Path(p) => read_tail(&p).map_err(|e| format!("t:attach: cannot read {}: {e}", p.display()))?,
     };
+    let bytes = match String::from_utf8(bytes) {
+        Ok(text) => crate::redact::artifact(&text, [identity]).into_bytes(),
+        Err(raw) => raw.into_bytes(),
+    };
     if size_of(run_dir) + bytes.len() as u64 > RUN_AT_MOST {
         return Ok(Outcome::RunCap);
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("t:attach: cannot make {}: {e}", dir.display()))?;
-    let base = safe_name(name);
-    let mut path = dir.join(&base);
-    let mut n = 2;
-    while path.exists() {
-        path = dir.join(format!("{base}-{n}"));
-        n += 1;
+    let path = dir.join(safe_name(name));
+    if path.exists() {
+        return Err(format!("t:attach: this test already attached {name:?}; give each attachment its own name"));
     }
     std::fs::write(&path, &bytes).map_err(|e| format!("t:attach: cannot write {}: {e}", path.display()))?;
     Ok(Outcome::Stored(Stored { file: crate::modules::emit_path(&path), left_out }))
@@ -148,17 +153,25 @@ mod tests {
     }
 
     #[test]
-    fn a_name_used_twice_keeps_both_and_a_large_one_keeps_its_tail() {
+    fn a_name_used_twice_is_refused_text_is_redacted_and_a_large_one_keeps_its_tail() {
         let dir = std::env::temp_dir().join(format!("prova-attach-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let stored = |name: &str, source| match store(&dir, &dir, name, source).expect("stored") {
+        let stored = |name: &str, source| match store(&dir, &dir, name, source, "leaf").expect("stored") {
             Outcome::Stored(s) => s,
             Outcome::RunCap => panic!("under the run cap"),
         };
         let one = stored("out", Source::Text(b"first".to_vec()));
-        let two = stored("out", Source::Text(b"second".to_vec()));
-        assert_ne!(one.file, two.file);
-        assert_eq!(std::fs::read(&one.file).expect("read"), b"first");
+        let again = store(&dir, &dir, "out", Source::Text(b"second".to_vec()), "leaf");
+        assert!(again.as_ref().err().is_some_and(|e| e.contains("already attached \"out\"")), "refused by name");
+        assert_eq!(std::fs::read(&one.file).expect("read"), b"first", "the first kept");
+        let token = format!("ghp_{}", "a".repeat(36));
+        let masked = stored("describe", Source::Text(format!("auth: {token}").into_bytes()));
+        assert!(
+            !String::from_utf8(std::fs::read(&masked.file).expect("read")).expect("utf8").contains(&token),
+            "redacted"
+        );
+        let raw = stored("core", Source::Text(vec![0xff, 0xfe, 0x00, 0x01]));
+        assert_eq!(std::fs::read(&raw.file).expect("read"), [0xff, 0xfe, 0x00, 0x01], "bytes kept as they are");
         let mut big = vec![b'a'; AT_MOST as usize];
         big.extend_from_slice(b"END");
         let src = dir.join("big.log");
@@ -171,28 +184,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Past the run's cap nothing is written; an old run's directory is pruned when a new run's is first made, and a
-    /// young one is kept.
+    /// Past the run's cap nothing is written; a sweep keeps only the runs it is told still have records.
     #[test]
-    fn a_run_past_its_cap_drops_and_an_old_run_is_pruned() {
+    fn a_run_past_its_cap_drops_and_a_sweep_keeps_only_runs_with_records() {
         let root = std::env::temp_dir().join(format!("prova-attach-cap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let run = root.join("run-a");
+        let run = run_dir(&root, "run-a");
         std::fs::create_dir_all(&run).expect("run dir");
         // A sparse file the run's size counts at its length, 4 bytes short of the cap: 4 more fit, 5 don't.
         std::fs::File::create(run.join("filler")).and_then(|f| f.set_len(RUN_AT_MOST - 4)).expect("filler");
-        assert!(matches!(
-            store(&run, &run.join("leaf"), "fits", Source::Text(b"abcd".to_vec())),
-            Ok(Outcome::Stored(_))
-        ));
+        let fits = store(&run, &run.join("leaf"), "fits", Source::Text(b"abcd".to_vec()), "leaf");
+        assert!(matches!(fits, Ok(Outcome::Stored(_))));
         std::fs::remove_dir_all(run.join("leaf")).expect("clear");
-        assert!(matches!(store(&run, &run.join("leaf"), "big", Source::Text(b"abcde".to_vec())), Ok(Outcome::RunCap)));
+        let big = store(&run, &run.join("leaf"), "big", Source::Text(b"abcde".to_vec()), "leaf");
+        assert!(matches!(big, Ok(Outcome::RunCap)));
         assert!(!run.join("leaf").exists(), "nothing written past the cap");
-        let now = std::time::SystemTime::now();
-        let _ = run_dir(&root, "run-b", now);
-        assert!(run.exists(), "a young run is kept");
-        let _ = run_dir(&root, "run-c", now + crate::reuse::MAX_AGE + std::time::Duration::from_secs(60));
-        assert!(!run.exists(), "a run older than the reuse store's age is pruned");
+        std::fs::create_dir_all(run_dir(&root, "run-b")).expect("run b");
+        sweep(&root, &["run-b".to_string()].into_iter().collect());
+        assert!(!run.exists(), "a run with no record left is swept");
+        assert!(run_dir(&root, "run-b").exists(), "a run with a record is kept");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
