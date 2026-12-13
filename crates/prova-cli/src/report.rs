@@ -124,6 +124,8 @@ pub struct HumanReporter {
     sections: Vec<String>,
     /// Whether anything has printed yet (drives the blank line between file sections).
     printed_any: bool,
+    /// `t:attach` copies by leaf path, held until that leaf's `NodeFinished`; a failure prints them under its message.
+    attached: std::collections::HashMap<String, Vec<(String, String)>>,
 }
 
 impl HumanReporter {
@@ -135,6 +137,7 @@ impl HumanReporter {
             failures: Vec::new(),
             sections: Vec::new(),
             printed_any: false,
+            attached: std::collections::HashMap::new(),
         }
     }
 
@@ -437,6 +440,7 @@ impl HumanReporter {
         // `:line` only — the file is the section header above.
         let line_col = line.map(|l| format!("  {DIM}:{l}{DIM:#}")).unwrap_or_default();
         let location = self.location(file, line);
+        let attached = self.attached.remove(path).unwrap_or_default();
         let out = &mut self.out;
         match outcome {
             Outcome::Passed => {
@@ -456,6 +460,9 @@ impl HumanReporter {
                 let _ = writeln!(out, "{indent}{FAIL}FAIL{FAIL:#}  {leaf}  {DIM}({}){DIM:#}{line_col}", dur(duration));
                 if let Some(m) = message {
                     write_message(out, &format!("{indent}      "), m);
+                }
+                for (name, file) in &attached {
+                    let _ = writeln!(out, "{indent}      {DIM}attached: {name} → {file}{DIM:#}");
                 }
                 self.failures.push(Recap { path: path.to_string(), message: message.map(str::to_string), location });
             }
@@ -573,6 +580,9 @@ impl Reporter for HumanReporter {
                 path, outcome, duration, assertions, message, file, line, promise_reason, ..
             } => self.node_finished(path, *outcome, *duration, *assertions, *message, *file, *line, *promise_reason),
             Event::RunFinished { summary } => self.run_finished(summary),
+            Event::Attached { path, name, file } => {
+                self.attached.entry((*path).to_string()).or_default().push(((*name).to_string(), (*file).to_string()));
+            }
             _ => {}
         }
     }

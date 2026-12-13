@@ -986,6 +986,7 @@ fn build_reporter(cli: &Cli, env: &RunEnv, home: &Option<Home>) -> Result<Failur
         flakes: crate::flakes::Watch::inert(),
         build_dir: None,
         claims: std::collections::BTreeMap::new(),
+        attached: std::collections::HashMap::new(),
     })
 }
 
@@ -1383,7 +1384,7 @@ fn run_with(cli_args: Vec<String>, plant: Option<crate::plant::PlantRun>) -> Exi
     // Remembered before the reporter takes `format`: the attention section prints only on the
     // console — the JSON/TAP streams are the evidence account and never carry reminders.
     let is_console = matches!(env.env.format, Format::Console);
-    let reporter = match build_reporter(&cli, &env, &home) {
+    let mut reporter = match build_reporter(&cli, &env, &home) {
         Ok(r) => r,
         Err(code) => return code,
     };
@@ -1399,10 +1400,10 @@ fn run_with(cli_args: Vec<String>, plant: Option<crate::plant::PlantRun>) -> Exi
         snapshots: snapshot_registry,
     };
 
-    let mut reporter = reporter;
     reporter.build_dir = lease.dir();
     reporter.journal = open_journal(journal_plan.as_ref(), &home, config.local_render_registry());
     reporter.flakes = journaling::flake_watch(journal_plan.as_ref(), &cli, &accounts.deputed);
+    journaling::name_untreed_run(&mut config, &reporter.flakes);
     let outcome = run_suites(&suites, &mut reporter, &config);
     // The run is over, so the run-wide instances are reaped here — before the summary, because a
     // teardown that takes a minute must not look like a hung reporter, and after every suite,

@@ -857,6 +857,8 @@ struct FailureRecorder {
     pub(crate) build_dir: Option<String>,
     /// Each claim a leaf spoke for by its `claim:<id>` tag: claim id → the leaves' record keys (R m/83596).
     claims: std::collections::BTreeMap<String, Vec<String>>,
+    /// `t:attach` copies by leaf path, held until that leaf's `NodeFinished`; a failure's record names them.
+    attached: std::collections::HashMap<String, Vec<prova_core::ledger::Attachment>>,
 }
 
 impl FailureRecorder {
@@ -885,6 +887,10 @@ impl Reporter for FailureRecorder {
         if let prova_core::Event::NodeReused { path, file, tags, .. } = event {
             self.speaks_for(&record::qualified(path, *file), tags);
         }
+        if let prova_core::Event::Attached { path, name, file } = event {
+            let attachment = prova_core::ledger::Attachment { name: (*name).to_string(), file: (*file).to_string() };
+            self.attached.entry((*path).to_string()).or_default().push(attachment);
+        }
         if let prova_core::Event::NodeFinished { path, outcome, message, file, line, infra, tags, .. } = event {
             // `--last-failed` re-selects with `--node`, which matches the raw path; the record is
             // keyed on the file-qualified one, so two files' same-named tests stay distinct.
@@ -905,6 +911,7 @@ impl Reporter for FailureRecorder {
                     row.cause = cause.map(str::to_owned);
                     let mut words = prova_core::ledger::Failure::new(message.unwrap_or("failed"), *line, cause);
                     words.infra_kind = infra.and_then(|i| i.kind.clone());
+                    words.attachments = self.attached.remove(*path).unwrap_or_default();
                     self.failures.insert(key.clone(), words);
                     self.failed.push(path.to_string());
                     self.executed.insert(key, record::Executed::Failed);
