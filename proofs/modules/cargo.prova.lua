@@ -578,6 +578,105 @@ prova.test("cargo.conduct's build bound: " .. case.case, {
 end)
 end
 
+--- A program the build just made runs once before any test starts it (cargo.configure's `first_run`): macOS examines an
+--- unsigned program the first time it runs, for 16 to 19 s where it was seen, and two tests starting a server met that
+--- inside their own 20 s bound. The stand-in cargo builds a program that is slow only on its first run, and its run
+--- phase is the test: it fails when it is the one to meet that first run. Seen red with no first run, with one taken
+--- under the hold, and with a refusal to start read as the change's.
+local FIRST_RUN = [=[
+local cargo = require("prova.cargo")
+local e = os.getenv
+local first = e("PROVA_TEST_FIRST")
+cargo.configure{
+  hold = e("PROVA_TEST_HOLD") ~= "" and { e("PROVA_TEST_HOLD"), "--" } or {},
+  first_run = first == "argv" and { { "demod", "help" } } or first ~= "" and { first } or {},
+  first_run_within = e("PROVA_TEST_WITHIN"),
+}
+prova.test("the leg", function(t)
+  local r = cargo.conduct({ e("PROVA_TEST_STUB"), "nextest", "run", "--profile", "ci", e("PROVA_TEST_ARG") },
+    { timeout = "60s", env = { CARGO_TARGET_DIR = e("PROVA_TEST_TARGET") } })
+  t:expect(r.code, "the run: " .. r.stdout):equals(0)
+end)
+]=]
+
+for _, case in ipairs({
+  { case = "it has run before the tests, and outside the hold", first = "demod",
+    log = "build\ndemod --version\nheld\ntest\n" },
+  { case = "with no hold too", first = "demod", unheld = true, log = "build\ndemod --version\ntest\n" },
+  { case = "by its own argv", first = "argv", log = "build\ndemod help\nheld\ntest\n" },
+  { case = "from the directory of the run's own cargo profile", first = "demod", arg = "--release", dir = "release",
+    log = "build\ndemod --version\nheld\ntest\n" },
+  { case = "one that refuses the argument has still run", first = "demod", exits = 2,
+    log = "build\ndemod --version\nheld\ntest\n" },
+  { case = "with none named, the tests meet the first run", first = "", red = "the first run was the test's" },
+  { case = "one the host won't start in time is the host's, and no test runs", first = "demod", within = "1s", slow = 30,
+    red = "hadn't let demod start and finish within 1s", infra = true, log = "build\ndemod --version\n" },
+  { case = "a name the build didn't make is refused", first = "other", red = "first_run names other", log = "build\n" },
+}) do
+prova.test("a freshly built program's first run: " .. case.case, {
+  requires = { "sh" },
+  covers = "docs/plans/module-proofs.md#2-the-adapter-answers-one-question",
+  timeout = "120s",
+}, function(t)
+  local root = t:tempdir() .. "/leg"
+  fs.mkdir(root .. "/proofs")
+  fs.write(root .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(root .. "/proofs/ut_test.lua", FIRST_RUN)
+  local dir = t:tempdir()
+  local stub, hold, log, target = dir .. "/cargo", dir .. "/hold", dir .. "/order.log", dir .. "/target"
+  local out = target .. "/" .. (case.dir or "debug")
+  fs.mkdir(out)
+  -- The stand-in cargo answers nextest alone: prova asks it for `metadata` too, which is no build and no run.
+  -- Logs its start, then is slow once: `$0.ran` says the first run is over.
+  fs.write(dir .. "/demod", string.format('#!/bin/sh\necho "demod $*" >> %q\n[ -f "$0.ran" ] || { sleep %d; : > "$0.ran"; }\nexit %d\n',
+    log, case.slow or 0, case.exits or 0))
+  fs.write(stub, string.format('#!/bin/sh\n[ "$1" = nextest ] || exit 0\nfor a in "$@"; do [ "$a" = --no-run ] && { echo build >> %q; cp %q %q; exit 0; }; done\n'
+    .. 'echo test >> %q\n[ -f %q ] || { echo "the first run was the test\'s"; exit 1; }\n',
+    log, dir .. "/demod", out .. "/demod", log, out .. "/demod.ran"))
+  fs.write(hold, string.format('#!/bin/sh\necho held >> %q\n[ "$1" = -- ] && shift\nexec "$@"\n', log))
+  shell.run({ "chmod", "+x", stub, hold, dir .. "/demod" }, { check = true })
+  local r = run(root, "--format json", { PROVA_TEST_HOLD = case.unheld and "" or hold, PROVA_TEST_STUB = stub,
+    PROVA_TEST_TARGET = target, PROVA_TEST_FIRST = case.first, PROVA_TEST_WITHIN = case.within or "30s",
+    PROVA_TEST_ARG = case.arg or "--workspace" })
+  t:expect(r.code == 0, "green only with nothing to say:\n" .. r.stdout):equals(case.red == nil)
+  if case.red then t:expect(r.stdout, "said by its cause"):contains(case.red) end
+  t:expect(r.stdout:find('"cause":"infra"', 1, true) ~= nil, "infra only when the host is the cause"):equals(case.infra == true)
+  if case.log then t:expect(fs.read(log), "in this order, each once"):equals(case.log) end
+end)
+end
+
+-- A proof that starts a built program itself builds through cargo.build, which readies it the same way.
+prova.test("a freshly built program's first run: cargo.build takes it too", { requires = { "sh" }, timeout = "120s" }, function(t)
+  local root, bin = t:tempdir("leg"), t:tempdir("bin")
+  local log = bin .. "/order.log"
+  fs.mkdir(root .. "/proofs")
+  fs.write(root .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(root .. "/proofs/boot_test.lua", [=[
+local cargo = require("prova.cargo")
+cargo.configure{ first_run = { "demod" } }
+prova.test("the boot", function(t) t:expect(cargo.build().code):equals(0) end)
+]=])
+  fs.write(bin .. "/demod", string.format('#!/bin/sh\necho "demod $*" >> %q\n', log))
+  fs.write(bin .. "/cargo", string.format('#!/bin/sh\n[ "$1" = build ] || exit 0\necho build >> %q\n'
+    .. 'd="${CARGO_TARGET_DIR:-target}/debug"\nmkdir -p "$d" && cp %q "$d/demod"\n', log, bin .. "/demod"))
+  shell.run({ "chmod", "+x", bin .. "/cargo", bin .. "/demod" }, { check = true })
+  local r = run(root, "", { PATH = bin .. ":" .. os.getenv("PATH"), CARGO_TARGET_DIR = root .. "/target" })
+  t:expect(r.code, "the boot passes:\n" .. r.stdout):equals(0)
+  t:expect(fs.read(log), "built, then run once"):equals("build\ndemod --version\n")
+end)
+
+prova.test("cargo.configure refuses a first_run that names no program", function(t)
+  for said, body in pairs({
+    ["entry 1 is neither"] = "first_run = { 3 }",
+    ["first_run is a list"] = 'first_run = "demod"',
+    ["first_run_within is a bound"] = 'first_run_within = "soon"',
+  }) do
+    local r = shell.run({ prova.bin, "eval", 'require("prova.cargo").configure{ ' .. body .. " }" })
+    t:expect(r.code, body .. " is refused"):never():equals(0)
+    t:expect(r.stderr .. r.stdout, body):contains(said)
+  end
+end)
+
 --- A per-call hold (J m/80178, G's should no-swarm-no-slot): `extra.hold` is this call's hold in place of the configured
 --- one, `{}` for none. In a file whose deputy is held, a leg that runs no swarm holds nothing, since slots are the gate's
 --- bottleneck. A stand-in cargo answers both phases; the configured hold and another each log what they're handed.
