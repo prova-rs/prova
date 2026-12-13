@@ -10,7 +10,7 @@ mod kernel;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use prova_core::layout::SystemLayout;
 use prova_core::ledger::claims::Page;
@@ -19,12 +19,15 @@ use crate::home::Home;
 use crate::manifest::{Manifest, SpecSource};
 use crate::plant::journal::{sha256_hex, write_whole};
 use crate::spec_sources::Unread;
-use kernel::{Answer, Asked, Miss, Reading, Step};
+use kernel::{Answer, Asked, Held, Miss, Reading, Step};
 
 /// The pins files this build reads.
 const SCHEMA: i64 = 1;
 /// How long one `fetch` command has to answer with a page.
 const FETCH_WITHIN: Duration = Duration::from_secs(30);
+/// How long one verb spends on checking the versions of pages whose bytes it has, all of them together: a place that
+/// doesn't answer costs a verb this once, never once a page.
+const CHECKS_WITHIN: Duration = Duration::from_secs(30);
 
 /// One page's line in a pins file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,8 +156,9 @@ pub(crate) fn pages(home: &Home, manifest: &Manifest) -> Result<Vec<Page>, Unrea
     let pinned = pinned(root, manifest)?;
     let cache = Cache::of_this_host()?;
     let mut out = Vec::new();
+    let mut checks = Checks::default();
     for (pin, fetch) in &pinned {
-        let bytes = read(&cache, pin, fetch, root)?;
+        let bytes = read(&cache, pin, fetch, root, &mut checks)?;
         if std::fs::read(root.join(&pin.address)).is_ok_and(|file| file != bytes) {
             return Err(Unread::red(format!(
                 "{pin}: the file {} is still here and isn't what its pin names: the page is the source, so write the \
@@ -171,40 +175,74 @@ pub(crate) fn pages(home: &Home, manifest: &Manifest) -> Result<Vec<Page>, Unrea
     Ok(out)
 }
 
-/// `pin`'s bytes: the cache's, or the first place that has them.
-fn read(cache: &Cache, pin: &Pin, fetch: &[Vec<String>], root: &Path) -> Result<Vec<u8>, Unread> {
-    if let Some(held) = cache.get(&pin.sha256) {
-        return Ok(held);
+/// The time one verb's version checks share, begun by the first.
+#[derive(Default)]
+struct Checks {
+    until: Option<Instant>,
+}
+
+impl Checks {
+    fn left(&mut self) -> Duration {
+        let until = *self.until.get_or_insert_with(|| Instant::now() + CHECKS_WITHIN);
+        until.saturating_duration_since(Instant::now()).min(FETCH_WITHIN)
     }
+}
+
+/// `pin`'s bytes: the cache's, or the first place that has them. A pin that says its page and version is checked
+/// against a place that keeps them by version, once on this host: the cache remembers it.
+fn read(cache: &Cache, pin: &Pin, fetch: &[Vec<String>], root: &Path, checks: &mut Checks) -> Result<Vec<u8>, Unread> {
+    let mut page = cache.get(&pin.sha256);
+    let held = match &page {
+        None => Held::Nothing,
+        Some(_) if cache.checked(pin) => Held::Checked,
+        Some(_) => Held::Bytes,
+    };
     // A place asked by version can be asked only for a pin that says its page and version.
     let asked: Vec<(&Vec<String>, Asked)> = fetch
         .iter()
         .filter_map(|c| how(c).ok().map(|asked| (c, asked)))
         .filter(|(_, asked)| *asked == Asked::Digest || pin.version.is_some())
         .collect();
-    let (mut reading, mut step) = Reading::begin(&pin.sha256, asked.iter().map(|(_, a)| *a).collect());
-    let mut bytes = Vec::new();
+    let (mut reading, mut step) = Reading::begin(&pin.sha256, asked.iter().map(|(_, a)| *a).collect(), held);
     loop {
         match step {
             Step::Ask(at) => {
-                let answer = match run(asked[at].0, pin, root) {
+                let within = if reading.in_hand() { checks.left() } else { FETCH_WITHIN };
+                let answer = match run(asked[at].0, pin, root, within) {
                     Ok(answered) => {
                         let sha256 = sha256_hex(&answered);
-                        bytes = answered;
+                        if sha256 == pin.sha256 {
+                            page = Some(answered);
+                        }
                         Answer::Bytes { sha256 }
                     }
                     Err(why) => Answer::Nothing { why },
                 };
                 step = reading.answered(answer);
             }
-            Step::Use => {
+            Step::Use { checked } => {
                 for line in said(&asked, reading.misses()) {
                     eprintln!("prova: {pin}: {line}");
                 }
-                if let Err(why) = cache.put(&pin.sha256, &bytes) {
-                    eprintln!("prova: {pin} was read, and not kept in {}: {why}", cache.dir.display());
+                if !checked && asked.iter().any(|(_, how)| *how == Asked::Version) {
+                    eprintln!(
+                        "prova: {pin}: its bytes are the pinned ones; that they are this version's wasn't checked"
+                    );
                 }
-                return Ok(bytes);
+                let Some(page) = page else {
+                    return Err(Unread::infra(format!("{pin}: read, and its bytes are not at hand: a fault in prova")));
+                };
+                if held == Held::Nothing {
+                    if let Err(why) = cache.put(&pin.sha256, &page) {
+                        eprintln!("prova: {pin} was read, and not kept in {}: {why}", cache.dir.display());
+                    }
+                }
+                if checked && held != Held::Checked {
+                    if let Err(why) = cache.put_checked(pin) {
+                        eprintln!("prova: {pin}: its version was checked, and that isn't kept: {why}");
+                    }
+                }
+                return Ok(page);
             }
             Step::Wrong { by, sha256 } => {
                 return Err(Unread::red(format!(
@@ -228,24 +266,30 @@ fn read(cache: &Cache, pin: &Pin, fetch: &[Vec<String>], root: &Path) -> Result<
 }
 
 /// What each place asked gave, in words.
-fn said(asked: &[(&Vec<String>, Asked)], misses: &[Miss]) -> Vec<String> {
-    let one = |((command, _), miss): (&(&Vec<String>, Asked), &Miss)| match miss {
-        Miss::Nothing(why) => format!("`{}`: {why}", command.join(" ")),
-        Miss::Damaged(sha256) => {
-            format!("`{}` answered other bytes (sha256 {}): that store is damaged", command.join(" "), short(sha256))
+fn said(asked: &[(&Vec<String>, Asked)], misses: &[(usize, Miss)]) -> Vec<String> {
+    let one = |(at, miss): &(usize, Miss)| {
+        let command = asked[*at].0.join(" ");
+        match miss {
+            Miss::Nothing(why) => format!("`{command}`: {why}"),
+            Miss::Damaged(sha256) => {
+                format!("`{command}` answered other bytes (sha256 {}): that store is damaged", short(sha256))
+            }
         }
     };
-    asked.iter().zip(misses).map(one).collect()
+    misses.iter().map(one).collect()
 }
 
-/// Ask one place, with `pin`'s words in `command`'s arguments. No shell reads them.
-fn run(command: &[String], pin: &Pin, root: &Path) -> Result<Vec<u8>, String> {
+/// Ask one place, `within` its bound, with `pin`'s words in `command`'s arguments. No shell reads them.
+fn run(command: &[String], pin: &Pin, root: &Path, within: Duration) -> Result<Vec<u8>, String> {
+    if within.is_zero() {
+        return Err(format!("not asked: this verb's {CHECKS_WITHIN:?} for checking versions ran out"));
+    }
     let (page, version) = pin.version.clone().unwrap_or_default();
     let fill =
         |arg: &String| arg.replace("{sha256}", &pin.sha256).replace("{page}", &page).replace("{version}", &version);
     let mut args = command.iter().map(fill);
     let program = args.next().ok_or("it names no program")?;
-    let bytes = crate::bounded::output(Command::new(program).args(args).current_dir(root), None, FETCH_WITHIN)?;
+    let bytes = crate::bounded::output(Command::new(program).args(args).current_dir(root), None, within)?;
     if bytes.is_empty() {
         return Err("it answered nothing, and said it had".into());
     }
@@ -276,6 +320,24 @@ impl Cache {
         let path = self.path(sha256);
         write_whole(&path, &self.dir.join(format!("{sha256}.{}.tmp", std::process::id())), bytes, Some(0o444))?;
         Ok(path)
+    }
+
+    /// The mark that a place gave these bytes for this page and version. Its name is all it says, and it only ever
+    /// vouches: no mark means ask, so a pin is never wrong by what this cache remembers.
+    fn mark(&self, pin: &Pin) -> Option<PathBuf> {
+        let (page, version) = pin.version.as_ref()?;
+        let of = sha256_hex(format!("{page}\0{version}").as_bytes());
+        Some(self.dir.join(format!("{}.{}.checked", pin.sha256, short(&of))))
+    }
+
+    fn checked(&self, pin: &Pin) -> bool {
+        self.mark(pin).is_some_and(|mark| mark.exists())
+    }
+
+    fn put_checked(&self, pin: &Pin) -> std::io::Result<()> {
+        let Some(mark) = self.mark(pin) else { return Ok(()) };
+        let tmp = mark.with_extension(format!("{}.tmp", std::process::id()));
+        write_whole(&mark, &tmp, &[], Some(0o444))
     }
 }
 
@@ -352,7 +414,7 @@ pub(crate) fn fetch_subcommand(args: &[String]) -> std::process::ExitCode {
         }
         let cache = Cache::of_this_host()?;
         let pin = Pin { address: "the page asked for".into(), sha256, version };
-        let bytes = read(&cache, &pin, &fetch, &home.dir)?;
+        let bytes = read(&cache, &pin, &fetch, &home.dir, &mut Checks::default())?;
         let path = cache.path(&pin.sha256);
         // Read but not kept (a full disk): there is no path to hand out.
         if cache.get(&pin.sha256).is_none() {
