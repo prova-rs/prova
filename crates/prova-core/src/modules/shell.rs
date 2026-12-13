@@ -272,6 +272,9 @@ struct Process {
     // Held while the process runs; dropped when it is stopped or reaped, so prova's own death
     // sweeps a still-live spawn (docs/design/verifiers.md#conduct-lease-survives-prova-death).
     lease: Option<crate::lease::Lease>,
+    // The exit code once the process ended on its own, however that was learned: `running()` reaps
+    // it too, and a later `wait()` still answers it. None while it runs, or when a signal ended it.
+    exited: Option<i32>,
 }
 
 /// Cap for a spawned process's captured output. Old bytes drop first.
@@ -350,7 +353,8 @@ impl UserData for Process {
             }
             Ok(())
         });
-        // Wait for exit; returns the exit code (or nil if killed by a signal / already reaped).
+        // Wait for exit; returns the exit code, as often as it is asked (nil if a signal ended it, or
+        // `stop` did).
         methods.add_async_method_mut("wait", |_, mut this, ()| async move {
             match this.child.take() {
                 Some(mut child) => {
@@ -359,15 +363,23 @@ impl UserData for Process {
                         .await
                         .map_err(|e| mlua::Error::RuntimeError(format!("process wait failed: {e}")))?;
                     this.lease.take(); // exited on its own — nothing left to sweep
-                    Ok(status.code())
+                    this.exited = status.code();
+                    Ok(this.exited)
                 }
-                None => Ok(None),
+                None => Ok(this.exited),
             }
         });
-        // Is the process still running? Reaps it if it has already exited.
+        // Is the process still running? Reaps it if it has already exited, keeping its code for `wait`.
         methods.add_method_mut("running", |_, this, ()| {
             let running = match &mut this.child {
-                Some(child) => matches!(child.try_wait(), Ok(None)),
+                Some(child) => match child.try_wait() {
+                    Ok(None) => true,
+                    Ok(Some(status)) => {
+                        this.exited = status.code();
+                        false
+                    }
+                    Err(_) => false,
+                },
                 None => false,
             };
             if !running {
@@ -938,7 +950,7 @@ pub(crate) fn make_shell(lua: &Lua, progress: &Arc<dyn Progress>) -> mlua::Resul
             if let Some(err) = child.stderr.take() {
                 spawn_output_reader(err, output.clone());
             }
-            lua.create_userdata(Process { child: Some(child), pid, output, lease })
+            lua.create_userdata(Process { child: Some(child), pid, output, lease, exited: None })
         })?,
     )?;
 

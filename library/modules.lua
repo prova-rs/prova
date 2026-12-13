@@ -144,7 +144,7 @@ local Process = {}
 --- Kill the process — and on unix its whole process group, so a booted app's workers die with
 --- it (docs/design/verifiers.md#conduct-process-group-reaping) — then reap it. Idempotent.
 function Process:stop() end
---- Wait for the process to exit; returns its exit code (or nil if signalled / already reaped).
+--- Wait for the process to exit; returns its exit code, also after `running()` saw it end (nil if a signal or `stop` ended it).
 ---@return integer|nil
 function Process:wait() end
 --- Whether the process is still running (reaps it if it has already exited).
