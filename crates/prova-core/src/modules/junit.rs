@@ -932,7 +932,7 @@ fn merge_accounts(prior: Vec<Case>, rerun: Vec<Case>, reused_from: &str) -> Stri
 
 /// Render cases as one JUnit document, grouped into suites in first-seen order.
 fn render_account(cases: &[Case]) -> String {
-    use quick_xml::escape::escape;
+    use crate::model::xml_escape as escape;
     let mut suites: Vec<(&str, Vec<&Case>)> = Vec::new();
     for c in cases {
         match suites.iter_mut().find(|(s, _)| *s == c.suite) {

@@ -29,7 +29,8 @@ every JUnit reader shows as a case's output, so a red case on a dashboard shows 
 when it failed, a test its bound stopped included. A test that logged nothing writes none, and a quiet pass
 stays a bare `<testcase/>`. The lines are redacted wherever they go, the JSON stream's `log` event too, and
 bounded: the first 100 and the last 100 are kept, with how many were left out between, and a line is cut at
-2000 characters.
+2000 characters. A character XML cannot hold (an ANSI colour's ESC) is written as its control picture (`␛`),
+so one coloured line never leaves a report no reader opens.
 
 ## The record names its commit
 

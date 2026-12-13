@@ -131,6 +131,29 @@ end)
   t:expect(xml, "never the line whole"):never():contains(string.rep("x", 2001))
 end)
 
+prova.test("a control character in a log line or a message leaves the JUnit readable, shown as its control picture", {
+  covers = "docs/design/gate-signals.md#junit-system-out",
+}, function(t)
+  local root = project(t, [[
+prova.test("coloured", function(t) t:log("\27[31mred\27[0m and a bell\7") t:expect(1):equals(1) end)
+prova.test("coloured red", function(t) error("\27[31mboom\27[0m") end)
+]])
+  local junit_path = root .. "/report.xml"
+  local e = {}
+  for k, v in pairs(QUIET) do e[k] = v end
+  local r = shell.run({ prova.bin, "--junit", junit_path }, { cwd = root, env = e, merge_stderr = true, timeout = "120s" })
+  t:expect(r.code, r.stdout):equals(1)
+  local xml = fs.read(junit_path)
+  t:expect(xml, "the log line, its ESC and BEL shown"):contains("<system-out>␛[31mred␛[0m and a bell␇</system-out>")
+  t:expect(xml, "never a raw ESC"):never():contains("\27")
+  -- Read back the reader's way: the whole report opens, every case in it.
+  local ok, report = pcall(junit.load, junit_path)
+  t:expect(ok, tostring(report)):equals(true)
+  t:expect(report.total):equals(2)
+  t:expect(report.passed):equals(1)
+  t:expect(report.failed):equals(1)
+end)
+
 prova.test("the record names the commit: a pull request's head, else GITHUB_SHA", {
   covers = "docs/design/gate-signals.md#record-commit",
 }, function(t)

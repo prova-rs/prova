@@ -774,7 +774,12 @@ fn split_classname(path: &str, fallback: &str) -> (String, String) {
 
 /// Escape the five XML predefined entities, so a test name or failure message with `<`, `&`, or a
 /// quote can't corrupt the document.
-fn xml_escape(s: &str) -> String {
+///
+/// A character XML 1.0 cannot hold is written as a visible stand-in, never passed through: one ANSI colour in a
+/// message or a `ctx:log` line would otherwise leave a file no XML parser opens, every case in it lost. A C0 control
+/// but tab, newline and return becomes its Unicode control picture (ESC is `␛`); the noncharacters U+FFFE and U+FFFF
+/// become U+FFFD.
+pub(crate) fn xml_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -783,6 +788,9 @@ fn xml_escape(s: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
+            '\t' | '\n' | '\r' => out.push(c),
+            c if (c as u32) < 0x20 => out.push(char::from_u32(0x2400 + c as u32).unwrap_or('\u{FFFD}')),
+            '\u{FFFE}' | '\u{FFFF}' => out.push('\u{FFFD}'),
             _ => out.push(c),
         }
     }
@@ -1169,6 +1177,16 @@ mod tests {
             dep_info_elsewhere: None,
         };
         reporter.event(&Event::RunFinished { summary: &summary });
+    }
+
+    /// What XML 1.0 cannot hold is written as a visible stand-in; tab, newline and return pass, and the five specials
+    /// are entities.
+    #[test]
+    fn xml_escape_writes_what_xml_cannot_hold_as_a_stand_in() {
+        assert_eq!(xml_escape("\u{1b}[31mx\u{1b}[0m\u{7}\u{0}"), "␛[31mx␛[0m␇␀");
+        assert_eq!(xml_escape("a\tb\nc\rd"), "a\tb\nc\rd");
+        assert_eq!(xml_escape("\u{FFFE}\u{FFFF}"), "\u{FFFD}\u{FFFD}");
+        assert_eq!(xml_escape("<&>\"'"), "&lt;&amp;&gt;&quot;&apos;");
     }
 
     /// A failure `prova.infra` raised is JUnit's `<error>`, typed by its kind, and counted in `errors`, not

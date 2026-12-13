@@ -271,7 +271,6 @@ async fn drive_bounded(
     }
 }
 
-/// Returns the test's own node, plus a `⟶ teardown` node per teardown failure (usually none).
 /// A test that failed before its body could end (no context, or a bound fired): red with `message`, keeping what
 /// its record holds so far, its assertions and its `ctx:log` lines (a test that hung is when they matter most).
 fn failed_early(
@@ -299,6 +298,7 @@ fn failed_early(
     }
 }
 
+/// Returns the test's own node, plus a `⟶ teardown` node per teardown failure (usually none).
 pub(super) async fn run_one(
     lua: &Lua,
     item: &PlanItem,
