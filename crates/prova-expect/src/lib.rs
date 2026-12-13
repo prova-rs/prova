@@ -141,6 +141,8 @@ pub struct TestRun {
     /// What `t:advise{ family, was, now }` recorded: an advisory measure that moved, reported beside the
     /// test's outcome and never changing it, so a reader (Herald) can act on it by kind, not by words.
     pub advice: Vec<Advice>,
+    /// What `ctx:log(msg)` wrote, in order: reported beside the test's outcome (prova's JUnit `<system-out>`).
+    pub logs: Vec<String>,
     /// Inside `t:expect_all(...)`, a failed assertion is collected here instead of aborting, so the
     /// block reports *every* failure. `soft` is the active flag; `soft_failures` accumulates.
     pub soft: bool,

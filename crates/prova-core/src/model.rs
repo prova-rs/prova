@@ -435,6 +435,13 @@ pub enum Event<'a> {
         was: i64,
         now: i64,
     },
+    /// What a test wrote with `ctx:log`, in order, sent just before its `NodeFinished` when it wrote anything. Like
+    /// `Advised`, it changes no verdict: a reader that does not know it ignores it. JUnit writes it as the case's
+    /// `<system-out>`.
+    Logged {
+        path: &'a str,
+        lines: &'a [String],
+    },
     /// A leaf this run carried instead of executing (`--resume`, `--reuse`): its pass stands from the run `from` names.
     /// Sent for each one before anything executes, so a reader of the stream holds every leaf the run answers for. An
     /// event of its own, never a `NodeFinished`: nothing ran here, and a reader that does not know it must not count it
@@ -615,6 +622,7 @@ pub fn event_to_json(event: &Event) -> serde_json::Value {
         Event::Advised { path, family, was, now } => {
             json!({ "type": "advice", "path": path, "family": family, "was": was, "now": now })
         }
+        Event::Logged { path, lines } => json!({ "type": "log", "path": path, "lines": lines }),
         Event::NodeReused { path, from, by_inputs, file, line, tags } => json!({
             "type": "node_reused",
             "path": path,
@@ -707,6 +715,9 @@ struct JUnitCase {
     /// For a failure `prova.infra` raised: its kind (`registry-refused`), or `infra` when it names none. The
     /// environment broke, not an assertion, so it is written as JUnit's `<error>`, never `<failure>`.
     infra: Option<String>,
+    /// What the test wrote with `ctx:log`, in order: the case's `<system-out>`, where every JUnit reader shows a
+    /// case's own output. Empty writes none.
+    logs: Vec<String>,
 }
 
 /// Writes a JUnit XML report — the format Jenkins, GitLab, GitHub Actions, CircleCI, etc. ingest to
@@ -720,12 +731,21 @@ pub struct JUnitReporter<W: Write> {
     /// `<properties>` for the suite (e.g. `prova.version`, `prova.jobs`) — run metadata dashboards
     /// display but the schema has no dedicated attribute for.
     properties: Vec<(String, String)>,
+    /// `Event::Logged` lines by path, held until that leaf's `NodeFinished` takes them.
+    logged: std::collections::HashMap<String, Vec<String>>,
 }
 
 impl<W: Write> JUnitReporter<W> {
     /// `suite_name` names the `<testsuite>` and is the fallback `classname` for top-level leaves.
     pub fn new(writer: W, suite_name: impl Into<String>) -> Self {
-        Self { writer, suite_name: suite_name.into(), cases: Vec::new(), started: None, properties: Vec::new() }
+        Self {
+            writer,
+            suite_name: suite_name.into(),
+            cases: Vec::new(),
+            started: None,
+            properties: Vec::new(),
+            logged: std::collections::HashMap::new(),
+        }
     }
 
     /// Attach `<properties>` entries emitted on the `<testsuite>`.
@@ -769,6 +789,15 @@ fn junit_secs(d: Duration) -> String {
     format!("{:.3}", d.as_secs_f64())
 }
 
+/// Close an open `<testcase>`: its `ctx:log` lines first, as `<system-out>` (after any outcome child, as the schema
+/// orders them), one line each.
+fn close_junit_case<W: Write>(w: &mut W, c: &JUnitCase) {
+    if !c.logs.is_empty() {
+        let _ = writeln!(w, "      <system-out>{}</system-out>", xml_escape(&c.logs.join("\n")));
+    }
+    let _ = writeln!(w, "    </testcase>");
+}
+
 /// Emit one `<testcase>` element. A pass self-closes; every other outcome carries a child:
 /// failures a `<failure>`, skips and open promises a `<skipped>` whose message says why —
 /// dashboards show a promise as not-run-to-success without failing the build.
@@ -787,8 +816,12 @@ fn write_junit_case<W: Write>(w: &mut W, c: &JUnitCase) {
         head.push_str(&format!(" line=\"{line}\""));
     }
     match c.outcome {
-        Outcome::Passed => {
+        Outcome::Passed if c.logs.is_empty() => {
             let _ = writeln!(w, "{head}/>");
+        }
+        Outcome::Passed => {
+            let _ = writeln!(w, "{head}>");
+            close_junit_case(w, c);
         }
         Outcome::Skipped => {
             let _ = writeln!(w, "{head}>");
@@ -800,7 +833,7 @@ fn write_junit_case<W: Write>(w: &mut W, c: &JUnitCase) {
                     let _ = writeln!(w, "      <skipped/>");
                 }
             }
-            let _ = writeln!(w, "    </testcase>");
+            close_junit_case(w, c);
         }
         Outcome::Failed => {
             let _ = writeln!(w, "{head}>");
@@ -830,7 +863,7 @@ fn write_junit_case<W: Write>(w: &mut W, c: &JUnitCase) {
                     let _ = writeln!(w, "      <failure message=\"{}\">{}</failure>", xml_escape(msg), xml_escape(msg));
                 }
             }
-            let _ = writeln!(w, "    </testcase>");
+            close_junit_case(w, c);
         }
         Outcome::Promised => {
             let _ = writeln!(w, "{head}>");
@@ -842,7 +875,7 @@ fn write_junit_case<W: Write>(w: &mut W, c: &JUnitCase) {
                 msg.push_str(&format!(" — {m}"));
             }
             let _ = writeln!(w, "      <skipped message=\"{}\"/>", xml_escape(&msg));
-            let _ = writeln!(w, "    </testcase>");
+            close_junit_case(w, c);
         }
     }
 }
@@ -913,6 +946,9 @@ impl<W: Write> Reporter for JUnitReporter<W> {
             Event::RunStarted => {
                 self.started = Some(std::time::SystemTime::now());
             }
+            Event::Logged { path, lines } => {
+                self.logged.entry((*path).to_string()).or_default().extend(lines.iter().cloned());
+            }
             Event::NodeFinished {
                 path,
                 outcome,
@@ -925,6 +961,7 @@ impl<W: Write> Reporter for JUnitReporter<W> {
                 infra,
                 ..
             } => {
+                let logs = self.logged.remove(*path).unwrap_or_default();
                 let (classname, name) = split_classname(path, &self.suite_name);
                 self.cases.push(JUnitCase {
                     name,
@@ -937,6 +974,7 @@ impl<W: Write> Reporter for JUnitReporter<W> {
                     file: file.map(str::to_string),
                     line: *line,
                     infra: infra.map(|i| i.kind.clone().unwrap_or_else(|| "infra".to_string())),
+                    logs,
                 });
             }
             Event::RunFinished { summary } => {

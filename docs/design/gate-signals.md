@@ -23,6 +23,12 @@ standard shows a broken environment apart from a broken change. Each such case c
 `prova.cause` = `infra`, so prova's own reader (`junit.load`) reads that `<error>` back as infra, its kind
 kept: a nested run's broken environment stays the environment's in the outer run's record.
 
+<!-- claim: junit-system-out -->
+Each case carries what its test wrote with `ctx:log`, in order, as its own `<system-out>`, the element
+every JUnit reader shows as a case's output, so a red case on a dashboard shows what the test was doing
+when it failed, a test its bound stopped included. A test that logged nothing writes none, and a quiet pass
+stays a bare `<testcase/>`.
+
 ## The record names its commit
 
 <!-- claim: record-commit -->

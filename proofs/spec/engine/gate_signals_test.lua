@@ -74,6 +74,36 @@ prova.test("the JUnit report writes an infra failure as <error>, typed by its ki
   end
 end)
 
+prova.test("the JUnit report gives each case its own ctx:log lines as <system-out>, a hung one too, and a silent pass stays bare", {
+  covers = "docs/design/gate-signals.md#junit-system-out",
+}, function(t)
+  local root = project(t, [[
+prova.test("talks", function(t) t:log("seeded 3 rows") t:log("a < b & c") t:expect(1):equals(1) end)
+prova.test("quiet", function(t) t:expect(1):equals(1) end)
+prova.test("breaks", function(t) t:log("asked the api for /orders") t:expect(1):equals(2) end)
+prova.test("hangs", { timeout = "300ms" }, function(t) t:log("waiting on the queue") prova.sleep(5000) end)
+]])
+  local junit_path = root .. "/report.xml"
+  local e = {}
+  for k, v in pairs(QUIET) do e[k] = v end
+  local r = shell.run({ prova.bin, "--junit", junit_path }, { cwd = root, env = e, merge_stderr = true, timeout = "120s" })
+  t:expect(r.code, r.stdout):equals(1)
+  local xml = fs.read(junit_path)
+  t:expect(xml, "a test its bound stopped keeps what it said"):contains("<system-out>waiting on the queue</system-out>")
+  t:expect(xml, "a pass's lines, in order, escaped"):contains("<system-out>seeded 3 rows\na &lt; b &amp; c</system-out>")
+  t:expect(xml, "a silent pass self-closes"):matches('name="quiet"[^>]*/>')
+  t:expect(xml, "each case holds only its own"):never():matches('name="quiet"[^\n]*\n%s*<system%-out>')
+  -- Read back the reader's way: a failed case's captured text carries its own log beside the failure.
+  local report = junit.load(junit_path)
+  for _, c in ipairs(report.cases) do
+    if c.name == "breaks" then
+      t:expect(c.outcome):equals("failed")
+      t:expect(c.output or "", "its log, read back"):contains("asked the api for /orders")
+      t:expect(c.output or "", "and nobody else's"):never():contains("seeded 3 rows")
+    end
+  end
+end)
+
 prova.test("the record names the commit: a pull request's head, else GITHUB_SHA", {
   covers = "docs/design/gate-signals.md#record-commit",
 }, function(t)
