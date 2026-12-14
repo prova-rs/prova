@@ -15,7 +15,7 @@ verdicts come from does not matter:
 |---------------|--------------------------------------------------------------------------------------|
 | `rerun`       | an earlier run of the same lane on this tree failed it; this one passed it            |
 | `resume`      | a `--resume` re-executed a red leaf and it passed, or `junit.merge` replaced a red case with a re-run pass |
-| `junit-retry` | the deputy retried it itself — nextest's `<flakyFailure>`/`<flakyError>`              |
+| `junit-retry` | the deputy retried it itself — its `<flakyFailure>`/`<flakyError>`                    |
 | `stress`      | copies of one `prova stress` run disagreed                                            |
 
 A different tree is a different question: a red on tree A followed by a green on tree B is a fix
@@ -50,6 +50,12 @@ A deputed case is flaky when the deputy says so (`<flakyFailure>` or `<flakyErro
 beside `<rerunFailure>` stayed failed and stays failed), when `junit.merge` replaces a red with a
 re-run pass (the merged case is written `<flakyFailure message=…>` with the property
 `prova.flaky_from=<run>`), or when an earlier run's record on the same tree failed it.
+
+What wrote the account is read from its root, exactly: `<testsuites name="nextest-run">` is nextest's,
+and anything else is a producer prova doesn't know. `junit.merge` writes its own root, so it writes
+the producer on each case (`prova.producer`), and a case's own property is read before its root's: a
+merge of two deputies' accounts stays right case by case. The ledger's `deputed.producer` says it
+(absent when not known), beside the account `file`.
 
 When a prova leaf conducts a deputy and the deputy's case flaked, both are recorded: the leaf
 failed and then passed on the same tree, and so did the case.
@@ -93,7 +99,10 @@ for an unknown class, a flake the ledger doesn't hold, or no `--why`. A reader t
 The tally shouts it — `12 passed, 0 failed, 1 FLAKY, 0 skipped` — and a recap names each flake with
 the run that failed it, the run that passed it, and the line that reproduces it (`prova stress -E
 'binary_id(=…) & test(=…)'` for a nextest case, `prova --node …` for a leaf). The GitHub step
-summary marks a flaky run ⚠️, never ✅.
+summary marks a flaky run ⚠️, never ✅. Of a prova leaf and a nextest case, a flake is said as a
+concurrency defect. Of another deputy's case (a Playwright retry, say), all that is known is that it
+failed and passed on one tree, so that is all that is said, with the case to rerun with its deputy and
+the account it came from: a stress line could not reproduce it. A run with both says each with its own count.
 
 <!-- claim: exit -->
 `--flakes=fail` is the default: a run whose only blemish is a flake exits 1, because a flake is a

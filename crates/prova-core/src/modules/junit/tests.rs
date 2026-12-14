@@ -505,6 +505,22 @@ fn a_merged_flake_round_trips_its_origin() {
     assert_eq!(back[0].flaky_from.as_deref(), Some("run-0"), "the run that conducted the red");
 }
 
+/// The producer is read from the root exactly, written on each merged case, and read there first: a merge of two
+/// deputies' accounts stays right case by case.
+#[test]
+fn a_merge_keeps_each_cases_producer() {
+    let nextest = r#"<testsuites name="nextest-run"><testsuite name="a"><testcase name="t" classname="a"><failure/></testcase></testsuite></testsuites>"#;
+    let other = r#"<testsuites name="nextest-runs"><testsuite name="b"><testcase name="u" classname="b"/></testsuite></testsuites>"#;
+    let (mut p, r) = (slice(nextest, "n.xml"), slice(other, "o.xml"));
+    assert_eq!(p[0].producer.as_deref(), Some("nextest"));
+    assert_eq!(r[0].producer, None, "a name like nextest's is not nextest's");
+    p.extend(r);
+    let back = slice(&merge_accounts(p, Vec::new(), "run-1"), "m.xml");
+    let by: std::collections::BTreeMap<_, _> = back.iter().map(|c| (c.name.as_str(), c.producer.as_deref())).collect();
+    assert_eq!(by["t"], Some("nextest"));
+    assert_eq!(by["u"], None);
+}
+
 #[test]
 fn malformed_xml_is_a_loud_error_never_an_empty_green_report() {
     let mut cases = Vec::new();
