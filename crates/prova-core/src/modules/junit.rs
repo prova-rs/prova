@@ -60,6 +60,8 @@ struct Case {
     /// The case carries prova's own [`CAUSE`] property set to `infra`: a nested prova judged it the environment's,
     /// so its `<error>`, whatever kind it is typed by, reads back as infra when the case closes.
     infra_cause: bool,
+    /// What wrote the account ([`crate::DeputedCase::producer`]): the case's own [`PRODUCER`] property, else its root's.
+    producer: Option<String>,
 }
 
 /// nextest's `type` on an `<error>` for a case it could not execute (its binary gone or unspawnable): the case
@@ -123,6 +125,11 @@ fn apply_run_notes(cases: &mut [Case]) -> usize {
 const REUSED_FROM: &str = "prova.reused_from";
 /// The testcase property that names the run a `flaky` case failed in, written by `junit.merge`.
 const FLAKY_FROM: &str = "prova.flaky_from";
+/// The testcase property naming what wrote a case's account, written by `junit.merge` so a merged account (whose
+/// root is prova's own) still says it case by case.
+const PRODUCER: &str = "prova.producer";
+/// The root `<testsuites name>` nextest writes: read exactly, never guessed from a suite's name.
+const NEXTEST_ROOT: &str = "nextest-run";
 /// The testcase property prova writes beside a failure `prova.infra` raised (value [`INFRA`]), so its own reader
 /// maps that `<error>` back to infra whatever kind types it (`registry-refused`). Public: the run report writes it.
 pub const CAUSE: &str = "prova.cause";
@@ -335,6 +342,7 @@ fn apply_property(case: &mut Case, name: Option<&str>, value: Option<String>) {
     match name {
         Some(REUSED_FROM) => case.reused_from = value,
         Some(FLAKY_FROM) => case.flaky_from = value,
+        Some(PRODUCER) => case.producer = value,
         Some(CAUSE) => case.infra_cause = value.as_deref() == Some(INFRA),
         Some(name) if SKIP_REASONS.contains(&name) && case.skip_reason.is_none() => {
             case.skip_reason = value.filter(|v| !v.trim().is_empty());
@@ -418,8 +426,10 @@ fn parse_document(xml: &str, file: &str, cases: &mut Vec<Case>) -> Result<(), St
     let mut suite_stack: Vec<String> = Vec::new();
     // The case currently open, when <testcase> was not self-closing.
     let mut open: Option<Case> = None;
+    // What wrote the account, from its root `<testsuites name>`: a case's own property comes later and wins.
+    let mut root: Option<String> = None;
 
-    let start_case = |e: &quick_xml::events::BytesStart, suite_stack: &[String]| -> Case {
+    let start_case = |e: &quick_xml::events::BytesStart, suite_stack: &[String], root: &Option<String>| -> Case {
         // `classname` is the case's own suite when present (the common dialect); the enclosing
         // <testsuite name> is the fallback.
         let suite = attr(e, "classname").or_else(|| suite_stack.last().cloned()).unwrap_or_default();
@@ -439,14 +449,16 @@ fn parse_document(xml: &str, file: &str, cases: &mut Vec<Case>) -> Result<(), St
             other_try: None,
             skip_reason: None,
             infra_cause: false,
+            producer: root.clone(),
         }
     };
 
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => match e.name().as_ref() {
+                b"testsuites" => root = producer_of(&e),
                 b"testsuite" => suite_stack.push(attr(&e, "name").unwrap_or_default()),
-                b"testcase" => open = Some(start_case(&e, &suite_stack)),
+                b"testcase" => open = Some(start_case(&e, &suite_stack, &root)),
                 _ => {
                     if let Some(case) = open.as_mut() {
                         apply_element(case, &e);
@@ -454,7 +466,7 @@ fn parse_document(xml: &str, file: &str, cases: &mut Vec<Case>) -> Result<(), St
                 }
             },
             Ok(Event::Empty(e)) => match e.name().as_ref() {
-                b"testcase" => cases.push(start_case(&e, &suite_stack)),
+                b"testcase" => cases.push(start_case(&e, &suite_stack, &root)),
                 _ => {
                     if let Some(case) = open.as_mut() {
                         apply_element(case, &e);
@@ -495,6 +507,11 @@ fn parse_document(xml: &str, file: &str, cases: &mut Vec<Case>) -> Result<(), St
     Ok(())
 }
 
+/// The producer a root `<testsuites>` names: nextest's own name, exactly, or none.
+fn producer_of(e: &quick_xml::events::BytesStart) -> Option<String> {
+    (attr(e, "name").as_deref() == Some(NEXTEST_ROOT)).then(|| crate::ledger::NEXTEST.to_string())
+}
+
 /// Build the report table `junit.load` returns: counts, files (path + mtime), and cases.
 fn report_table(lua: &Lua, files: &[PathBuf], cases: &[Case]) -> mlua::Result<Table> {
     let report = lua.create_table()?;
@@ -533,6 +550,9 @@ fn report_table(lua: &Lua, files: &[PathBuf], cases: &[Case]) -> mlua::Result<Ta
         }
         if let Some(from) = &c.flaky_from {
             row.set("flaky_from", from.as_str())?;
+        }
+        if let Some(producer) = &c.producer {
+            row.set("producer", producer.as_str())?;
         }
         cases_t.set(i + 1, row)?;
     }
@@ -846,6 +866,7 @@ pub(crate) fn make(lua: &Lua, deputed: Option<DeputedRegistry>, accounts: Option
                     file: c.get::<Option<String>>("file")?.unwrap_or_default(),
                     reused_from: c.get("reused_from")?,
                     flaky_from: c.get("flaky_from")?,
+                    producer: c.get("producer")?,
                     output: c.get::<Option<String>>("output")?.map(|o| bounded_tail(&o)),
                     node: crate::engine::running_leaf(),
                 });
@@ -1144,12 +1165,13 @@ fn render_account(cases: &[Case]) -> String {
                 xml.push_str(&format!("      <system-out>{}</system-out>\n", escape(said)));
             }
             let cause = (c.outcome == "infra").then(|| INFRA.to_owned());
-            let props: Vec<String> = [(REUSED_FROM, &c.reused_from), (FLAKY_FROM, &c.flaky_from), (CAUSE, &cause)]
-                .into_iter()
-                .filter_map(|(name, v)| {
-                    v.as_ref().map(|v| format!("<property name=\"{name}\" value=\"{}\"/>", escape(v)))
-                })
-                .collect();
+            let props: Vec<String> =
+                [(REUSED_FROM, &c.reused_from), (FLAKY_FROM, &c.flaky_from), (CAUSE, &cause), (PRODUCER, &c.producer)]
+                    .into_iter()
+                    .filter_map(|(name, v)| {
+                        v.as_ref().map(|v| format!("<property name=\"{name}\" value=\"{}\"/>", escape(v)))
+                    })
+                    .collect();
             if !props.is_empty() {
                 xml.push_str(&format!("      <properties>{}</properties>\n", props.concat()));
             }

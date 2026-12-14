@@ -515,10 +515,16 @@ impl HumanReporter {
             }
         }
         // The flake recap: every flake named, with the run that failed it, the run that passed it,
-        // and the line that reproduces it. A flake is a concurrency defect, never "load" — and
-        // never a plain pass, which is why it is recapped like a failure.
+        // and the line that reproduces it. A flake is a defect, never "load" — and never a plain pass,
+        // which is why it is recapped like a failure. Of another deputy's case, only that it failed and
+        // passed on one tree is known, so the header claims no more when one is among them.
         if !summary.flakes.is_empty() {
-            let _ = writeln!(out, "\n{SKIP}flaky (failed and passed on the same tree — a defect, not load):{SKIP:#}");
+            let header = if summary.flakes.iter().any(prova_core::ledger::FlakeEvent::of_another_deputy) {
+                "flaky (failed and passed on the same tree):"
+            } else {
+                "flaky (failed and passed on the same tree — a defect, not load):"
+            };
+            let _ = writeln!(out, "\n{SKIP}{header}{SKIP:#}");
             for f in &summary.flakes {
                 let _ = writeln!(out, "\n  {SKIP}FLAKY{SKIP:#}  {}  {DIM}({}){DIM:#}", f.test, f.source);
                 // Where the failure came from first, then the failure: it is the earlier run's, never this one's (J m/63537
@@ -569,11 +575,18 @@ fn failed_then_passed(f: &prova_core::ledger::FlakeEvent) -> String {
     format!("failed in {}{at}, passed here in {}", f.failed_run, f.passed_run)
 }
 
-/// The line that reproduces a flake: a nextest-shaped deputed case (suite = binary id) goes to
-/// `prova stress` as an exact filterset; a prova leaf re-runs by node.
+/// The line that reproduces a flake: a case nextest wrote (suite = binary id) goes to `prova stress` as an
+/// exact filterset; another deputy's case is rerun with its deputy, its account named; a prova leaf re-runs by node.
 fn reproduce_line(f: &prova_core::ledger::FlakeEvent) -> String {
     match (&f.deputed, &f.node) {
-        (Some(d), _) => format!("stress: prova stress -E 'binary_id(={}) & test(={})' --copies 32", d.suite, d.name),
+        (Some(d), _) if !f.of_another_deputy() => {
+            format!("stress: prova stress -E 'binary_id(={}) & test(={})' --copies 32", d.suite, d.name)
+        }
+        (Some(d), _) => {
+            let retried = if f.source == "junit-retry" { "the deputy retried it and it passed: " } else { "" };
+            let from = d.file.as_deref().map(|file| format!(" (its account: {file})")).unwrap_or_default();
+            format!("{retried}rerun {} › {} with the deputy{from}", d.suite, d.name)
+        }
         (None, Some(node)) => format!("rerun: prova --node {node:?}"),
         (None, None) => format!("rerun: prova -k {:?}", f.test),
     }

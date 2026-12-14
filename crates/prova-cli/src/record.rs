@@ -546,6 +546,7 @@ mod tests {
             file: "target/junit.xml".into(),
             reused_from: None,
             flaky_from: None,
+            producer: None,
             output: None,
             node: None,
         }]);
@@ -563,6 +564,7 @@ mod tests {
             file: "j.xml".into(),
             reused_from: None,
             flaky_from: None,
+            producer: None,
             output: Some("thread 'red' panicked: the node stopped".into()),
             node: None,
         };
@@ -856,6 +858,8 @@ mod tests {
                 verifier: "junit".into(),
                 suite: "s".into(),
                 name: test.into(),
+                producer: None,
+                file: None,
             }),
             tree: Some("jj:abc".into()),
             binary: "b".into(),

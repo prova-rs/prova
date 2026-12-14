@@ -274,6 +274,24 @@ pub struct DeputedRef {
     pub verifier: String,
     pub suite: String,
     pub name: String,
+    /// What wrote the account ([`crate::DeputedCase::producer`]): `"nextest"`, or absent when prova doesn't know.
+    /// Optional and additive, so an older reader skips it; absent reads as not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub producer: Option<String>,
+    /// The account file the case was read from, when it was read from one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+}
+
+/// [`DeputedRef::producer`] for an account nextest wrote.
+pub const NEXTEST: &str = "nextest";
+
+impl FlakeEvent {
+    /// Whether this flake is a deputed case of a producer prova doesn't know: all that is known of it is that it
+    /// failed and passed on one tree, never that it is a concurrency defect or how to stress it.
+    pub fn of_another_deputy(&self) -> bool {
+        self.deputed.as_ref().is_some_and(|d| d.producer.as_deref() != Some(NEXTEST))
+    }
 }
 
 /// One flake event — a line of `.prova/var/flakes.jsonl` and a row of `Record::flakes`.
