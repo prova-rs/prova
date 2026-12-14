@@ -449,7 +449,38 @@ mod unix {
         }
     }
 
-    /// A stop (SIGINT/SIGTERM/SIGHUP) kills every live copy's group and every burner, then exits 130.
+    /// How long a stop waits for what it killed. SIGKILL can't be refused, so this is only a host too loaded to run
+    /// the deaths; what outlives it is named.
+    const STOP_WITHIN: Duration = Duration::from_secs(10);
+
+    /// Kill every live copy's group and every burner, and wait for each to be gone: an exit that came first left them
+    /// standing a moment longer on a loaded host, for whoever looked next. Answers how many groups there were, and the
+    /// pids that outlived `within`. The guard is held throughout, so no worker starts a copy or tallies a killed one.
+    fn stop_all(live: &Mutex<Live>, burners: &[i32], within: Duration) -> (usize, Vec<i32>) {
+        let mut guard = live.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.stopping = true;
+        guard.groups.iter().for_each(|g| kill_group(*g));
+        burners.iter().for_each(|p| kill_pid(*p));
+        let deadline = Instant::now() + within;
+        let mut left: Vec<(i32, bool)> =
+            guard.groups.iter().map(|g| (*g, true)).chain(burners.iter().map(|p| (*p, false))).collect();
+        loop {
+            left.retain(|(pid, group)| !gone(*pid, *group));
+            if left.is_empty() || Instant::now() >= deadline {
+                return (guard.groups.len(), left.into_iter().map(|(pid, _)| pid).collect());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Reap `pid`, a child of this process, if it has ended, and say whether it's gone: for a group, every member too.
+    fn gone(pid: i32, group: bool) -> bool {
+        // SAFETY: waitpid on this process's own child, never blocking, with no status asked; ECHILD (another thread
+        // reaped it) is gone too. killpg with signal 0 only asks whether the group still has a member.
+        unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) != 0 && (!group || libc::killpg(pid, 0) != 0) }
+    }
+
+    /// A stop (SIGINT/SIGTERM/SIGHUP) kills every live copy's group and every burner, waits for them, then exits 130.
     /// The handler only counts (crate::interrupt); this thread does the killing.
     fn arm_stop(
         live: Arc<Mutex<Live>>,
@@ -461,14 +492,9 @@ mod unix {
         std::thread::spawn(move || {
             while !done.load(Ordering::SeqCst) {
                 if crate::interrupt::raised() {
-                    let mut guard = live.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    guard.stopping = true;
-                    let n = guard.groups.len();
-                    for g in guard.groups.iter() {
-                        kill_group(*g);
-                    }
-                    for p in &pids {
-                        kill_pid(*p);
+                    let (n, left) = stop_all(&live, &pids, STOP_WITHIN);
+                    if !left.is_empty() {
+                        eprintln!("prova stress: killed, and still there after {}s: {left:?}", STOP_WITHIN.as_secs());
                     }
                     let _ = std::fs::remove_dir_all(&tmp_root);
                     println!("stress: stopped by a signal; killed {n} copy group(s) and the burners");
@@ -763,6 +789,26 @@ mod unix {
             assert!(pids.iter().all(|p| unsafe { libc::kill(*p, 0) } == 0), "running");
             stop_burners(&mut b);
             assert!(pids.iter().all(|p| unsafe { libc::kill(*p, 0) } != 0), "gone and reaped");
+        }
+
+        /// A stop returns once what it killed is gone, so nobody who looks after the exit finds it standing (a burner
+        /// "outlived SIGTERM" on a loaded host). A killed child nobody waited for still answers signal 0, so this is
+        /// red on every run without the wait.
+        #[test]
+        fn a_stop_returns_once_everything_it_killed_is_gone() {
+            let burners: Vec<i32> = start_burners(3).iter().map(|c| c.id() as i32).collect();
+            let mut copy =
+                std::process::Command::new("sh").args(["-c", "sleep 300 & wait"]).process_group(0).spawn().unwrap();
+            let group = copy.id() as i32;
+            let live = Mutex::new(Live { groups: HashSet::from([group]), stopping: false });
+            let (groups, left) = stop_all(&live, &burners, Duration::from_secs(30));
+            assert_eq!((groups, left), (1, vec![]));
+            assert!(live.lock().unwrap().stopping, "no copy starts after it");
+            // SAFETY: signal 0 only probes for existence.
+            assert!(burners.iter().all(|p| unsafe { libc::kill(*p, 0) } != 0), "every burner is gone");
+            // SAFETY: as above, for the group.
+            assert!(unsafe { libc::killpg(group, 0) } != 0, "so is the copy's whole group");
+            assert!(copy.wait().is_err(), "and the copy was reaped, so there is none left to wait for");
         }
     }
 }
