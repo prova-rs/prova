@@ -105,6 +105,21 @@ pub fn log_path(home: &Home, name: &str) -> PathBuf {
     var::path(home).join("running").join(format!("{name}.log"))
 }
 
+/// Create `path`, which must not exist, readable and writable by its owner alone on Unix
+/// (docs/design/topologies.md#record-is-the-owners). A record holds the factory's value as it is,
+/// because an attaching run seeds it, and that value may carry a token or a password. The mode is
+/// the create's own, so the bytes are never readable by anyone else, however briefly.
+fn create_private(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+}
+
 /// Write (or overwrite) a topology's record **atomically** — full contents to a temp file in the
 /// same directory, then `rename` over the target.
 ///
@@ -114,13 +129,18 @@ pub fn log_path(home: &Home, name: &str) -> PathBuf {
 /// record does not parse, and an unparseable record used to read as *no record at all* — so the
 /// crash that produced it also hid the holder it belonged to. Rename is atomic on the same
 /// filesystem, so a reader sees either the old record or the new one, never a prefix.
+///
+/// Readable by its owner alone ([`create_private`]): the value may hold a credential.
 pub fn write(home: &Home, record: &Record) -> std::io::Result<()> {
+    use std::io::Write;
     let d = dir(home)?;
     let text = serde_json::to_string_pretty(record).map_err(std::io::Error::other)?;
     // Same directory, so the rename cannot cross a filesystem. The pid keeps concurrent writers
     // (a holder and a supervisor) off each other's temp file.
     let tmp = d.join(format!(".{}.{}.tmp", record.name, std::process::id()));
-    std::fs::write(&tmp, text)?;
+    // One left by a killed writer whose pid was reused keeps its own mode, so it goes first.
+    let _ = std::fs::remove_file(&tmp);
+    create_private(&tmp)?.write_all(text.as_bytes())?;
     match std::fs::rename(&tmp, path(home, &record.name)) {
         Ok(()) => Ok(()),
         Err(e) => {
@@ -142,7 +162,7 @@ pub fn claim(home: &Home, record: &Record) -> std::io::Result<bool> {
     use std::io::Write;
     dir(home)?;
     let text = serde_json::to_string_pretty(record).map_err(std::io::Error::other)?;
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(path(home, &record.name)) {
+    match create_private(&path(home, &record.name)) {
         Ok(mut f) => {
             f.write_all(text.as_bytes())?;
             Ok(true)
@@ -364,6 +384,31 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let home = Home { dir: root.clone(), manifest: root.join("prova.toml") };
         (home, root)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_record_is_its_owners_alone_claimed_or_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let (home, root) = tmp_home("mode");
+        let rec = Record {
+            name: "orders".into(),
+            pid: 4242,
+            started_at: 100,
+            status: Status::Starting,
+            endpoints: vec![],
+            value: serde_json::json!({ "password": "x" }),
+        };
+        let mode = || std::fs::metadata(path(&home, "orders")).unwrap().permissions().mode() & 0o777;
+        assert!(claim(&home, &rec).unwrap());
+        assert_eq!(mode(), 0o600, "claimed");
+        // A temp file an earlier writer left open to everyone never lends the record its mode.
+        let left = dir(&home).unwrap().join(format!(".orders.{}.tmp", std::process::id()));
+        std::fs::write(&left, "{").unwrap();
+        std::fs::set_permissions(&left, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write(&home, &rec).unwrap();
+        assert_eq!(mode(), 0o600, "written");
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]
