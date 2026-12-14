@@ -235,9 +235,16 @@ fn says_nothing(output: &str) -> bool {
     })
 }
 
-/// The first non-empty line of `output`, trimmed.
-fn first_line(output: &str) -> Option<&str> {
-    output.lines().map(str::trim).find(|l| !l.is_empty())
+/// What a terminated case was last waiting on, as its own output says it: the last line a wait wrote as
+/// `awaiting: <what>`, else the last line it printed at all. The harness's own framing says nothing of the
+/// case: `running 1 test`, and `test <name> has been running for over 60 seconds`.
+fn last_said(output: &str) -> Option<String> {
+    let framing = |l: &str| says_nothing(l) || (l.starts_with("test ") && l.contains(" has been running for over "));
+    let lines = || output.lines().map(str::trim).filter(|l| !framing(l));
+    if let Some(wait) = lines().rfind(|l| l.starts_with("awaiting: ")) {
+        return Some(format!("it was {wait}"));
+    }
+    lines().next_back().map(|last| format!("it last printed: {last}"))
 }
 
 /// The label of a case whose failure has a `type` and no panic to name it: nextest's `test timeout` on a
@@ -353,11 +360,11 @@ fn label(case: &mut Case) {
             // A failure of a named kind with no panic (a terminated case) is named by its kind, never
             // by the output's first line.
             // A terminated case is a timeout whatever it printed first (D m/13309): its kind leads, and the
-            // output's first line, when it says something, follows as context.
+            // last thing its output says follows, since a wait that never ended is named where it stopped.
             (None, Some(kind)) if case.message.is_none() && kind.contains("timeout") => {
                 let label = kind_label(kind, case.time_ms);
-                Some(match first_line(&case.output).filter(|_| !says_nothing(&case.output)) {
-                    Some(first) => capped(format!("{label}; it first printed: {first}")),
+                Some(match last_said(&case.output) {
+                    Some(last) => capped(format!("{label}; {last}")),
                     None => label,
                 })
             }
@@ -1258,7 +1265,7 @@ the Ask never parked</system-out>
         parse_document(xml, "nextest.xml", &mut cases).unwrap();
         assert_eq!(
             cases[0].message.as_deref(),
-            Some("test timeout: terminated after 180.0 s, with no panic (a wait that never ended)")
+            Some("test timeout: terminated after 180.0 s, with no panic (a wait that never ended); it last printed: INFO cos_daemon::state: session created")
         );
         assert_eq!(cases[1].message.as_deref(), Some("panicked at a.rs:3:4: the Ask never parked"));
         assert_eq!(cases[2].message.as_deref(), Some("AssertionError: 1 != 2"));
@@ -1271,8 +1278,30 @@ the Ask never parked</system-out>
         parse_document(logged, "nextest.xml", &mut more).unwrap();
         assert_eq!(
             more[0].message.as_deref(),
-            Some("test timeout: terminated after 180.0 s, with no panic (a wait that never ended); it first printed: INFO booted the daemon")
+            Some("test timeout: terminated after 180.0 s, with no panic (a wait that never ended); it last printed: INFO booted the daemon")
         );
+        // A Rust case opens with the harness's line, and its wait says on each wake what it waits for: the last one
+        // said is where it hung, whatever was logged after it.
+        let waiting = r#"<testsuites><testsuite name="s">
+          <testcase name="hung" classname="s" time="600.0"><failure type="test timeout"/>
+            <system-out>running 1 test
+test hung has been running for over 60 seconds</system-out>
+            <system-err>awaiting: the node serving; saw "starting"
+awaiting: the node serving; saw "electing"
+INFO a later log line</system-err>
+          </testcase>
+          <testcase name="silent" classname="s" time="600.0"><failure type="test timeout"/>
+            <system-out>running 1 test
+test silent has been running for over 60 seconds</system-out>
+          </testcase></testsuite></testsuites>"#;
+        let mut hung = Vec::new();
+        parse_document(waiting, "nextest.xml", &mut hung).unwrap();
+        let bare = "test timeout: terminated after 600.0 s, with no panic (a wait that never ended)";
+        assert_eq!(
+            hung[0].message.as_deref(),
+            Some(format!("{bare}; it was awaiting: the node serving; saw \"electing\"").as_str())
+        );
+        assert_eq!(hung[1].message.as_deref(), Some(bare), "the harness's own lines say nothing of the case");
         assert!(says_nothing("running 12 tests\nok") && says_nothing("") && !says_nothing("running late"));
     }
 
