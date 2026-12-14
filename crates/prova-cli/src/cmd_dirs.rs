@@ -12,6 +12,8 @@ const USAGE: &str = "usage: prova dirs [--json]\n\n\
     as every run settles them: cargo's own resolution (env, .cargo/config.toml), with a dir that is\n\
     another checkout's replaced by this checkout's own space and said. Outside a cargo project there\n\
     are none, and it says so.\n\n\
+    Not a pure read: it claims each dir it answers that no checkout has claimed, as a run here would,\n\
+    by writing this checkout's path to .prova-checkout in it.\n\n\
     --json   one object: {\"target\": \"…\", \"build\": \"…\"}, or {\"said\": \"…\"} when there are none";
 
 /// The verb.
