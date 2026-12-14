@@ -237,3 +237,61 @@ fn a_reader_that_stops_reading_ends_it_quietly() {
     assert_eq!(code(&out), 141, "{}", said(&out));
     assert!(!said(&out).contains("panick") && !said(&out).contains("internal error"), "quietly: {}", said(&out));
 }
+
+/// A lane the manifest doesn't declare is refused at once, though every machine slot is held: a caller asking whether a
+/// repository has a lane waited behind every build on the machine to hear that it doesn't. A declared lane still waits.
+/// Red with the slot taken before the lane is looked up: the first row says it is waiting.
+#[test]
+fn an_undeclared_lane_is_refused_while_every_machine_slot_is_held() {
+    use std::io::{BufRead as _, Read as _};
+    let tmp = Tmp::new("slots");
+    let slots = tmp.0.join("slots");
+    write(&slots.join("slots"), "1");
+    write(&slots.join("slot-0.lock"), "");
+    let slot = std::fs::File::options().write(true).open(slots.join("slot-0.lock")).unwrap();
+    slot.lock().unwrap();
+    let manifest = format!(
+        "[run]\nproofs = [\"tests\"]\n[machine]\nslots = {:?}\n[profiles.one]\nproofs = [\"tests\"]\n",
+        slots.display().to_string()
+    );
+    package(&tmp.0, &manifest, PASSING);
+    let run = |lane: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_prova"))
+            .current_dir(&tmp.0)
+            .args(["run", lane])
+            .env("XDG_CACHE_HOME", tmp.0.join(".x/cache"))
+            .env("XDG_DATA_HOME", tmp.0.join(".x/data"))
+            .env("XDG_CONFIG_HOME", tmp.0.join(".x/config"))
+            .env_remove("PROVA_PROFILE")
+            .env_remove("GITHUB_ACTIONS")
+            .env_remove("PROVA_MACHINE_SLOTS")
+            .env_remove("PROVA_MACHINE_SLOT_HELD")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("run prova");
+        let mut said = std::io::BufReader::new(child.stderr.take().unwrap());
+        let mut first = String::new();
+        said.read_line(&mut first).unwrap();
+        (child, said, first)
+    };
+    let waits = "every machine slot";
+
+    let (mut undeclared, mut rest, first) = run("nope");
+    if first.contains(waits) {
+        undeclared.kill().ok();
+        undeclared.wait().ok();
+        panic!("an undeclared lane waited for a slot: {first}");
+    }
+    let mut more = String::new();
+    rest.read_to_string(&mut more).unwrap();
+    assert_eq!(undeclared.wait().unwrap().code(), Some(78), "{first}{more}");
+    assert!(format!("{first}{more}").contains("no such profile"), "{first}{more}");
+
+    let (mut declared, mut rest, first) = run("one");
+    slot.unlock().unwrap();
+    let mut more = String::new();
+    rest.read_to_string(&mut more).unwrap();
+    assert_eq!(declared.wait().unwrap().code(), Some(0), "{first}{more}");
+    assert!(first.contains(waits), "a declared lane waits for the held slot: {first}");
+}
