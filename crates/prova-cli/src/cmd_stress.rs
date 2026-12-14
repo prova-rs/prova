@@ -631,6 +631,9 @@ mod unix {
                         verifier: "junit".into(),
                         suite: case.binary_id.clone(),
                         name: case.name.clone(),
+                        // Stress copies are nextest's, by construction.
+                        producer: Some(prova_core::ledger::NEXTEST.to_string()),
+                        file: None,
                     }),
                     tree: tree.clone(),
                     binary: binary.clone(),

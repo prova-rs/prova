@@ -244,6 +244,9 @@ pub struct DeputedCase {
     /// For outcome `"flaky"`: the run whose failure this case passed after — `prova.flaky_from`,
     /// which `junit.merge` writes. `None` for a deputy's own retry (nextest's `<flakyFailure>`).
     pub flaky_from: Option<String>,
+    /// What wrote the account, when prova knows it: `"nextest"` for a root `<testsuites name="nextest-run">`, or the
+    /// `prova.producer` property a merge writes on each case. `None` for any other producer.
+    pub producer: Option<String>,
     /// A failed case's captured output, its tail (the junit module's last lines, at most its
     /// `OUTPUT_MAX_BYTES`): the evidence a red is read by without the artifact file at hand, as when
     /// the run was on another host (E m/21943). `None` for a pass.
