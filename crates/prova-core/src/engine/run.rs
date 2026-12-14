@@ -478,8 +478,14 @@ pub(super) async fn run_flow(lua: &Lua, steps: &[PlanItem], state: &Rc<RunState>
     let flow_scope = Rc::new(RefCell::new(ScopeState::default()));
     let mut results = Vec::with_capacity(steps.len());
     let mut cascade: Option<String> = None;
+    let mut judged = false;
 
     for step in steps {
+        // Under falsify, a step after the named one only meets the defect the named step already met.
+        if judged && state.falsify && step.dependency_only && cascade.is_none() {
+            cascade = Some("skipped: falsify judges the flow up to the step it names".to_string());
+        }
+        judged |= falsify_judges(step, state);
         if let Some(reason) = &cascade {
             results.push(NodeResult {
                 advice: Vec::new(),
