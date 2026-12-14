@@ -29,7 +29,9 @@ use crate::state_store::{Kind, StateResult, StateStore};
 /// v3: a leaf's declared `tools` (their stdout) join the key.
 /// v4: a `cargo:dep-info` leaf's reads are the ones its own run left, stored with its pass and
 /// re-digested at lookup, never the build dir's at plan time (L m/60180, D m/60195).
-pub const KEY_VERSION: &str = "inputs-v4";
+/// v5: a declared input reached through a link is read through it; it was left out, so a pass was
+/// carried over a change behind the link.
+pub const KEY_VERSION: &str = "inputs-v5";
 
 /// Ends the key of a leaf whose reads are stored with its pass (`cargo:dep-info`): its entry
 /// carries only while those stored reads still digest as they did when it passed.
@@ -437,6 +439,45 @@ mod tests {
         assert_ne!(key(&one), key(&two), "so is an edit to the declaring file");
         let _ = std::fs::remove_dir_all(&one);
         let _ = std::fs::remove_dir_all(&two);
+    }
+
+    /// A declared input reached through a link is read through it, whether the pattern is relative or
+    /// absolute and whether the link stands for a file, a directory or a directory further down; a
+    /// link that leads nowhere, or back to where it is, stands for where it points.
+    #[cfg(unix)]
+    #[test]
+    fn an_input_behind_a_link_is_an_input() {
+        use std::os::unix::fs::symlink;
+        let d = store_in("links");
+        for dir in ["proto/sub", "kit"] {
+            std::fs::create_dir_all(d.join(dir)).unwrap();
+        }
+        let write = |rel: &str, text: &str| std::fs::write(d.join(rel), text).unwrap();
+        write("proto/sub/a.proto", "one");
+        write("proto/b.proto", "one");
+        symlink("../proto", d.join("kit/dir")).unwrap();
+        symlink("../proto/b.proto", d.join("kit/file.proto")).unwrap();
+        symlink("..", d.join("kit/back")).unwrap();
+        symlink("gone-1", d.join("kit/nowhere")).unwrap();
+        let absolute = d.join("kit").to_string_lossy().into_owned();
+        let patterns = ["kit/**".to_string(), "kit".to_string(), "kit/dir/sub".to_string(), absolute];
+        let now = || patterns.clone().map(|p| inputs_digest(&[p], &d));
+        let first = now();
+        assert_eq!(now(), first, "the same bytes are the same answer");
+        write("proto/sub/a.proto", "two");
+        let behind = now();
+        for (i, pattern) in patterns.iter().enumerate() {
+            assert_ne!(behind[i], first[i], "{pattern}: a file changed behind a linked directory");
+        }
+        write("proto/b.proto", "two");
+        assert_ne!(now()[0], behind[0], "and behind a linked file");
+        let before = now();
+        std::fs::remove_file(d.join("kit/nowhere")).unwrap();
+        symlink("gone-2", d.join("kit/nowhere")).unwrap();
+        for i in [0, 1, 3] {
+            assert_ne!(now()[i], before[i], "{}: a link that leads nowhere points elsewhere", patterns[i]);
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// A filed pass is found under its key for its own path, and nowhere else.

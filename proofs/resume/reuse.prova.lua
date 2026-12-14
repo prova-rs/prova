@@ -145,6 +145,35 @@ prova.test("--reuse refuses where carrying would be dishonest", {
   t:expect(count(sb, "keyed"), "and nothing ran"):equals(1)
 end)
 
+prova.test("a file changed behind a link in the declared inputs executes the leaf again", {
+  requires = { "git", "ln" },
+}, function(t)
+  -- The way a package shares another's sources: `kit/proto` is a link to a directory beside it, and the leaf
+  -- declares what it reads by the path it reads.
+  local dir = t:tempdir()
+  local pkg, runs = dir .. "/pkg", dir .. "/runs"
+  fs.mkdir(pkg .. "/proofs")
+  fs.mkdir(pkg .. "/proto")
+  fs.mkdir(pkg .. "/kit")
+  fs.write(pkg .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(pkg .. "/proto/a.proto", "one\n")
+  shell.run({ "ln", "-s", "../proto", pkg .. "/kit/proto" }, { check = true })
+  fs.write(pkg .. "/proofs/linked_test.lua", string.format([[
+prova.test("linked", { inputs = { "kit/**" } }, function(t)
+  fs.write(%q, (fs.exists(%q) and fs.read(%q) or "") .. fs.read(prova.root .. "/kit/proto/a.proto"))
+  t:expect(1):equals(1)
+end)
+]], runs, runs, runs))
+  shell.run({ "git", "init", "-q" }, { cwd = pkg, check = true })
+  shell.run({ "git", "add", "-A" }, { cwd = pkg, check = true })
+  t:expect(run(pkg).code):equals(0)
+  t:expect(run(pkg, "--reuse").code):equals(0)
+  t:expect(fs.read(runs), "nothing changed: carried"):equals("one\n")
+  fs.write(pkg .. "/proto/a.proto", "two\n")
+  t:expect(run(pkg, "--reuse").code):equals(0)
+  t:expect(fs.read(runs), "the file behind the link changed: it ran over the new bytes"):equals("one\ntwo\n")
+end)
+
 prova.test("a misdeclared `inputs` is refused, never silently ignored", function(t)
   local dir = t:tempdir()
   fs.write(dir .. "/prova.toml", '[run]\nproofs = ["."]\n')

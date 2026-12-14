@@ -36,7 +36,8 @@ end)
   `resources` is the deprecated spelling). Groups' `tags`/`requires` are inherited.
   `inputs = { "src/**", "Cargo.lock" }` (package-relative paths/globs; groups' are inherited)
   declares EVERYTHING the verdict reads — the opt-in that lets `prova --reuse` carry its prior
-  pass across trees while those bytes are unchanged. Undeclared is the sound default: always runs.
+  pass across trees while those bytes are unchanged. A link is read through to what it leads to.
+  Undeclared is the sound default: always runs.
   Tests and flows also take `promises = "reason"` — a proof authored ahead of its implementation
   (`prova learn promises`); never on a group or in `suite.config`.
 - Matchers on `t:expect(v, label?)` — negate any with `:never()`. Grouped by what the SUBJECT is,
