@@ -9,7 +9,7 @@ use bollard::Docker;
 /// follows its CURRENT CONTEXT while bollard's local defaults dial `/var/run/docker.sock` — and on a
 /// machine with more than one daemon those are different daemons. Witnessed 2026-10-04 on a Mac
 /// with Docker Desktop (the current context) beside OrbStack (owner of `/var/run/docker.sock`): the
-/// CLI created `prova-net-<pid>-0` on one, bollard started the container on the other, and every
+/// CLI created `prova-net-<pid>-…` on one, bollard started the container on the other, and every
 /// topology test failed `network prova-net-… not found`. So bollard follows the CLI: a set
 /// `DOCKER_HOST` already binds both; otherwise the current context's endpoint is read once
 /// ([`context_endpoint`]) and dialled directly.
