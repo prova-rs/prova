@@ -39,8 +39,9 @@ local settings = {
   hold_groups = {},
   -- The longest a hold may wait for its capacity, beside the run's own bound and never out of it: another leg may hold
   -- that capacity for longer than half of this run's timeout, and a wait that ends first loses the run to the queue.
-  -- Unsaid, "50m", or "15m" with `hold_groups`, where a wait that ends loses only the groups' rows and costs the
-  -- whole run's place on the host while it lasts.
+  -- Unsaid, "50m", with `hold_groups` too: a wait that ends there loses only the groups' rows, but whoever runs this
+  -- has no verdict without them and runs all of it again, the unheld rows first. It was "15m", shorter than the
+  -- longest leg it met, so a run behind one gave up every time.
   hold_wait = false,
   -- The workspace's own programs that the tests start (a daemon, a server), each run once between the build and the
   -- run: a name, run as `<name> --version`, or an argv (`{ "demod", "help" }`). An operating system may examine a
@@ -467,7 +468,7 @@ local function run_held(hold, argv, opts, extra, split, rows)
   end
   local wait = #hold > 0 and longest_wait{ run = bound, left = prova.time_left(),
     idle = seconds_of(opts.idle_timeout), alone = split,
-    longest = seconds_of(settings.hold_wait or (split and "15m" or "50m")) } or nil
+    longest = seconds_of(settings.hold_wait or "50m") } or nil
   if wait then
     env.PROVA_CONDUCT_WAIT_SECS = tostring(wait)
     if bound then held_opts.timeout = string.format("%ds", math.ceil(bound) + wait + cargo.WAIT_MARGIN / 2) end
