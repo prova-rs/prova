@@ -474,7 +474,10 @@ fn resolve_env(cli: &mut Cli, home: &Option<Home>, layout: &XdgSystemLayout) -> 
             env,
         });
     }
-    let paths = std::mem::take(&mut cli.explicit_paths);
+    // Cloned, not taken: the journal plan and the record read them later, so a run narrowed by its paths keeps no
+    // journal under the lane's key and its record says it was narrowed (taken, they
+    // read as the whole lane).
+    let paths = cli.explicit_paths.clone();
     match &home {
         // The named paths belong to a package: borrow its environment (plugins, capabilities,
         // jobs/format defaults — CLI flags still win inside resolve_from_manifest), while the
@@ -1076,7 +1079,9 @@ fn store_run_record(
         commit: if local_renders.is_empty() { home.as_ref().and_then(|h| crate::tree::commit(&h.dir)) } else { None },
         reused_from: settled.reused_from,
         reused_inputs: settled.reused_inputs,
-        selection: spell_selection(config),
+        // Explicit paths narrow a run too, so its record says so: an empty
+        // selection reads as the whole lane.
+        selection: spell_selection(config).into_iter().chain(cli.explicit_paths.iter().cloned()).collect(),
         duration_ms: summary.duration.as_millis() as u64,
         summary: record::Counts {
             passed: summary.passed,

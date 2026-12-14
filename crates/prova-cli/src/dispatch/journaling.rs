@@ -20,6 +20,10 @@ pub(super) struct JournalPlan {
     /// What earlier runs on this tree and binary recorded as failing — the flake check's history,
     /// loaded with or without `--resume`, BEFORE this run's journal replaces the previous one.
     history: crate::flakes::History,
+    /// Whether this run keeps a journal. A narrowed run (-k, paths and the like) keeps none, so no resume
+    /// ever lends from it, yet it still records its tree, fingerprinted at the start and confirmed at the end
+    /// (a red run made with -k once named no tree, so its break could not be told from the fix).
+    journaled: bool,
 }
 
 /// The flake check this run streams through (crate::flakes): keyed on the plan's tree and history,
@@ -36,7 +40,11 @@ pub(super) fn flake_watch(
 ) -> crate::flakes::Watch {
     let planted = cli.plant.as_ref().map(|p| p.tree.clone());
     let (history, run_id, tree, binary) = match plan {
-        Some(p) => (p.history.clone(), p.header.run_id.clone(), Some(p.header.tree.clone()), p.header.binary.clone()),
+        Some(p) if p.journaled => {
+            (p.history.clone(), p.header.run_id.clone(), Some(p.header.tree.clone()), p.header.binary.clone())
+        }
+        // A narrowed run's tree is its record's, never the flake watch's: it borrows no history, as before.
+        Some(p) => (Default::default(), p.header.run_id.clone(), None, p.header.binary.clone()),
         None => (Default::default(), journal::new_run_id(), planted, record::binary_fingerprint()),
     };
     crate::flakes::Watch::new(history, run_id, tree, binary, cli.resume, Some(deputed.clone()))
@@ -144,11 +152,11 @@ pub(super) fn plan_journal(
             );
         }
         // A plant's run records the plant's own tree (`settle`), and keeps no journal: nothing resumes from it.
-        match &cli.plant {
-            Some(p) => eprintln!("prova: a run under plant {}: it records the tree {}", p.id, p.tree),
-            None => untreed("a narrowed run (-k, --tags, --node, paths and the like) keeps no journal"),
+        if let Some(p) = &cli.plant {
+            eprintln!("prova: a run under plant {}: it records the tree {}", p.id, p.tree);
+            return Ok(None);
         }
-        return Ok(None);
+        return Ok(narrowed_plan(cli, home, config, resume_roots));
     }
     if archetect_local() {
         if cli.resume {
@@ -202,7 +210,44 @@ pub(super) fn plan_journal(
         reuse,
         adopted,
         history,
+        journaled: true,
     }))
+}
+
+/// A narrowed run's plan: its tree, fingerprinted now and confirmed at the end ([`settle`]), and no journal, so no
+/// resume or flake history ever reads it. With no package home or no tree to read, it records none, said once.
+fn narrowed_plan(
+    cli: &Cli,
+    home: &Option<Home>,
+    config: &mut prova_core::RunConfig,
+    resume_roots: &[String],
+) -> Option<JournalPlan> {
+    let h = home.as_ref()?;
+    let roots: Vec<std::path::PathBuf> = resume_roots.iter().map(|r| h.dir.join(r)).collect();
+    let tree = match crate::tree::fingerprint_with(h, &roots) {
+        Ok(tree) => tree,
+        Err(why) => {
+            untreed(&format!("its tree couldn't be fingerprinted: {why}"));
+            return None;
+        }
+    };
+    let run_id = journal::new_run_id();
+    *config = std::mem::take(config).with_run_identity(run_id.clone(), None);
+    Some(JournalPlan {
+        header: journal::Header {
+            schema: 1,
+            run_id,
+            key: journal_key(cli, config),
+            tree,
+            binary: record::binary_fingerprint(),
+            started_at: humantime::format_rfc3339_seconds(std::time::SystemTime::now()).to_string(),
+        },
+        roots,
+        reuse: BTreeMap::new(),
+        adopted: Default::default(),
+        history: crate::flakes::History::default(),
+        journaled: false,
+    })
 }
 
 /// Where module adapters file all-green accounts: beside the reuse store, at the override root under
@@ -366,7 +411,7 @@ pub(super) fn open_journal(
     home: &Option<Home>,
     local: &prova_core::LocalRenderRegistry,
 ) -> Option<journal::Writer> {
-    let (plan, h) = (plan?, home.as_ref()?);
+    let (plan, h) = (plan.filter(|p| p.journaled)?, home.as_ref()?);
     let mut writer = journal::Writer::create(h, &plan.header).watching_local(local.clone());
     for (path, from) in &plan.reuse {
         writer.row(journal::Row {
