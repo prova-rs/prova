@@ -89,6 +89,11 @@ function cargo.host_fault(stdout, stderr) end
 --- and so is a run in which a listed row ran in neither leg. Groups are read from the repo's nextest configuration, so a
 --- row that takes the capacity itself but sits in none of them runs unheld beside the others: have the suite prove that
 --- each such row is in its group before it names one here.
+---
+--- Each held leg says itself in the run's record, in the `timings` set, under the nextest profile it ran:
+--- `hold.wait_ms.<profile>`, how long it waited for the hold; `hold.held_ms.<profile>`, how long it then held it; and
+--- `hold.rows.<profile>`, how many tests ran under it. A hold with no capacity says its wait, held 0, over 0 rows. What
+--- isn't known is absent, never 0, and a run that asked for no hold says none of them.
 --- ```lua
 --- local cargo = require("prova.cargo")
 --- cargo.configure{ hold = { "anemnez-swarm-slot", "hold", "--" } }
