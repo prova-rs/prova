@@ -160,7 +160,10 @@ reporting "no topologies defined".
   ([[projection-is-plain-data]]), one `path = value` line each (`kubeconfig = …`, `cluster.name = …`),
   a url the endpoints already name not said twice, at most 20 lines and 200 characters a value,
   redacted. `prova ps --json` prints one array of every topology's name, status, pid, endpoints and
-  whole value, for a tool to read.
+  whole value, for a tool to read, redacted the same way. Redaction masks token shapes, and the value
+  of each variable in the caller's own environment whose name says it is secret (`…_TOKEN`,
+  `…_PASSWORD`, …). The record on disk keeps the value as the factory returned it, so a caller
+  without that variable sees it plain.
 
 ## Port modes — external reachability (done)
 
