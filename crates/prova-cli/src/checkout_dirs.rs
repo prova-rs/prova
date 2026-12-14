@@ -13,7 +13,9 @@
 //! - A dir inside the checkout is its own. Else a dir's owner record says whose it is: prova's claim
 //!   ([`CLAIM`], written in the dir) or the space's `SOURCE` beside it (Horai's ship targets), when the checkout it
 //!   names still stands. An unclaimed dir seen from a checkout nested inside another is presumed the enclosing one's
-//!   (the pair it inherited); seen from any other checkout it is claimed for it, and kept.
+//!   when it was inherited: an env var named it, or cargo resolves the enclosing checkout to it too. One only this
+//!   checkout resolves (cargo's `build-dir` templated by `{workspace-path-hash}`) was never the enclosing one's. Any
+//!   other unclaimed dir is claimed for this checkout, and kept.
 //! - A dir that is another checkout's is replaced, and said by name. Target and build dir are kept together or
 //!   replaced together, never one of each. The replacement lands in the displaced space's ROOT, on the same volume,
 //!   under its catch-all class: `<root>/unregistered/checkout-<hash>/{target,build}`, keyed by the checkout's
@@ -155,6 +157,29 @@ fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// What names the target dir to cargo, and the build dir.
+const TARGET_VARS: [&str; 2] = ["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR"];
+const BUILD_VARS: [&str; 1] = ["CARGO_BUILD_BUILD_DIR"];
+
+/// The env var of `vars` that names `dir`.
+fn env_naming<'a>(dir: &Path, vars: &[&'a str]) -> Option<&'a str> {
+    vars.iter().find(|v| std::env::var_os(v).is_some_and(|value| canonical(Path::new(&value)) == dir)).copied()
+}
+
+/// Whether `dir` reached this checkout from `enclosing`: the env named it, or cargo resolves `enclosing` to it too.
+/// Cargo is asked only when the env says nothing, and one that can't answer leaves the dir presumed inherited: two
+/// checkouts in one dir is a wrong verdict, a replaced dir is a cold build.
+fn inherited(dir: &Path, enclosing: &Path) -> bool {
+    if env_naming(dir, &TARGET_VARS).or_else(|| env_naming(dir, &BUILD_VARS)).is_some() {
+        return true;
+    }
+    match crate::build_lease::cargo_dirs_at(enclosing) {
+        Ok(Some((target, build))) => canonical(&target) == dir || canonical(&build) == dir,
+        Ok(None) => false,
+        Err(_) => true,
+    }
+}
+
 /// Claim `dir` for `checkout`, best effort: a claim another run wrote first stands, and is judged by the next run.
 fn claim(dir: &Path, checkout: &Path) {
     let path = dir.join(CLAIM);
@@ -176,9 +201,7 @@ fn claim(dir: &Path, checkout: &Path) {
 
 /// What named `dir` to cargo, for the said line: the env var that holds it, else cargo's config.
 fn named_by(dir: &Path, vars: &[&str], config: &str) -> String {
-    vars.iter()
-        .find(|v| std::env::var_os(v).is_some_and(|value| canonical(Path::new(&value)) == dir))
-        .map_or_else(|| config.to_owned(), |v| (*v).to_owned())
+    env_naming(dir, vars).unwrap_or(config).to_owned()
 }
 
 /// Settle the cargo dirs of the run at `here`, whose cargo resolved `target` and `build`: the build dir the run then
@@ -194,11 +217,16 @@ pub(crate) fn settle(here: &Path, target: PathBuf, build: PathBuf) -> PathBuf {
 pub(crate) fn settle_both(here: &Path, target: PathBuf, build: PathBuf) -> (PathBuf, PathBuf) {
     let resolved = target.clone();
     let Some(checkout) = checkout_of(&canonical(here)) else { return (resolved, build) };
-    let enclosing = checkout.parent().and_then(checkout_of);
     let (target, build) = (canonical(&target), canonical(&build));
     let stands = |p: &Path| p.join(".git").exists();
     let seen = |dir: &Path| owner(&checkout, checkout_of(dir).as_deref(), record_of(dir).as_deref(), &stands);
     let (target_owner, build_owner) = (seen(&target), seen(&build));
+    // The enclosing checkout, when an unclaimed dir reached this one from it.
+    let enclosing = checkout.parent().and_then(checkout_of).filter(|from| {
+        [(&target, &target_owner), (&build, &build_owner)]
+            .into_iter()
+            .any(|(dir, owner)| *owner == Owner::Unclaimed && inherited(dir, from))
+    });
     let has_unregistered = |d: &Path| d.join(UNREGISTERED).is_dir();
     let (t, b) = ((target.as_path(), &target_owner), (build.as_path(), &build_owner));
     match decide(&checkout, enclosing.as_deref(), t, b, &stands, &has_unregistered) {
@@ -211,9 +239,9 @@ pub(crate) fn settle_both(here: &Path, target: PathBuf, build: PathBuf) -> (Path
         Settled::Replace { own, foreign } => {
             for (dir, whose) in foreign {
                 let var = if dir == target {
-                    named_by(&dir, &["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR"], "cargo's build.target-dir")
+                    named_by(&dir, &TARGET_VARS, "cargo's build.target-dir")
                 } else {
-                    named_by(&dir, &["CARGO_BUILD_BUILD_DIR"], "cargo's build.build-dir")
+                    named_by(&dir, &BUILD_VARS, "cargo's build.build-dir")
                 };
                 let used = if dir == target { &own.target } else { &own.build };
                 eprintln!(

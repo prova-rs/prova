@@ -97,3 +97,32 @@ prova.test("a pair outside every checkout is kept as given", {
   t:expect(out):contains("BUILD=" .. space .. "/build")
   t:expect(out:find("another checkout", 1, true), out):equals(nil)
 end)
+
+prova.test("a nested checkout keeps a build dir only it resolves, and never one its parent resolves too", {
+  proves = "cargo's build-dir templated by {workspace-path-hash} is each workspace's own, yet a project generated inside a checkout had it called the enclosing one's: its build moved, and what read the dir cargo named found an older build's binary",
+}, function(t)
+  local d = t:tempdir()
+  local outer, root = d .. "/outer", d .. "/build"
+  fs.mkdir(root .. "/unregistered")
+  for _, dir in ipairs({ outer, outer .. "/wt" }) do
+    fs.mkdir(dir)
+    checkout(t, dir)
+  end
+  fs.mkdir(outer .. "/.cargo")
+  local function dirs(build_dir)
+    fs.write(outer .. "/.cargo/config.toml", '[build]\nbuild-dir = "' .. root .. "/unregistered/" .. build_dir .. '"\n')
+    local r = shell.run({ "env", "-u", "CARGO_TARGET_DIR", "-u", "CARGO_BUILD_BUILD_DIR", "-u", "CARGO_BUILD_TARGET_DIR",
+      prova.bin, "dirs", "--json" }, { cwd = outer .. "/wt", timeout = "60s" })
+    t:expect(r.code, r.stderr):equals(0)
+    return json.decode(r.stdout), r.stderr
+  end
+
+  local own, said = dirs("{workspace-path-hash}")
+  t:expect(own.target, "cargo's own target"):matches("/outer/wt/target$")
+  t:expect(own.build:find("checkout-", 1, true), "cargo's own build dir: " .. own.build):equals(nil)
+  t:expect(said:find("another checkout", 1, true), said):equals(nil)
+
+  local moved, why = dirs("shared")
+  t:expect(moved.build, "one dir for both is the enclosing checkout's"):matches("/unregistered/checkout%-%x+/build$")
+  t:expect(why):contains("another checkout's space")
+end)
