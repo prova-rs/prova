@@ -696,7 +696,7 @@ mod tests {
 
     #[test]
     fn resolves_a_local_file_path() {
-        let dir = std::env::temp_dir().join("prova-plugin-local-test");
+        let dir = std::env::temp_dir().join(format!("prova-plugin-local-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("greet.lua");
         std::fs::write(&file, "return {}").unwrap();
@@ -808,7 +808,7 @@ mod tests {
 
     #[test]
     fn missing_local_plugin_is_an_error() {
-        let dir = std::env::temp_dir().join("prova-plugin-missing-test");
+        let dir = std::env::temp_dir().join(format!("prova-plugin-missing-test-{}", std::process::id()));
         let mut plugins = BTreeMap::new();
         plugins.insert("nope".to_string(), PackageSource::Path("nope.lua".into()));
         let layout = RootedSystemLayout::new(&dir);

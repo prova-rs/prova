@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn an_empty_ca_cert_is_refused() {
         let lua = mlua::Lua::new();
-        let dir = std::env::temp_dir().join("prova-tls-empty-ca");
+        let dir = std::env::temp_dir().join(format!("prova-tls-empty-ca-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("not-a-cert.pem");
         std::fs::write(&path, b"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n").unwrap();
