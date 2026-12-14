@@ -264,7 +264,9 @@ land one slice; three re-paid the ut conduct for reasons unrelated to it.
 **Falsify judges the rows it was asked for, and no other.** A row in the run only because a selected one
 `depends_on` it runs as on any run: no falsifier breaks it, its verdict is never inverted, and it gates its
 dependents. It is no evidence either way, so the record names it (`pulled_in`) and a plant's stamp leaves it out.
-Inverting it made a healthy setup row read as vacuous and skipped the very row selected (#9).
+Inverting it made a healthy setup row read as vacuous and skipped the very row selected (#9). A flow named
+at one of its steps is judged at that step the same way: the steps before it are its setup and run uninverted,
+and the steps after it skip, since they would only meet the defect the named step met.
 
 <!-- claim: falsify-bounds-a-hanging-mutant recorded=2026-09-09 -->
 **Under `falsify` every test is bounded, and exceeding the bound is `VACUOUS-HANG` — its own

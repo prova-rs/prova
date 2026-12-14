@@ -22,6 +22,8 @@ prova tests falsify --patch /tmp/no-bounds-check.diff --node "orders › rejects
 - **Only the selected rows are judged.** A row in the run only because a selected one `depends_on` it
   runs uninverted and gates its dependents as on any run, and the stamp says nothing of it. If the plant
   breaks that row, its dependents skip and the plant is not red: plant elsewhere, or select the row itself.
+  A flow named at a step (`--node "<flow> › <step>"`) is judged at that step: the steps before it run
+  uninverted as its setup, and the steps after it skip.
 - **One tree, one owner.** A plant holds `.prova/plant/tree.lock` alone from before that check until
   the tree is restored; every ordinary run holds it shared. Neither waits: a plant beside a run, a
   run beside a plant, and a second plant are each refused by name. What the plant's own rows start

@@ -191,3 +191,52 @@ prova.test("a plant that breaks a dependency judges nothing, and names it", {
   t:expect(r.stdout):never():contains("survived the plant")
   restored(t, p)
 end)
+
+--- A plant named at one step of a flow judges that step: the steps before it are its setup and run as on any run,
+--- and the steps after it never run, since they would only meet the defect the named step already met.
+local flowed = prova.fixture("plant-flowed", Scope.Test, function(ctx)
+  local p = ctx:use(project)
+  fs.write(p.pkg .. "/proofs/v_test.lua", [[
+prova.flow("the value", function(f)
+  f:step("the file is there", function(t)
+    t:expect(fs.exists(prova.root .. "/value.lua")):is_true()
+  end)
+  f:step("it is one", function(t)
+    t:expect(dofile(prova.root .. "/value.lua")):equals(1)
+  end)
+  f:step("it is still one", function(t)
+    t:expect(dofile(prova.root .. "/value.lua")):equals(1)
+  end)
+end)
+]])
+  shell.run({ "git", "-c", "user.email=plant@prova.invalid", "-c", "user.name=plant", "commit", "-qam", "flowed" },
+    { cwd = p.pkg, check = true })
+  return p
+end)
+
+prova.test("a plant named at a flow's step judges that step, over the steps before it", {
+  covers = "docs/design/lifecycle.md#falsify-judges-the-selected",
+  proves = "the named step goes red; the step before it passes uninverted as its setup and is no evidence; the step after it never runs",
+}, function(t)
+  local p = t:use(flowed)
+  local r = plant(p.pkg, { "--patch", p.bite, "--node", "the value › it is one" })
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout):contains("red on 1 of 1 run")
+  t:expect(r.stdout):never():contains("vacuous")
+  t:expect(r.stdout):never():contains("did not run under the plant")
+  local run = r.stdout:match("red on 1 of 1 run %((run%-[%w%-]+)")
+  local shown = shell.run({ prova.bin, "run", "show", run, "--format", "json" },
+    { cwd = p.pkg, env = { PROVA_VAR_DIR = "" }, check = true }).stdout
+  local words, outcomes = {}, {}
+  for _, row in ipairs(json.decode(shown).rows) do
+    local name = row.name:match("[^›]+$"):gsub("^%s+", "")
+    words[name], outcomes[name] = row.plant or "none", row.outcome
+  end
+  t:expect(words["it is one"], shown):equals("red")
+  t:expect(words["the file is there"], "an earlier step is no evidence: " .. shown):never():equals("red")
+  t:expect(outcomes["the file is there"], shown):equals("passed")
+  t:expect(outcomes["it is still one"], "a later step never meets the plant: " .. shown):equals(nil)
+  t:expect(json.decode(shown).summary.skipped, shown):equals(1)
+  t:expect(r.stdout):contains("falsify judges the flow up to the step it names")
+  restored(t, p)
+end)
