@@ -155,6 +155,26 @@ reporting "no topologies defined".
   (agent-ergonomics.md#start-shows-what-up-shows). And **Ctrl-C during a `start` stops the holder**
   rather than orphaning it — the supervisor is the only process that can hear the signal, since the
   holder deliberately sits in its own group (agent-ergonomics.md#interrupt-leaves-nothing-behind).
+<!-- claim: ps-shows-the-value -->
+- **`ps` says where each topology is**: under its endpoints, the plain fields of its factory's value
+  ([[projection-is-plain-data]]), one `path = value` line each (`kubeconfig = …`, `cluster.name = …`),
+  a url the endpoints already name not said twice, at most 20 lines and 200 characters a value,
+  one line each (a line break said `\n`). `prova ps --json` prints one array of every topology's
+  name, status, pid, endpoints and whole value, for a tool to read. Both show the value as its holder
+  masked it when it recorded it, so it is masked in any shell: whatever sits under a key whose name
+  says it is secret (`token`, `api_key`, `password`, …), every secret in the holder's environment
+  (`…_TOKEN`, `…_PASSWORD`, …) and token shapes, each masked whole before `ps` cuts it, in keys as
+  in values. A connect string's password is masked too, in the value and in each endpoint, the rest
+  kept so it still says where it points: a URL's userinfo (`postgres://app:…@host`, the password
+  running to its last `@`, `?` and `#` included, a token used as the user masked whole), `user:…@tcp(…)`,
+  and a secret-named `name=value` (`?password=…`, libpq's `password=…`, `Password=…;`, `Pwd=…`,
+  ODBC's `PWD={…}`, `AccountKey=…`), its value running to where its form ends it. Its limits: in an
+  http, https, ws or wss URL, whose paths and queries may hold an `@`, the userinfo ends at the first
+  `?` or `#`, and a password of digits then `/` (`https://u:1234/x@h`) reads as a port and is shown.
+  Elsewhere a `?` or `#` after the userinfo's last `@` may mask the host with it: too much, never too
+  little. `ps` masks connect strings, not any
+  text: a password said some other way inside a string (JSON, `password: …`) is shown. The attach payload in the record is the factory's value
+  as returned; `ps` never prints it.
 
 ## Port modes — external reachability (done)
 
@@ -219,7 +239,7 @@ What prova owes that handoff — none of it built yet, and this is the bounded l
 
 - **A machine-readable "where is it".** The holder already records the factory's JSON projection in
   `<var>/running/<name>.json` (the same payload an attaching run seeds — [[attach-binds-by-name]]),
-  but nothing emits it for a consumer: `prova ps` is human text only. A Tiltfile should be able to
+  and `prova ps --json` emits it ([[ps-shows-the-value]]). A Tiltfile should be able to
   ask prova for the kube context / kubeconfig / endpoints rather than re-deriving them by
   convention.
 - **A convention for what a k8s topology returns**, so that answer is uniform across packages
