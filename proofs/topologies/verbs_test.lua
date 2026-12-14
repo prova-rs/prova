@@ -154,6 +154,82 @@ return M
   t:expect(value.svc.url):equals("http://127.0.0.1:19999")
 end)
 
+prova.test("ps says each topology's plain fields under its endpoints, and --json gives the whole value",
+  { covers = "docs/design/topologies.md#ps-shows-the-value" }, function(t)
+  local root = t:use(scratch)()
+  registered(root)
+  fs.write(root .. "/plugins/kitchen.lua", [[
+local M = {}
+function M.orders(ctx)
+  return {
+    svc = { url = "http://127.0.0.1:19999" },
+    kubeconfig = "/tmp/kind-a.kubeconfig",
+    cluster = { name = "kind-a", exec = function() end },
+    token = os.getenv("DEMO_API_TOKEN"),
+    note = "bearer " .. os.getenv("DEMO_API_TOKEN"),
+    api_key = os.getenv("DEMO_PLAIN"),
+    motd = "line one\nline two",
+    db = { url = "postgres://app:pw-gen-881@127.0.0.1:5432/app" },
+    cache_conn = "redis://:pw-gen-552@127.0.0.1:6379",
+    b64_conn = "postgres://app:pw-gen-a/b+c@127.0.0.1:5433/app",
+    at_conn = "redis://:pw-gen-p@ss@127.0.0.1:6380",
+    query_conn = "postgres://127.0.0.1:5434/app?user=app&password=pw-gen-query",
+    libpq = "host=127.0.0.1 user=app password=pw-gen-libpq dbname=app",
+    net_conn = "Server=127.0.0.1;User Id=app;Password=pw-gen-net;",
+    go_conn = "app:pw-gen-go@tcp(127.0.0.1:3306)/app",
+    hook_url = "https://pw-gen-tok-0123456789@127.0.0.1/x",
+    tenants = { [os.getenv("DEMO_API_TOKEN")] = "svc-a" },
+  }
+end
+return M
+]])
+  -- A secret longer than ps's cut, so a mask applied after the cut would leave its head in clear.
+  local token = "s3cr3t-ps-proof-" .. string.rep("v", 300)
+  local head = token:sub(1, 40)
+  local env = { DEMO_API_TOKEN = token, DEMO_PLAIN = "plain-by-key-77q" }
+  run(root, "start orders", env)
+  t:defer(function() run(root, "down orders") end)
+  -- ps from another shell: none of the holder's variables.
+  local ps = run(root, "ps")
+  t:expect(ps.stdout, "the holder's secret masked in any shell"):never():contains(head)
+  t:expect(ps.stdout, "a secret-named key masked whatever its value"):never():contains("plain-by-key-77q")
+  t:expect(ps.stdout, "the field still said"):contains("    token = [redacted:")
+  t:expect(ps.stdout, "a secret inside a string masked whole"):contains("    note = bearer [redacted:DEMO_API_TOKEN]")
+  t:expect(ps.stdout, "a line break said, one line a field"):contains("    motd = line one\\nline two")
+  t:expect(ps.stdout, "a generated password in a url masked"):never():contains("pw-gen-")
+  t:expect(ps.stdout, "an endpoint's url still says where"):contains("    db  postgres://app:[redacted:password]@127.0.0.1:5432/app")
+  t:expect(ps.stdout, "a field's url still says where"):contains("    cache_conn = redis://:[redacted:password]@127.0.0.1:6379")
+  t:expect(ps.stdout, "a password holding a raw / masked whole")
+    :contains("    b64_conn = postgres://app:[redacted:password]@127.0.0.1:5433/app")
+  t:expect(ps.stdout, "a password holding a raw @ masked whole")
+    :contains("    at_conn = redis://:[redacted:password]@127.0.0.1:6380")
+  t:expect(ps.stdout, "a query's password masked")
+    :contains("    query_conn = postgres://127.0.0.1:5434/app?user=app&password=[redacted:password]")
+  t:expect(ps.stdout, "libpq's password masked")
+    :contains("    libpq = host=127.0.0.1 user=app password=[redacted:password] dbname=app")
+  t:expect(ps.stdout, "a .NET password masked")
+    :contains("    net_conn = Server=127.0.0.1;User Id=app;Password=[redacted:password];")
+  t:expect(ps.stdout, "Go's tcp( form masked")
+    :contains("    go_conn = app:[redacted:password]@tcp(127.0.0.1:3306)/app")
+  t:expect(ps.stdout, "a token used as the user masked")
+    :contains("    hook_url = https://[redacted:userinfo]@127.0.0.1/x")
+  t:expect(ps.stdout, "a secret used as a key masked"):contains("    tenants.[redacted:DEMO_API_TOKEN] = svc-a")
+  t:expect(ps.stdout, "where the kubeconfig is"):contains("    kubeconfig = /tmp/kind-a.kubeconfig")
+  t:expect(ps.stdout, "a nested field by its path"):contains("    cluster.name = kind-a")
+  t:expect(ps.stdout, "the endpoint's url said once"):never():contains("svc.url")
+  local listed = run(root, "ps --json")
+  t:expect(listed.code, listed.stdout):equals(0)
+  t:expect(listed.stdout, "--json masked in any shell too"):never():contains(head)
+  t:expect(listed.stdout, "--json masks a secret-named key"):never():contains("plain-by-key-77q")
+  t:expect(listed.stdout, "--json masks a url's password"):never():contains("pw-gen-")
+  local all = json.decode(listed.stdout)
+  t:expect(all[1].value.token, "the field kept, masked"):equals("[redacted:token]")
+  t:expect(all[1].name):equals("orders")
+  t:expect(all[1].value.kubeconfig):equals("/tmp/kind-a.kubeconfig")
+  t:expect(all[1].endpoints[1].url, "an endpoint's password masked"):equals("postgres://app:[redacted:password]@127.0.0.1:5432/app")
+  t:expect(all[1].endpoints[2].url):equals("http://127.0.0.1:19999")
+end)
+
 -- ── the detached supervisor ──────────────────────────────────────────────────────────────────
 
 prova.test("start leaves it running, ps sees it, and down runs the same teardown in the child",

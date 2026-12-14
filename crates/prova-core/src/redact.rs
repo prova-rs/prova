@@ -18,6 +18,9 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
+mod connect;
+pub use connect::connect_strings;
+
 /// The shortest env value masked by name: shorter ones are ordinary words (`true`, `us-east-1`).
 pub const VALUE_AT_LEAST: usize = 8;
 
@@ -196,9 +199,75 @@ pub fn artifact<'a>(text: &str, identity: impl IntoIterator<Item = &'a str>) -> 
     Redactor::from_env().sparing(identity).apply(text)
 }
 
+/// `value` as it may be shown to any reader (docs/design/topologies.md#ps-shows-the-value): what sits
+/// under a key [`is_secret_name`] names is masked whole, as `[redacted:<key>]`, and every other string
+/// goes through `redactor` whole, so a reader that cuts it later never cuts a secret in two, its connect
+/// strings' passwords masked ([`connect_strings`]). Each key goes through the same masking, since a map may be
+/// keyed by a secret. Called by the holder, whose environment is the one that holds the secrets.
+pub fn json_value(value: &serde_json::Value, redactor: &Redactor) -> serde_json::Value {
+    use serde_json::Value as J;
+    match value {
+        J::Object(map) => J::Object(
+            map.iter()
+                .map(|(k, v)| {
+                    let key = connect_strings(&redactor.apply(k));
+                    // The name test reads the key as written: a masked key's own mask says TOKEN.
+                    let shown = if is_secret_name(k) && !v.is_null() {
+                        J::String(format!("[redacted:{key}]"))
+                    } else {
+                        json_value(v, redactor)
+                    };
+                    (key, shown)
+                })
+                .collect(),
+        ),
+        J::Array(items) => J::Array(items.iter().map(|v| json_value(v, redactor)).collect()),
+        J::String(s) => J::String(connect_strings(&redactor.apply(s))),
+        other => other.clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shown_value_masks_by_its_key_and_by_the_holders_env_whole() {
+        let long = "z".repeat(311);
+        let r = vars(&[("DEMO_API_TOKEN", long.as_str())]);
+        let v = serde_json::json!({
+            "api_key": "short-1",
+            "auth": { "user": "u" },
+            "note": format!("bearer {long}"),
+            "list": [long.clone(), 3],
+            "kubeconfig": "/tmp/k",
+            "token": null,
+        });
+        let shown = json_value(&v, &r);
+        assert_eq!(shown["api_key"], "[redacted:api_key]");
+        assert_eq!(shown["auth"], "[redacted:auth]");
+        assert_eq!(shown["note"], "bearer [redacted:DEMO_API_TOKEN]");
+        assert_eq!(shown["list"], serde_json::json!(["[redacted:DEMO_API_TOKEN]", 3]));
+        assert_eq!(shown["kubeconfig"], "/tmp/k");
+        assert_eq!(shown["token"], serde_json::Value::Null);
+        let v = serde_json::json!({
+            "db": { "url": "postgres://app:hunter2-generated@127.0.0.1:5432/app" },
+            "cache": "redis://:pw-generated@h:6379",
+            "plain": "http://127.0.0.1/a@b",
+            "b64": "postgres://app:ab/cd+ef@h/db",
+            "at": "redis://:p@ss@h:6379",
+            "query": "postgres://u:p@h/db?x=a@b",
+            "tenants": { long.clone(): "svc-a" },
+        });
+        let shown = json_value(&v, &r);
+        assert_eq!(shown["db"]["url"], "postgres://app:[redacted:password]@127.0.0.1:5432/app");
+        assert_eq!(shown["cache"], "redis://:[redacted:password]@h:6379");
+        assert_eq!(shown["plain"], "http://127.0.0.1/a@b");
+        assert_eq!(shown["b64"], "postgres://app:[redacted:password]@h/db");
+        assert_eq!(shown["at"], "redis://:[redacted:password]@h:6379");
+        assert_eq!(shown["query"], "postgres://u:[redacted:password]@h/db?x=a@b");
+        assert_eq!(shown["tenants"], serde_json::json!({ "[redacted:DEMO_API_TOKEN]": "svc-a" }));
+    }
 
     fn vars(pairs: &[(&str, &str)]) -> Redactor {
         Redactor::from_vars(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())))

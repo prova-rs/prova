@@ -2,6 +2,9 @@
 
 use super::*;
 
+mod ps;
+pub(crate) use ps::ps_subcommand;
+
 /// What `topology_flags` yields: the positionals, `--profile`, `--manifest`, and `--fixed`.
 type TopologyFlags = (Vec<String>, Option<String>, Option<String>, bool);
 
@@ -138,6 +141,10 @@ pub(crate) fn up_subcommand(args: Vec<String>) -> ExitCode {
                 .map(|e| runstate::Endpoint { name: e.name.clone(), url: e.url.clone() })
                 .collect(),
             value: snapshot.clone(),
+            shown: prova_core::redact::json_value(
+                snapshot,
+                &prova_core::redact::Redactor::from_env().sparing([state_name.as_str()]),
+            ),
         };
         if let Err(e) = runstate::write(&state_home, &record) {
             eprintln!("prova up: could not record run-state: {e}");
@@ -184,6 +191,7 @@ fn claim_the_name(verb: &str, home: &Home, name: &str) -> Result<(), ExitCode> {
         status: runstate::Status::Starting,
         endpoints: Vec::new(),
         value: serde_json::Value::Null,
+        shown: serde_json::Value::Null,
     };
     match runstate::claim(home, &starting) {
         Ok(true) => Ok(()),
@@ -1043,74 +1051,6 @@ pub(crate) fn down_subcommand(args: Vec<String>) -> ExitCode {
     }
     runstate::remove(&home, &name);
     println!("torn down {name}.");
-    ExitCode::SUCCESS
-}
-
-/// `prova ps` — list this package's running topologies and their endpoints. Stale records (holder
-/// gone) are reported once and cleaned up.
-pub(crate) fn ps_subcommand(args: Vec<String>) -> ExitCode {
-    // `ps` takes only an optional --manifest.
-    let mut manifest_path: Option<String> = None;
-    let mut it = args.into_iter();
-    while let Some(arg) = it.next() {
-        if let Some(v) = value_flag(&arg, &mut it, &["--manifest"]) {
-            manifest_path = Some(v);
-            continue;
-        }
-        match arg.as_str() {
-            "-h" | "--help" => {
-                println!("usage: prova ps [--manifest PATH]");
-                return ExitCode::SUCCESS;
-            }
-            other => {
-                eprintln!("prova ps: unexpected argument {other:?}");
-                return crate::exit::config();
-            }
-        }
-    }
-    let home = match resolve_home(manifest_path.as_deref()) {
-        Ok(h) => h,
-        Err(code) => return code,
-    };
-
-    let entries = runstate::list(&home);
-    if entries.is_empty() {
-        println!("no topologies running");
-        return ExitCode::SUCCESS;
-    }
-    let now = runstate::now_secs();
-    let mut records = Vec::new();
-    for entry in entries {
-        match entry.held {
-            runstate::Held::Record(rec) => records.push(*rec),
-            // Named, not dropped. `ps` is the tool people use to answer "what is up?", so a file it
-            // cannot read is precisely the thing it must not stay quiet about.
-            runstate::Held::Unreadable(why) => println!(
-                "{}  [unreadable]  {why}\n    a holder may still be running — this record cannot say",
-                entry.name
-            ),
-            runstate::Held::Absent => {}
-        }
-    }
-    for rec in &records {
-        let alive = runstate::is_alive(rec.pid);
-        if !alive {
-            runstate::remove(&home, &rec.name);
-        }
-        // A live holder reports its own state; a dead one is stale whatever it claimed to be.
-        // "up 90s" for something still creating a cluster was the lie worth removing: the elapsed
-        // time is real, what it measures is not the same thing in both states.
-        let status = if alive { rec.status.label() } else { "stale" };
-        let elapsed = now.saturating_sub(rec.started_at);
-        let verb = match (alive, rec.status) {
-            (true, runstate::Status::Starting) => "starting for",
-            _ => "up",
-        };
-        println!("{}  [{}]  pid {}  {} {}s", rec.name, status, rec.pid, verb, elapsed);
-        for e in &rec.endpoints {
-            println!("    {}  {}", e.name, e.url);
-        }
-    }
     ExitCode::SUCCESS
 }
 
