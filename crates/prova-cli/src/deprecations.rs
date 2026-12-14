@@ -99,6 +99,13 @@ pub(crate) fn warn_deprecated_spellings(text: &str) {
              itself; retires at 1.0)",
         );
     }
+    if value.get("machine").is_some() {
+        warn_once(
+            "machine",
+            "`[machine]` does nothing: prova takes no machine slot. Whatever starts a heavy build \
+             holds the slot for it, so delete the table (and `PROVA_MACHINE_SLOTS`)",
+        );
+    }
     let mut overlays: Vec<&toml::Value> = Vec::new();
     overlays.extend(value.get("run"));
     if let Some(table) = value.get("profiles").and_then(|p| p.as_table()) {

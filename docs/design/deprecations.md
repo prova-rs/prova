@@ -32,3 +32,10 @@ companion file, the `runtime` global and `runtime.capability`, `install_runtime_
 `engine/setup.rs`, `load_project_config` in `engine/eval.rs`, the `[run] config` manifest key, and
 the `--config` flag with its `PROVA_CONFIG` env override. Remove them, and the teaching warning,
 once consumers have migrated. (`prova learn capabilities`.)
+
+<!-- backlog: retire-machine-table recorded=2026-12-14 due=2027-03-01 -->
+`[machine] slots` had a run wait for one of the machine's slots before it started. Prova looked again
+every two seconds and held no place in the line, and the builds inside the run waited for a slot of
+their own beside it, so a run could wait long for nothing. A slot is the concern of whatever starts a
+heavy build; prova takes none. The table is accepted and said to do nothing. Remove the warning, with
+the row that reads it, once no project carries the table.

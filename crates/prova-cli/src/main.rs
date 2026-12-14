@@ -513,12 +513,9 @@ fn main_body() -> ExitCode {
         if let Some(verb) = VERBS.iter().find(|v| v.name == *first) {
             raw.next();
             let args: Vec<String> = raw.collect();
-            // Heavy work waits for one of the machine's slots, when it has them (`machine_slot`).
-            let _slot = machine_slot::heavy(verb.name, &args)
-                .then(|| machine_slot::take(&format!("prova {} {}", verb.name, args.join(" "))));
-            // Heavy work builds: its cargo build dir is held from the volume's sweep for the run (build_lease).
-            // `prova run` takes its own in dispatch::run, so the run's record names the lease it held (D m/34505).
-            let _lease = (verb.name != "run" && machine_slot::heavy(verb.name, &args)).then(build_lease::hold);
+            // A wrapped cargo that builds has its build dir held from the volume's sweep while it runs (build_lease).
+            // `prova run` takes its own in dispatch::run, so the run's record names the lease it held.
+            let _lease = (verb.name == "lock" && build_lease::wraps_heavy_cargo(&args)).then(build_lease::hold);
             return (verb.run)(args);
         }
         if let Some((old, new)) = DEPRECATED_VERBS.iter().find(|(old, _)| old == first) {
@@ -546,7 +543,6 @@ fn main_body() -> ExitCode {
 
 mod build_lease;
 mod checkout_dirs;
-mod machine_slot;
 
 mod cmd_meta;
 use cmd_meta::*;

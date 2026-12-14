@@ -359,9 +359,41 @@ pub(crate) fn cargo_dirs_at(here: &Path) -> Result<Option<(PathBuf, PathBuf)>, S
     Ok(Some((target, build)))
 }
 
+/// Cargo subcommands that compile or run nothing: the only ones `prova lock` runs without the build dir's lease.
+const LIGHT_CARGO: [&str; 9] =
+    ["fmt", "metadata", "tree", "locate-project", "pkgid", "search", "version", "help", "--version"];
+
+/// Whether `prova lock <args>` wraps cargo doing heavy work: the command after `--` is cargo (bare
+/// or by path) and its subcommand, after any `+toolchain` and flags, is not one that builds
+/// nothing. Every other cargo is heavy by default, so a new subcommand never slips past.
+pub(crate) fn wraps_heavy_cargo(args: &[String]) -> bool {
+    let Some(at) = args.iter().position(|a| a == "--") else { return false };
+    let mut command = args[at + 1..].iter();
+    let Some(program) = command.next() else { return false };
+    if Path::new(program).file_name().and_then(|n| n.to_str()) != Some("cargo") {
+        return false;
+    }
+    let toolchain_or_flag = |a: &&String| a.starts_with('+') || (a.starts_with('-') && a.as_str() != "--version");
+    command.find(|a| !toolchain_or_flag(a)).is_some_and(|sub| !LIGHT_CARGO.contains(&sub.as_str()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lock_wrapping_cargo_that_builds_holds_the_lease_and_light_cargo_or_anything_else_does_not() {
+        let lock = |cmd: &str| wraps_heavy_cargo(&cmd.split(' ').map(String::from).collect::<Vec<_>>());
+        assert!(lock("cargo -- cargo nextest run -p some-crate --profile prova"));
+        assert!(lock("cargo -- /Users/x/.cargo/bin/cargo +nightly build --release"));
+        assert!(lock("cargo -- cargo -q clippy --workspace"));
+        assert!(lock("cargo -- cargo xtask install"), "an unknown subcommand is heavy by default");
+        assert!(!lock("cargo -- cargo fmt --check"));
+        assert!(!lock("cargo -- cargo metadata --format-version 1"));
+        assert!(!lock("cargo -- cargo --version"));
+        assert!(!lock("cargo -- jj st"), "not cargo");
+        assert!(!lock("cargo"), "nothing wrapped");
+    }
 
     /// The sweep's own take (an exclusive, non-blocking flock on the lease, as `space::strategy::Generic::hold`).
     fn sweep_takes(dir: &Path) -> bool {
@@ -375,7 +407,7 @@ mod tests {
     }
 
     /// [`sweep_takes`] within a second: a child another test thread forks mid-spawn holds a copy of every fd until its
-    /// exec (machine_slot's retake, E m/14323), so a just-dropped lock may still read held for that moment: a few
+    /// exec, so a just-dropped lock may still read held for that moment: a few
     /// looks, never one.
     fn sweep_takes_soon(dir: &Path) -> bool {
         (0..50).any(|_| {

@@ -238,12 +238,11 @@ fn a_reader_that_stops_reading_ends_it_quietly() {
     assert!(!said(&out).contains("panick") && !said(&out).contains("internal error"), "quietly: {}", said(&out));
 }
 
-/// A lane the manifest doesn't declare is refused at once, though every machine slot is held: a caller asking whether a
-/// repository has a lane waited behind every build on the machine to hear that it doesn't. A declared lane still waits.
-/// Red with the slot taken before the lane is looked up: the first row says it is waiting.
+/// Prova takes no machine slot: what starts a build holds it, and a run that waited for one too waited twice. A
+/// manifest that still names a slots directory runs at once though its every slot is held, and is told the table does
+/// nothing.
 #[test]
-fn an_undeclared_lane_is_refused_while_every_machine_slot_is_held() {
-    use std::io::{BufRead as _, Read as _};
+fn a_manifests_machine_slots_are_waited_for_by_no_run_and_said_to_do_nothing() {
     let tmp = Tmp::new("slots");
     let slots = tmp.0.join("slots");
     write(&slots.join("slots"), "1");
@@ -255,43 +254,31 @@ fn an_undeclared_lane_is_refused_while_every_machine_slot_is_held() {
         slots.display().to_string()
     );
     package(&tmp.0, &manifest, PASSING);
-    let run = |lane: &str| {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_prova"))
-            .current_dir(&tmp.0)
-            .args(["run", lane])
-            .env("XDG_CACHE_HOME", tmp.0.join(".x/cache"))
-            .env("XDG_DATA_HOME", tmp.0.join(".x/data"))
-            .env("XDG_CONFIG_HOME", tmp.0.join(".x/config"))
-            .env_remove("PROVA_PROFILE")
-            .env_remove("GITHUB_ACTIONS")
-            .env_remove("PROVA_MACHINE_SLOTS")
-            .env_remove("PROVA_MACHINE_SLOT_HELD")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .expect("run prova");
-        let mut said = std::io::BufReader::new(child.stderr.take().unwrap());
-        let mut first = String::new();
-        said.read_line(&mut first).unwrap();
-        (child, said, first)
-    };
-    let waits = "every machine slot";
-
-    let (mut undeclared, mut rest, first) = run("nope");
-    if first.contains(waits) {
-        undeclared.kill().ok();
-        undeclared.wait().ok();
-        panic!("an undeclared lane waited for a slot: {first}");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_prova"))
+        .current_dir(&tmp.0)
+        .args(["run", "one"])
+        .env("XDG_CACHE_HOME", tmp.0.join(".x/cache"))
+        .env("XDG_DATA_HOME", tmp.0.join(".x/data"))
+        .env("XDG_CONFIG_HOME", tmp.0.join(".x/config"))
+        .env("PROVA_MACHINE_SLOTS", &slots)
+        .env_remove("PROVA_PROFILE")
+        .env_remove("GITHUB_ACTIONS")
+        .env_remove("PROVA_MACHINE_SLOT_HELD")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("run prova");
+    // A run that waits says so and never ends while the slot is held, so its lines are read as they come.
+    let mut all = String::new();
+    for line in std::io::BufRead::lines(std::io::BufReader::new(child.stderr.take().unwrap())) {
+        let line = line.unwrap();
+        if line.contains("waiting for one") {
+            child.kill().ok();
+            child.wait().ok();
+            panic!("the run waited for a machine slot: {line}");
+        }
+        all += &(line + "\n");
     }
-    let mut more = String::new();
-    rest.read_to_string(&mut more).unwrap();
-    assert_eq!(undeclared.wait().unwrap().code(), Some(78), "{first}{more}");
-    assert!(format!("{first}{more}").contains("no such profile"), "{first}{more}");
-
-    let (mut declared, mut rest, first) = run("one");
-    slot.unlock().unwrap();
-    let mut more = String::new();
-    rest.read_to_string(&mut more).unwrap();
-    assert_eq!(declared.wait().unwrap().code(), Some(0), "{first}{more}");
-    assert!(first.contains(waits), "a declared lane waits for the held slot: {first}");
+    assert_eq!(child.wait().unwrap().code(), Some(0), "{all}");
+    assert_eq!(all.matches("`[machine]` does nothing").count(), 1, "said once: {all}");
 }
