@@ -64,6 +64,8 @@ prova-terminal = { path = "../prova-terminal" }
 # rusage reader (shell's CPU-liveness) — already in the graph via tokio, a declaration, not new
 # weight.
 libc = "0.2"
+# The room on a volume, said beside a failure that met a full disk (disk_full), on unix and Windows alike.
+fs2 = "0.4"
 # The `websocket` kernel transport: full-duplex message turns over the http upgrade path.
 # `ws://` and — with the `tls` feature — `wss://`; the protocol frames messages natively, so unlike
 # raw `socket` there is no framing strategy to choose.
@@ -205,13 +207,6 @@ protoc-bin-vendored = { version = "3.2", optional = true }
 # (src/state_wire.rs tests). tonic's `transport`/`router` are archetect-core's defaults, already
 # compiled; declared for the test build only, so the library never links a server.
 tonic = { version = "0.14", default-features = false, features = ["transport", "router", "codegen"] }
-# A cross-process file lock, for serializing the docker-heavy integration tests (tests/common/mod.rs).
-# `cargo test` runs each test BINARY as its own process, in parallel, and `--test-threads` bounds only
-# the threads WITHIN a binary — so all eight docker binaries pile onto one daemon at once and
-# container starts time out. That is a recurring flake, not a logic failure (it times out; a real
-# failure fails fast). Needs to be a crate rather than a raw flock because the CI matrix includes
-# Windows.
-fs2 = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 # GetProcessTimes for the CPU-liveness reader (modules/shell.rs child_cpu_ticks) — the same

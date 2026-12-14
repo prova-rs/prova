@@ -431,7 +431,17 @@ pub(super) async fn run_one(
     };
 
     let falsifying = falsify_judges(item, state) && (state.planted || item.falsifier.is_some());
-    let infra = result.as_ref().err().and_then(super::setup::infra_cause);
+    let typed = result.as_ref().err().and_then(super::setup::infra_cause);
+    // A failure prova didn't type, whose own message says a disk was full, is the host's: the line opens it.
+    let own = message.as_deref().filter(|_| typed.is_none() && outcome == Outcome::Failed);
+    let full = own.and_then(crate::disk_full::line);
+    let (message, infra) = match (full, message) {
+        (Some(line), Some(message)) => {
+            let kind = Some(crate::ledger::INFRA_DISK_FULL.to_owned());
+            (Some(format!("infra: {line}\n{message}")), Some(crate::ledger::Infra { line, kind }))
+        }
+        (_, message) => (message, typed),
+    };
     // A plant that breaks what the row needs to run (a tool that can't read the workspace), or an environment
     // that went down beside it, turned nothing red: the row failed for a cause that isn't its assertion, so it is
     // never inverted, and its cause stands (E m/55865).

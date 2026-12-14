@@ -74,3 +74,23 @@ refused for rate while resolving it: a `RUN` step's own network failure, a 429 f
 package mirror included, is the Dockerfile's. A registry that answered
 that the reference doesn't exist (not found, manifest unknown, pull access denied) is the proof's: a
 wrong image name stays red.
+
+## A full disk is the host's
+
+<!-- claim: a-full-disk-is-the-hosts -->
+A failure whose own message carries the operating system's words for a full disk ("No space left on
+device"), or for a quota reached, is infra, kind `disk-full`. It is so for a test and for a case a
+deputy ran alike, and its first line says the words and the room now on the volumes of the temporary
+and the working directory. This is the one cause read from a message rather than typed, because the
+error is raised far from prova, in whatever the test ran.
+
+The words decide and the room is only said: a failing test gives its files back, so the disk often
+has room again by the time anyone looks. Neither volume is blamed, since the words name none. Only
+the failure that carries the words is the host's. Any other failing test or case beside it keeps the
+run red, and words found only in a case's captured output change nothing. A case its deputy retried is
+the disk's only when every failed try said so; otherwise it stays red, and says the try that failed
+for another reason.
+
+A change can fill a disk itself, and a test about full disks can fail while quoting the words. So a
+gate that tries a `disk-full` run again elsewhere bounds how often it does, and the same failure met
+twice is the change's. The run is never green either way.

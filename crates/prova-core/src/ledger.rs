@@ -60,7 +60,8 @@ pub struct Failure {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
     /// The typed cause, when the failure carries one: [`CAUSE_INFRA`] for a `prova.infra(msg)`
-    /// failure (the environment's, typed by the error, never inferred from text). A string, not an
+    /// failure (the environment's, typed by the error) or one that met a full disk ([`INFRA_DISK_FULL`], the one kind
+    /// read from the failure's text). A string, not an
     /// enum: a cause a later prova adds must read as itself in an older reader, never fail the parse.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause: Option<String>,
@@ -108,6 +109,11 @@ pub const INFRA_DOCKER_NOT_READY: &str = "docker-not-ready";
 /// never reached: the host's, never the change's. A registry that answered "not found" is no infra: a
 /// wrong image name stays a plain failure.
 pub const INFRA_REGISTRY_REFUSED: &str = "registry-refused";
+
+/// `Failure::infra_kind` for a failure whose own message carries the operating system's words for a full disk or a
+/// quota reached: the room was the host's to give. A change can cause it too, by writing more than it should, so a
+/// gate that tries elsewhere bounds how often it does.
+pub const INFRA_DISK_FULL: &str = "disk-full";
 
 /// A `prova.infra` cause as it travels from the body to the reporters: its first line and, when given, its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,7 +209,7 @@ pub struct DeputedRow {
     /// The deputy's own vocabulary, kept: `"passed"` | `"failed"` | `"error"` | `"skipped"` — plus
     /// `"flaky"`: it passed here, and a failure is recorded for it on the same tree (a retry, the run
     /// a resume re-ran it from, an earlier run). Never evidence, never red. And `"infra"`: the deputy could not
-    /// execute it (nextest's `execution failure`), so it never ran; never red, and a record holding one lends no
+    /// execute it (nextest's `execution failure`), so it never ran, or it met a full disk; never red, and a record holding one lends no
     /// failure to the flake check. A reader that predates it reads an unknown outcome as neither red nor green.
     pub outcome: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

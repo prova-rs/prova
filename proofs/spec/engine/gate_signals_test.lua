@@ -280,3 +280,69 @@ prova.test("in jj, a clean working copy names its parent, the commit a remote ca
   t:expect(record(root).commit, "the clean @'s parent"):equals(parent)
   t:expect(record(root).commit, "never the empty @ on top"):never():equals(at)
 end)
+
+local FULL_DISK = "docs/design/gate-signals.md#a-full-disk-is-the-hosts"
+local FULL = 'prova.test("full", function(t) error("write /x/log: No space left on device (os error 28)") end)\n'
+
+prova.test("a failure that says the disk was full is the host's, named disk-full, with the room said", {
+  covers = FULL_DISK,
+}, function(t)
+  local root = project(t, FULL .. GREEN)
+  local r = run(root)
+  t:expect(r.code, r.stdout):equals(2)
+  local f = record(root).failures["a_test › full"]
+  t:expect(f.cause, f.message):equals("infra")
+  t:expect(f.infra_kind, f.message):equals("disk-full")
+  local first = f.message:match("^[^\n]*")
+  t:expect(first, "the system's own words"):contains("No space left on device (os error 28)")
+  t:expect(first, "the room on the temporary directory's volume"):matches("the temporary directory .- has %d+%.%d GiB free of %d+%.%d GiB")
+  t:expect(first, "and on the working directory's"):matches("the working directory .- has %d+%.%d GiB free of %d+%.%d GiB")
+end)
+
+prova.test("a full disk never excuses the failure beside it, nor one that only logs the words", {
+  covers = FULL_DISK,
+}, function(t)
+  t:expect(run(project(t, FULL .. RED)).code, "a real red beside it"):equals(1)
+  local logged = 'prova.test("logs", function(t) t:log("No space left on device"); t:expect(1):equals(2) end)\n'
+  local root = project(t, logged)
+  local r = run(root)
+  t:expect(r.code, r.stdout):equals(1)
+  t:expect(record(root).failures["a_test › logs"].infra_kind):is_nil()
+end)
+
+--- A proof that adopts one JUnit account of `cases`, run under the subject.
+local function adopting(t, cases)
+  local root = project(t, 'prova.test("adopts", function(t) junit.verify(t, { results = prova.root .. "/r.xml" }) end)\n')
+  fs.write(root .. "/r.xml", '<testsuites><testsuite name="s">' .. cases .. "</testsuite></testsuites>")
+  local r = run(root)
+  return r, record(root).failures["a_test › adopts"]
+end
+
+prova.test("a deputed case that says the disk was full is the host's too, unless a try of it or a case beside it wasn't", {
+  covers = FULL_DISK,
+}, function(t)
+  local words = "called `Result::unwrap()` on an `Err` value: Os { code: 28, kind: StorageFull, message: &quot;No space left on device&quot; }"
+  local function case(name, children) return '<testcase name="' .. name .. '" classname="s">' .. children .. "</testcase>" end
+  local full = '<failure message="' .. words .. '"/>'
+  local r, f = adopting(t, case("writes", full))
+  t:expect(r.code, r.stdout):equals(2)
+  t:expect(f.infra_kind, f.message):equals("disk-full")
+  t:expect(f.message, "names the case"):contains("s#writes")
+
+  for what, cases in pairs({
+    ["a red case beside it"] = case("writes", full) .. case("wrong", '<failure message="left: 1, right: 2"/>'),
+    ["a try that failed otherwise"] = case("writes", full .. '<rerunFailure message="left: 1, right: 2"/>'),
+    ["the words in its output alone"] = case("writes", '<failure message="left: 1, right: 2"/><system-out>No space left on device</system-out>'),
+  }) do
+    local red, why = adopting(t, cases)
+    t:expect(red.code, what .. ":\n" .. red.stdout):equals(1)
+    t:expect(why.infra_kind, what):is_nil()
+    t:expect(why.message, what .. ": the red's own words"):contains("left: 1, right: 2")
+  end
+  local both = adopting(t, case("writes", full .. '<rerunFailure message="No space left on device (os error 28)"/>'))
+  t:expect(both.code, "every try met it:\n" .. both.stdout):equals(2)
+
+  -- A case that never ran beside one that met a full disk: the host's both, and no one kind claims the other.
+  local _, mixed = adopting(t, case("writes", full) .. case("gone", '<error type="execution failure" message="no such file"/>'))
+  t:expect(mixed.infra_kind, mixed.message):equals("never-ran")
+end)
