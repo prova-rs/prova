@@ -776,7 +776,7 @@ end)
 for _, case in ipairs({
   { case = "a phase that never finished here is the host's", load = "4, 8", last = "nil", whose = "host", says = "cold" },
   { case = "a bound far past its last run on a host with room is the change's", load = "4, 8", last = "100",
-    whose = "change", says = "last warm build here took 100.0 s" },
+    whose = "change", says = "a warm build of this shape takes 100.0 s here" },
   { case = "a bound near its last run is the host's", load = "4, 8", last = "300", whose = "host",
     says = "bound is near" },
   { case = "an over-committed host is the host's", load = "16, 8", last = "100", whose = "host",
@@ -950,6 +950,26 @@ local f = io.open(cwd .. "/Cargo.lock", "a"); f:write("# moved\n"); f:close()
 return warm .. " | " .. last(build)]])
   t:expect(r.code, "prova eval: " .. r.stderr):equals(0)
   t:expect(r.stdout, "warm, then cold under another lock"):contains("12.0 | nil")
+end)
+
+prova.test("what a shape takes is the middle of its last builds: neither one long rebuild nor one with nothing to do moves it", {
+  proves = "the record held the last build alone, so after one honestly long rebuild every overrun of that shape read as the host's until a quick build overwrote it; the fastest alone would hold every build to the time of one with nothing to do",
+}, function(t)
+  local r = warm_eval(t, [[
+local build = { "cargo", "build" }
+local said = {}
+cargo.configure{ host_load = function() return 1, 8 end }
+for _, seconds in ipairs({ 40, 900, 0.3, 45, 50, 1000, 1100, 1200 }) do
+  cargo.finished{ argv = build, cwd = cwd, env = env, seconds = seconds }
+  said[#said + 1] = last(build)
+  if seconds == 900 then
+    said[#said + 1] = cargo.overrun{ bound = "600s", last = cargo.last{ argv = build, cwd = cwd, env = env } }.whose
+  end
+end
+return table.concat(said, " ")]])
+  t:expect(r.code, "prova eval: " .. r.stderr):equals(0)
+  -- After 900 the overrun is still the change's. Only the last five count, so a shape that did get longer reads so.
+  t:expect(r.stdout):contains("40.0 40.0 change 40.0 40.0 45.0 50.0 50.0 1000.0")
 end)
 
 --- One record: a build cargo.conduct finished is warm to cargo.last, by the build's own argv. Red with conduct keeping
