@@ -16,7 +16,7 @@
 
 -- By their canonical names: a suite chooses its own ambient globals (`[globals] inject`), and a run with no manifest has
 -- none, so a bundled package never reads one.
-local fs, hash, json, junit, shell = prova.fs, prova.hash, prova.json, prova.junit, prova.shell
+local fs, hash, json, junit, shell, measure = prova.fs, prova.hash, prova.json, prova.junit, prova.shell, prova.measure
 
 local cargo = {}
 
@@ -409,9 +409,51 @@ local function longest_wait(opts)
   return math.floor(wait)
 end
 
---- Run `argv` under `hold`, its wait for capacity and its own bound handed to the hold apart. Answers the run's result
---- and, when the hold had no capacity so nothing ran, why. `split` says this is a split run's second leg.
-local function run_held(hold, argv, opts, extra, split)
+--- The profile a `cargo nextest run` argv names, which is what its leg is called in the record.
+local function profile_of(argv)
+  for i, a in ipairs(argv) do
+    if a == "--" then break end
+    if a == "-P" or a == "--profile" then return argv[i + 1] end
+    local joined = a:match("^%-%-profile=(.+)$")
+    if joined then return joined end
+  end
+  return "default"
+end
+
+local holds = 0
+
+--- `argv` as a hold is handed it: the moment it starts is when the hold was granted, so it writes that down and becomes
+--- the command. Read, never worked out from how long the tests took, which would count a second build check as a wait.
+--- Answers the argv and a function reading when that was, in Unix seconds, nil when nothing started. A host with no
+--- `sh` runs `argv` as it is, and its wait is not said.
+local function marked(argv)
+  if not fs.exists("/bin/sh") then return argv, function() return nil end end
+  holds = holds + 1
+  local at = string.format("%s/prova-hold-%d-%d-%s", ((os.getenv("TMPDIR") or "/tmp"):gsub("/+$", "")), os.time(), holds,
+    tostring({}):match("0x(%x+)") or "")
+  fs.remove_all(at)
+  local line = { "/bin/sh", "-c", '{ date +%s > "$0"; } 2>/dev/null; exec "$@"', at }
+  for _, a in ipairs(argv) do line[#line + 1] = a end
+  return line, function()
+    local said = fs.exists(at) and tonumber((fs.read(at):gsub("%s+$", ""))) or nil
+    fs.remove_all(at)
+    return said
+  end
+end
+
+--- Say in the run's record what a held leg waited for its hold and then held it, beside `run.lock_wait_ms`, so a wait
+--- is never read as testing. `rows` is how many tests ran under it, when the caller knows.
+local function record_hold(argv, waited, held_for, rows)
+  local leg = profile_of(argv)
+  measure.record("hold.wait_ms." .. leg, waited * 1000, { set = "timings" })
+  measure.record("hold.held_ms." .. leg, held_for * 1000, { set = "timings" })
+  if rows then measure.record("hold.rows." .. leg, rows, { set = "timings" }) end
+end
+
+--- Run `argv` under `hold`, its wait for capacity and its own bound handed to the hold apart. Answers the run's result,
+--- when the hold had no capacity so nothing ran, why, and how long it waited, in seconds (nil when not known). `split`
+--- says this is a split run's second leg, and `rows` how many tests it runs, when that is known before it does.
+local function run_held(hold, argv, opts, extra, split, rows)
   -- The run's bound and the hold's wait, each handed by name, and the wall around both their sum, so the wait for
   -- capacity ends, exit 75, inside it (D's should the-holds-wait-sits-inside-the-conducts-bound): never killed mid-wait
   -- with no junit, read as red. A hold that doesn't know the wait caps itself at half the run's bound, as before.
@@ -433,20 +475,39 @@ local function run_held(hold, argv, opts, extra, split)
   held_opts.env = env
   local held = {}
   for _, a in ipairs(hold) do held[#held + 1] = a end
-  for _, a in ipairs(argv) do held[#held + 1] = a end
+  local line, granted_at = argv, nil
+  if #hold > 0 then line, granted_at = marked(argv) end
+  for _, a in ipairs(line) do held[#held + 1] = a end
+  local asked = os.time()
   local ran = shell.run(held, held_opts)
+  local waited
+  if granted_at then
+    local ended, granted = os.time(), granted_at()
+    -- Nothing started: the whole of it was the wait, when the hold says so (75); else the hold itself failed.
+    if granted then
+      waited = math.max(granted - asked, 0)
+    elseif ran.code == 75 then
+      waited = ended - asked
+    end
+    if waited then
+      local accounted = extra.artifact and fs.exists(extra.artifact) and #junit.load(extra.artifact).cases or nil
+      local ran_under = rows or accounted
+      if not granted then ran_under = 0 end
+      record_hold(argv, waited, granted and math.max(ended - granted, 0) or 0, ran_under)
+    end
+  end
   -- Exit 75 is the hold's "no capacity" only under a hold: unheld, it is the run's own exit.
   if #hold > 0 and ran.code == 75 and not (extra.artifact and fs.exists(extra.artifact)) then
     local said = (ran.stderr and ran.stderr ~= "") and ran.stderr or (ran.stdout or "")
     return ran, string.format("prova.cargo: the conduct's hold (%s) exited 75, EX_TEMPFAIL: it had no capacity, "
-      .. "so nothing ran (no verdict on the change):\n%s", table.concat(hold, " "), tail(said, 20))
+      .. "so nothing ran (no verdict on the change):\n%s", table.concat(hold, " "), tail(said, 20)), waited
   end
   -- The hold ended the run at the run's own bound: the same red a bounded run gives unheld.
   if wait and ran.code == 124 and not (extra.artifact and fs.exists(extra.artifact)) then
     error(string.format("prova.cargo: the conduct's run outran its timeout %s, counted from when it was held:\n%s",
       tostring(opts.timeout), tail((ran.stderr and ran.stderr ~= "") and ran.stderr or (ran.stdout or ""), 20)), 0)
   end
-  return ran
+  return ran, nil, waited
 end
 
 -- ── Two legs of one run ──────────────────────────────────────────────────────────────────────────────────────────
@@ -704,7 +765,7 @@ local function in_legs(argv, opts, extra, held)
   local bound = seconds_of(opts.timeout)
   if bound then leg_opts.timeout = string.format("%ds", math.max(math.floor(bound - took), 1)) end
   local started = os.time()
-  local second, why = held(narrowed(run, run.without, groups), leg_opts)
+  local second, why, waited = held(narrowed(run, run.without, groups), leg_opts, held_count)
   if why then
     write_unheld(artifact, theirs, why)
     io.stderr:write(string.format("prova.cargo: the hold waited %.0f s and had no capacity, so %d test(s) never ran\n",
@@ -713,8 +774,8 @@ local function in_legs(argv, opts, extra, held)
     return second
   else
     local ran = ran_for(artifact) or 0
-    io.stderr:write(string.format("prova.cargo: the hold waited about %.0f s, then %d test(s) ran in %.0f s\n",
-      math.max((second.duration or 0) - ran, 0), held_count, ran))
+    io.stderr:write(string.format("prova.cargo: the hold waited %s, then %d test(s) ran in %.0f s\n",
+      waited and string.format("%.0f s", waited) or "a time it didn't say", held_count, ran))
   end
   junit.capacity(aside, notes, { out = aside })
   junit.capacity(artifact, notes, { out = artifact })
@@ -842,7 +903,9 @@ function cargo.conduct(argv, opts, extra)
   -- Unheld, as the build is: no capacity is spent on the host's first look at a program.
   first_runs(argv, opts, extra.on_no_capacity)
   if #hold > 0 then
-    local ran = in_legs(argv, opts, extra, function(line, leg) return run_held(hold, line, leg, extra, true) end)
+    local ran = in_legs(argv, opts, extra, function(line, leg, rows)
+      return run_held(hold, line, leg, extra, true, rows)
+    end)
     if ran then return ran end
   end
   local ran, why = run_held(hold, argv, opts, extra, false)

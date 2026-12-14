@@ -459,6 +459,13 @@ number stays comparable). The `Scope.Run` wait is narrated for the same reason a
 banked: it is intra-run coordination, not contention with another instance — the conducting worker
 is working.
 
+A fifth wait is not a prova lock at all: a conduct under `prova.cargo`'s `hold`, a command that
+waits for a host's capacity and then runs what it is handed. It sits inside the conducting leaf's
+duration, so a suite that queued for twenty minutes read as one that tested for twenty. Each held
+leg banks `hold.wait_ms.<profile>`, `hold.held_ms.<profile>` and `hold.rows.<profile>` in
+`timings`. The wait is read from the moment the hold started the command, never inferred from how
+long the tests say they took: that difference also holds the second build check.
+
 ## 13. Two deputies with identical conduct scope run the same cargo twice
 
 <!-- claim: dedupe-identical-deputy-conducts recorded=2026-08-13 -->

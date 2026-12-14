@@ -1060,7 +1060,8 @@ end)
 --- Capacity held for the rows that need it: with `hold_groups`, every row outside
 --- the named nextest groups runs first with no hold, then theirs under one, and the two accounts are one. The stand-in
 --- hold logs what it is handed. A hold with no capacity loses its own rows alone; a run with none of them asks for
---- nothing; a first leg that stops at a red never asks; and a row neither leg ran is refused by name.
+--- nothing; a first leg that stops at a red never asks; and a row neither leg ran is refused by name. The run's record
+--- says what each held leg waited for its hold, then held it, and over how many rows: a run that asked for none says none.
 local GROUPED = [=[
 local cargo = require("prova.cargo")
 cargo.configure{ hold = { os.getenv("PROVA_TEST_HOLD"), "--" }, hold_groups = { os.getenv("PROVA_TEST_GROUP") or "db" } }
@@ -1121,13 +1122,14 @@ end)
 
 local LISTED = "ACCOUNT db_lone db_one db_two plain"
 for _, case in ipairs({
-  { case = "the groups' rows alone run under it", holds = 1, says = LISTED, wait = 900 },
-  { case = "one with no capacity loses their rows alone", holds = 1, body = "echo 'infra: no slot' >&2; exit 75",
-    infra = 1, says = "2 deputed case(s) never ran" },
+  { case = "the groups' rows alone run under it", holds = 1, says = LISTED, wait = 900, body = 'sleep 2; exec "$@"',
+    record = { rows = 2, waited = 1000 } },
+  { case = "one with no capacity loses their rows alone", holds = 1, body = "sleep 2; echo 'infra: no slot' >&2; exit 75",
+    infra = 1, says = "2 deputed case(s) never ran", record = { rows = 0, waited = 1000, held = 0 } },
   { case = "a run with none of their rows asks for none", holds = 0, env = { PROVA_TEST_FILTER = "not test(/db_(one|two)/)" },
     says = "ACCOUNT db_lone plain" },
   { case = "a run of their rows alone is held whole", holds = 1, env = { PROVA_TEST_FILTER = "test(/db_(one|two)/)" },
-    red = "tests::plain is missing from the account", says = "ACCOUNT db_one db_two" },
+    red = "tests::plain is missing from the account", says = "ACCOUNT db_one db_two", record = { rows = 2, waited = 0 } },
   { case = "a first leg that stops at a red never asks", holds = 0, env = { PROVA_TEST_RED = "1" }, red = "broke",
     says = "seen before it broke" },
   { case = "a red first leg that doesn't stop asks, and both are told", holds = 1, env = { PROVA_TEST_RED = "1" },
@@ -1173,6 +1175,19 @@ prova.test("a hold for named groups: " .. case.case, {
     t:expect(r.stdout, "the plain row's claim holds"):matches('"outcome":"passed","path":"the plain row\'s claim"')
   else
     t:expect(infra, "never infra:\n" .. r.stdout):equals(0)
+  end
+  local said = {}
+  for _, m in ipairs(json.decode(fs.read(root .. "/.prova/var/last-run.json")).measurements) do
+    if m.name:find("^hold%.") then said[m.name] = m.value end
+  end
+  if case.record then
+    t:expect(said["hold.rows.prova"], "the rows that ran under it"):equals(case.record.rows)
+    t:expect(said["hold.wait_ms.prova"], "what it waited"):gte(case.record.waited)
+    t:expect(said["hold.wait_ms.prova"], "never the tests' own time"):lt(case.record.waited + 60000)
+    if case.record.held then t:expect(said["hold.held_ms.prova"], "never held"):equals(case.record.held) end
+    t:expect(said["hold.held_ms.prova"], "and what it held"):gte(0)
+  elseif case.holds == 0 then
+    t:expect(next(said), "nothing was held, so nothing is said"):is_nil()
   end
   if case.wait then
     local waited = tonumber(held:match("wait=(%d+)"))

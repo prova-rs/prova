@@ -47,14 +47,15 @@ prova lock db --reads -- ./report.sh
 
 From Rust, `prova_core::locks::hold_exclusive("cargo", Some(&home))?` blocks and releases on
 drop. Any language with flock bindings joins directly (~5 lines: open the path, `LOCK_EX` for a
-writer, `LOCK_SH` for a reader); Linux shell also has `flock(1)`. The kernel releases a crashed
-holder instantly.
+writer, `LOCK_SH` for a reader); Linux shell also has `flock(1)`.
 
 ## Waiting is visible, and who you wait on is nameable
 
 A queued hold says so, with how long it waited — the leaf, the `[runner]` provision, and the
 wrapper (`waited 651.2s for lock "cargo", ran 190.3s`). Short waits stay quiet. Every run banks
 `run.lock_wait_ms` — wall time **stalled** on another instance's lock — in the `timings` baseline.
+A conduct under `prova.cargo`'s `hold` waits for something that isn't a prova lock, so it banks its
+own: `hold.wait_ms.<profile>`, `hold.held_ms.<profile>` and `hold.rows.<profile>`.
 
 A `flock` tells the kernel everything and you nothing, so a hold also writes a record of itself
 beside the lock file. `prova locks` reads both — held-ness from the kernel, identity from the
