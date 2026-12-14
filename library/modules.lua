@@ -1698,6 +1698,9 @@ function Term:wait_stable(opts) end
 ---@return prova.Screen
 function Term:screen() end
 --- Resize the pty (a real SIGWINCH the program observes — `stty size` reports the new numbers).
+---
+--- A shell at a prompt can undo it: while a line editor draws the prompt it reads the window size and writes the same size
+--- back. Wait for the prompt (`:expect`) before resizing one.
 ---@param cols integer
 ---@param rows integer
 function Term:resize(cols, rows) end

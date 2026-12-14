@@ -160,14 +160,21 @@ prova.test("every SGR attribute reaches the cell — a masked field is told apar
   t:expect(s:cell(0, 14).conceal):equals(false)    -- the reset took: "clear" is in clear
 end)
 
+-- The program is a script waiting in a loop, never a shell at its prompt: a line editor drawing its prompt reads the
+-- window size and writes the same size back, so a resize between the two is undone by the shell, not lost by prova
+-- (79 of 14,791 resizes sent as a prompt was drawn, none of 14,289 sent after it). It is also what the claim says: the
+-- trap answers only if the signal came.
 prova.test("resize is a real SIGWINCH — the program observes the new geometry",
   { requires = { "unix" }, proves = "tier-a/terminal: resize is a real SIGWINCH the program observes" }, function(t)
-  local term = terminal.spawn(t, { cmd = { "sh" }, cols = 80, rows = 24 })
-  term:send("stty size\r")
-  term:expect("24 80")
+  local term = terminal.spawn(t, {
+    cmd = { "sh", "-c", 'trap "echo RESIZED; stty size" WINCH; stty size; echo READY; while :; do sleep 0.1; done' },
+    cols = 80, rows = 24,
+  })
+  term:expect("READY")            -- the trap is registered
+  t:expect(term:screen():text()):contains("24 80")
 
   term:resize(120, 40)
-  term:send("stty size\r")
+  term:expect("RESIZED")
   term:expect("40 120")
 end)
 
