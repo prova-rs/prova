@@ -17,7 +17,7 @@
 //! keeps the binary lean and privileges no technology. Modules that need docker declare
 //! `requires = { "docker" }` to skip gracefully where the daemon is absent.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use mlua::{Lua, ObjectLike, Table, Value};
 
@@ -788,26 +788,51 @@ fn has_glob_meta(pattern: &str) -> bool {
     pattern.contains(['*', '?', '[', '{'])
 }
 
-/// An absolute pattern's files, globbed as written (a directory stands for everything under it).
+/// An absolute pattern's files, globbed as written (a directory stands for everything under it, and
+/// a link for what it leads to).
 fn take_absolute(pattern: &str, files: &mut Vec<(String, Vec<u8>)>) -> bool {
-    let mut matched = false;
-    let mut take = |p: &Path, files: &mut Vec<(String, Vec<u8>)>| {
-        if p.is_file() {
-            matched = true;
-            files.push((path_norm_seps(&p.to_string_lossy()), std::fs::read(p).unwrap_or_default()));
-        }
-    };
+    let before = files.len();
     for p in glob::glob(pattern).into_iter().flatten().filter_map(Result::ok) {
-        if p.is_dir() {
-            let under = p.join("**").join("*");
-            for q in glob::glob(&under.to_string_lossy()).into_iter().flatten().filter_map(Result::ok) {
-                take(&q, files);
-            }
-        } else {
-            take(&p, files);
-        }
+        take_path(&p, &mut Vec::new(), files);
     }
-    matched
+    files.len() > before
+}
+
+/// The file at `p`, or every file under it. `inside` holds the directories entered to reach it, so a
+/// link back to one of them ends there.
+fn take_path(p: &Path, inside: &mut Vec<PathBuf>, files: &mut Vec<(String, Vec<u8>)>) {
+    let rel = path_norm_seps(&p.to_string_lossy());
+    if p.is_file() {
+        files.push((rel, std::fs::read(p).unwrap_or_default()));
+        return;
+    }
+    let real = std::fs::canonicalize(p).ok().filter(|r| r.is_dir() && !inside.contains(r));
+    let Some(real) = real else {
+        files.extend(unfollowed_link(p).map(|to| (rel, to)));
+        return;
+    };
+    inside.push(real);
+    for entry in std::fs::read_dir(p).into_iter().flatten().flatten() {
+        take_path(&entry.path(), inside, files);
+    }
+    inside.pop();
+}
+
+/// What stands for a link that can't be followed (it leads nowhere, or back to a directory it is
+/// in): where it points, so repointing it or giving it a target is a change like any other.
+fn unfollowed_link(p: &Path) -> Option<Vec<u8>> {
+    let to = std::fs::read_link(p).ok()?;
+    Some(format!("link to {}", path_norm_seps(&to.to_string_lossy())).into_bytes())
+}
+
+/// The path a walk's error is about, where it names one.
+fn path_of(error: &ignore::Error) -> Option<&Path> {
+    match error {
+        ignore::Error::WithPath { path, .. } => Some(path),
+        ignore::Error::Loop { child, .. } => Some(child),
+        ignore::Error::WithDepth { err, .. } | ignore::Error::WithLineNumber { err, .. } => path_of(err),
+        _ => None,
+    }
 }
 
 /// The files under `root` that root-relative `patterns` reach, and the patterns that reached none.
@@ -819,6 +844,10 @@ fn take_absolute(pattern: &str, files: &mut Vec<(String, Vec<u8>)>) -> bool {
 /// can no longer pull in a SwiftPM `.build/` or a cargo `target/` that changes every run, which
 /// both costs the hash and keeps the key from ever matching. It reads only the directories a
 /// pattern can reach, and never descends into `.git` or `.jj`.
+///
+/// A link is followed, and what it leads to is read under the link's own path: a verdict reads
+/// through links, so a file changed behind one is a changed input. One that can't be followed
+/// stands for where it points ([`unfollowed_link`]).
 fn walk_relative(patterns: &[String], root: &Path) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
     let matchers: Vec<(String, Option<globset::GlobMatcher>)> = patterns
         .iter()
@@ -847,6 +876,7 @@ fn walk_relative(patterns: &[String], root: &Path) -> (Vec<(String, Vec<u8>)>, V
         .git_ignore(true)
         .require_git(false)
         .parents(false)
+        .follow_links(true)
         .filter_entry(move |e| {
             if e.depth() == 0 {
                 return true;
@@ -861,11 +891,16 @@ fn walk_relative(patterns: &[String], root: &Path) -> (Vec<(String, Vec<u8>)>, V
         .build();
     let mut hit = vec![false; matchers.len()];
     let mut files = Vec::new();
-    for entry in walk.filter_map(Result::ok) {
-        if !entry.file_type().is_some_and(|t| t.is_file()) {
-            continue;
-        }
-        let Ok(rel) = entry.path().strip_prefix(root).map(|r| path_norm_seps(&r.to_string_lossy())) else {
+    for entry in walk {
+        let (path, link) = match &entry {
+            Ok(e) if e.file_type().is_some_and(|t| t.is_file()) => (e.path(), None),
+            Ok(_) => continue,
+            Err(e) => match path_of(e).and_then(|p| Some((p, unfollowed_link(p)?))) {
+                Some((p, to)) => (p, Some(to)),
+                None => continue,
+            },
+        };
+        let Ok(rel) = path.strip_prefix(root).map(|r| path_norm_seps(&r.to_string_lossy())) else {
             continue;
         };
         let mut reached = false;
@@ -887,7 +922,7 @@ fn walk_relative(patterns: &[String], root: &Path) -> (Vec<(String, Vec<u8>)>, V
             }
         }
         if reached {
-            files.push((rel, std::fs::read(entry.path()).unwrap_or_default()));
+            files.push((rel, link.unwrap_or_else(|| std::fs::read(path).unwrap_or_default())));
         }
     }
     let unmatched = matchers.iter().zip(&hit).filter(|(_, h)| !**h).map(|((p, _), _)| p.clone()).collect();
