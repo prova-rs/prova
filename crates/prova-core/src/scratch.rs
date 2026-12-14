@@ -25,6 +25,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+pub mod short;
+
 /// Override for the base, for a caller that must place it explicitly (a sandbox, a test, a CI
 /// image with a tmpfs it wants used). The one escape hatch, named so it cannot be set by accident.
 pub const BASE_ENV: &str = "PROVA_SCRATCH_DIR";
@@ -157,9 +159,13 @@ pub fn owned_root(kind: &str) -> PathBuf {
 ///
 /// Empty after sanitizing is fine — it degrades to the unlabeled name.
 pub fn run_dir(label: &str) -> std::io::Result<PathBuf> {
+    numbered(&run_root()?, label)
+}
+
+/// The next of this run's numbered directories, under `root`.
+fn numbered(root: &Path, label: &str) -> std::io::Result<PathBuf> {
     static NTH: AtomicU64 = AtomicU64::new(0);
     let label = safe_label(label);
-    let root = run_root()?;
     loop {
         let nth = NTH.fetch_add(1, Ordering::Relaxed);
         let dir = root.join(if label.is_empty() { nth.to_string() } else { format!("{nth}-{label}") });
@@ -199,8 +205,13 @@ fn safe_label(label: &str) -> String {
 /// resolve on the next sweep. Returns how many roots were removed, for the caller that wants to
 /// say so.
 pub fn sweep_dead(kind: &str) -> usize {
+    sweep_dead_in(&scratch_base(), kind)
+}
+
+/// [`sweep_dead`], under `base`.
+fn sweep_dead_in(base: &Path, kind: &str) -> usize {
     let prefix = format!("{kind}-");
-    let Ok(entries) = std::fs::read_dir(scratch_base()) else { return 0 };
+    let Ok(entries) = std::fs::read_dir(base) else { return 0 };
     let mut swept = 0;
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -256,6 +267,7 @@ pub fn boot() {
         for kind in ["run", "broker"] {
             sweep_dead(kind);
         }
+        short::sweep();
     });
 }
 

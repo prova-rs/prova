@@ -367,6 +367,76 @@ async fn run_factory(
     }
 }
 
+/// What `ctx:tempdir(name?, { socket = … }?)` asks for: the name, and the socket path it must have room for.
+fn tempdir_asked(key: Value, opts: Option<Table>) -> Result<(Option<String>, Option<String>), String> {
+    let (key, opts) = match (key, opts) {
+        (Value::Nil, opts) => (None, opts),
+        (Value::Table(opts), None) => (None, Some(opts)),
+        (Value::String(s), opts) => (Some(s.to_string_lossy()), opts),
+        (other, _) => return Err(format!("the name is text, not a {}", other.type_name())),
+    };
+    let mut socket = None;
+    for pair in opts.iter().flat_map(|t| t.pairs::<Value, Value>()) {
+        match pair.map_err(|e| e.to_string())? {
+            (Value::String(k), Value::String(v)) if k == "socket" => socket = Some(v.to_string_lossy()),
+            (Value::String(k), v) if k == "socket" => {
+                return Err(format!("socket is the longest socket path it must hold, not a {}", v.type_name()))
+            }
+            (k, _) => {
+                let k = k.to_string().unwrap_or_default();
+                return Err(format!(
+                    "no option {k:?}: the one it takes is socket, the longest socket path it must hold"
+                ));
+            }
+        }
+    }
+    if let Some(socket) = &socket {
+        crate::scratch::short::checked(socket)?;
+    }
+    Ok((key, socket))
+}
+
+/// `ctx:tempdir`: the scope's directory of that name, made the first time it is asked for.
+fn scope_tempdir(this: &Ctx, key: Value, opts: Option<Table>) -> mlua::Result<String> {
+    let rt = |m: String| mlua::Error::RuntimeError(format!("ctx:tempdir: {m}"));
+    let (key, socket) = tempdir_asked(key, opts).map_err(rt)?;
+    // A fixture's tempdirs are its own, even where it shares a scope with another fixture: two
+    // `Scope.File` fixtures each asking `ctx:tempdir()` once shared one directory, so the second
+    // found the first's files (D, 2026-11-09, two archetype renders in one proof file).
+    let key = match (&this.fixture, key.unwrap_or_default()) {
+        (Some(fixture), key) if key.is_empty() => fixture.clone(),
+        (Some(fixture), key) => format!("{fixture}-{key}"),
+        (None, key) => key,
+    };
+    let state = this.own_scope_state()?;
+    if let Some(cached) = state.borrow().tempdirs_by_key.get(&key) {
+        let dir = std::path::Path::new(cached);
+        return match socket.filter(|s| !crate::scratch::short::fits(dir, s)) {
+            Some(s) => Err(rt(format!(
+                "{cached} was made with no room for a socket at {s}: say socket = {s:?} where it is first asked for"
+            ))),
+            None => Ok(cached.clone()),
+        };
+    }
+    let path = match socket {
+        Some(socket) => {
+            let short = crate::scratch::short::short_dir(&key, &socket).map_err(rt)?;
+            if let Some(told) = short.told {
+                eprintln!("    · {told}");
+                prova_expect::lock(&this.run).logs.push(told);
+            }
+            short.dir
+        }
+        None => crate::engine::make_labeled_tempdir(&key)
+            .map_err(|e| mlua::Error::RuntimeError(format!("tempdir failed: {e}")))?,
+    };
+    let s = crate::modules::emit_path(&path);
+    let mut state = state.borrow_mut();
+    state.tempdirs.push(path);
+    state.tempdirs_by_key.insert(key, s.clone());
+    Ok(s)
+}
+
 impl UserData for Ctx {
     fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
         // `t.module` — the module the test's file belongs to (docs/plans/module-proofs.md): `{ dir }`,
@@ -492,27 +562,9 @@ impl UserData for Ctx {
         // returns the same directory. An accessor at every arity — never a factory — so no call
         // can surprise its second caller. The key also lands in the directory NAME, so a failed
         // run's scratch tree says which sandbox is which.
-        methods.add_method("tempdir", |_, this, key: Option<String>| {
-            // A fixture's tempdirs are its own, even where it shares a scope with another fixture: two
-            // `Scope.File` fixtures each asking `ctx:tempdir()` once shared one directory, so the second
-            // found the first's files (D, 2026-11-09, two archetype renders in one proof file).
-            let key = match (&this.fixture, key.unwrap_or_default()) {
-                (Some(fixture), key) if key.is_empty() => fixture.clone(),
-                (Some(fixture), key) => format!("{fixture}-{key}"),
-                (None, key) => key,
-            };
-            let state = this.own_scope_state()?;
-            if let Some(cached) = state.borrow().tempdirs_by_key.get(&key) {
-                return Ok(cached.clone());
-            }
-            let path = crate::engine::make_labeled_tempdir(&key)
-                .map_err(|e| mlua::Error::RuntimeError(format!("tempdir failed: {e}")))?;
-            let s = crate::modules::emit_path(&path);
-            let mut state = state.borrow_mut();
-            state.tempdirs.push(path);
-            state.tempdirs_by_key.insert(key, s.clone());
-            Ok(s)
-        });
+        //
+        // `{ socket = "run/app.sock" }` asks for one that path can be bound under (`crate::scratch::short`).
+        methods.add_method("tempdir", |_, this, (key, opts): (Value, Option<Table>)| scope_tempdir(this, key, opts));
 
         // t:attach(name, text | { path = p }): copy it into the run's attachment directory now, and report it beside
         // this test's verdict. Returns the copy's path.
