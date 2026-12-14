@@ -83,6 +83,10 @@ pub struct Record {
     /// (docs/design/topologies.md#attach-binds-by-name). Defaulted so pre-attach records parse.
     #[serde(default)]
     pub value: serde_json::Value,
+    /// `value` as `ps` shows it, masked by the holder, whose environment holds the secrets
+    /// (`redact::json_value`). Null in a record an older prova wrote; `ps` then shows no value.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub shown: serde_json::Value,
 }
 
 /// The run-state directory for a project (`<var>/running/`), created on demand. The self-ignoring
@@ -376,6 +380,7 @@ mod tests {
             status: Status::Ready,
             endpoints: vec![Endpoint { name: "db".into(), url: "postgres://x".into() }],
             value: serde_json::json!({ "db": { "url": "postgres://x" } }),
+            shown: serde_json::Value::Null,
         };
         write(&home, &rec).unwrap();
         // Records live in the package's state dir, and the self-ignore sits one level up in `var/`
@@ -426,6 +431,7 @@ mod tests {
             status: Status::Starting,
             endpoints: vec![],
             value: serde_json::Value::Null,
+            shown: serde_json::Value::Null,
         };
         write(&home, &rec).unwrap();
         assert_eq!(read(&home, "orders").record().unwrap().status, Status::Starting);
