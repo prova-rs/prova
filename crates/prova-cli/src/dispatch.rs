@@ -81,7 +81,7 @@ struct Cli {
     uncached: bool,
     // `--flakes=fail|warn` (default fail): whether a run whose only blemish is a flake exits
     // non-zero. A flake is a defect (crate::flakes); `warn` reports it without failing the run.
-    flakes_warn: bool,
+    flakes_warn: Option<bool>,
     // `--requires=skip|strict` (else `PROVA_REQUIRES`, else skip): what an unmet `requires` makes of
     // a test. `strict` is a gate's mode: an infra failure of kind `requires-unmet`, never a skip.
     requires: Option<prova_core::RequiresMode>,
@@ -144,7 +144,7 @@ impl Default for Cli {
             resume: false,
             reuse: false,
             uncached: false,
-            flakes_warn: false,
+            flakes_warn: None,
             requires: None,
             record_to: None,
             allow_empty: false,
@@ -223,8 +223,8 @@ impl Cli {
             }
         } else if let Some(v) = value_flag(arg, args, &["--flakes"]) {
             match v.as_str() {
-                "fail" => self.flakes_warn = false,
-                "warn" => self.flakes_warn = true,
+                "fail" => self.flakes_warn = Some(false),
+                "warn" => self.flakes_warn = Some(true),
                 other => {
                     eprintln!("prova: unknown --flakes {other:?} (expected fail|warn)");
                     return Err(crate::exit::config());
@@ -511,6 +511,7 @@ fn resolve_env(cli: &mut Cli, home: &Option<Home>, layout: &XdgSystemLayout) -> 
                 color: None,
                 progress: None,
                 quiet: None,
+                flakes_warn: None,
                 github: None,
                 junit: None,
                 suites: BTreeMap::new(),
@@ -612,6 +613,8 @@ fn build_config(
         );
         return Err(crate::exit::config());
     }
+    // `--flakes` wins over the manifest's `flakes`.
+    cli.flakes_warn = cli.flakes_warn.or(env.env.flakes_warn);
     // `[isolation]`: every process this run's proofs spawn gets the run's own roots.
     prova_core::isolation::set(isolation(&env.env, &cli.switches));
     let leaves =

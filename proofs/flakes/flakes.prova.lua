@@ -157,6 +157,32 @@ prova.test("--flakes=warn reports a flake without failing — and the verdict is
   t:expect(bad.code, "an unknown mode is refused"):equals(78)
 end)
 
+prova.test("a profile's flakes = \"warn\" is --flakes=warn for its runs, and the flag still wins", {
+  requires = { "git" },
+  covers = "docs/design/flakes.md#exit",
+  proves = "a lane that must keep its exit while flakes are fixed says so once in its profile, so a local run and CI match without the flag",
+}, function(t)
+  local sb = t:use(sandbox)
+  fs.write(sb.pkg .. "/prova.toml", '[run]\nproofs = ["proofs"]\n\n[profiles.e2e]\nflakes = "warn"\n')
+  shell.run({ "git", "add", "-A" }, { cwd = sb.pkg, check = true })
+  run(sb.pkg)
+  local bare = run(sb.pkg)
+  t:expect(bare.stdout):contains("1 FLAKY")
+  t:expect(bare.code, "the bare run keeps the default"):equals(1)
+  -- A flake is judged within its lane, so the profile's lane meets the red run anew.
+  fs.write(sb.counts .. "/flaky", "0")
+  run(sb.pkg, "--profile e2e")
+  local r = run(sb.pkg, "--profile e2e")
+  t:expect(r.stdout):contains("1 FLAKY")
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(record(sb.pkg).verdict, "warn changes the exit, never the verdict"):equals("flaky")
+  t:expect(run(sb.pkg, "--profile e2e --flakes=fail").code, "the flag wins over the profile"):equals(1)
+  fs.write(sb.pkg .. "/prova.toml", '[run]\nproofs = ["proofs"]\nflakes = "maybe"\n')
+  local bad = run(sb.pkg)
+  t:expect(bad.code, "an unknown mode is refused"):equals(78)
+  t:expect(bad.stdout):contains('flakes "maybe"')
+end)
+
 prova.test("a pass on a DIFFERENT tree is no flake: the code changed, so did the question", {
   requires = { "git" },
   covers = "docs/design/flakes.md#the-rule",
