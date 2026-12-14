@@ -68,7 +68,9 @@ prova.group("prova learn", function(g)
                              "proxies", "drivers", "topologies", "packages", "package-authoring",
                              "running", "mcp" }) do
       t:expect(listing.stdout, "listed: " .. topic):contains(topic)
-      local r = learn(topic)
+      -- In a fixture's project: `project` lists what the package it's asked in has, so run from this repository it
+      -- grew a line with each local package added here, and the limit judged the repository, not the topic.
+      local r = learn(topic, { cwd = fixtures .. "/mcp-project" })
       t:expect(r.code, topic .. " renders"):equals(0)
       t:expect(#prova.parse.lines(r.stdout), topic .. " stays one-screen-ish"):lte(90)
     end
