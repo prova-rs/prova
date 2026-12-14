@@ -47,14 +47,22 @@ end)
 prova.group("secrets reach the build", { requires = { "docker" } }, function(g)
   -- One Dockerfile shape for every source: consume the secret and prove its content, so a secret
   -- that arrives empty or unmounted fails the build rather than passing silently.
-  local function context_reading(id)
+  --
+  -- The RUN names its own context dir, so no two builds here are ever the same step. BuildKit runs one step for two
+  -- identical builds in flight at once, `nocache` or not, and a secret's value is no part of what makes them identical:
+  -- a wrong secret beside the right one's build passed on its result ("a wrong secret built anyway").
+  local function context_reading(id, first)
     local dir = fs.tempdir()
     fs.write(
       dir .. "/Dockerfile",
       "FROM busybox\n"
         .. "RUN --mount=type=secret,id="
         .. id
-        .. " test \"$(cat /run/secrets/"
+        .. " : "
+        .. dir
+        .. "; "
+        .. (first and first .. "; " or "")
+        .. "test \"$(cat /run/secrets/"
         .. id
         .. ")\" = expected-token\n"
     )
@@ -104,6 +112,27 @@ prova.group("secrets reach the build", { requires = { "docker" } }, function(g)
       }
     end)
     t:expect(ok):is_falsy()
+  end)
+
+  g:test("a wrong secret fails though the right one's build runs beside it", function(t)
+    local slow = context_reading("tok", "sleep 5")
+    local wrong = context_reading("tok", "sleep 5")
+    t:defer(function() fs.remove_all(slow) fs.remove_all(wrong) end)
+    fs.write(slow .. "/token", "expected-token")
+    -- The right build, in the background: its exit is written beside it, and its log says when its RUN has begun.
+    local log, ended = slow .. "/log", slow .. "/ended"
+    local right = shell.spawn({ "sh", "-c",
+      'docker build --progress=plain --no-cache --secret id=tok,src="$0/token" "$0" > "$0/log" 2>&1; echo $? > "$0/ended"', slow })
+    t:defer(function() right:stop() end)
+    t:expect(prova.retry(function()
+      return fs.exists(log) and fs.read(log):find("RUN --mount", 1, true) ~= nil
+    end, { timeout = "60s", every = "100ms" }), "the right build reached its RUN"):is_true()
+
+    local ok = pcall(docker.build, { context = wrong, tag = "prova-secret-beside:test",
+      secrets = { tok = { value = "the-wrong-token" } }, nocache = true })
+    t:expect(ok, "the wrong secret built"):is_falsy()
+    prova.retry(function() return fs.exists(ended) end, { timeout = "60s", every = "100ms" })
+    t:expect(fs.read(ended), "the right one still builds: " .. fs.read(log)):contains("0")
   end)
 
   g:test("the inline secret's temp file does not outlive the build", function(t)
