@@ -102,14 +102,20 @@ cargo.BUILD_TIMEOUT = "600s"
 --- The directory a conduct writes in its target dir once a build there finishes, one record per build shape
 --- (ergon:E/conduct-warm-overrun-reads-load): the target is warm for that shape, so a later build of it past its bound
 --- may be the change's (D's must warm-overrun-is-the-changes). Inside the target, so a swept target is cold. Each record
---- holds [warm_key]'s value and how long that build took, and reads warm only while the key still matches. A shape is
+--- holds [warm_key]'s value and how long its recent builds took ([cargo.WARM_KEPT] of them, the newest last), and reads
+--- warm only while the key still matches. A shape is
 --- the build's own argv and the environment cargo reads for it, so a leg whose build adds dev-dependencies, features
 --- or a profile another leg never built reads cold, the host's (herald 42994d2701fd: a "warm" target whose --no-run
 --- build of the tests compiled artichoke-server for the first time).
 cargo.WARM_MARK = ".prova-conduct-warm"
 
---- A warm build past its bound is the change's only when its bound is at least this many times what the last warm
---- build of the same shape took, there: anything nearer is a host running slow, not a change that made its build slow.
+--- How many finished builds of a shape its record keeps. What the shape takes is the middle of them, the lower of two:
+--- one honestly long rebuild doesn't raise it, so a later overrun is still judged by what the shape can do, and one
+--- build with nothing to do doesn't sink it to a time no real build meets.
+cargo.WARM_KEPT = 5
+
+--- A warm build past its bound is the change's only when its bound is at least this many times what a warm build of
+--- the same shape takes, there: anything nearer is a host running slow, not a change that made its build slow.
 cargo.WARM_FAR = 3
 
 --- A host whose one-minute load average is at least this many times its CPU count is over-committed: a warm build
@@ -148,12 +154,23 @@ local function shape_record(target, build, opts)
   return target .. "/" .. cargo.WARM_MARK .. "/" .. hash.sha256(table.concat(parts, "\n")):sub(1, 16)
 end
 
---- The seconds the last warm build of a shape took, from its record, when the record still holds `key`; else nil.
+--- The seconds each kept build of a shape took, oldest first, from its record while that still holds `key`; else none.
+local function warm_builds(record, key)
+  local text = fs.exists(record) and fs.read(record) or ""
+  local kept = {}
+  if text:sub(1, #key) == key then
+    for seconds in (text:sub(#key + 1):match("^seconds([%d%. ]+)") or ""):gmatch("%S+") do
+      kept[#kept + 1] = tonumber(seconds)
+    end
+  end
+  return kept
+end
+
+--- The seconds a warm build of a shape takes: the middle of its kept builds, or nil when there are none (cold).
 local function warm_seconds(record, key)
-  if not fs.exists(record) then return nil end
-  local text = fs.read(record)
-  if text:sub(1, #key) ~= key then return nil end
-  return tonumber(text:sub(#key + 1):match("^seconds%s+([%d%.]+)"))
+  local kept = warm_builds(record, key)
+  table.sort(kept)
+  return kept[math.ceil(#kept / 2)]
 end
 
 --- The host's one-minute load average and CPU count, or nil: by `sysctl` on macOS, /proc and nproc on Linux, each
@@ -185,13 +202,13 @@ end
 --- Whose a run past its bound is: the one judgment of an overrun (ergon:E/conduct-warm-overrun-reads-load), which
 --- cargo.conduct's warm build reads and any leg may call for its own bounded phase (D m/80738: a gold run's suite).
 ---
----   local v = cargo.overrun{ bound = "1800s", last = 412.5 }   -- last: what this phase last took here, or nil
+---   local v = cargo.overrun{ bound = "1800s", last = 412.5 }   -- last: what this phase takes here, or nil
 ---   if v.whose == "host" then prova.infra(v.why, { kind = "host" }) else error(v.why) end
 ---
---- `bound` is the bound that passed ("600s", "10m" or seconds); `last` is the seconds the same phase last took on this
---- host when it finished, nil when it never has (cold). It answers `whose` ("host" or "change"), `why` (the cause,
+--- `bound` is the bound that passed ("600s", "10m" or seconds); `last` is the seconds the same phase takes on this
+--- host when it finishes (cargo.last), nil when it never has (cold). It answers `whose` ("host" or "change"), `why` (the cause,
 --- with the numbers), `load`, `ncpu`, `far` and `room`. A phase is the change's only when it ran here before, its
---- bound is at least cargo.WARM_FAR times that run, and the host's one-minute load is under cargo.LOADED times its CPU
+--- bound is at least cargo.WARM_FAR times that, and the host's one-minute load is under cargo.LOADED times its CPU
 --- count. Cold, a bound near the history, an over-committed host, or a load that can't be read is the host's. The load
 --- is cargo.configure's host_load when given (a row's, by value), else read from the host, each read bounded.
 function cargo.overrun(opts)
@@ -203,7 +220,7 @@ function cargo.overrun(opts)
   end
   local last = opts.last
   if last ~= nil and type(last) ~= "number" then
-    error("prova.cargo.overrun: last is the seconds this phase last took here, or nil when it never finished, not a "
+    error("prova.cargo.overrun: last is the seconds this phase takes here, or nil when it never finished, not a "
       .. type(last), 2)
   end
   local load, ncpu
@@ -215,13 +232,13 @@ function cargo.overrun(opts)
         .. "(its bound %s s; the host's load is %s on %s CPUs)", string.format("%g", bound), tostring(load), tostring(ncpu)) }
   end
   local far = bound >= cargo.WARM_FAR * last
-  local numbers = string.format("this shape's last warm build here took %.1f s, its bound is %s s (%s× is far); "
+  local numbers = string.format("a warm build of this shape takes %.1f s here, its bound is %s s (%s× is far); "
     .. "the host's load is %s on %s CPUs", last, string.format("%g", bound), tostring(cargo.WARM_FAR), tostring(load),
     tostring(ncpu))
   if far and room then
     return { whose = "change", far = far, room = room, load = load, ncpu = ncpu, why = numbers }
   end
-  local cause = not far and "its bound is near what this shape's last warm build took, so the host is running slow"
+  local cause = not far and "its bound is near what a warm build of this shape takes, so the host is running slow"
     or (load and ncpu) and "the host is over-committed" or "the host's load could not be read"
   return { whose = "host", far = far, room = room, load = load, ncpu = ncpu, why = cause .. " (" .. numbers .. ")" }
 end
@@ -318,7 +335,8 @@ local function shape_of(site, shape)
   return shape_record(target, shape.argv, opts), warm_key(opts)
 end
 
---- The seconds the last finished run of this shape took here, or nil when none has (cold): the one warm record
+--- The seconds a run of this shape takes here, the middle of its last few that finished (cargo.WARM_KEPT), or nil when
+--- none has (cold): the one warm record
 --- cargo.conduct keeps (D m/81032), read as conduct reads it. A shape is `argv` and the environment cargo reads from
 --- `env` (CARGO_*, RUST*), and a record reads only while the toolchain and Cargo.lock it was written under still hold.
 --- The record lives in the target dir the run builds into, so a swept target reads cold (H's should
@@ -348,8 +366,12 @@ function cargo.finished(shape)
     error("prova.cargo.finished: seconds is how long the run took, a number of seconds, not " .. tostring(seconds), 2)
   end
   if not record then return end
+  local kept = warm_builds(record, key)
+  kept[#kept + 1] = seconds
+  local said = {}
+  for i = math.max(1, #kept - cargo.WARM_KEPT + 1), #kept do said[#said + 1] = string.format("%.3f", kept[i]) end
   fs.mkdir(record:match("^(.*)/[^/]+$"))
-  fs.write(record, string.format("%sseconds %.3f\n", key, seconds))
+  fs.write(record, key .. "seconds " .. table.concat(said, " ") .. "\n")
 end
 
 --- Kept between a hold's wait and the bound around it, for the hold to say it had no capacity and be read.
