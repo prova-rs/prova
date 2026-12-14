@@ -127,11 +127,64 @@ impl Reading {
     }
 }
 
+/// What a place asked by digest said of holding the bytes, when that is the question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Holds {
+    /// Bytes, by their digest.
+    Bytes { sha256: String },
+    /// It holds no such bytes, by the exit code its source says that with.
+    No,
+    /// Anything else: it is down, or failed some other way.
+    Unsaid,
+}
+
+/// Whether a digest is kept, by what the places asked said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kept {
+    /// The one at `place` gave the digest's own bytes.
+    By { place: usize },
+    /// Every place said it holds none.
+    Absent,
+    /// None gave them, and not every one said it holds none.
+    Unread,
+}
+
+/// Whether `pin` is kept, by what `said` each place, in order. Absent is only ever every place's own word: one that is
+/// down, failed or answered other bytes may be the one that keeps it. No place at all is unread.
+pub(crate) fn kept(pin: &str, said: &[Holds]) -> Kept {
+    let has = |h: &Holds| matches!(h, Holds::Bytes { sha256 } if sha256 == pin);
+    match said.iter().position(has) {
+        Some(place) => Kept::By { place },
+        None if !said.is_empty() && said.iter().all(|h| *h == Holds::No) => Kept::Absent,
+        None => Kept::Unread,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const PIN: &str = "aa";
+
+    /// Every answer of every two places: kept by the first that has the bytes, absent only by the word of both. Red
+    /// with a place that is down, or damaged, read as one that holds none.
+    #[test]
+    fn absent_is_only_every_places_own_word() {
+        let has = Holds::Bytes { sha256: PIN.into() };
+        let all = [has.clone(), Holds::Bytes { sha256: "bb".into() }, Holds::No, Holds::Unsaid];
+        for first in &all {
+            for second in &all {
+                let want = match (first == &has, second == &has) {
+                    (true, _) => Kept::By { place: 0 },
+                    (false, true) => Kept::By { place: 1 },
+                    _ if *first == Holds::No && *second == Holds::No => Kept::Absent,
+                    _ => Kept::Unread,
+                };
+                assert_eq!(kept(PIN, &[first.clone(), second.clone()]), want, "{first:?}, {second:?}");
+            }
+        }
+        assert_eq!(kept(PIN, &[]), Kept::Unread, "no place said anything");
+    }
 
     fn bytes(sha256: &str) -> Answer {
         Answer::Bytes { sha256: sha256.into() }

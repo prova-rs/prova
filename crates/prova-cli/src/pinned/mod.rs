@@ -5,6 +5,7 @@
 //! the cache lacks, and leaves a readable copy of each page under the package's own state; [`kernel`] decides which
 //! place is next and what an answer means.
 
+mod kept;
 mod kernel;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +16,7 @@ use std::time::{Duration, Instant};
 use prova_core::layout::SystemLayout;
 use prova_core::ledger::claims::Page;
 
+use crate::bounded::Failed;
 use crate::home::Home;
 use crate::manifest::{Manifest, SpecSource};
 use crate::plant::journal::{sha256_hex, write_whole};
@@ -113,7 +115,7 @@ type Pinned = Vec<(Pin, Vec<Vec<String>>)>;
 pub(crate) fn pinned(root: &Path, manifest: &Manifest) -> Result<Pinned, Unread> {
     let mut out: Pinned = Vec::new();
     for source in manifest.specs.iter().flat_map(|s| &s.source) {
-        let SpecSource::Pinned { pins: file, fetch } = source else { continue };
+        let SpecSource::Pinned { pins: file, fetch, .. } = source else { continue };
         for command in fetch {
             how(command).map_err(Unread::config)?;
         }
@@ -279,19 +281,24 @@ fn said(asked: &[(&Vec<String>, Asked)], misses: &[(usize, Miss)]) -> Vec<String
     misses.iter().map(one).collect()
 }
 
-/// Ask one place, `within` its bound, with `pin`'s words in `command`'s arguments. No shell reads them.
+/// Ask one place, `within` its bound, for the page.
 fn run(command: &[String], pin: &Pin, root: &Path, within: Duration) -> Result<Vec<u8>, String> {
     if within.is_zero() {
         return Err(format!("not asked: this verb's {CHECKS_WITHIN:?} for checking versions ran out"));
     }
+    ask(command, pin, root, within).map_err(|failed| failed.why)
+}
+
+/// What `command` answers within `within`, `pin`'s words in its arguments. No shell reads them.
+fn ask(command: &[String], pin: &Pin, root: &Path, within: Duration) -> Result<Vec<u8>, Failed> {
     let (page, version) = pin.version.clone().unwrap_or_default();
     let fill =
         |arg: &String| arg.replace("{sha256}", &pin.sha256).replace("{page}", &page).replace("{version}", &version);
     let mut args = command.iter().map(fill);
-    let program = args.next().ok_or("it names no program")?;
-    let bytes = crate::bounded::output(Command::new(program).args(args).current_dir(root), None, within)?;
+    let program = args.next().ok_or_else(|| "it names no program".to_string())?;
+    let bytes = crate::bounded::answer(Command::new(program).args(args).current_dir(root), None, within)?;
     if bytes.is_empty() {
-        return Err("it answered nothing, and said it had".into());
+        return Err("it answered nothing, and said it had".to_string().into());
     }
     Ok(bytes)
 }
@@ -369,21 +376,24 @@ fn prune(dir: &Path, kept: &BTreeSet<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// `prova specs fetch <sha256> [--page <id> --version <name>]`: the path of the checked copy of one version's bytes,
+/// `prova specs fetch <sha256> [--page <id> --version <name> | --kept]`: the path of the checked copy of one version's bytes,
 /// for a tool that shows a page's change. One reader of these bytes, so every caller judges them the same way.
 pub(crate) fn fetch_subcommand(args: &[String]) -> std::process::ExitCode {
-    const USAGE: &str = "usage: prova specs fetch <sha256> [--page <id> --version <name>]";
+    const USAGE: &str = "usage: prova specs fetch <sha256> [--page <id> --version <name> | --kept]";
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!(
             "{USAGE}\n\nPrints the path of this machine's checked copy of a pinned page's bytes, fetching them with the\n\
              `fetch` commands of the manifest's `pinned` sources when it has none. Exit 0: the path. 1: that version\n\
-             has other bytes, so the digest is wrong. 2: no place gave the bytes, which says nothing of the digest."
+             has other bytes, so the digest is wrong. 2: no place gave the bytes, which says nothing of the digest.\n\n\
+             --kept asks instead whether the bytes are kept, of the commands that ask by `{{sha256}}` alone and never of\n\
+             this machine's copy. Exit 0: `kept`, and by which. 1: `absent`, every one said it holds none, with the\n\
+             source's `absent_code`. 2: `unread`, one couldn't say."
         );
         return std::process::ExitCode::SUCCESS;
     }
-    let done = (|| -> Result<Option<PathBuf>, Unread> {
+    let done = (|| -> Result<Option<String>, Unread> {
         let usage = |why: &str| Unread::config(format!("specs fetch: {why}\n{USAGE}"));
-        let (mut sha256, mut said) = (None, BTreeMap::new());
+        let (mut sha256, mut said, mut kept) = (None, BTreeMap::new(), false);
         let mut rest = args.iter();
         while let Some(arg) = rest.next() {
             match arg.as_str() {
@@ -391,6 +401,7 @@ pub(crate) fn fetch_subcommand(args: &[String]) -> std::process::ExitCode {
                     let value = rest.next().filter(|v| !v.is_empty() && !v.starts_with('-'));
                     said.insert(arg.as_str(), value.ok_or_else(|| usage(&format!("{arg} wants a value")))?.clone());
                 }
+                "--kept" => kept = true,
                 digest if sha256.is_none() && is_sha256(digest) => sha256 = Some(digest.to_string()),
                 other => return Err(usage(&format!("unexpected {other:?}"))),
             }
@@ -399,9 +410,15 @@ pub(crate) fn fetch_subcommand(args: &[String]) -> std::process::ExitCode {
         if said.len() == 1 {
             return Err(usage("--page and --version go together"));
         }
+        if kept && !said.is_empty() {
+            return Err(usage("--kept asks by digest alone, so it takes no --page or --version"));
+        }
         let version = said.remove("--page").zip(said.remove("--version"));
         let Ok(home) = crate::resolve_home(None) else { return Ok(None) };
         let Ok(manifest) = crate::read_manifest(&home) else { return Ok(None) };
+        if kept {
+            return kept::said(&sha256, &manifest, &home.dir).map(Some);
+        }
         let mut fetch: Vec<Vec<String>> = Vec::new();
         for source in manifest.specs.iter().flat_map(|s| &s.source) {
             let SpecSource::Pinned { fetch: commands, .. } = source else { continue };
@@ -420,11 +437,11 @@ pub(crate) fn fetch_subcommand(args: &[String]) -> std::process::ExitCode {
         if cache.get(&pin.sha256).is_none() {
             cache.put(&pin.sha256, &bytes).map_err(|e| Unread::infra(format!("{}: {e}", path.display())))?;
         }
-        Ok(Some(path))
+        Ok(Some(path.display().to_string()))
     })();
     match done {
-        Ok(Some(path)) => {
-            println!("{}", path.display());
+        Ok(Some(said)) => {
+            println!("{said}");
             std::process::ExitCode::SUCCESS
         }
         // Resolving the package said why.

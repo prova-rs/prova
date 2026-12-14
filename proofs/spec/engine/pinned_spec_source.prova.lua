@@ -221,3 +221,61 @@ prova.test("prova specs fetch prints the path of the checked bytes, by digest or
   t:expect(fetch(p.sha, "--page", "pool").code, "half an address"):equals(78)
   t:expect(fetch(p.sha).stdout, "and then by digest, from this machine's cache"):equals(r.stdout)
 end)
+
+--- A store asked by digest that has `sha`'s bytes, holds none (exit 4) or is down (exit 9), by the files beside it.
+local STORE = [==[[["sh", "-c", "test ! -e $1/down || exit 9; test -e $1/by-digest/$0 || exit 4; cat $1/by-digest/$0", "{sha256}", "%s"]]]==]
+
+prova.test("specs fetch --kept is the store's own word, never this machine's copy", {
+  requires = { "unix" }, covers = DOC .. "#pinned-kept-is-the-stores-word",
+}, function(t)
+  local root
+  local p = package(t, { fetch = '[["sh", "-c", "exit 1", "{sha256}"]]' })
+  root = p.root
+  local function manifest(absent)
+    fs.write(root .. "/pkg/prova.toml", ('[run]\nproofs = ["proofs"]\n\n[[specs.source]]\ntype = "pinned"\n'
+      .. 'pins = "specs.toml"\nfetch = %s\n%s'):format(STORE:format(root), absent))
+  end
+  local function kept(...)
+    local r = p.prova({ "specs", "fetch", p.sha, "--kept", ... })
+    return r.code, r.stdout
+  end
+  manifest("absent_code = 4\n")
+  local code, said = kept()
+  t:expect(code, said):equals(0)
+  t:expect(said):contains("kept " .. p.sha)
+  t:expect(fs.exists(root .. "/cache/prova/specs/" .. p.sha), "asking keeps no copy"):is_false()
+
+  t:expect(p.prova({ "specs", "fetch", p.sha }).code, "this machine has a copy now"):equals(0)
+  fs.remove_all(root .. "/by-digest/" .. p.sha)
+  code, said = kept()
+  t:expect(code, "the store lost it: " .. said):equals(1)
+  t:expect(said):contains("absent: " .. p.sha)
+
+  fs.write(root .. "/down", "")
+  code, said = kept()
+  t:expect(code, "a store that is down: " .. said):equals(2)
+  t:expect(said):contains("unread: ")
+  fs.remove_all(root .. "/down")
+
+  fs.write(root .. "/by-digest/" .. p.sha, "rotten")
+  code, said = kept()
+  t:expect(code, "a damaged store: " .. said):equals(2)
+  t:expect(said):contains("that store is damaged")
+  fs.remove_all(root .. "/by-digest/" .. p.sha)
+
+  manifest("")
+  code, said = kept()
+  t:expect(code, "with no absent_code, no failure is an absence: " .. said):equals(2)
+end)
+
+prova.test("specs fetch --kept with no store to ask, or words it can't mean, is refused by name", {
+  requires = { "unix" }, covers = DOC .. "#pinned-kept-is-the-stores-word",
+}, function(t)
+  local by_version = package(t, { fetch = '[["cat", "{page}", "{version}"]]' })
+  local r = by_version.prova({ "specs", "fetch", by_version.sha, "--kept" })
+  t:expect(r.code, r.stdout):equals(78)
+  t:expect(r.stdout):contains("asks by `{sha256}` alone")
+  r = by_version.prova({ "specs", "fetch", by_version.sha, "--kept", "--page", "pool", "--version", "v7" })
+  t:expect(r.code, r.stdout):equals(78)
+  t:expect(r.stdout):contains("--kept asks by digest alone")
+end)

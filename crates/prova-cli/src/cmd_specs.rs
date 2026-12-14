@@ -480,6 +480,7 @@ fn parse_specs_args(args: &[String]) -> Result<(Option<claims::Kind>, bool), Exi
                      \x20                                  write an anchor, verified (the MCP `capture` tool's CLI spelling)\n\
                      \x20      prova specs promote <id>    thaw a backlog item into a claim, in place\n\
                      \x20      prova specs fetch <sha256>  the path of a checked copy of a pinned page's bytes\n\
+                     \x20                                  (`--kept`: whether a store keeps them, past this machine's copy)\n\
                      \x20      prova specs backfill        proofs no claim backs — the reverse of `owed`\n\n\
                      Claims and backlog are the two states of one prose obligation, sharing the\n\
                      `[specs]` sources. Promotion is a keyword flip: the id and prose stay put.\n\

@@ -29,11 +29,14 @@ pub enum SpecSource {
     Package { package: String, path: String },
     /// Pages kept outside the repository, each read at the version a pins file names and judged by its digest,
     /// read-only (crate::pinned, docs/design/pinned-specs.md). `pins` is package-relative; `fetch` are the commands
-    /// asked for a page this machine doesn't hold, in order.
+    /// asked for a page this machine doesn't hold, in order. `absent_code` is the exit code those asked by digest
+    /// say "I hold no such bytes" with; unsaid, no failure is ever read as that.
     Pinned {
         pins: String,
         #[serde(default)]
         fetch: Vec<Vec<String>>,
+        #[serde(default)]
+        absent_code: Option<i32>,
     },
 }
 

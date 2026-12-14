@@ -5,9 +5,26 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
+/// Why a command gave no output to use: `why`, and the `code` it exited with when it ended by itself.
+pub(crate) struct Failed {
+    pub why: String,
+    pub code: Option<i32>,
+}
+
+impl From<String> for Failed {
+    fn from(why: String) -> Failed {
+        Failed { why, code: None }
+    }
+}
+
+/// [`answer`], for a caller to whom every failure is one.
+pub(crate) fn output(cmd: &mut Command, input: Option<Vec<u8>>, patience: Duration) -> Result<Vec<u8>, String> {
+    answer(cmd, input, patience).map_err(|failed| failed.why)
+}
+
 /// `cmd`'s stdout, `input` written to its stdin, within `patience`: past it the command, and whatever it started, is
 /// killed and the wait is an error naming the bound, never a hang. A nonzero exit is an error with its first stderr line.
-pub(crate) fn output(cmd: &mut Command, input: Option<Vec<u8>>, patience: Duration) -> Result<Vec<u8>, String> {
+pub(crate) fn answer(cmd: &mut Command, input: Option<Vec<u8>>, patience: Duration) -> Result<Vec<u8>, Failed> {
     cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -23,23 +40,24 @@ pub(crate) fn output(cmd: &mut Command, input: Option<Vec<u8>>, patience: Durati
             let _ = stdin.write_all(&input);
         });
     }
-    let out = read_aside(child.stdout.take().ok_or("no stdout")?);
-    let err = read_aside(child.stderr.take().ok_or("no stderr")?);
+    let out = read_aside(child.stdout.take().ok_or_else(|| "no stdout".to_string())?);
+    let err = read_aside(child.stderr.take().ok_or_else(|| "no stderr".to_string())?);
     let left = || deadline.saturating_duration_since(Instant::now());
     let stopped = |child: &mut Child| {
         kill_group(child);
         let _ = child.wait();
         format!("gave no answer within {patience:?}, so it was stopped")
     };
-    let Ok(read) = out.recv_timeout(left()) else { return Err(stopped(&mut child)) };
-    let Some(status) = ended_by(&mut child, deadline)? else { return Err(stopped(&mut child)) };
+    let Ok(read) = out.recv_timeout(left()) else { return Err(stopped(&mut child).into()) };
+    let Some(status) = ended_by(&mut child, deadline)? else { return Err(stopped(&mut child).into()) };
     let out = read.map_err(|e| format!("reading its output: {e}"))?;
     if status.success() {
         return Ok(out);
     }
     // A child it left behind may keep stderr open: the words are worth that wait, never more than the bound.
     let said = err.recv_timeout(left()).ok().and_then(Result::ok).unwrap_or_default();
-    Err(format!("{status}: {}", String::from_utf8_lossy(&said).lines().next().unwrap_or("")))
+    let why = format!("{status}: {}", String::from_utf8_lossy(&said).lines().next().unwrap_or(""));
+    Err(Failed { why, code: status.code() })
 }
 
 /// Everything `from` gives, read to its end on a thread of its own.

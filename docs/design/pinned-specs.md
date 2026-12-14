@@ -63,5 +63,19 @@ and then its pin is moved.
 A file still in the repository at a page's address must hold the page's bytes. Any other file there is red, naming the
 address, since a reader of either couldn't tell which one counts. Its claims are counted once.
 
+## Asking whether a store keeps a page
+
+<!-- claim: pinned-kept-is-the-stores-word -->
+`prova specs fetch <sha256> --kept` asks whether the bytes are kept, for a tool that moves a pin only to a page its
+store already has. Only the `fetch` commands that ask by `{sha256}` alone are asked, and never this machine's copy,
+which may be the one place that has them. It answers `kept`, naming the command, and exits 0; `absent`, when every one
+said it holds no such bytes, and exits 1; or `unread`, when one couldn't say, and exits 2.
+
+A command says it holds no such bytes with the exit code its source names, `absent_code = 4` beside `fetch`. Without
+that key no failure is read as absent: most commands exit the same way for a store that is down, and a store that is
+down says nothing of the change.
+
+## Showing a page's change
+
 `prova specs fetch <sha256>` prints the path of the checked copy, for a tool that shows a page's change between two
 pins. It is the one reader of these bytes, so every tool judges them the same way.
