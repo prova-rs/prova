@@ -311,12 +311,18 @@ fn is_the_path(_: &File, _: &Path) -> bool {
 /// answer.
 fn cargo_dirs() -> Result<Option<(PathBuf, PathBuf, PathBuf)>, String> {
     let here = std::env::current_dir().map_err(|e| format!("no current directory: {e}"))?;
+    Ok(cargo_dirs_at(&here)?.map(|(target, build)| (here, target, build)))
+}
+
+/// [`cargo_dirs`] of the project at `here`: `(target, build)`.
+pub(crate) fn cargo_dirs_at(here: &Path) -> Result<Option<(PathBuf, PathBuf)>, String> {
     if !here.ancestors().any(|d| d.join("Cargo.toml").is_file()) {
         return Ok(None);
     }
     // Rule 4: cargo is bounded too. A hung cargo must never hold a run before its first proof.
     let mut child = std::process::Command::new("cargo")
         .args(["metadata", "--format-version", "1", "--no-deps", "--offline"])
+        .current_dir(here)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -350,7 +356,7 @@ fn cargo_dirs() -> Result<Option<(PathBuf, PathBuf, PathBuf)>, String> {
     let pick = |k: &str| meta.get(k).and_then(serde_json::Value::as_str).map(PathBuf::from);
     let target = pick("target_directory").ok_or("cargo metadata named no target_directory")?;
     let build = pick("build_directory").unwrap_or_else(|| target.clone());
-    Ok(Some((here, target, build)))
+    Ok(Some((target, build)))
 }
 
 #[cfg(test)]
