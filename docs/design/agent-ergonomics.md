@@ -1261,6 +1261,22 @@ take one, `ctx:tempdir` included: `<base>/run-<pid>/<n>[-<label>]`, a number of 
 name no longer share a directory. The name stays short because a shim's socket lives in it, and macOS caps a socket
 path at 104 bytes. A host that sets `TMPDIR` or `PROVA_GATE_TMPDIR` for a job then has all of the run's bytes under it.
 
+<!-- claim: a-short-tempdir-holds-a-socket recorded=2026-12-14 -->
+**A directory a socket will be bound in is asked for by that socket** (2026-12-14). A Unix socket's path may be 103
+bytes on macOS, and the per-user temp directory spends 49 before a program adds a name. So proofs ran `mktemp -d` in
+`/tmp` themselves: off whatever volume the run was given, and left behind when the run was killed.
+`ctx:tempdir("node", { socket = "run/app.sock" })` says the longest socket path that will be made there, and the answer
+has room for it, measured on the path as it resolves (`/tmp` is `/private/tmp`, 8 bytes more):
+- the run's own root, whenever it fits, so the run's volume is still the one used;
+- else `/tmp/prova-<uid>/run-<pid>/<n>[-<name>]`, said once on the test's record with the length that didn't fit, since a
+  run that quietly moved to another volume is slow with no cause anyone can see. It is removed with its scope, and a
+  dead run's is swept at startup like any other. `/tmp` is everyone's, so a link there, or a directory others may write,
+  is refused;
+- else an error with both lengths, at the call, where the program's own would be "invalid argument" from a bind.
+
+The same name is still the same directory. Asked again for a longer socket than it has room for, it is refused, never
+answered with a second one.
+
 Two things deliberately NOT done. The `prova reap` registration: that sidecar's protocol is process
 groups, and the sweep already makes every invocation self-healing, so prompt removal at the instant
 the parent dies is a nicety rather than the fix. And the pre-existing `$TMPDIR/prova-<pid>-…`

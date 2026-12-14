@@ -295,3 +295,51 @@ end)
 ]])
   t:expect(r.code, "the subject holds the contract: " .. r.stdout):equals(0)
 end)
+
+--- The socket's room is counted on the real path, and a run whose temp directory is too long says where it went.
+for _, case in ipairs({
+  { case = "the run's own root, when the socket fits there", deep = 0, under = "/prova/run-", says = false },
+  { case = "a root in /tmp, said once, when it doesn't", deep = 70, under = "/tmp/prova-", says = true },
+}) do
+  prova.test("a tempdir asked for a socket has room for it: " .. case.case, {
+    requires = { "unix" },
+    covers = "docs/design/agent-ergonomics.md#a-short-tempdir-holds-a-socket",
+    proves = "a proof that boots a daemon never makes its own directory in /tmp by name, which left the run's volume and outlived a killed run",
+  }, function(t)
+    -- Made by hand: the prova conducting this file may not have the option its subject is judged on.
+    local tmp = shell.run({ "mktemp", "-d", "/tmp/prova.XXXXXX" }, { check = true }).stdout:match("%S+")
+    t:defer(function() fs.remove_all(tmp) end)
+    local deep = tmp .. (case.deep > 0 and "/" .. string.rep("d", case.deep) or "")
+    fs.mkdir(deep)
+    local pkg = t:tempdir("pkg")
+    fs.write(pkg .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+    fs.write(pkg .. "/proofs/short_test.lua", [[
+prova.test("asks", function(t)
+  local dir = t:tempdir("node", { socket = "run/app.sock" })
+  print("DIR=" .. dir)
+  fs.mkdir(dir .. "/run")
+  local real = shell.run({ "/bin/pwd", "-P" }, { cwd = dir, check = true }).stdout:match("%S+")
+  t:expect(#real + 1 + #"run/app.sock", "the socket's real path"):lte(103)
+  t:expect(t:tempdir("node", { socket = "run/app.sock" }), "the same one again"):equals(dir)
+  t:expect(t:tempdir("node"), "and by its name alone"):equals(dir)
+  local ok, why = pcall(function() return t:tempdir("node", { socket = string.rep("s", 100) }) end)
+  t:expect(ok, "no room for a longer one"):is_false()
+  t:expect(tostring(why), "says what to do"):contains("where it is first asked for")
+  for _, bad in ipairs({ { socket = "/abs.sock" }, { socket = "../up.sock" }, { sockets = "a" }, { socket = 7 } }) do
+    t:expect(pcall(function() return t:tempdir("bad", bad) end), "refused"):is_false()
+  end
+  ok, why = pcall(function() return t:tempdir("long", { socket = string.rep("s", 103) }) end)
+  t:expect(ok, "a socket that fits nowhere"):is_false()
+  t:expect(tostring(why)):contains("under /tmp, over the 103")
+end)
+]])
+    local r = shell.run({ prova.bin }, { cwd = pkg, merge_stderr = true, timeout = "60s",
+      env = { TMPDIR = deep .. "/", PROVA_SCRATCH_DIR = "", PROVA_GATE_TMPDIR = "" } })
+    t:expect(r.code, "the subject: " .. r.stdout):equals(0)
+    local dir = r.stdout:match("DIR=(%S+)")
+    t:expect(dir, "where it is"):contains(case.under)
+    local _, told = r.stdout:gsub("so this one is " .. dir:gsub("%p", "%%%0"), "")
+    t:expect(told > 0, "said, with the length: " .. r.stdout):equals(case.says)
+    t:expect(fs.exists(dir), "removed with its scope"):is_false()
+  end)
+end

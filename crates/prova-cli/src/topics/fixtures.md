@@ -39,7 +39,9 @@ failure.
 - `ctx:tempdir(name?)` — a scope-owned scratch dir, ADDRESSED not created: the same name answers
   with the same directory every call, so a write and a later read always meet. Name it when one
   scope needs several (`ctx:tempdir("plugin")`, `ctx:tempdir("consumer")`); the name lands in the
-  path, so a failed run's scratch tree says which is which. Bigger shape:
+  path, so a failed run's scratch tree says which is which. Will a program bind a Unix socket in it?
+  Say the longest one, `ctx:tempdir("node", { socket = "run/app.sock" })`, and it fits (a socket's
+  path has a 103-byte cap): never `mktemp` in `/tmp`, which a killed run leaves behind. Bigger shape:
   `require("prova.workspace")`. `fs.tempdir()` is the unmanaged escape hatch — nothing cleans it up.
 - In tests the context is `t` (same object: `t:use`, `t:expect`, `t:skip`).
 

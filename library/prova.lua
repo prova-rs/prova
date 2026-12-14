@@ -63,9 +63,15 @@ function Context:manage(resource) end
 ---the scope ends, and the name appears in the directory's own path, so a failed run's scratch tree
 ---says which is which. The returned path is absolute and `/`-normalized on every OS (no `\`, no
 ---`\\?\` prefix).
----@param name? string  # which directory; omitted is this scope's default one
+---
+---A Unix socket's path may be 103 bytes at most, and a run's temp directory can use most of them. Where a program
+---will bind a socket in the directory, say the longest one: `ctx:tempdir("node", { socket = "run/app.sock" })`. The
+---directory is then one that path fits under: the run's own when it does, else one under `/tmp`, said once on the
+---test's record and removed all the same.
+---@param name? string|{ socket?: string }  # which directory; omitted is this scope's default one
+---@param opts? { socket?: string }  # socket: the longest socket path that will be made under it
 ---@return string path
-function Context:tempdir(name) end
+function Context:tempdir(name, opts) end
 
 ---Write a line to stderr and keep it on the current test's record. A test's lines, in order, are sent as one `log`
 ---event (`{type, path, lines}`) just before its `node_finished`, and are its JUnit case's `<system-out>`. A
