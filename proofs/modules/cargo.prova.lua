@@ -1016,6 +1016,21 @@ prova.test("prova dirs answers where a run here builds, and says when there's no
   t:expect(none.stdout, "the empty state, said"):contains("not in a cargo project")
 end)
 
+prova.test("prova dirs says it claims the dirs it answers, as a run there does", {
+  proves = "a caller who takes it for a pure read is told that it isn't",
+}, function(t)
+  local crate, space = t:tempdir() .. "/crate", t:tempdir() .. "/space/target"
+  checkout_crate(crate, "claims_probe")
+  fs.mkdir(space)
+  local r = shell.run({ prova.bin, "dirs", "--json" }, { cwd = crate, timeout = "90s", env = { CARGO_TARGET_DIR = space, CARGO_BUILD_BUILD_DIR = space } })
+  t:expect(r.code, "prova dirs: " .. r.stderr):equals(0)
+  local target = json.decode(r.stdout).target
+  t:expect(fs.exists(target .. "/.prova-checkout"), "the dir it answered is claimed: " .. target):is_true()
+  for _, argv in ipairs({ { prova.bin, "dirs", "--help" }, { prova.bin, "--help" } }) do
+    t:expect(shell.run(argv, { timeout = "30s" }).stdout, table.concat(argv, " ", 2)):contains(".prova-checkout")
+  end
+end)
+
 --- H's should the-record-sits-with-the-build: a run whose CARGO_TARGET_DIR is checkout A's space records for a cwd in
 --- checkout B in the dir a run in B settles into (B's own space under the root's unregistered/), never in A's target,
 --- so a swept build reads cold and a fresh render's build never reads another's record warm. Red with the record's dir

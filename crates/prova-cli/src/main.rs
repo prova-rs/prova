@@ -210,7 +210,8 @@ const VERBS: &[Verb] = &[
     Verb {
         name: "dirs",
         help: "  prova dirs [--json]       the cargo target and build dirs a run here builds into, settled for\n\
-               \x20                           this checkout as a run settles them (a foreign one replaced, said)",
+               \x20                           this checkout as a run settles them (a foreign one replaced, said),\n\
+               \x20                           and claimed for it, as a run claims them (.prova-checkout)",
         run: cmd_dirs::dirs_subcommand,
     },
     Verb {
