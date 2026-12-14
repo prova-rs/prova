@@ -594,8 +594,9 @@ function prova.seconds(bound) end
 ---The seconds left before the running row is ended: its wall bound (its own `timeout`, its group's, or the
 ---run's `--timeout`), or the moment whoever runs prova said it will end the run, whichever is sooner. Nil
 ---when neither bounds it. A runner says its own in PROVA_RUN_ENDS_AT, as whole seconds since the Unix
----epoch. A wait that must end inside the row is bounded by this, so it ends by its own bound and is never
----cut off by another's.
+---epoch. That moment is wall time, so a step of the system clock moves it; the row's own bound is not moved.
+---A wait that must end inside the row is bounded by this, so it ends by its own bound and is never cut off
+---by another's.
 ---@return number|nil
 function prova.time_left() end
 

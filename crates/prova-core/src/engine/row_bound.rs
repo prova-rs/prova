@@ -27,7 +27,8 @@ pub(crate) fn leaf() -> Option<String> {
 }
 
 /// The variable whoever runs prova hands the moment it will end the run, in whole seconds since the Unix epoch: a moment
-/// rather than a length, so a run started inside another reads the same one.
+/// rather than a length, so a run started inside another reads the same one. It is wall time, the one clock any runner can
+/// name: a step of the system clock moves it, so a runner that must end a run exactly keeps its own bound as well.
 pub const RUN_ENDS_AT: &str = "PROVA_RUN_ENDS_AT";
 
 /// `prova.time_left()`: the seconds left before the running row is ended, never below zero: its own wall bound (its
