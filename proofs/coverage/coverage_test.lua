@@ -643,9 +643,13 @@ local BASIS = {
   --            43106 (+1.8%) after leaves_nothing, the typed timeouts and the bounded hold (src grew 2464 net lines
   --            since the 12-09 bank). The percentages hold or rise (unit 32465, 75.31%; blackbox 27216, 77.49%; merged
   --            35824, 83.11%), so only the basis moves.
-  unit     = 43106,
-  blackbox = 35120,
-  merged   = 43106,
+  --            Re-banked 2026-12-14 for 0.30.31: unit and merged read 44293 (+2.8%) and blackbox 35981 (+2.5%) after
+  --            pinned spec sources, the barrier's rounds and the Playwright reader (src grew 1848 net lines since the
+  --            last bank). Every layer stays above its floor (unit 33186, 74.92%; blackbox 28148, 78.23%; merged
+  --            36675, 82.80%), so only the basis moves.
+  unit     = 44293,
+  blackbox = 35981,
+  merged   = 44293,
 }
 
 --- How far the basis may drift before the percentages stop being comparable. Small on purpose:
