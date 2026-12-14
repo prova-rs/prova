@@ -219,7 +219,7 @@ prova.test("a deputed case nextest retried is FLAKY, never passed", {
   local dir = t:tempdir()
   fs.write(dir .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
   fs.mkdir(dir .. "/proofs")
-  fs.write(dir .. "/junit.xml", [[<testsuites><testsuite name="cos-daemon::uds">
+  fs.write(dir .. "/junit.xml", [[<testsuites name="nextest-run"><testsuite name="cos-daemon::uds">
   <testcase name="tests::steady" classname="cos-daemon::uds"/>
   <testcase name="tests::bind" classname="cos-daemon::uds"><flakyFailure message="Address already in use"/></testcase>
 </testsuite></testsuites>]])
@@ -244,6 +244,82 @@ prova.test("the account holds", function(t) junit.verify(t, { results = prova.ro
   t:expect(e.deputed.suite):equals("cos-daemon::uds")
   t:expect(e.deputed.name):equals("tests::bind")
   t:expect(e.first_failure):equals("Address already in use")
+  t:expect(e.deputed.producer, "read from the account's root, exactly"):equals("nextest")
+end)
+
+--- A Playwright-style account: its root names no producer prova knows, so its retry is said as the deputy's.
+local function other_deputy(dir)
+  fs.write(dir .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.mkdir(dir .. "/proofs")
+  fs.write(dir .. "/e2e.xml", [[<testsuites name="" tests="2"><testsuite name="login.spec.ts">
+  <testcase name="logs in" classname="login.spec.ts"><flakyFailure message="upstream connect error"/></testcase>
+</testsuite></testsuites>]])
+end
+
+prova.test("a case another deputy retried is FLAKY, said as its deputy's retry with no stress line", {
+  covers = "docs/design/flakes.md#deputed-cases",
+  proves = "only a case nextest wrote gets the stress line and the concurrency words: for another deputy what is known is that it failed and passed on one tree",
+}, function(t)
+  local dir = t:tempdir()
+  other_deputy(dir)
+  fs.write(dir .. "/proofs/adopt_test.lua", [[
+prova.test("the account holds", function(t) junit.verify(t, { results = prova.root .. "/e2e.xml" }) end)
+]])
+  local r = run(dir)
+  t:expect(r.code, r.stdout):equals(1)
+  t:expect(r.stdout):contains("the deputy retried it and it passed: rerun login.spec.ts › logs in with the deputy")
+  t:expect(r.stdout, "the account it came from"):contains(dir .. "/e2e.xml")
+  t:expect(r.stdout):never():contains("prova stress")
+  t:expect(r.stdout):never():contains("concurrency defect")
+  t:expect(r.stdout):never():contains("not load")
+  t:expect(r.stdout):contains("1 FLAKY test — failed and passed on one tree")
+  t:expect(ledger(dir)[1].deputed.producer, "no producer prova knows"):equals(nil)
+end)
+
+prova.test("a run with both kinds of flake says each with its own count", {
+  covers = "docs/design/flakes.md#deputed-cases",
+}, function(t)
+  local dir = t:tempdir()
+  other_deputy(dir)
+  fs.write(dir .. "/unit.xml", [[<testsuites name="nextest-run"><testsuite name="a::b">
+  <testcase name="tests::bind" classname="a::b"><flakyFailure message="Address already in use"/></testcase>
+</testsuite></testsuites>]])
+  fs.write(dir .. "/proofs/adopt_test.lua", [[
+prova.test("the e2e account holds", function(t) junit.verify(t, { results = prova.root .. "/e2e.xml" }) end)
+prova.test("the unit account holds", function(t) junit.verify(t, { results = prova.root .. "/unit.xml" }) end)
+]])
+  local r = run(dir)
+  t:expect(r.code, r.stdout):equals(1)
+  t:expect(r.stdout):contains("2 FLAKY tests — 1 failed and passed on the same tree: a concurrency defect, not load; 1 failed and passed on one tree")
+  t:expect(r.stdout):contains("prova stress -E 'binary_id(=a::b) & test(=tests::bind)'")
+  t:expect(r.stdout):contains("rerun login.spec.ts › logs in with the deputy")
+end)
+
+prova.test("a nextest case that failed, was resumed and passed keeps its stress line through the merge", {
+  covers = "docs/design/flakes.md#deputed-cases",
+  proves = "junit.merge writes its own root, so the producer goes on each merged case and is read there first",
+}, function(t)
+  local dir = t:tempdir()
+  fs.write(dir .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.mkdir(dir .. "/proofs")
+  fs.write(dir .. "/prior.xml", [[<testsuites name="nextest-run"><testsuite name="a::b">
+  <testcase name="tests::bind" classname="a::b"><failure message="Address already in use"/></testcase>
+</testsuite></testsuites>]])
+  fs.write(dir .. "/rerun.xml", [[<testsuites name="nextest-run"><testsuite name="a::b">
+  <testcase name="tests::bind" classname="a::b"/>
+</testsuite></testsuites>]])
+  fs.write(dir .. "/proofs/adopt_test.lua", [[
+prova.test("the merged account holds", function(t)
+  local merged = junit.merge(prova.root .. "/prior.xml", prova.root .. "/rerun.xml",
+    { reused_from = "run-0", out = prova.root .. "/merged.xml" })
+  junit.verify(t, { results = merged })
+end)
+]])
+  local r = run(dir)
+  t:expect(r.code, r.stdout):equals(1)
+  t:expect(fs.read(dir .. "/merged.xml"), "the merge's own root"):contains('name="prova-merged"')
+  t:expect(r.stdout):contains("prova stress -E 'binary_id(=a::b) & test(=tests::bind)'")
+  t:expect(r.stdout):never():contains("with the deputy")
 end)
 
 prova.test("a deputed case red in one run and green in the next on one tree is FLAKY", {

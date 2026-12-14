@@ -204,6 +204,7 @@ pub(crate) fn make(lua: &Lua, deputed: Option<DeputedRegistry>) -> mlua::Result<
                     // A SARIF scan is always conducted by the run that reads it.
                     reused_from: None,
                     flaky_from: None,
+                    producer: None,
                     output: None,
                     node: crate::engine::running_leaf(),
                 });

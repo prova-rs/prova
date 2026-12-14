@@ -59,9 +59,9 @@ classes on one line ("switched off: ut (3) …"). Exact `--node` implies the thr
   byte-identical, across trees. Both record carried leaves as `reused` (with the run that executed
   them, and which kind), never as `passed`; a failure always runs again.
 - A test that FAILED and PASSED on the same tree and prova — across two runs of a lane, within a
-  `--resume`, or by a deputy's own retry (nextest's `<flakyFailure>`) — is **FLAKY**: a concurrency
-  defect, never load, never green. The tally prints `K FLAKY`, a recap names each with both runs and
-  a reproduce line, `last-run.json` says `"verdict": "flaky"`, and `.prova/var/flakes.jsonl` keeps
+  `--resume`, or by a deputy's own retry — is **FLAKY**: a concurrency defect, never load, never
+  green (of another deputy's case, only that it failed and passed). The tally prints `K FLAKY`, a
+  recap names each with both runs and a reproduce line, `last-run.json` says `"verdict": "flaky"`, and `.prova/var/flakes.jsonl` keeps
   every event (append-only). Exit 1 by default; `--flakes=warn` reports without failing.
 - `prova stress -E '<filterset>' --copies N [--par P] [--burners M]` reproduces one on purpose: each
   nextest case as N isolated copies (own short TMPDIR, own process group) beside CPU burners,
