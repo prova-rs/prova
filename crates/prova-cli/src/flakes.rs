@@ -190,7 +190,8 @@ impl Watch {
                 },
                 _ => continue,
             };
-            let deputed = DeputedRef { verifier: key.0, suite: key.1, name: key.2 };
+            let file = Some(c.file.clone()).filter(|f| !f.is_empty());
+            let deputed = DeputedRef { verifier: key.0, suite: key.1, name: key.2, producer: c.producer.clone(), file };
             let test = format!("{}#{}", deputed.suite, deputed.name);
             found.push((test, deputed, failed_run, first_line(first.as_deref()), source));
         }
@@ -230,7 +231,8 @@ pub(crate) fn append_ledger(home: Option<&crate::home::Home>, events: &[FlakeEve
 /// The exit of a run that is otherwise green. A flake is a defect, never "load": under
 /// `--flakes=fail` (the default) it fails the run, under `--flakes=warn` it is reported and the run
 /// passes. Either way the record's verdict is `flaky`, never `green`.
-pub(crate) fn exit_for(flaky: usize, warn: bool) -> std::process::ExitCode {
+pub(crate) fn exit_for(flakes: &[FlakeEvent], warn: bool) -> std::process::ExitCode {
+    let flaky = flakes.len();
     if flaky == 0 {
         return std::process::ExitCode::SUCCESS;
     }
@@ -241,12 +243,21 @@ pub(crate) fn exit_for(flaky: usize, warn: bool) -> std::process::ExitCode {
         );
         return std::process::ExitCode::SUCCESS;
     }
-    eprintln!(
-        "prova: {flaky} FLAKY test{plural} — failed and passed on the same tree: a concurrency defect, not \
-         load (each is recapped above with the line that reproduces it); --flakes=warn reports \
-         without failing"
-    );
+    eprintln!("prova: {flaky} FLAKY test{plural} — {} (each is recapped above with the line that reproduces it); --flakes=warn reports without failing", said_of(flakes));
     std::process::ExitCode::FAILURE
+}
+
+/// What is known of the flakes, each kind with its own words: a prova leaf's or a nextest case's is a concurrency
+/// defect, while of another deputy's case only that it failed and passed on one tree. With both, each its count.
+fn said_of(flakes: &[FlakeEvent]) -> String {
+    const KNOWN: &str = "failed and passed on the same tree: a concurrency defect, not load";
+    const OTHER: &str = "failed and passed on one tree";
+    let others = flakes.iter().filter(|f| f.of_another_deputy()).count();
+    match (flakes.len() - others, others) {
+        (_, 0) => KNOWN.to_string(),
+        (0, _) => OTHER.to_string(),
+        (known, others) => format!("{known} {KNOWN}; {others} {OTHER}"),
+    }
 }
 
 #[cfg(test)]
@@ -264,6 +275,7 @@ mod tests {
             file: "j.xml".into(),
             reused_from: None,
             flaky_from: flaky_from.map(str::to_string),
+            producer: None,
             output: None,
             node: None,
         }
