@@ -13,7 +13,7 @@
 ---@field infra_signs? string[] # words in a failed build's or conduct's output that make it the host's (prova.infra kind "host")
 ---@field hold? string[]       # an argv prefix ending in `--` the conduct's run phase is held under (a host's capacity hold)
 ---@field hold_groups? string[] # the nextest test groups the hold is for (`{ "db" }`); every other row runs first, unheld
----@field hold_wait? string|number # the longest a hold may wait for its capacity, beside the run's own bound (default "50m", or "15m" with hold_groups), shortened to fit what is left of the row
+---@field hold_wait? string|number # the longest a hold may wait for its capacity, beside the run's own bound (default "50m"), shortened to fit what is left of the row
 ---@field host_load? fun(): number?, number? # the host's one-minute load and CPU count, nil when unread; a row hands its own (default: read from the host)
 
 ---@class prova.CargoBuildOpts

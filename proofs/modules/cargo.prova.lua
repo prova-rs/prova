@@ -1122,7 +1122,7 @@ end)
 
 local LISTED = "ACCOUNT db_lone db_one db_two plain"
 for _, case in ipairs({
-  { case = "the groups' rows alone run under it", holds = 1, says = LISTED, wait = 900, body = 'sleep 2; exec "$@"',
+  { case = "the groups' rows alone run under it", holds = 1, says = LISTED, wait = 3000, body = 'sleep 2; exec "$@"',
     record = { rows = 2, waited = 1000 } },
   { case = "one with no capacity loses their rows alone", holds = 1, body = "sleep 2; echo 'infra: no slot' >&2; exit 75",
     infra = 1, says = "2 deputed case(s) never ran", record = { rows = 0, waited = 1000, held = 0 } },
