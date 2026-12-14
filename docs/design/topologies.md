@@ -295,6 +295,10 @@ in its `running/<name>.json` record, and an attaching run **rehydrates** that pr
 it at the same seam. Closures and userdata do not survive the projection, and must not — the
 resource grammar's standing answer is that clients attach by `url`.
 
+<!-- claim: record-is-the-owners -->
+The record holds that value as it is, since an attaching run needs it, so a password or a token in
+it is in the file. On Unix the record is created readable and writable by its owner alone (`0600`).
+
 <!-- claim: projection-is-plain-data -->
 The projection is plain data. A function, userdata or thread is left out, never written as its
 `function: 0x…` string: an object's key is dropped, an array's slot is `null`, and a table that held

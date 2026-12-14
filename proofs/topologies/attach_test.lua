@@ -60,6 +60,18 @@ end)
 ]])
 end
 
+prova.test("a held instance's record is readable by its owner alone",
+  { covers = "docs/design/topologies.md#record-is-the-owners" }, function(t)
+  if package.config:sub(1, 1) == "\\" then t:skip("file modes are Unix's") end
+  local root = t:use(scratch)()
+  both_doors(root)
+  local started = run(root, "start orders", { PROVA_PROOF_COUNT = root .. "/count.txt" })
+  t:defer(function() run(root, "down orders") end)
+  t:expect(started.code, started.stdout):equals(0)
+  local listed = shell.run({ "ls", "-l", root .. "/.prova/var/running/orders.json" })
+  t:expect(listed.stdout:sub(1, 10), "the record's mode"):equals("-rw-------")
+end)
+
 prova.test("a run binds to the held instance by name — the factory does not re-run",
   { covers = "docs/design/topologies.md#attach-binds-by-name" }, function(t)
   local root = t:use(scratch)()
