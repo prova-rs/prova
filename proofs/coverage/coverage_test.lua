@@ -46,6 +46,8 @@
 -- Raising a floor is `--update-baseline` (it tightens only, and refuses to loosen). LOWERING one
 -- is a hand edit of .prova/baselines/quality.json, deliberately — with the reason in the commit,
 -- never as a way past a red gate.
+local basis = require("coverage_basis")
+
 -- Cargo's target directory, where `cargo llvm-cov report` and `cargo llvm-cov nextest` look and
 -- where an ordinary build lands the trampoline: `$CARGO_TARGET_DIR` when set (relative to the
 -- root), else `<root>/target`. Hard-coding `<root>/target` split one conduct across two places
@@ -656,26 +658,16 @@ local BASIS = {
 --- codegen jitter is fractions of a percent, and the incidents this exists for moved it by 15-20%.
 local BASIS_TOLERANCE = 0.02
 
---- Check a layer's basis against its bank. Returns nil when it holds, else the sentence to fail on.
-local function basis_drift(layer, rep)
-  local banked = BASIS[layer]
-  local measured = rep.data[1].totals.lines.count
-  if not banked then
-    return nil, string.format(
-      "  basis      %-9s %6d lines measured, NOT BANKED — bank it in coverage_test.lua's BASIS "
-      .. "table alongside the floor", layer, measured)
+--- Judge the basis of every layer in `layers` (`{ { name, report }, … }`): its notes printed, and one failure naming each
+--- layer that moved.
+local function expect_basis(t, layers)
+  local counts = {}
+  for i, layer in ipairs(layers) do
+    counts[i] = { layer[1], layer[2].data[1].totals.lines.count }
   end
-  local drift = math.abs(measured - banked) / banked
-  if drift <= BASIS_TOLERANCE then
-    return nil, nil
-  end
-  return string.format(
-    "the %s layer's measurement basis moved: %d lines counted, %d banked (%+.1f%%). A percentage "
-    .. "measured against a different basis is NOT comparable to a floor measured against this one "
-    .. "— `cargo llvm-cov report` counts whatever instrumented objects are in the scan dir, so the "
-    .. "denominator is build state, not source. Re-measure and re-bank the floor AND the basis "
-    .. "together (coverage_test.lua's BASIS table), or find what changed the object population.",
-    layer, measured, banked, 100 * (measured - banked) / banked)
+  local moved, notes = basis.judge(BASIS, counts, BASIS_TOLERANCE)
+  for _, note in ipairs(notes) do print(note) end
+  t:expect(moved, moved or "each layer's basis is the one its floor was banked against"):is_nil()
 end
 
 --- Per-file percent map from a full report.
@@ -707,10 +699,7 @@ prova.test("whole-bar line coverage — unit AND black-box merged — does not r
   ):is_false()
   -- Before the ratchet, never after: a moved basis makes the percentage incomparable, and
   -- reporting that as a coverage regression is the exact fiction this guard exists to stop.
-  local drift, note = basis_drift("merged", produced.merged)
-  if note then print(note) end
-  t:expect(drift, drift or "the merged layer's basis is the one the floor was banked against")
-    :is_nil()
+  expect_basis(t, { { "merged", produced.merged } })
 
   measure.ratchet(t, "rust.coverage.lines", pct(produced.merged), {
     set = "quality", direction = "higher_is_better",
@@ -748,12 +737,8 @@ prova.test("each layer's coverage holds on its own — and the delta names where
       layer[1], tot.percent, tot.covered, tot.count, #(layer[2].data[1].files or {})))
   end
 
-  for _, layer in ipairs({ { "unit", produced.unit }, { "blackbox", produced.blackbox } }) do
-    local drift, note = basis_drift(layer[1], layer[2])
-    if note then print(note) end
-    t:expect(drift, drift or layer[1] .. "'s basis is the one its floor was banked against")
-      :is_nil()
-  end
+  -- All three, though merged's floor is the row above's: one failure then holds every value there is to bank.
+  expect_basis(t, { { "unit", produced.unit }, { "blackbox", produced.blackbox }, { "merged", produced.merged } })
 
   measure.ratchet(t, "rust.coverage.unit", pct(produced.unit), {
     set = "quality", direction = "higher_is_better",
