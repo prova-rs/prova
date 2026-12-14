@@ -36,7 +36,9 @@ red. A metric with no floor is red too: run `prova run quality --update-baseline
 reports red while it writes the floors), commit the baselines, and the next run is the green
 ratchet. `--update-baseline` only ever tightens; loosening is a hand edit a reviewer sees. Add
 `goal` and `deadline` beside a value to schedule a burndown: reaching the goal fails (bank it),
-missing the deadline fails (the debt came due). On a legacy codebase the first floors land wherever
+missing the deadline fails (the debt came due). `on_regress = function(value, floor) return text end`
+in the options is called only on a regression, and its text joins the failure: say there which files
+or clones were counted. `measure.floor(name, { set = … })` answers the committed value. On a legacy codebase the first floors land wherever
 the project stands: existing debt becomes ratcheted standing debt, not a wall of red.
 
 ## The Rust retrofit
