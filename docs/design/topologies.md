@@ -300,6 +300,8 @@ The projection is plain data. A function, userdata or thread is left out, never 
 `function: 0x…` string: an object's key is dropped, an array's slot is `null`, and a table that held
 only such values (a nested client handle's methods) is dropped with them. So a factory may return a
 handle beside its data, and the record keeps the data (a kubeconfig path, a cluster's name).
+An attaching run reads the record back, so it meets a dropped key as a missing field and a `null`
+slot as a hole: `argv[3]` is still `"pods"`, but `#argv` and `ipairs` can't be trusted past the hole.
 
 Testing the *current state of things* is the point: hold the stack, swap a work-in-progress SUT
 into it (Tilt, by hand), and the same suite that gates CI judges the live instance.

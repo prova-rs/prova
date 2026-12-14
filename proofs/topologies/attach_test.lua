@@ -163,3 +163,38 @@ prova.test("the run record carries live-state provenance",
   local hermetic = json.decode(fs.read(root .. "/.prova/var/last-run.json"))
   t:expect(#(hermetic.attached or {}), "hermetic runs carry no attachment"):equals(0)
 end)
+
+prova.test("an attaching run meets the plain projection: data kept, a function's key missing, its array slot a hole",
+  { covers = "docs/design/topologies.md#projection-is-plain-data" }, function(t)
+  local root = t:use(scratch)()
+  both_doors(root)
+  fs.write(root .. "/plugins/kitchen.lua", [[
+local M = {}
+function M.orders(ctx)
+  return {
+    svc = { url = "http://127.0.0.1:19999" },
+    kubeconfig = "/tmp/kind-a.kubeconfig",
+    cluster = { name = "kind-a", exec = function() end },
+    argv = { "get", function() end, "pods" },
+  }
+end
+return M
+]])
+  fs.write(root .. "/proofs/topo_test.lua", [[
+local env = prova.topology("orders", require("kitchen").orders)
+prova.test("reads the held value", function(t)
+  local e = t:use(env)
+  t:expect(e.kubeconfig):equals("/tmp/kind-a.kubeconfig")
+  t:expect(e.cluster.name):equals("kind-a")
+  t:expect(e.cluster.exec, "a method is missing, never a string"):equals(nil)
+  t:expect(e.argv[1]):equals("get")
+  t:expect(e.argv[2], "the function's slot is a hole"):equals(nil)
+  t:expect(e.argv[3], "the places after it kept"):equals("pods")
+end)
+]])
+  t:expect(run(root, "start orders").code):equals(0)
+  t:defer(function() run(root, "down orders") end)
+  local attached = run(root, "")
+  t:expect(attached.code, attached.stdout):equals(0)
+  t:expect(attached.stdout, "it attached rather than provisioned"):contains("runs that declare it attach to its LIVE state")
+end)
