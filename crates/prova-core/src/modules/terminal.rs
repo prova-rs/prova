@@ -213,7 +213,12 @@ fn add_observe_methods<M: UserDataMethods<TermUd>>(methods: &mut M) {
     methods.add_async_method("wait_stable", |_, this, opts: Option<Table>| async move {
         let dur = opt_timeout(&opts, DEFAULT_WAIT)?;
         let deadline = tokio::time::Instant::now() + dur;
-        let mut last_len = this.session.borrow().activity().bytes;
+        let began = this.session.borrow().activity();
+        // Ended before the wait began: nothing more can come, and an earlier wait may have taken the wake its end gave.
+        if began.ended {
+            return Ok(());
+        }
+        let mut last_len = began.bytes;
         // Nothing written yet is nothing to settle: the window opens with the program's first output.
         let mut quiet_since = (last_len > 0).then(tokio::time::Instant::now);
         loop {

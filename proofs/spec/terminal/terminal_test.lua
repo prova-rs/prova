@@ -65,10 +65,17 @@ end)
 prova.test("ended", function(t)
   screen(t, { "true" }):wait_stable({ timeout = "8s" })   -- nothing more can come, so it has settled
 end)
+prova.test("ended before the wait", function(t)
+  local gone = screen(t, { "true" })
+  pcall(function() gone:expect("never") end)              -- takes the wake its end gave, as any earlier wait may
+  local began = os.time()
+  gone:wait_stable({ timeout = "8s" })
+  t:expect(os.time() - began, "answered at once, not at its deadline"):lte(4)
+end)
 ]==])
   local ran = shell.run({ prova.bin, "frame_test.lua" }, { cwd = dir, merge_stderr = true, timeout = "60s" })
   t:expect(ran.code, ran.stdout):equals(0)
-  t:expect(ran.stdout):contains("3 passed, 0 failed")
+  t:expect(ran.stdout):contains("4 passed, 0 failed")
 end)
 
 prova.test("line(n) is a grid row — a soft-wrapped line spans rows, as its cells do",
