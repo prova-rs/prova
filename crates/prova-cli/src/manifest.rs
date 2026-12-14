@@ -663,6 +663,10 @@ pub struct Profile {
     pub progress: Option<String>,
     /// Only print failures, the recap, and the summary. CLI `--quiet` wins (it can only enable).
     pub quiet: Option<bool>,
+    /// What a run whose only blemish is a flake exits: `"fail"` (default, 1) | `"warn"` (0, the verdict still
+    /// `flaky`), so a lane keeping its exit while its flakes are fixed says so once (docs/design/flakes.md#exit).
+    /// CLI `--flakes` wins.
+    pub flakes: Option<String>,
     /// GitHub Actions sink: `"auto"` (default; on when `GITHUB_ACTIONS=true` and this is the job's
     /// own run, not one nested inside another) | `"on"` (any depth) | `"off"`. CLI `--gha` and
     /// `PROVA_GHA` win.
@@ -752,6 +756,8 @@ pub struct Resolved {
     pub color: Option<String>,
     pub progress: Option<String>,
     pub quiet: Option<bool>,
+    /// Whether a flake-only run exits 0 (`flakes = "warn"`): the profile's, else `[run]`'s; `None` when neither says.
+    pub flakes_warn: Option<bool>,
     pub github: Option<String>,
     pub junit: Option<String>,
     pub env: BTreeMap<String, String>,
@@ -1062,6 +1068,12 @@ impl Manifest {
         let color = overlay.and_then(|p| p.color.clone()).or_else(|| base.color.clone());
         let progress = overlay.and_then(|p| p.progress.clone()).or_else(|| base.progress.clone());
         let quiet = overlay.and_then(|p| p.quiet).or(base.quiet);
+        let flakes_warn = match overlay.and_then(|p| p.flakes.as_deref()).or(base.flakes.as_deref()) {
+            None => None,
+            Some("fail") => Some(false),
+            Some("warn") => Some(true),
+            Some(other) => return Err(format!("flakes {other:?} is neither \"fail\" nor \"warn\"")),
+        };
         let github = overlay.and_then(|p| p.github.clone()).or_else(|| base.github.clone());
         let junit = overlay.and_then(|p| p.junit.clone()).or_else(|| base.junit.clone());
 
@@ -1086,6 +1098,7 @@ impl Manifest {
             color,
             progress,
             quiet,
+            flakes_warn,
             github,
             junit,
             env,
@@ -1149,6 +1162,7 @@ proofs = ["tests/smoke"]
                 color: None,
                 progress: None,
                 quiet: None,
+                flakes_warn: None,
                 github: None,
                 junit: None,
                 env: env(&[("LOG", "info")]),
