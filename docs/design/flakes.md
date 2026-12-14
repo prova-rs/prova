@@ -97,7 +97,9 @@ summary marks a flaky run ⚠️, never ✅.
 
 <!-- claim: exit -->
 `--flakes=fail` is the default: a run whose only blemish is a flake exits 1, because a flake is a
-defect. `--flakes=warn` reports it and exits 0. Neither changes the verdict, which is `flaky`.
+defect. `--flakes=warn` reports it and exits 0. Neither changes the verdict, which is `flaky`. A lane that
+keeps its exit while its flakes are fixed says so once, as `flakes = "warn"` in its profile (or `[run]`), so a
+local run and CI match without the flag; `--flakes` wins over it.
 
 ## Stress mode
 
