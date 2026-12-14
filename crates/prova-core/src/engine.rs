@@ -1251,7 +1251,7 @@ mod tests {
 
     #[test]
     fn serialize_path_honors_the_level_dial() {
-        let root = std::env::temp_dir().join("prova-serialize-path-test");
+        let root = std::env::temp_dir().join(format!("prova-serialize-path-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("Cargo.toml"), "x").unwrap();
@@ -1274,7 +1274,7 @@ mod tests {
 
     #[test]
     fn unreferenced_snapshots_flags_only_untouched_in_touched_dirs() {
-        let root = std::env::temp_dir().join("prova-unref-test");
+        let root = std::env::temp_dir().join(format!("prova-unref-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("snapshots")).unwrap();
         let referenced = root.join("snapshots/t__alpha.snap");
