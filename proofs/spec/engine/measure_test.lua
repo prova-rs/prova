@@ -37,6 +37,52 @@ prova.test("ratchet fails when the value regresses past the ceiling", function(t
   t:expect(r.stdout):contains("regressed to 150")
 end)
 
+prova.test("measure.floor answers the committed value and its tolerance, and nil for what isn't recorded", {
+  proves = "a proof that asks for a floor reads the one ratchet holds, never the baseline file by a reader of its own",
+}, function(t)
+  local dir = workspace(t, { schema = 1, metrics = {
+    ["demo.size"] = { value = 100, direction = "lower_is_better" },
+    ["demo.band"] = { value = 80, direction = "higher_is_better", tolerance = 2 },
+  } }, [[
+    prova.test("reads", function(t)
+      local value, tolerance = measure.floor("demo.size")
+      t:expect(value):equals(100)
+      t:expect(tolerance):equals(0)
+      t:expect({ measure.floor("demo.band") }):equals({ 80, 2 })
+      t:expect(measure.floor("demo.absent")):is_nil()
+      t:expect(measure.floor("demo.size", { set = "nowhere" })):is_nil()
+    end)
+  ]])
+  local r = shell.run({ prova.bin }, { cwd = dir, merge_stderr = true })
+  t:expect(r.code, r.stdout):equals(0)
+end)
+
+prova.test("ratchet's on_regress says what was counted, only when it regresses", {
+  proves = "a red count says what it counted, and a green one never pays to say it",
+}, function(t)
+  local dir = workspace(t, { schema = 1, metrics = {
+    ["demo.size"] = { value = 100, direction = "lower_is_better" },
+    ["demo.band"] = { value = 100, direction = "lower_is_better", tolerance = 5 },
+    ["demo.cover"] = { value = 80, direction = "higher_is_better" },
+  } }, [[
+    local function said(value, floor) return "clone in a.rs and b.rs, " .. value .. " over " .. floor end
+    local function never() error("called on a ratchet that holds") end
+    prova.test("holds", function(t)
+      measure.ratchet(t, "demo.size", 100, { on_regress = never })
+      measure.ratchet(t, "demo.band", 104, { on_regress = never })
+      measure.ratchet(t, "demo.cover", 81, { direction = "higher_is_better", on_regress = never })
+    end)
+    prova.test("regressed up", function(t) measure.ratchet(t, "demo.size", 150, { on_regress = said }) end)
+    prova.test("regressed down", function(t)
+      measure.ratchet(t, "demo.cover", 70, { direction = "higher_is_better", on_regress = said })
+    end)
+  ]])
+  local r = shell.run({ prova.bin }, { cwd = dir, merge_stderr = true })
+  t:expect(r.stdout, "the one that holds is green"):contains("1 passed, 2 failed")
+  t:expect(r.stdout):contains("clone in a.rs and b.rs, 150 over 100")
+  t:expect(r.stdout):contains("clone in a.rs and b.rs, 70 over 80")
+end)
+
 prova.test("ratchet refuses to pass with no committed baseline", function(t)
   local dir = workspace(t, nil, [[
     prova.test("no floor", function(t) measure.ratchet(t, "demo.size", 50) end)

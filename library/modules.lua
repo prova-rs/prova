@@ -1037,6 +1037,9 @@ function sarif.verify(t, opts) end
 ---@field set? string         # the baseline file, .prova/baselines/<set>.json (default "default")
 ---@field direction? "lower_is_better"|"higher_is_better"  # default "lower_is_better"
 
+---@class prova.RatchetOpts: prova.MeasureOpts
+---@field on_regress? fun(value: number, floor: number): string?  # called only on a regression; what it returns joins the failure
+
 ---@class prova.measure
 measure = {}
 --- File `value` into the run's measurements without asserting (a no-op outside a run).
@@ -1051,8 +1054,15 @@ function measure.record(name, value, opts) end
 ---@param t prova.TestContext
 ---@param name string
 ---@param value number
----@param opts? prova.MeasureOpts
+---@param opts? prova.RatchetOpts
 function measure.ratchet(t, name, value, opts) end
+--- The committed baseline `measure.ratchet` holds a metric to, and its `tolerance` (0 when it declares none); nil when
+--- the set or the metric isn't recorded.
+---@param name string
+---@param opts? { set?: string }
+---@return number? floor
+---@return number? tolerance
+function measure.floor(name, opts) end
 
 ------------------------------------------------------------------------------------------
 -- date — calendar helpers for reminder conditions. Dates are "YYYY-MM-DD" (optionally
