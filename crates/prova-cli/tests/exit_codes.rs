@@ -205,7 +205,8 @@ fn a_panic_on_a_joined_thread_stays_its_sites_and_is_never_70() {
 }
 
 /// G/K m/31048: a run that records no tree says so and why, never silently. Themis reads a red run's tree, and an
-/// absent one is otherwise unexplained. Outside any repository the fingerprint fails; a narrowed run keeps no journal.
+/// absent one is otherwise unexplained. Outside any repository the fingerprint fails, for a narrowed run too: a narrowed
+/// run records its tree wherever one can be read, so the reason is the fingerprint.
 #[test]
 fn a_run_that_records_no_tree_says_why() {
     let tmp = Tmp::new("no-tree");
@@ -215,8 +216,7 @@ fn a_run_that_records_no_tree_says_why() {
     let fingerprint = "prova: this run records no tree: its tree couldn't be fingerprinted";
     assert!(said(&out).contains(fingerprint), "{}", said(&out));
     let narrowed = prova(&tmp.0, &["-k", "one"]);
-    let narrow = "prova: this run records no tree: a narrowed run";
-    assert!(said(&narrowed).contains(narrow), "{}", said(&narrowed));
+    assert!(said(&narrowed).contains(fingerprint), "{}", said(&narrowed));
 }
 
 /// `prova locks --machine | head -1`: the reader has gone, so prova ends quietly. It panicked in `println!` and exited

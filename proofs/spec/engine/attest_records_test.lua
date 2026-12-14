@@ -11,8 +11,7 @@ local function sh(cmd, cwd)
 end
 
 --- A git package with two claims, one proof each, in two lanes (`unit` and `cluster` profiles) the way
---- two CI jobs run them. A profile run records its tree; a narrowed one (`--tags`) records none, so it
---- can't be joined. FAIL / INFRA in the environment turn the unit proof red or infra.
+--- two CI jobs run them. A filtered run (`--tags`, `--node`, `-k`) is partial, so it can't be joined. FAIL / INFRA in the environment turn the unit proof red or infra.
 local function mkpkg(ctx)
   local dir = ctx:tempdir()
   local proj = dir .. "/pkg"
@@ -97,13 +96,23 @@ prova.test("records of two different trees are refused by name, never joined", f
   t:expect(r.stdout, "the mismatch is named"):contains("different trees")
 end)
 
-prova.test("a narrowed run's record carries no tree, so it is refused rather than joined", function(t)
+prova.test("a filtered run's record is refused by name, though it ran on the same tree", {
+  proves = "a filter may reach the cases a proof adopts from another runner, so its pass can stand for a few of them; joined, it would attest a claim most of whose cases never ran",
+}, function(t)
   local proj, dir = mkpkg(t)
   run(proj, "--node 'unit_test › the units hold' --record " .. dir .. "/a.json")
   run(proj, "run cluster --record " .. dir .. "/b.json")
   local r = run(proj, "attest --record " .. dir .. "/a.json --record " .. dir .. "/b.json")
   t:expect(r.code, "a config refusal"):equals(78)
-  t:expect(r.stdout, "the missing tree is named"):contains("recorded no tree")
+  t:expect(r.stdout, "the filter is named"):matches("was narrowed %(%-%-node .-%), so it can't be joined")
+end)
+
+prova.test("a run of named files joins: each file it names ran whole", function(t)
+  local proj, dir = mkpkg(t)
+  run(proj, "proofs/unit --record " .. dir .. "/a.json")
+  run(proj, "run cluster --record " .. dir .. "/b.json")
+  local r = run(proj, "attest --record " .. dir .. "/a.json --record " .. dir .. "/b.json")
+  t:expect(r.code, r.stdout):equals(0)
 end)
 
 prova.test("a named record that doesn't exist is refused, not skipped", function(t)

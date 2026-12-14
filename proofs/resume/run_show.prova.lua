@@ -128,3 +128,36 @@ prova.test("tree --rev refuses a revision git doesn't have, by name", { requires
   t:expect(r.stderr):contains("no-such-rev")
   t:expect(r.stdout):equals("")
 end)
+
+prova.test("a narrowed red run names the tree it ran on and says it was narrowed, yet keeps no journal", {
+  requires = { "git" },
+  proves = "a planted red run made with -k named no tree, so the break couldn't be told from the fix. A narrowed run fingerprints its tree at the start and confirms it at the end, as a journaled run does; its selection says it was narrowed, and it keeps no journal, so no resume lends from it",
+}, function(t)
+  local sb = t:use(sandbox)
+  local tree = shell.run({ prova.bin, "tree", "--rev", "HEAD" }, { cwd = sb.pkg, env = { PROVA_VAR_DIR = "" } })
+  t:expect(tree.code, tree.stderr):equals(0)
+  local narrowed = run(sb.pkg, "-k finished")
+  t:expect(narrowed.stderr, "no longer said to record no tree"):never():contains("records no tree")
+  local id = kept_id(sb.pkg .. "/.prova/var")
+  t:expect(id ~= nil, "the narrowed red run was kept by id"):is_true()
+  local shown = json.decode(run(sb.pkg, "run show " .. id .. " --format json").stdout)
+  t:expect(shown.tree, "the tree, as prova tree reads it"):equals((tree.stdout:gsub("%s+$", "")))
+  t:expect(json.encode(shown.selection or {}), "the selection says it was narrowed"):contains("-k finished")
+  t:expect(#fs.glob(sb.pkg .. "/.prova/var", "journals/*"), "no journal, so nothing resumes from it"):equals(0)
+end)
+
+prova.test("a run narrowed by its paths says so in its selection and keeps no journal", {
+  requires = { "git" },
+  proves = "explicit paths were taken while resolving the run, so a path-narrowed run read as the whole lane: an empty selection, and a journal under the lane's key",
+}, function(t)
+  local sb = t:use(sandbox)
+  run(sb.pkg, "proofs/widget_test.lua")
+  local id = kept_id(sb.pkg .. "/.prova/var")
+  t:expect(id ~= nil):is_true()
+  local shown = json.decode(run(sb.pkg, "run show " .. id .. " --format json").stdout)
+  t:expect(shown.tree):matches("^git:%x+$")
+  t:expect(json.encode(shown.selection or {}), "an empty selection would read as the whole lane"):contains("proofs/widget_test.lua")
+  -- Taken while resolving, the paths read as the whole lane, and the run journaled under the lane's key, replacing
+  -- the full run's journal.
+  t:expect(#fs.glob(sb.pkg .. "/.prova/var", "journals/*"), "no journal under the lane's key"):equals(0)
+end)

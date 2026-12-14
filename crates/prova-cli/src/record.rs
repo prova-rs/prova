@@ -355,6 +355,9 @@ pub fn shown(record: &Record, read: &Path) -> serde_json::Value {
         "id": record.run_id,
         "verdict": record.verdict,
         "tree": record.tree,
+        // What narrowed the run (-k, --tags, --node, paths and the like); empty for the whole lane. Added within
+        // schema 1: a reader skips a field it doesn't know.
+        "selection": record.selection,
         "commit": null,
         "prova": record.version,
         "record": prova_core::emit_path(read),
