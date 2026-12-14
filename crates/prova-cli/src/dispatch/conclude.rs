@@ -188,7 +188,7 @@ fn verdict_exit(
 ) -> ExitCode {
     if summary.is_success() && !orphan_red {
         // A flake is a defect, never "load": by default it fails an otherwise green run.
-        crate::flakes::exit_for(summary.flaky, cli.flakes_warn)
+        crate::flakes::exit_for(&summary.flakes, cli.flakes_warn)
     } else if let Some(causes) = infra.filter(|_| !orphan_red) {
         let n = causes.len();
         eprintln!(
