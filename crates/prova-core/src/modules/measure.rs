@@ -36,6 +36,19 @@ const RATCHET_RECIPE: &str = r##"
 -- all (a body's second ratchet used to be lost behind its first, so a total beside its parts was never written).
 local unbaselined = setmetatable({}, { __mode = "k" })
 
+-- The committed baseline of a metric in a set, or nil: the one read of it.
+local function committed(name, set)
+  local path = prova.root .. "/.prova/baselines/" .. set .. ".json"
+  local data = fs.exists(path) and json.decode(fs.read(path)) or nil
+  return data and data.metrics and data.metrics[name] or nil
+end
+
+function measure.floor(name, opts)
+  local m = committed(name, opts and opts.set or "default")
+  if m == nil then return nil end
+  return m.value, m.tolerance or 0
+end
+
 function measure.ratchet(t, name, value, opts)
   opts = opts or {}
   local dir = opts.direction or "lower_is_better"
@@ -43,13 +56,7 @@ function measure.ratchet(t, name, value, opts)
   -- File it into the run's account: this is what the record keeps and what `--update-baseline` reads.
   measure.record(name, value, { direction = dir, set = set })
 
-  local path = prova.root .. "/.prova/baselines/" .. set .. ".json"
-  local m = nil
-  if fs.exists(path) then
-    local data = json.decode(fs.read(path))
-    m = data and data.metrics and data.metrics[name]
-  end
-
+  local m = committed(name, set)
   if m == nil then
     -- No committed baseline for this metric. Refuse to pass vacuously (mirrors matches_snapshot on a
     -- missing snapshot): establish it with `prova --update-baseline`, then this becomes a ratchet.
@@ -73,16 +80,21 @@ function measure.ratchet(t, name, value, opts)
   -- lower-is-better) while banking still records the best-seen — so a noisy metric neither
   -- flakes nor needs hand-loosening after every bank. Absent = 0: the ratchet is as hard as ever.
   local tolerance = m.tolerance or 0
+  -- What the caller has to say of a regression, asked only when there is one.
+  local regressed
+  if dir == "higher_is_better" then regressed = value < floor - tolerance else regressed = value > floor + tolerance end
+  local said = regressed and opts.on_regress and opts.on_regress(value, floor)
+  said = said and ("\n" .. tostring(said)) or ""
   -- 1) The ceiling: never regress past the committed baseline (the preventive ratchet).
   if dir == "higher_is_better" then
     t:expect(value, name .. " regressed to " .. value .. " (baseline floor " .. floor ..
       (tolerance > 0 and (" − tolerance " .. tolerance) or "") ..
-      ", higher is better) — recover it, or hand-edit the committed baseline if the regression is intended (--update-baseline refuses to loosen)")
+      ", higher is better) — recover it, or hand-edit the committed baseline if the regression is intended (--update-baseline refuses to loosen)" .. said)
       :gte(floor - tolerance)
   else
     t:expect(value, name .. " regressed to " .. value .. " (baseline ceiling " .. floor ..
       (tolerance > 0 and (" + tolerance " .. tolerance) or "") ..
-      ", lower is better) — bring it back down, or hand-edit the committed baseline if the regression is intended (--update-baseline refuses to loosen)")
+      ", lower is better) — bring it back down, or hand-edit the committed baseline if the regression is intended (--update-baseline refuses to loosen)" .. said)
       :never():gt(floor + tolerance)
   end
 
