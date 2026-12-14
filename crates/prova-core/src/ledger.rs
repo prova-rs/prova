@@ -676,6 +676,14 @@ pub use claims::{
     Owed, Status,
 };
 
+impl Record {
+    /// The filters that narrowed the run (`-k`, `--tags`, `--node`, `--promises`, `--falsify`), as they were spelled.
+    /// Explicit paths are in [`Record::selection`] too and are no filter: the files they name ran whole.
+    pub fn filters(&self) -> impl Iterator<Item = &str> {
+        self.selection.iter().map(String::as_str).filter(|s| s.starts_with('-'))
+    }
+}
+
 /// Read the record at the given path.
 pub fn read_record(path: &Path) -> Result<Record, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -771,12 +779,17 @@ impl JointAttested {
     }
 }
 
-/// Every record must have run on one tree: a pass on another tree is not evidence for this one. `Err`
-/// names the first record that differs, or the first with no tree at all.
+/// Every record must be a whole run of what it names, on one tree: a pass on another tree is not evidence for this one,
+/// and a filtered run may have filtered the cases its leaves adopted, so a leaf's pass there can stand for a few of
+/// them. `Err` names the first record that was filtered, the first that differs, or the first with no tree at all.
 pub fn one_tree(records: &[Record]) -> Result<(), String> {
     let Some(first) = records.first() else { return Ok(()) };
     if records.len() == 1 {
         return Ok(());
+    }
+    if let Some(r) = records.iter().find(|r| r.filters().next().is_some()) {
+        let by = r.filters().collect::<Vec<_>>().join(" ");
+        return Err(format!("run {} was narrowed ({by}), so it can't be joined with another record", r.run_id));
     }
     let Some(tree) = first.tree.as_deref() else {
         return Err(format!("run {} recorded no tree, so it can't be joined with another record", first.run_id));

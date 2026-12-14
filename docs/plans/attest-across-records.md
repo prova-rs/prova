@@ -46,8 +46,9 @@ Two rules guard the join:
 1. **One tree.** Every record must carry the same `tree` fingerprint. Records from different trees
    are refused by name ("the records ran on different trees: run A on …, run B on …"), exit 78, never
    merged: a pass on yesterday's commit is not evidence for today's. A record with no tree is refused
-   too. A narrowed run (`--tags`, `--node`, `-k`, paths) records no tree by design, so each CI job
-   runs a **profile** (`prova run cluster`), which does.
+   too. So is a filtered run (`--tags`, `--node`, `-k`), by name, whatever its tree: its filter may have
+   reached the cases its proofs adopt, so a pass there can stand for a few of them. Each CI job runs a
+   **profile** (`prova run cluster`) or names whole files.
 2. **Every named record must load.** A missing or unreadable path is a config error (exit 78), not a
    record that is quietly skipped. A CI job that failed to upload its record must turn the gate
    red, not shrink the evidence.
@@ -95,8 +96,8 @@ In `proofs/spec/engine/` (beside the existing attest proofs), each a package tha
 1. A claim whose proof ran in record B only is attested with `--record A --record B`, and not with
    `--record A` alone.
 2. A proof that passed in A and failed in B reads red, naming both runs.
-3. Records from two different trees are refused by name, with exit 78; so is a narrowed run's
-   record, which carries no tree.
+3. Records from two different trees are refused by name, with exit 78; so is a filtered run's
+   record, naming its filter.
 4. A `--record` path that doesn't exist is refused, with exit 78.
 5. A proof that failed with an infra cause in A and passed in B is attested; failed with an infra
    cause in A alone, it is "no evidence: infra in run-…", never red.
