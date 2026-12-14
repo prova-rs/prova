@@ -97,14 +97,39 @@ pub(crate) fn take(who: &str) -> Held {
     Held { _slot: file }
 }
 
-/// Whether `prova <verb> <args>` is heavy work that waits for a machine slot: `prova run <lane>`
-/// (not a listing), and `prova lock … -- cargo <heavy>`. Light cargo and the inner loop never wait.
+/// Whether `prova <verb> <args>` is heavy work that waits for a machine slot: `prova run <lane>`, and
+/// `prova lock … -- cargo <heavy>`. Light cargo and the inner loop never wait, nor does a `prova run` that only
+/// answers: a listing, its help, a run's record (`show`), or a lane the manifest doesn't declare, whose refusal is
+/// known at once. A caller asking whether a repository has a lane once waited behind every build on the machine to
+/// hear that it doesn't.
 pub(crate) fn heavy(verb: &str, args: &[String]) -> bool {
     match verb {
-        "run" => !args.iter().any(|a| a == "--list"),
+        "run" => runs_a_lane(args, lane_undeclared),
         "lock" => wraps_heavy_cargo(args),
         _ => false,
     }
+}
+
+/// Whether `prova run <args>` runs a suite, `undeclared` saying whether a lane it names is one the manifest lacks. Pure.
+fn runs_a_lane(args: &[String], undeclared: impl Fn(&str) -> bool) -> bool {
+    if args.iter().any(|a| a == "--list") {
+        return false;
+    }
+    match args.first().map(String::as_str) {
+        Some("-h" | "--help" | "show") => false,
+        // Another manifest named by flag is the run's to read: never judged here by the one in this directory.
+        Some(lane) if !lane.starts_with('-') && !args.iter().any(|a| a.starts_with("--manifest")) => !undeclared(lane),
+        _ => true,
+    }
+}
+
+/// Whether the manifest here reads and declares no such `lane`. One that doesn't read is no answer, so not undeclared.
+fn lane_undeclared(lane: &str) -> bool {
+    let manifest = || {
+        let home = crate::home::find(&std::env::current_dir().ok()?).ok()??;
+        std::fs::read_to_string(&home.manifest).ok()?.parse::<toml::Value>().ok()
+    };
+    manifest().is_some_and(|m| m.get("profiles").and_then(|p| p.get(lane)).is_none())
 }
 
 /// Cargo subcommands that compile or run nothing: the only ones `prova lock` runs without a slot.
@@ -144,7 +169,20 @@ mod tests {
         assert!(!lock("cargo -- cargo --version"));
         assert!(!lock("cargo -- jj st"), "not cargo");
         assert!(!lock("cargo"), "nothing wrapped");
-        assert!(heavy("run", &["ut".into()]) && !heavy("run", &["--list".into()]));
+    }
+
+    #[test]
+    fn a_run_that_only_answers_takes_no_slot_and_one_that_runs_a_lane_does() {
+        let runs = |cmd: &str| {
+            let args = cmd.split_whitespace().map(String::from).collect::<Vec<_>>();
+            runs_a_lane(&args, |lane| lane == "nope")
+        };
+        for heavy in ["", "ut", "ut -k orders", "-k orders", "nope --manifest other.toml"] {
+            assert!(runs(heavy), "{heavy:?} runs a suite");
+        }
+        for light in ["--list", "--list --json", "--help", "-h", "show run-1 --format json", "nope", "nope -k orders"] {
+            assert!(!runs(light), "{light:?} only answers");
+        }
     }
 
     /// A re-take right after a release, within a short bound, never one try (anemnez-layout LAYOUT.md §3.3, E
