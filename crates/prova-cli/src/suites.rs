@@ -46,6 +46,8 @@ pub(crate) struct ManifestRun {
     /// Manifest `progress` (pre-parsed) — `--progress` / `PROVA_PROGRESS` override it.
     pub(crate) progress: Option<progress::Mode>,
     pub(crate) quiet: Option<bool>,
+    /// Manifest `flakes = "warn"` (`Some(true)`), `"fail"` (`Some(false)`), or unsaid; CLI `--flakes` wins.
+    pub(crate) flakes_warn: Option<bool>,
     pub(crate) github: Option<report::GhaMode>,
     /// Manifest `junit` (home-relative path) — `--junit` wins.
     pub(crate) junit: Option<String>,
@@ -835,6 +837,7 @@ pub(crate) fn resolve_from_manifest(
         color,
         progress,
         quiet: resolved.quiet,
+        flakes_warn: resolved.flakes_warn,
         github,
         junit: resolved.junit,
         suites: resolved.suites,

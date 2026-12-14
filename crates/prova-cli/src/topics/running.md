@@ -62,7 +62,8 @@ classes on one line ("switched off: ut (3) …"). Exact `--node` implies the thr
   `--resume`, or by a deputy's own retry (nextest's `<flakyFailure>`) — is **FLAKY**: a concurrency
   defect, never load, never green. The tally prints `K FLAKY`, a recap names each with both runs and
   a reproduce line, `last-run.json` says `"verdict": "flaky"`, and `.prova/var/flakes.jsonl` keeps
-  every event (append-only). Exit 1 by default; `--flakes=warn` reports without failing.
+  every event (append-only). Exit 1 by default; `--flakes=warn` (or `flakes = "warn"` in the profile) reports
+  without failing.
 - `prova stress -E '<filterset>' --copies N [--par P] [--burners M]` reproduces one on purpose: each
   nextest case as N isolated copies (own short TMPDIR, own process group) beside CPU burners,
   built with `[stress] nextest = [...]` (the gate's own cargo flags). It writes
