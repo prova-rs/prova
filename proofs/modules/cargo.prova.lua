@@ -76,7 +76,9 @@ local workspace = prova.fixture("cargo-workspace", Scope.Test, function(ctx)
 end)
 
 local function run(root, args, env)
-  local e = { PROVA_VAR_DIR = "" }
+  -- PROVA_HORAI=0, as reuse.prova.lua's sandboxes say it: a wrapped build waits for one of the host's build slots, and on
+  -- a full host eight runs of a four-crate toy spent this file's 1800 s waiting, 300 s each.
+  local e = { PROVA_VAR_DIR = "", PROVA_HORAI = "0" }
   for k, v in pairs(env or {}) do e[k] = v end
   local r = shell.run(prova.bin .. " " .. (args or ""), {
     cwd = root, env = e, merge_stderr = true, idle_timeout = "600s",
@@ -1151,9 +1153,7 @@ prova.test("a hold for named groups: " .. case.case, {
   fs.write(hold, string.format('#!/bin/sh\necho "wait=$PROVA_CONDUCT_WAIT_SECS $*" | tr "\\n" " " >> %q\necho >> %q\n[ "$1" = -- ] && shift\n%s\n',
     log, log, case.body or 'exec "$@"'))
   shell.run({ "chmod", "+x", hold }, { check = true })
-  -- PROVA_HORAI=0, as reuse.prova.lua's sandboxes say it: four tests' build never queues for the host's build slots, so
-  -- the waits read here are the hold's alone.
-  local env = { PROVA_TEST_HOLD = hold, PROVA_HORAI = "0" }
+  local env = { PROVA_TEST_HOLD = hold }
   for k, v in pairs(case.env or {}) do env[k] = v end
   if case.ends then env.PROVA_RUN_ENDS_AT = tostring(os.time() + case.ends) end
   local r = run(root, "--format json", env)
