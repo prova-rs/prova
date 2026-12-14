@@ -50,6 +50,9 @@ struct Case {
     /// wrote for a retry that failed too. A capacity note covers one try, so a case is the host's only when every
     /// failed try was noted (D's must every-failed-try-was-noted).
     failed_tries: u32,
+    /// The first other failed try (`<rerunFailure>`/`<rerunError>`) whose own message says no full disk: a case is the
+    /// disk's only when there is none ([`full_disk`]).
+    other_try: Option<String>,
     /// Why the case was skipped, when the report says it as a property rather than on `<skipped message>`:
     /// Playwright writes `test.skip(cond, reason)`'s reason as `<property name="skip" value="…">` (a `fixme`
     /// likewise). Becomes the skipped case's message when it closes with none of its own.
@@ -280,6 +283,9 @@ fn apply_child(case: &mut Case, tag: &[u8], message: Option<String>, kind: Optio
     if matches!(tag, b"failure" | b"error" | b"rerunFailure" | b"rerunError") {
         case.failed_tries += 1;
     }
+    if tag.starts_with(b"rerun") && case.other_try.is_none() && !message.as_deref().is_some_and(crate::disk_full::is) {
+        case.other_try = Some(message.clone().unwrap_or_else(|| "another try of it failed, saying nothing".to_owned()));
+    }
     match tag {
         b"failure" | b"error" | b"skipped" => {
             case.outcome = match tag {
@@ -347,6 +353,28 @@ fn close(case: &mut Case) {
         case.message = case.skip_reason.take();
     }
     label(case);
+    full_disk(case);
+}
+
+/// A failed case whose own message says a disk was full is the host's, kind
+/// [`crate::ledger::INFRA_DISK_FULL`], the room said on its first line. Its captured output never decides: a
+/// failure beside the words is evidence. One that failed more than once is the disk's only when every try was: else
+/// it stays red, and says the try that makes it so, never the disk.
+fn full_disk(case: &mut Case) {
+    if !matches!(case.outcome, "failed" | "error") {
+        return;
+    }
+    let Some(line) = case.message.as_deref().and_then(crate::disk_full::line) else { return };
+    if let Some(other) = case.other_try.take() {
+        case.message = Some(capped(other));
+        return;
+    }
+    case.outcome = "infra";
+    case.kind = Some(crate::ledger::INFRA_DISK_FULL.to_owned());
+    case.message = Some(capped(match case.message.take() {
+        Some(own) if !line.contains(own.trim()) => format!("{line}\n{own}"),
+        _ => line,
+    }));
 }
 
 /// Label a failed case once it closes: a bare panic header, or no message, is read again from the
@@ -408,6 +436,7 @@ fn parse_document(xml: &str, file: &str, cases: &mut Vec<Case>) -> Result<(), St
             reused_from: None,
             flaky_from: None,
             failed_tries: 0,
+            other_try: None,
             skip_reason: None,
             infra_cause: false,
         }
@@ -516,6 +545,12 @@ fn report_table(lua: &Lua, files: &[PathBuf], cases: &[Case]) -> mlua::Result<Ta
 /// tolerantly (its exit code is not the verdict — its results are), enforce freshness in run
 /// mode, ingest, refuse vacuity, and fail with the deputed cases' own names.
 const VERIFY_RECIPE: &str = r##"
+-- The kind a leaf fails by when its only bad cases are the environment's: `disk-full` when each of them met a full
+-- disk, else `never-ran`, each case's own line saying which.
+local function infra_kind(full, all)
+  return full == all and "disk-full" or "never-ran"
+end
+
 function junit.verify(t, opts)
   opts = opts or {}
   if not opts.results then
@@ -541,9 +576,10 @@ function junit.verify(t, opts)
   junit.ingest(report)
   t:expect(report.total, "junit.verify: zero cases parsed from " .. tostring(opts.results)
     .. " — wrong glob, or the deputy ran nothing"):gt(0)
-  local red, flaky, infra = {}, {}, {}
+  local red, flaky, infra, full = {}, {}, {}, 0
   for _, c in ipairs(report.cases) do
     if c.outcome == "infra" then
+      if c.kind == "disk-full" then full = full + 1 end
       infra[#infra + 1] = c.suite .. "#" .. c.name .. " — " .. (c.message or "its binary could not be executed")
     elseif c.outcome == "failed" or c.outcome == "error" then
       red[#red + 1] = c.suite .. "#" .. c.name .. " — " .. (c.message or c.outcome)
@@ -564,11 +600,12 @@ function junit.verify(t, opts)
   -- gate holds the run rather than bouncing it, and it never enters the flake ledger. A red beside it stands as red,
   -- with the infra said: what ran and failed is evidence, what never ran is not.
   if #infra > 0 then
-    local said = #infra .. " deputed case(s) never ran (the deputy could not execute them, or the host never gave them"
-      .. " their capacity slot):\n  "
+    local said = #infra .. (full == #infra and " deputed case(s) met a full disk:\n  "
+      or " deputed case(s) never ran (the deputy could not execute them, or the host never gave them"
+        .. " their capacity slot) or met a full disk:\n  ")
       .. table.concat(infra, "\n  ", 1, math.min(#infra, 20)) .. (#infra > 20 and ("\n  and " .. (#infra - 20) .. " more") or "")
     if #red == 0 then
-      prova.infra("junit.verify: " .. said, { kind = "never-ran" })
+      prova.infra("junit.verify: " .. said, { kind = infra_kind(full, #infra) })
     end
     t:log("junit.verify: " .. said)
   end
@@ -591,12 +628,13 @@ function junit.claim(t, results, cases, opts)
     error("junit.claim: cases = { \"mod::test\", ... } is required: the unit tests that discharge the claim")
   end
   local report = type(results) == "table" and results or junit.load(results, { cwd = opts.cwd })
-  local seen, red, infra, flaky = {}, {}, {}, {}
+  local seen, red, infra, flaky, full = {}, {}, {}, {}, 0
   for _, c in ipairs(report.cases) do
     for _, wanted in ipairs(cases) do
       if c.name == wanted or c.name:sub(-#wanted - 2) == "::" .. wanted then
         seen[wanted] = true
         if c.outcome == "infra" then
+          if c.kind == "disk-full" then full = full + 1 end
           infra[#infra + 1] = c.name .. " — " .. (c.message or "it never ran")
         elseif c.outcome == "flaky" then
           -- It passed, on a retry: it discharges the claim, said here, while the run's own account marks it FLAKY
@@ -617,9 +655,10 @@ function junit.claim(t, results, cases, opts)
     t:log("junit.claim: " .. #flaky .. " case(s) discharge it FLAKY, passing on a retry:\n  " .. table.concat(flaky, "\n  "))
   end
   if #infra > 0 then
-    local said = #infra .. " case(s) discharging this claim never ran:\n  " .. table.concat(infra, "\n  ")
+    local said = #infra .. " case(s) discharging this claim " .. (full == #infra and "met a full disk" or "never ran")
+      .. ":\n  " .. table.concat(infra, "\n  ")
     if #red == 0 then
-      prova.infra("junit.claim: " .. said, { kind = "never-ran" })
+      prova.infra("junit.claim: " .. said, { kind = infra_kind(full, #infra) })
     end
     t:log("junit.claim: " .. said)
   end

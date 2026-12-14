@@ -90,6 +90,7 @@ fn run_error(error: &Value, root: &str, file: &str) -> Case {
         reused_from: None,
         flaky_from: None,
         failed_tries: 0,
+        other_try: None,
         skip_reason: None,
         infra_cause: false,
     }
@@ -127,6 +128,7 @@ fn case_of(test: &Value, spec: &Value, path: &[&str], file: &str) -> Case {
         reused_from: None,
         flaky_from: None,
         failed_tries: failed.len() as u32,
+        other_try: None,
         skip_reason: None,
         infra_cause: false,
     };
@@ -139,6 +141,14 @@ fn case_of(test: &Value, spec: &Value, path: &[&str], file: &str) -> Case {
             case.message = Some(headline(&full)).filter(|m| !m.is_empty());
             case.kind = failed.last().and_then(|r| text(r, "status")).filter(|s| s != "failed");
             case.output = full;
+            // Every try but the last, which is the message's own (`super::full_disk`).
+            let earlier = failed.len().saturating_sub(1);
+            case.other_try = failed
+                .iter()
+                .take(earlier)
+                .map(|r| headline(&error_text(r).unwrap_or_default()))
+                .find(|m| !crate::disk_full::is(m));
+            super::full_disk(&mut case);
         }
         Some("flaky") => {
             case.outcome = "flaky";
@@ -276,5 +286,25 @@ mod tests {
         let cases = slice(json, "report.json");
         assert_eq!(cases[0].name, "Playwright error at a.spec.ts:2");
         assert_eq!(cases[1].name, "Playwright error at sub/b.spec.ts:3");
+    }
+
+    /// A test that met a full disk is the host's (Node writes the words in lower case), and only when every try did.
+    #[test]
+    fn a_test_whose_every_try_met_a_full_disk_is_the_hosts() {
+        let full = "Error: ENOSPC: no space left on device, write";
+        let outcome = |tries: &[&str]| {
+            let results: Vec<Value> = tries
+                .iter()
+                .map(|m| serde_json::json!({ "status": "failed", "duration": 1, "error": { "message": m } }))
+                .collect();
+            let test = serde_json::json!({ "projectName": "", "status": "unexpected", "results": results });
+            let case = case_of(&test, &serde_json::json!({ "file": "a.spec.ts" }), &["saves"], "pw.json");
+            (case.outcome, case.kind)
+        };
+        let disk = ("infra", Some(crate::ledger::INFRA_DISK_FULL.to_owned()));
+        assert_eq!(outcome(&[full]), disk);
+        assert_eq!(outcome(&[full, full]), disk);
+        assert_eq!(outcome(&["Error: expected 2", full]).0, "failed", "a try failed otherwise");
+        assert_eq!(outcome(&[full, "Error: expected 2"]).0, "failed", "the last try decided it");
     }
 }

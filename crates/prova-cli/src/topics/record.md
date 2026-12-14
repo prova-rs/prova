@@ -35,7 +35,8 @@ the console is gone:
 ```
 
 A `failed` leaf keeps its failure here; a `flaky` one keeps the first line of the failure it passed
-after. `cause` is `"infra"` when the leaf failed through `prova.infra(msg)`. A message past 4 KiB keeps
+after. `cause` is `"infra"` when the leaf failed through `prova.infra(msg)`, or when its message says a
+disk was full (`infra_kind` is then `"disk-full"`). A message past 4 KiB keeps
 its tail, begins with `… `, and `cut` counts the bytes that went. A green run writes no `failures`.
 
 ## attest — the question `owed` cannot answer
