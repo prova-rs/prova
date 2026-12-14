@@ -84,7 +84,8 @@ fn vanished(record: &Record, clean: &Record) -> Vec<String> {
     clean
         .executed
         .keys()
-        .filter(|path| !record.executed.contains_key(*path))
+        // A row in the run only for a selected one is no evidence, run or not: the selected row speaks for itself.
+        .filter(|path| !record.executed.contains_key(*path) && !clean.pulled_in.contains(*path))
         .map(|path| format!("{path} did not run under the plant{}", why(path).unwrap_or_default()))
         .collect()
 }

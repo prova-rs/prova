@@ -279,13 +279,15 @@ pub(super) fn push_leaf(leaves: &mut Vec<Leaf>, unit: PlanUnit, node: &Node, inh
 /// the name it was declared with whether or not its directory has a `suite.lua`. A single-file suite's
 /// paths carry no file group, so nothing is stripped there.
 fn selectable_paths(unit: &PlanUnit) -> Vec<String> {
-    let mut paths = Vec::new();
-    for item in unit.items() {
-        paths.push(item.path.clone());
-        if item.file > 0 {
-            if let Some((_file_group, within)) = item.path.split_once(" › ") {
-                paths.push(within.to_string());
-            }
+    unit.items().into_iter().flat_map(item_paths).collect()
+}
+
+/// One item's selectable paths: its reported path, and without its file group in a multi-file suite.
+fn item_paths(item: &PlanItem) -> Vec<String> {
+    let mut paths = vec![item.path.clone()];
+    if item.file > 0 {
+        if let Some((_file_group, within)) = item.path.split_once(" › ") {
+            paths.push(within.to_string());
         }
     }
     paths
@@ -307,7 +309,25 @@ pub(super) fn apply_selection(plan: Plan, sel: &Selection) -> (Plan, usize, Vec<
             keep[i] = true;
         }
     }
+    let mut plan = plan;
+    for (leaf, _) in plan.leaves.iter_mut().zip(&keep).filter(|(_, k)| **k) {
+        mark_unnamed_steps(&mut leaf.unit, &sel.nodes);
+    }
     narrow_plan(plan, keep)
+}
+
+/// A flow named at some of its steps (`--node "<flow> › <step>"`) runs whole, as a flow is atomic, but only the
+/// named steps were asked for: the others are marked as in the run for them ([`PlanItem::dependency_only`]), so
+/// falsify judges the named step over the steps before it (docs/design/lifecycle.md#falsify-judges-the-selected).
+fn mark_unnamed_steps(unit: &mut PlanUnit, nodes: &[String]) {
+    let PlanUnit::Flow { steps } = unit else { return };
+    let named: Vec<bool> = steps.iter().map(|s| item_paths(s).iter().any(|p| nodes.iter().any(|n| n == p))).collect();
+    if !named.contains(&true) || !named.contains(&false) {
+        return;
+    }
+    for (step, _) in steps.iter_mut().zip(&named).filter(|(_, n)| !**n) {
+        step.dependency_only = true;
+    }
 }
 
 /// Narrow a plan to the leaves carrying an effective spec flag (`--specs`): the burndown
