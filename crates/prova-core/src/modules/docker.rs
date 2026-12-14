@@ -165,17 +165,17 @@ impl UserData for Network {
     }
 }
 
-/// A human-recognizable network name no other process has used: `prova-net-<pid>-<started>-<counter>`. The pid says
-/// whose it is while it runs, and the process's start (in nanoseconds, as hex) sets it apart from an earlier process of
-/// the same pid: pids come round again, and a network whose run was killed outlives it.
+/// A human-recognizable network name no other process has used: `prova-net-<pid>-<since>-<counter>`. The pid says
+/// whose it is while it runs, and when it first named a network (in nanoseconds, as hex) sets it apart from an earlier
+/// process of the same pid: pids come round again, and a network whose run was killed outlives it.
 fn unique_network_name() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    static STARTED: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
-    let started = STARTED.get_or_init(|| {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos())
+    static SINCE: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
+    let since = SINCE.get_or_init(|| {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |at| at.as_nanos())
     });
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("prova-net-{}-{started:x}-{n}", std::process::id())
+    format!("prova-net-{}-{since:x}-{n}", std::process::id())
 }
 
 pub(crate) fn make(lua: &Lua, progress: &super::Arc<dyn super::Progress>) -> mlua::Result<Table> {
