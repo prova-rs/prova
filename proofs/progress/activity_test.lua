@@ -132,7 +132,25 @@ end)
   })
 
   -- Below the threshold nothing is said at all — not a start line, not a completion. Narrating a
-  -- 3ms `true` would train a reader to skim past the lines that actually matter.
+  -- 3ms `true` would train a reader to skim past the lines that actually matter. The gate is on the
+  -- time the command really took, and a loaded host can hold a bare `true` past it (2.7s in a sweep),
+  -- so the row judges what was said by value: every line about the command names a time over the
+  -- threshold, and a start line is closed by such a time. Silence is the usual answer, never the claim.
   t:expect(r.code, r.stderr):equals(0)
-  t:expect(r.stderr, "a trivial command must stay silent"):never():contains("prova: running")
+  local said, starts, timed = {}, 0, 0
+  for line in (r.stderr .. "\n"):gmatch("([^\n]*)\n") do
+    if line:find("prova: running", 1, true) and line:find("true", 1, true) then
+      local secs = line:match("— done in ([%d.]+)s") or line:match("— ([%d.]+)s")
+      if secs then
+        timed = timed + 1
+        if tonumber(secs) < 0.4 then
+          said[#said + 1] = line
+        end
+      else
+        starts = starts + 1
+      end
+    end
+  end
+  t:expect(table.concat(said, "\n"), "a command narrated under the 400ms threshold"):equals("")
+  t:expect(starts <= timed, "a start line is closed by a done line naming its time:\n" .. r.stderr):equals(true)
 end)
