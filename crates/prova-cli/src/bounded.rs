@@ -121,17 +121,35 @@ mod tests {
     }
 
     /// What it started goes with it. Red with only the child killed: its sleep keeps the fifo's write end open, so the
-    /// read of it never ends.
+    /// read of it never ends. Judged by value after the stop, whenever the shell got to its fork: the row opens and
+    /// closes a write end of its own, so the read ends at once unless a survivor still holds one. A loaded host once
+    /// stopped the shell before it forked, and the read waited for a writer that never came.
     #[test]
     fn what_a_stopped_command_started_is_stopped_too() {
-        let fifo = std::env::temp_dir().join(format!("prova-bounded-ut-{}", std::process::id()));
+        what_a_stopped_command_started(Duration::from_millis(300));
+    }
+
+    /// The same, stopped before the shell can have forked its sleep: nothing was started, so nothing is left, and the
+    /// row still ends. Red with the read waiting for a writer of the command's.
+    #[test]
+    fn a_command_stopped_before_it_started_anything_leaves_nothing() {
+        what_a_stopped_command_started(Duration::ZERO);
+    }
+
+    fn what_a_stopped_command_started(patience: Duration) {
+        let fifo =
+            std::env::temp_dir().join(format!("prova-bounded-ut-{}-{}", std::process::id(), patience.as_millis()));
         let _ = std::fs::remove_file(&fifo);
         assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
         let (tx, held) = channel();
         let read = fifo.clone();
         std::thread::spawn(move || tx.send(std::fs::read(read).map(|_| ())));
-        let err = sh(&format!("sleep 30 > '{}' & wait", fifo.display()), Duration::from_millis(300)).unwrap_err();
+        let err = sh(&format!("sleep 30 > '{}' & wait", fifo.display()), patience).unwrap_err();
         assert!(err.contains("so it was stopped"), "{err}");
+        // Our own writer, opened (once the read has opened its end) and closed: the read has a writer whatever the
+        // command reached, and ends at its close unless one of the command's still holds the fifo.
+        let ours = fifo.clone();
+        std::thread::spawn(move || drop(std::fs::OpenOptions::new().write(true).open(ours)));
         assert!(held.recv_timeout(Duration::from_secs(10)).is_ok(), "the sleep it left holds the fifo open");
         let _ = std::fs::remove_file(&fifo);
     }
