@@ -300,6 +300,7 @@ prova.test("the account holds", function(t) junit.verify(t, { results = prova.ro
   t:expect(r.stdout):never():contains("not load")
   t:expect(r.stdout):contains("1 FLAKY test — failed and passed on one tree")
   t:expect(ledger(dir)[1].deputed.producer, "no producer prova knows"):equals(nil)
+  t:expect(r.stdout, "an absent producer is not known, never named as someone"):contains("with the deputy, which is not recorded")
 end)
 
 prova.test("a run with both kinds of flake says each with its own count", {

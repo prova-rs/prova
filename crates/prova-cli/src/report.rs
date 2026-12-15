@@ -579,7 +579,9 @@ fn reproduce_line(f: &prova_core::ledger::FlakeEvent) -> String {
         (Some(d), _) => {
             let retried = if f.source == "junit-retry" { "the deputy retried it and it passed: " } else { "" };
             let from = d.file.as_deref().map(|file| format!(" (its account: {file})")).unwrap_or_default();
-            format!("{retried}rerun {} › {} with the deputy{from}", d.suite, d.name)
+            // Absent is not known, never "someone else": a line written before producers were kept has none either.
+            let who = d.producer.as_deref().map_or("the deputy, which is not recorded", |p| p);
+            format!("{retried}rerun {} › {} with {who}{from}", d.suite, d.name)
         }
         (None, Some(node)) => format!("rerun: prova --node {node:?}"),
         (None, None) => format!("rerun: prova -k {:?}", f.test),

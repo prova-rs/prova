@@ -55,7 +55,9 @@ What wrote the account is read from its root, exactly: `<testsuites name="nextes
 and anything else is a producer prova doesn't know. `junit.merge` writes its own root, so it writes
 the producer on each case (`prova.producer`), and a case's own property is read before its root's: a
 merge of two deputies' accounts stays right case by case. The ledger's `deputed.producer` says it
-(absent when not known), beside the account `file`.
+(absent when not known), beside the account `file`. Absent is said as not recorded, never as another
+deputy: a line written before producers were kept has none, so a nextest flake from then gets no stress
+line, though `prova stress -E 'binary_id(=<suite>) & test(=<name>)'` still reproduces it.
 
 When a prova leaf conducts a deputy and the deputy's case flaked, both are recorded: the leaf
 failed and then passed on the same tree, and so did the case.
