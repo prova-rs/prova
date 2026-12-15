@@ -916,6 +916,9 @@ function cargo.conduct(argv, opts, extra)
   -- A finished build makes the target warm for its shape, with how long it took. Best effort: a record that can't be
   -- written leaves the next overrun read as cold, the host's, as today.
   pcall(cargo.finished, { argv = build, cwd = opts.cwd, env = opts.env, seconds = built.duration or 0 })
+  -- And in the run's record, beside the hold's, so a reader of the record splits a leg into its build and the rest by
+  -- value: `build.ms.<profile>`, set timings.
+  pcall(measure.record, "build.ms." .. profile_of(argv), (built.duration or 0) * 1000, { set = "timings" })
   -- Unheld, as the build is: no capacity is spent on the host's first look at a program.
   first_runs(argv, opts, extra.on_no_capacity)
   if #hold > 0 then
