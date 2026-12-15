@@ -175,8 +175,12 @@ fn take(dir: &Path, wait: std::time::Duration, opened_after: Option<std::time::D
         let file = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path) {
             Ok(file) => file,
             // The sweep moved the dir away between its making and this open: the next round makes it again, within
-            // the same bound, never an error the run stops on.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && started.elapsed() < wait => continue,
+            // the same bound, never an error the run stops on. It pauses as every round does, so a dir moved over and
+            // over is looked at once a POLL, never spun on until `wait`.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && started.elapsed() < wait => {
+                std::thread::sleep(POLL);
+                continue;
+            }
             Err(e) => return Err(e),
         };
         match file.try_lock_shared() {
@@ -514,12 +518,41 @@ mod tests {
     /// Dirs a row moves into its trash once, just before `take` opens their lease: `(dir, trash)`.
     static MOVE_BEFORE_OPEN: std::sync::Mutex<Vec<(PathBuf, PathBuf)>> = std::sync::Mutex::new(Vec::new());
 
+    /// Dirs moved away before every open, each with how many opens it was moved before.
+    static MOVE_EVERY_OPEN: std::sync::Mutex<Vec<(PathBuf, PathBuf, usize)>> = std::sync::Mutex::new(Vec::new());
+
     pub(super) fn before_open(dir: &Path) {
         let mut moves = MOVE_BEFORE_OPEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(at) = moves.iter().position(|(d, _)| d == dir) {
             let (dir, trash) = moves.remove(at);
             std::fs::rename(&dir, &trash).unwrap_or_else(|e| panic!("{e}"));
         }
+        drop(moves);
+        let mut every = MOVE_EVERY_OPEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((dir, trash, moved)) = every.iter_mut().find(|(d, _, _)| d == dir) {
+            drop(std::fs::remove_dir_all(&*trash));
+            std::fs::rename(&*dir, &*trash).unwrap_or_else(|e| panic!("{e}"));
+            *moved += 1;
+        }
+    }
+
+    /// A dir the sweep moves before every open is looked at once a POLL until the bound, never spun
+    /// on. Half a second of rounds is about five opens; with no pause it was thousands. Red with the retry unpaused.
+    #[test]
+    fn a_dir_moved_before_every_open_is_retried_once_a_round() {
+        let root = std::env::temp_dir().join(format!("prova-build-lease-moved-every-open-{}", std::process::id()));
+        let (dir, trash) = (root.join("unit"), root.join("trash"));
+        drop(std::fs::remove_dir_all(&root));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        MOVE_EVERY_OPEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((dir.clone(), trash, 0));
+        let took = take(&dir, std::time::Duration::from_millis(500), None);
+        let mut every = MOVE_EVERY_OPEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let at = every.iter().position(|(d, _, _)| *d == dir).unwrap_or_else(|| panic!("the row's dir"));
+        let (_, _, opens) = every.remove(at);
+        drop(every);
+        drop(std::fs::remove_dir_all(&root));
+        assert!(took.is_err(), "a dir that never stays has no lease to hold");
+        assert!(opens <= 20, "{opens} opens in half a second: the retry spun instead of pausing a round");
     }
 
     /// The sweep's rename landing between `take` making the dir and opening its lease (the narrowest window, seen once
