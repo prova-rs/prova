@@ -175,6 +175,17 @@ prova.test("inheritance is matched on the resolved lock path, not the token name
   t:expect(cross.stdout, "but claims no inheritance across scopes"):never():contains("inherited")
 end)
 
+-- A holder that says when it holds and lets go only when told (proofs that race a hold): the outer shell waits for
+-- `$H`, which the held command writes once its hold is granted, runs the contender, then writes `$R`, which ends the
+-- holder. A fixed `sleep` for either side read as a race on a loaded host: on a sweep the holder's hold began two
+-- seconds late, and the contender got the lock after it was released. Each wait is bounded at 60 s.
+local HOLDING = 'touch "$H"; i=0; while [ ! -e "$R" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done'
+local AWAIT_HOLD = 'i=0; while [ ! -e "$H" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done; '
+local function handshake(t)
+  local dir = t:tempdir("handshake")
+  return { H = dir .. "/held", R = dir .. "/release" }
+end
+
 prova.test("a shared parent hold does not grant an exclusive child request", {
   covers = "docs/design/agent-ergonomics.md#a-lock-wrapper-can-wait-on-its-own-parent",
   proves = "the unsound upgrade. `--reads` is a CONCURRENT hold that several actors share, so treating it as covering a writer would let a child exclude nobody while believing it excludes everyone — a silent race manufactured by the very change meant to remove one",
@@ -184,10 +195,10 @@ prova.test("a shared parent hold does not grant an exclusive child request", {
   -- if the upgrade were wrongly granted, the inner run would sail through and this goes red.
   local r = shell.run({
     "sh", "-c",
-    '"$0" lock cargo --reads -- sh -c "sleep 6" & sleep 1; ' ..
-    'PROVA_LOCK_WAIT_TIMEOUT=3s "$0" lock cargo --reads -- "$0"; echo "inner=$?"; wait',
-    prova.bin,
-  }, { cwd = pkg, merge_stderr = true, timeout = "90s" })
+    '"$0" lock cargo --reads -- sh -c "$1" & ' .. AWAIT_HOLD ..
+    'PROVA_LOCK_WAIT_TIMEOUT=3s "$0" lock cargo --reads -- "$0"; echo "inner=$?"; touch "$R"; wait',
+    prova.bin, HOLDING,
+  }, { cwd = pkg, env = handshake(t), merge_stderr = true, timeout = "90s" })
 
   -- The inner prova run wants writes("cargo") while two readers hold it: it must WAIT (and here,
   -- bounded, give up) rather than inherit the reader hold it was handed.
@@ -203,10 +214,10 @@ prova.test("a queued leaf names who holds the lock, not 'another prova instance'
   -- An outsider holds the token, so the inner run genuinely queues and must narrate a real holder.
   local r = shell.run({
     "sh", "-c",
-    '"$0" lock crunch -- sh -c "sleep 5" & sleep 1; ' ..
-    'PROVA_LOCK_WAIT_TIMEOUT=2s "$0" 2>&1 | head -40; wait',
-    prova.bin,
-  }, { cwd = pkg, merge_stderr = true, timeout = "90s" })
+    '"$0" lock crunch -- sh -c "$1" & ' .. AWAIT_HOLD ..
+    'PROVA_LOCK_WAIT_TIMEOUT=2s "$0" 2>&1 | head -40; touch "$R"; wait',
+    prova.bin, HOLDING,
+  }, { cwd = pkg, env = handshake(t), merge_stderr = true, timeout = "90s" })
 
   t:expect(r.stdout, "the holder is named by pid:\n" .. r.stdout):matches("pid %d+")
   t:expect(r.stdout, "and the placeholder sentence is gone")
@@ -231,11 +242,12 @@ prova.test("a machine-wide hold is the same hold whatever $TMPDIR says", {
   local sandbox = t:tempdir("machine-base")
   local r = shell.run({
     "sh", "-c",
-    'TMPDIR="$1" "$0" lock tmpsplit --machine -- sh -c "sleep 4" & sleep 1; ' ..
+    'TMPDIR="$1" "$0" lock tmpsplit --machine -- sh -c "$3" & ' .. AWAIT_HOLD ..
     'TMPDIR="$2" PROVA_LOCK_WAIT_TIMEOUT=2s "$0" lock tmpsplit --machine -- true; ' ..
-    'echo "second=$?"; wait',
-    prova.bin, a, b,
-  }, { env = { PROVA_SCRATCH_DIR = sandbox }, merge_stderr = true, timeout = "90s" })
+    'echo "second=$?"; touch "$R"; wait',
+    prova.bin, a, b, HOLDING,
+  }, { env = (function() local e = handshake(t); e.PROVA_SCRATCH_DIR = sandbox; return e end)(),
+    merge_stderr = true, timeout = "90s" })
 
   -- The second must NOT acquire: it is the same contract, so it queues and (bounded) gives up.
   t:expect(r.stdout, "the second process contends rather than taking a parallel hold:\n" .. r.stdout)
