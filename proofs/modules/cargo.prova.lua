@@ -1182,6 +1182,8 @@ prova.test("a hold for named groups: " .. case.case, {
   local old, live
   if case.markers then
     env.TMPDIR = dir .. "/tmp"
+    -- A gate's host names its own scratch root, which the nested run would take as its TMPDIR over this one.
+    env.PROVA_GATE_TMPDIR = ""
     old = string.format("%s/prova-hold-%d-1-dead", env.TMPDIR, os.time() - 2 * 24 * 3600)
     live = string.format("%s/prova-hold-%d-1-live", env.TMPDIR, os.time() - 600)
     fs.write(old, "1\n")
