@@ -60,5 +60,5 @@ prova = ">=0.4"                   # compat-gated against the running prova
 Self-test it like any package: `prova` inside the package repo runs its proofs against its own
 namespace. Consumers' `[requires] prova` gate protects them from your future breakage.
 
-See also: `prova learn packages` (the consumer's half) · `prova learn project` (the manifest one
+See also: `prova learn secrets` (what prova masks, and what a package must still do) · `prova learn packages` (the consumer's half) · `prova learn project` (the manifest one
 carries) · `prova learn init` (the archetype for it)

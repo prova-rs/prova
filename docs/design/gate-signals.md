@@ -50,8 +50,8 @@ repository can download, and a proof's failure text is whatever it compared. So 
 written, every secret prova can name is replaced by `[redacted:<what>]`: the value of each
 environment variable whose name says it is secret (a TOKEN, SECRET, PASSWORD, KEY, CREDENTIAL, AUTH
 PAT, BEARER word, and the like), when it is 8 bytes or longer, and strings shaped like a well-known token
-(GitHub, AWS access key ids, Slack, Anthropic, `sk-` API keys, Google API keys, JWTs, PEM private
-keys), whatever
+(GitHub, AWS access key ids, Slack, Anthropic, `sk-` API keys, Google API keys, JWTs signed or
+unsigned, PEM private keys), whatever
 their source. A secret-named variable that holds a path (`SIGNING_KEY_PATH=/Users/…`) masks that path
 wherever it appears, in a failure message or a traceback. What an artifact is joined on (its run
 ids, tree, commit and node paths) is left whole where it appears, since masking it would break every
@@ -63,6 +63,12 @@ ledger is masked the same way. The console is not: it is the runner's own, and C
 registered secrets there.
 
 ## A registry's refusal is the host's
+
+
+<!-- claim: masking-is-taught recorded=2026-12-15 -->
+`prova learn secrets` says what is masked, in which outputs, since which prova version, what is not
+masked yet, and what a package must still do itself. A package author learns it there, never from
+the source.
 
 <!-- claim: registry-refusal-is-infra -->
 An image pull that the registry refuses for rate (Docker Hub's pull limit, HTTP 429,

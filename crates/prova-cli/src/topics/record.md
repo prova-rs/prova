@@ -86,4 +86,5 @@ jq -r '.failures | to_entries[] | "\(.key): \(.value.message)"' .prova/var/last-
   `prova learn falsify` — a proof that ran and cannot fail is its own kind of nothing.
 
 See also: `prova learn claims` (the obligation attested) · `prova learn evidence` (the account it
-feeds) · `prova learn verifiers` (where 'did it run' hides)
+feeds) · `prova learn verifiers` (where 'did it run' hides) · `prova learn secrets`
+(what a record masks)
