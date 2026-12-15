@@ -237,7 +237,58 @@ prova.test("a plant named at a flow's step judges that step, over the steps befo
   t:expect(outcomes["the file is there"], shown):equals("passed")
   t:expect(outcomes["it is still one"], "a later step never meets the plant: " .. shown):equals(nil)
   t:expect(json.decode(shown).summary.skipped, shown):equals(1)
-  t:expect(r.stdout):contains("falsify judges the flow up to the step it names")
+  t:expect(r.stdout):contains("falsify judges the flow up to the last step it names")
+  restored(t, p)
+end)
+
+local flowed_around = prova.fixture("plant-flowed-around", Scope.Test, function(ctx)
+  local p = ctx:use(project)
+  fs.write(p.pkg .. "/proofs/v_test.lua", [[
+prova.flow("the value", function(f)
+  f:step("it is one", function(t)
+    t:expect(dofile(prova.root .. "/value.lua")):equals(1)
+  end)
+  f:step("the file is there", function(t)
+    t:expect(fs.exists(prova.root .. "/value.lua")):is_true()
+  end)
+  f:step("it is still one", function(t)
+    t:expect(dofile(prova.root .. "/value.lua")):equals(1)
+  end)
+  f:step("it is one at the end", function(t)
+    t:expect(dofile(prova.root .. "/value.lua")):equals(1)
+  end)
+end)
+]])
+  shell.run({ "git", "-c", "user.email=plant@prova.invalid", "-c", "user.name=plant", "commit", "-qam", "flowed" },
+    { cwd = p.pkg, check = true })
+  return p
+end)
+
+prova.test("a plant named at two of a flow's steps judges both, and skips only past the last", {
+  covers = "docs/design/lifecycle.md#falsify-judges-the-selected",
+  proves = "an unnamed step between two named ones runs uninverted as the later one's setup; only the steps past the last named one skip",
+}, function(t)
+  local p = t:use(flowed_around)
+  local r = plant(p.pkg, { "--patch", p.bite, "--node", "the value › it is one", "--node", "the value › it is still one" })
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout):never():contains("did not run under the plant")
+  t:expect(r.stdout):never():contains("vacuous")
+  local run = r.stdout:match("red on %d+ of %d+ run %((run%-[%w%-]+)")
+  t:expect(run, r.stdout):never():equals(nil)
+  local shown = shell.run({ prova.bin, "run", "show", run, "--format", "json" },
+    { cwd = p.pkg, env = { PROVA_VAR_DIR = "" }, check = true }).stdout
+  local words, outcomes = {}, {}
+  for _, row in ipairs(json.decode(shown).rows) do
+    local name = row.name:match("[^›]+$"):gsub("^%s+", "")
+    words[name], outcomes[name] = row.plant or "none", row.outcome
+  end
+  t:expect(words["it is one"], shown):equals("red")
+  t:expect(words["it is still one"], "the later named step is judged too: " .. shown):equals("red")
+  t:expect(outcomes["the file is there"], shown):equals("passed")
+  t:expect(words["the file is there"], "a step between is no evidence: " .. shown):never():equals("red")
+  t:expect(outcomes["it is one at the end"], "a step past the last named one never meets the plant: " .. shown)
+    :equals(nil)
+  t:expect(json.decode(shown).summary.skipped, shown):equals(1)
   restored(t, p)
 end)
 
