@@ -675,7 +675,11 @@ local function package_of(root, file, known)
   while dir and #dir >= #root do
     if known[dir] == nil then
       local toml = fs.exists(dir .. "/Cargo.toml") and fs.read(dir .. "/Cargo.toml") or ""
-      known[dir] = toml:match("%[package%][^%[]-\n%s*name%s*=%s*\"([^\"]+)\"") or false
+      -- The [package] section runs to the next line that opens a table, so a list (`authors = ["…"]`) before its
+      -- name is still read within it.
+      local section = ("\n" .. toml .. "\n"):match("\n%s*%[package%]%s*\n(.-)\n%s*%[[^\n]*%]%s*\n")
+        or ("\n" .. toml):match("\n%s*%[package%]%s*\n(.*)$") or ""
+      known[dir] = ("\n" .. section):match("\n%s*name%s*=%s*\"([^\"]+)\"") or false
     end
     if known[dir] then
       return known[dir], dir
@@ -700,7 +704,13 @@ function junit.marked(root, opts)
         for line in (fs.read(file) .. "\n"):gmatch("([^\n]*)\n") do
           n = n + 1
           local said = line:match("^%s*//%s*claim:%s*(%S+)%s*$")
-          local fn = line:match("^[%w_%s()]-%f[%w_]fn%s+([%w_]+)")
+          -- Attributes before the fn on its own line (`#[test] fn x()`) are read past, so the fn is found there too.
+          local item = line
+          repeat
+            local rest, n_attr = item:gsub("^%s*#%b[]", "", 1)
+            item = rest
+          until n_attr == 0
+          local fn = item:match("^[%w_%s()]-%f[%w_]fn%s+([%w_]+)")
           if said then
             pending[#pending + 1] = { said = said, at = rel .. ":" .. n }
           elseif fn or not (line:match("^%s*#") or line:match("^%s*//")) then
@@ -748,7 +758,9 @@ function junit.claims(deputy, opts)
   for _, key in ipairs(order) do
     local marks = by[key]
     local first = marks[1]
-    prova.test("claim " .. first.anchor .. " — spoken for by its unit tests", {
+    -- The doc is in the name where it isn't the proof's own, so one anchor in two docs is two tests of two names.
+    local named = (first.doc and first.doc ~= opts.doc) and (first.doc .. "#" .. first.anchor) or first.anchor
+    prova.test("claim " .. named .. " — spoken for by its unit tests", {
       requires = opts.requires,
       covers = first.doc and (first.doc .. "#" .. first.anchor) or nil,
     }, function(t)
