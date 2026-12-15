@@ -665,6 +665,129 @@ function junit.claim(t, results, cases, opts)
   t:expect(#red, "the claim's cases:\n  " .. table.concat(red, "\n  ") .. "\nthe count not passed"):equals(0)
   return report
 end
+
+-- Where a crate's tests live, read for `// claim:` markers: its src and its integration tests, never a target dir.
+local CLAIM_SOURCES = { "src/**/*.rs", "tests/**/*.rs", "crates/**/src/**/*.rs", "crates/**/tests/**/*.rs" }
+
+-- The package a source file is built in: the nearest Cargo.toml above it, up to `root`, that names a [package].
+local function package_of(root, file, known)
+  local dir = file:match("^(.*)/[^/]*$")
+  while dir and #dir >= #root do
+    if known[dir] == nil then
+      local toml = fs.exists(dir .. "/Cargo.toml") and fs.read(dir .. "/Cargo.toml") or ""
+      known[dir] = toml:match("%[package%][^%[]-\n%s*name%s*=%s*\"([^\"]+)\"") or false
+    end
+    if known[dir] then
+      return known[dir], dir
+    end
+    dir = dir:match("^(.*)/[^/]*$")
+  end
+  return nil
+end
+
+-- Every `// claim: <anchor>` (or `// claim: <doc>#<anchor>`) under `root`, each bound to the fn the next item names:
+-- `{ key, doc, anchor, at, package, suite, fn }`, `fn` nil where no fn follows. A marker sits among the test's
+-- attributes and comments; a blank line or any other line ends its reach.
+function junit.marked(root, opts)
+  opts = opts or {}
+  local seen, out, known = {}, {}, {}
+  for _, pattern in ipairs(opts.sources or CLAIM_SOURCES) do
+    for _, file in ipairs(fs.glob(root, pattern)) do
+      if not seen[file] and not file:find("/target/", #root, true) then
+        seen[file] = true
+        local rel = file:sub(#root + 2)
+        local pending, n = {}, 0
+        for line in (fs.read(file) .. "\n"):gmatch("([^\n]*)\n") do
+          n = n + 1
+          local said = line:match("^%s*//%s*claim:%s*(%S+)%s*$")
+          local fn = line:match("^[%w_%s()]-%f[%w_]fn%s+([%w_]+)")
+          if said then
+            pending[#pending + 1] = { said = said, at = rel .. ":" .. n }
+          elseif fn or not (line:match("^%s*#") or line:match("^%s*//")) then
+            for _, m in ipairs(pending) do
+              local doc, anchor = m.said:match("^(.-)#(.+)$")
+              doc, anchor = doc or opts.doc, anchor or m.said
+              local package, dir = package_of(root, file, known)
+              local suite = package
+              local integration = package and file:sub(#dir + 2):match("^tests/([%w_%-]+)")
+              if integration then
+                suite = package .. "::" .. integration:gsub("%.rs$", "")
+              end
+              out[#out + 1] = { key = (doc or "") .. "#" .. anchor, doc = doc, anchor = anchor, at = m.at,
+                package = package, suite = suite, fn = fn }
+            end
+            pending = {}
+          end
+        end
+        for _, m in ipairs(pending) do
+          out[#out + 1] = { key = "#" .. m.said, anchor = m.said, at = m.at }
+        end
+      end
+    end
+  end
+  table.sort(out, function(a, b) return a.key < b.key or (a.key == b.key and a.at < b.at) end)
+  return out
+end
+
+-- One claim per anchor the crate sources mark (`// claim: <anchor>` above a #[test], or `<doc>#<anchor>`), each
+-- discharged by its marked cases in `deputy`'s account through junit.claim: the binding sits beside its test, so a
+-- change adds or drops one with the test and never edits a shared list. A marker's fn is found in its own package's
+-- suites (an integration test's by its file); a fn found twice there, a marker with no fn after it, or one naming no
+-- doc where `opts.doc` gives none is red, by its file and line. `opts.requires` goes to each claim's test.
+function junit.claims(deputy, opts)
+  opts = opts or {}
+  local root = opts.root or prova.root
+  local by, order = {}, {}
+  for _, m in ipairs(junit.marked(root, opts)) do
+    if not by[m.key] then
+      by[m.key] = {}
+      order[#order + 1] = m.key
+    end
+    table.insert(by[m.key], m)
+  end
+  for _, key in ipairs(order) do
+    local marks = by[key]
+    local first = marks[1]
+    prova.test("claim " .. first.anchor .. " — spoken for by its unit tests", {
+      requires = opts.requires,
+      covers = first.doc and (first.doc .. "#" .. first.anchor) or nil,
+    }, function(t)
+      local bad = {}
+      for _, m in ipairs(marks) do
+        if not m.fn then
+          bad[#bad + 1] = m.at .. ": the marker binds no fn: put it among the test's attributes, with no blank line"
+        elseif not m.doc then
+          bad[#bad + 1] = m.at .. ": no doc for " .. m.anchor .. ": write `// claim: <doc>#" .. m.anchor
+            .. "`, or give junit.claims a doc"
+        end
+      end
+      t:expect(#bad, "claim markers:\n  " .. table.concat(bad, "\n  ") .. "\nthe count of unbound markers"):equals(0)
+      local report = type(deputy) == "string" and junit.load(deputy) or t:use(deputy)
+      if type(report) == "string" then
+        report = junit.load(report)
+      end
+      local cases = {}
+      for _, m in ipairs(marks) do
+        local found = {}
+        for _, c in ipairs(report.cases) do
+          local suite = c.suite or ""
+          local ours = suite == m.suite or (m.suite == m.package and suite:sub(1, #m.package + 6) == m.package .. "::bin/")
+          if ours and (c.name == m.fn or c.name:sub(-#m.fn - 2) == "::" .. m.fn) then
+            found[#found + 1] = c.name
+          end
+        end
+        if #found > 1 then
+          t:expect(#found, m.at .. ": " .. m.fn .. " is " .. table.concat(found, " and ") .. " in " .. tostring(m.suite)
+            .. ": rename one, so the marker names one case"):equals(1)
+        end
+        -- Absent from the account: a name no case has, so junit.claim says it missing, never a near match.
+        cases[#cases + 1] = found[1] or (tostring(m.suite) .. " " .. m.fn .. " (" .. m.at .. ")")
+      end
+      return junit.claim(t, report, cases)
+    end)
+  end
+  return #order
+end
 "##;
 
 /// Note that the account at `pattern` held `cases`: the most any load of it found this run.

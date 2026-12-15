@@ -120,6 +120,63 @@ prova.test("claim breaks", function(t) junit.claim(t, prova.root .. "/out.xml", 
   t:expect(r.stdout, "naming its case"):contains("a::breaks — failed")
 end)
 
+-- A nextest-shaped account: each binary its own suite, a lib's and an integration test's, and another package's case of
+-- the same name, which never discharges a marker of this one's.
+local MARKED_XML = [[<testsuites>
+<testsuite name="demo"><testcase name="tests::holds" classname="demo"/><testcase name="tests::breaks" classname="demo"><failure message="boom"/></testcase></testsuite>
+<testsuite name="demo::wire"><testcase name="over_the_wire" classname="demo::wire"/></testsuite>
+<testsuite name="other"><testcase name="tests::renamed_since" classname="other"/></testsuite>
+</testsuites>]]
+
+local function marked_tree(t, lib)
+  local proj = t:use(scratch) .. "/marked"
+  fs.mkdir(proj .. "/proofs")
+  fs.mkdir(proj .. "/crates/demo/src")
+  fs.mkdir(proj .. "/crates/demo/tests")
+  fs.write(proj .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(proj .. "/out.xml", MARKED_XML)
+  fs.write(proj .. "/crates/demo/Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n')
+  fs.write(proj .. "/crates/demo/src/lib.rs", lib)
+  fs.write(proj .. "/crates/demo/tests/wire.rs", "// claim: a-thing-holds\n#[test]\nfn over_the_wire() {}\n")
+  fs.write(proj .. "/proofs/claims_test.lua", 'junit.claims(prova.root .. "/out.xml", { doc = "SPEC.md" })\n')
+  local r = shell.run({ prova.bin, "--format", "json" }, { cwd = proj, merge_stderr = true })
+  return r.stdout
+end
+
+prova.test("junit.claims: a claim is bound by a marker beside its test, one claim per anchor, in its package's suites", {
+  covers = "docs/design/verifiers.md#claim-marked-beside-its-test",
+  proves = "a change adds or drops a claim's binding with its test, never by editing one shared list (13 of 21 bounces "
+    .. "in one file). Seen red with the suite unchecked (another package's case discharged it) and with markers unread",
+}, function(t)
+  local out = marked_tree(t, table.concat({
+    "#[cfg(test)]", "mod tests {", "    // claim: a-thing-holds", "    #[test]", "    fn holds() {}", "",
+    "    #[tokio::test(flavor = \"multi_thread\")]", "    // claim: OTHER.md#it-breaks", "    async fn breaks() {}", "",
+    "    // claim: was-renamed", "    #[test]", "    fn renamed_since() {}", "",
+    "    // claim: floats", "", "    #[test]", "    fn after_a_blank() {}", "}", "" }, "\n"))
+  t:expect(out, "two markers, a lib's and an integration test's, discharge one claim")
+    :contains('"outcome":"passed","path":"claim a-thing-holds — spoken for by its unit tests"')
+  t:expect(out, "a red case fails its claim"):contains('"outcome":"failed","path":"claim it-breaks — spoken for by its unit tests"')
+  t:expect(out, "naming the case"):contains("tests::breaks — failed")
+  t:expect(out, "a test renamed in the account is red, never discharged by another package's case")
+    :contains('"outcome":"failed","path":"claim was-renamed — spoken for by its unit tests"')
+  t:expect(out, "said missing, with its marker"):contains("demo renamed_since (crates/demo/src/lib.rs:11) is missing from the account")
+  t:expect(out, "a marker that binds no fn is red by file and line")
+    :contains("crates/demo/src/lib.rs:15: the marker binds no fn")
+end)
+
+prova.test("junit.claims: a claim says the doc it covers, from its marker or the proof's default", {
+  covers = "docs/design/verifiers.md#claim-marked-beside-its-test",
+}, function(t)
+  local proj = t:use(scratch) .. "/marked"
+  marked_tree(t, "// claim: OTHER.md#elsewhere\n#[test]\nfn holds() {}\n")
+  local function covering(claim)
+    return shell.run({ prova.bin, "--covering", claim, "--list" }, { cwd = proj, merge_stderr = true }).stdout
+  end
+  t:expect(covering("OTHER.md#elsewhere"), "the marker's own doc"):contains("claim elsewhere")
+  t:expect(covering("OTHER.md#elsewhere"), "and only it"):never():contains("claim a-thing-holds")
+  t:expect(covering("SPEC.md#a-thing-holds"), "the proof's default"):contains("claim a-thing-holds")
+end)
+
 prova.test("deputed cases are never nodes: one conducting proof, not N test-shaped impostors", {
   covers = "docs/design/verifiers.md#deputed-not-nodes",
   proves = "the deputy owns selection and re-runs; prova owns the account — the same separate-account lesson reminders taught",
