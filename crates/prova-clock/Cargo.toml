@@ -1,0 +1,8 @@
+[package]
+name = "prova-clock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "prova's one clock: the system's time in the binary, a hand-moved one in tests, one type for both."
+
+[dependencies]
