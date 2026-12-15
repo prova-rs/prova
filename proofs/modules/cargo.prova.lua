@@ -898,9 +898,28 @@ prova.group("grouped", { timeout = "1000s" }, function(g)
     t:expect(prova.time_left() > 500):equals(true)
   end)
 end)]])
-  local r = shell.run({ prova.bin, dir .. "/left_test.lua" }, { cwd = dir, timeout = "60s", merge_stderr = true })
+  -- The runner's own end (PROVA_RUN_ENDS_AT, which a gate hands its run) is cleared, so "unbounded" means unbounded
+  -- here whoever runs this suite: under a CI gate that sets it, the nested row read the gate's ~3 h as its own.
+  local r = shell.run({ prova.bin, dir .. "/left_test.lua" },
+    { cwd = dir, timeout = "60s", merge_stderr = true, env = { PROVA_RUN_ENDS_AT = "" } })
   t:expect(r.code, r.stdout):equals(0)
   t:expect(r.stdout, "all three ran"):contains("3 passed")
+end)
+
+--- A runner's end (PROVA_RUN_ENDS_AT, a moment in Unix seconds) bounds a row nothing else bounds, and a run nested in
+--- that one reads the same moment.
+prova.test("prova.time_left reads the runner's end where nothing nearer bounds the row", function(t)
+  local dir = t:tempdir()
+  fs.write(dir .. "/runner_test.lua", [[
+prova.test("by the runner", function(t)
+  local left = prova.time_left()
+  t:expect(left ~= nil and left <= 1000 and left > 900):equals(true)
+end)]])
+  local ends = tostring(os.time() + 1000)
+  local r = shell.run({ prova.bin, dir .. "/runner_test.lua" },
+    { cwd = dir, timeout = "60s", merge_stderr = true, env = { PROVA_RUN_ENDS_AT = ends } })
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout, "it ran"):contains("1 passed")
 end)
 
 --- conduct refuses a build_timeout that isn't a bound before anything runs, never first after its build overran (H's
