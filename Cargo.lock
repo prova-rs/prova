@@ -3051,6 +3051,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "prova-clock"
+version = "0.30.32"
+
+[[package]]
 name = "prova-core"
 version = "0.30.32"
 dependencies = [
