@@ -167,7 +167,7 @@ reporting "no topologies defined".
   in values. A connect string's password is masked too, in the value and in each endpoint, the rest
   kept so it still says where it points: a URL's userinfo (`postgres://app:…@host`, the password
   running to its last `@`, `?` and `#` included, a token used as the user masked whole), `user:…@tcp(…)`,
-  and a secret-named `name=value` (`?password=…`, libpq's `password=…`, `Password=…;`, `Pwd=…`,
+  Oracle's `jdbc:oracle:thin:user/…@host` (a quoted password running past its closing quote), and a secret-named `name=value` (`?password=…`, libpq's `password=…`, `Password=…;`, `Pwd=…`,
   ODBC's `PWD={…}`, `AccountKey=…`), its value running to where its form ends it. Its limits: in an
   http, https, ws or wss URL, whose paths and queries may hold an `@`, the userinfo ends at the first
   `?` or `#`, and a password of digits then `/` (`https://u:1234/x@h`) reads as a port and is shown.
