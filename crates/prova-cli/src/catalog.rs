@@ -259,6 +259,7 @@ pub fn resolve(
     catalog: &Catalog,
     key: &str,
     layout: &dyn SystemLayout,
+    git_opts: &crate::packages::GitFetchOptions,
     warnings: &mut Vec<String>,
 ) -> Result<Resolved, String> {
     // Rung 0: a deprecated spelling of a built-in key — resolve the canonical entry, teach the
@@ -278,7 +279,7 @@ pub fn resolve(
             Some(s) => (s.clone(), "the catalog".to_string(), entry.description.clone()),
             None => {
                 // Rung 2: declared for its policy, sourced from a registry.
-                let found = crate::registry::lookup_archetype(key, layout, warnings)?.ok_or_else(|| {
+                let found = crate::registry::lookup_archetype(key, layout, git_opts, warnings)?.ok_or_else(|| {
                     format!(
                         "init key {key:?} declares no `source` and no configured registry \
                              serves an archetype by that name — add a `source`, or check the \
@@ -309,7 +310,7 @@ pub fn resolve(
 
     // Rung 4: not declared anywhere — the open namespace. A registry hit carries its own
     // `in_package` policy, because only the archetype knows whether it creates or augments.
-    if let Some(found) = crate::registry::lookup_archetype(key, layout, warnings)? {
+    if let Some(found) = crate::registry::lookup_archetype(key, layout, git_opts, warnings)? {
         let in_package = match found.in_package.as_deref() {
             Some("allow") => InPackage::Allow,
             Some("deny") | None => InPackage::Deny,
@@ -454,7 +455,8 @@ mod tests {
         with_local_registry(&at, "");
         let c = Catalog::load(&at).unwrap();
         let mut warnings = Vec::new();
-        let r = resolve(&c, "acme-api", &at, &mut warnings).expect("registry lookup");
+        let r = resolve(&c, "acme-api", &at, &crate::packages::GitFetchOptions::default(), &mut warnings)
+            .expect("registry lookup");
 
         // `latest` becomes the pin, so a bare key still renders something reproducible — and the
         // browser-shaped registry repo gains the `.git` suffix archetect's source detection needs.
@@ -480,7 +482,8 @@ mod tests {
         );
         let c = Catalog::load(&at).unwrap();
         let mut warnings = Vec::new();
-        let r = resolve(&c, "acme-api", &at, &mut warnings).expect("lookup with policy");
+        let r = resolve(&c, "acme-api", &at, &crate::packages::GitFetchOptions::default(), &mut warnings)
+            .expect("lookup with policy");
 
         assert_eq!(r.source, "https://git.acme.internal/archetypes/api.git#v3");
         assert_eq!(r.switches, vec!["ci".to_string()]);
@@ -499,7 +502,8 @@ mod tests {
         with_local_registry(&at, "");
         let c = Catalog::load(&at).unwrap();
         let mut warnings = Vec::new();
-        let r = resolve(&c, "project", &at, &mut warnings).expect("built-in project");
+        let r = resolve(&c, "project", &at, &crate::packages::GitFetchOptions::default(), &mut warnings)
+            .expect("built-in project");
 
         assert!(r.source.contains("prova-init-project-archetype"), "the built-in must win, got {:?}", r.source);
         assert_eq!(r.origin, "the catalog");
@@ -519,7 +523,8 @@ mod tests {
         );
         let c = Catalog::load(&at).unwrap();
         let mut warnings = Vec::new();
-        let r = resolve(&c, "project", &at, &mut warnings).expect("overridden project");
+        let r = resolve(&c, "project", &at, &crate::packages::GitFetchOptions::default(), &mut warnings)
+            .expect("overridden project");
 
         assert_eq!(r.source, "/acme/archetypes/project");
         assert_eq!(r.description, "Acme project");
@@ -534,7 +539,8 @@ mod tests {
         with_local_registry(&at, "");
         let c = Catalog::load(&at).unwrap();
         let mut warnings = Vec::new();
-        let err = resolve(&c, "nope", &at, &mut warnings).expect_err("unknown key must fail");
+        let err = resolve(&c, "nope", &at, &crate::packages::GitFetchOptions::default(), &mut warnings)
+            .expect_err("unknown key must fail");
 
         assert!(err.contains("project"), "names the catalog keys: {err}");
         assert!(err.contains("registry"), "says registries were searched: {err}");
@@ -549,7 +555,8 @@ mod tests {
         with_local_registry(&at, "[init.ghost]\n");
         let c = Catalog::load(&at).unwrap();
         let mut warnings = Vec::new();
-        let err = resolve(&c, "ghost", &at, &mut warnings).expect_err("no registry serves ghost");
+        let err = resolve(&c, "ghost", &at, &crate::packages::GitFetchOptions::default(), &mut warnings)
+            .expect_err("no registry serves ghost");
 
         assert!(err.contains("declares no `source`"), "{err}");
         assert!(err.contains("registries in config.toml"), "{err}");
@@ -606,7 +613,8 @@ mod tests {
         with_local_registry(&at, "");
         let c = Catalog::load(&at).unwrap();
         let mut warnings = Vec::new();
-        let err = resolve(&c, "default", &at, &mut warnings).expect_err("`default` is not a key");
+        let err = resolve(&c, "default", &at, &crate::packages::GitFetchOptions::default(), &mut warnings)
+            .expect_err("`default` is not a key");
         assert!(err.contains("now named \"project\""), "{err}");
         std::fs::remove_dir_all(&at.0).ok();
     }
