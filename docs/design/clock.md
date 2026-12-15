@@ -25,6 +25,12 @@ system's clock and, on a manual one, waits until the hand moves it to `at`, woke
 (`ManualClock::wait_for_sleepers`), and between two moves it lets every sleeper look at the first
 (`ManualClock::settle`), so what the code saw is decided by the test, never by a race.
 
+A task waits the same way: `Clock::sleep_until_async(at)` (and `sleep_async(d)`) is tokio's timer on the
+system's clock and, on a manual one, a future each `ManualClock::advance` wakes. It counts as a sleeper as a
+thread does, so `wait_for_sleepers` and `settle` see a task as they see a thread. Dropped before its moment
+(a bound that lost its race), it leaves the clock as if it never waited. An async bound races its work against
+this future, never against `tokio::time`, so its test moves the hand past it.
+
 ## Handed down from `main`
 
 `main` makes `Clock::system()` once and hands it to every verb that reads time (`Run::Timed` in the verb

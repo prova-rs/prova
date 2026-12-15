@@ -97,8 +97,10 @@ prova.test("a wait on the clock is woken by the hand, spoken for by the account"
   locks = { prova.writes("cargo") },
   requires = { "cargo-nextest" },
   covers = "docs/design/clock.md#a-wait-the-hand-wakes",
-  proves = "a sleeper on a manual clock returns only once the hand reaches its deadline, and the hand settles each move before the next",
+  proves = "a sleeper on a manual clock, a thread or a task, returns only once the hand reaches its deadline, the hand settles each move before the next, and a task's sleep dropped early leaves no sleeper",
 }, function(t)
   local report = junit.load(t:use(deputy))
   expect_passed(t, report, "tests::a_sleeper_on_a_manual_clock_wakes_when_the_hand_reaches_its_deadline")
+  expect_passed(t, report, "tests::a_task_on_a_manual_clock_wakes_when_the_hand_reaches_its_deadline")
+  expect_passed(t, report, "tests::a_tasks_sleep_dropped_before_its_deadline_leaves_no_sleeper")
 end)

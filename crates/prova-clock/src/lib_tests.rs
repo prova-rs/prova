@@ -93,3 +93,61 @@ fn the_system_clocks_sleep_ends_at_its_deadline() {
     let deadline = clock.now_mono() + Duration::from_millis(5);
     assert!(clock.sleep_until(deadline) >= deadline);
 }
+
+/// A task's wait the hand wakes (docs/design/clock.md#a-wait-the-hand-wakes): a task sleeping on a manual clock is a
+/// sleeper as a thread is, resolves once the hand reaches its deadline, at the now it woke at, and never earlier,
+/// and is seen by `settle` between two moves. RED with `advance` waking threads alone: the task never wakes and
+/// `settle` never returns.
+#[tokio::test]
+async fn a_task_on_a_manual_clock_wakes_when_the_hand_reaches_its_deadline() {
+    let hand = std::sync::Arc::new(ManualClock::new());
+    let clock = hand.clock();
+    let deadline = clock.now_mono() + Duration::from_secs(10);
+    let sleeper = tokio::spawn(clock.sleep_until_async(deadline));
+    let moved = std::sync::Arc::clone(&hand);
+    let moves = tokio::task::spawn_blocking(move || {
+        moved.wait_for_sleepers(1);
+        moved.advance(Duration::from_secs(9));
+        moved.settle();
+        moved.advance(Duration::from_secs(3));
+    });
+    moves.await.expect("the hand moves");
+    let woke = sleeper.await.expect("the task ends");
+    assert!(woke >= deadline, "woke at {woke:?}, before its deadline {deadline:?}");
+    assert_eq!(clock.sleep_until_async(deadline).await, clock.now_mono(), "a deadline already passed resolves at once");
+    assert_eq!(clock.sleep_async(Duration::ZERO).await, clock.now_mono());
+}
+
+/// A task's sleep dropped before its deadline (a wait another branch won, as a bound races its work) leaves the clock as if
+/// it never waited: no sleeper counted, and a move after it settles without it. RED with a drop that leaves its count.
+#[tokio::test]
+async fn a_tasks_sleep_dropped_before_its_deadline_leaves_no_sleeper() {
+    let hand = std::sync::Arc::new(ManualClock::new());
+    let clock = hand.clock();
+    let raced = tokio::time::timeout(Duration::from_millis(1), clock.sleep_async(Duration::from_secs(10))).await;
+    assert!(raced.is_err(), "the hand never moved, so the sleep never resolved");
+    let moved = std::sync::Arc::clone(&hand);
+    tokio::task::spawn_blocking(move || {
+        moved.advance(Duration::from_secs(1));
+        moved.settle();
+    })
+    .await
+    .expect("a move with no sleeper settles at once");
+    let kept = clock.sleep_async(Duration::from_secs(5));
+    let parked = tokio::spawn(kept);
+    let moved = std::sync::Arc::clone(&hand);
+    tokio::task::spawn_blocking(move || {
+        moved.wait_for_sleepers(1);
+        moved.advance(Duration::from_secs(5));
+    })
+    .await
+    .expect("one sleeper, the live one");
+    assert!(parked.await.expect("the live one ends") >= clock.now_mono());
+}
+
+#[tokio::test]
+async fn the_system_clocks_task_sleep_ends_at_its_deadline() {
+    let clock = Clock::system();
+    let deadline = clock.now_mono() + Duration::from_millis(5);
+    assert!(clock.sleep_until_async(deadline).await >= deadline);
+}

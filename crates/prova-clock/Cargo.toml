@@ -6,3 +6,8 @@ license.workspace = true
 description = "prova's one clock: the system's time in the binary, a hand-moved one in tests, one type for both."
 
 [dependencies]
+# The wait a task takes (`Clock::sleep_until_async`): tokio's timer on the system's clock.
+tokio = { version = "1", features = ["time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["time", "rt", "macros"] }

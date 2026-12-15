@@ -11,8 +11,10 @@
 //! This crate is the one place in prova that reads the system's time directly.
 
 mod time;
+mod wait;
 
 pub use time::{Mono, Wall};
+pub use wait::Sleep;
 
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -34,12 +36,17 @@ enum Source {
 struct Moved {
     wall_origin: Wall,
     by: Duration,
-    /// How many threads sleep on it now ([`Clock::sleep_until`]), so the hand can wait for one to park.
+    /// How many threads and tasks sleep on it now ([`Clock::sleep_until`], [`Clock::sleep_until_async`]), so the hand can
+    /// wait for one to park.
     sleepers: usize,
     /// How many moves the hand has made, so a sleeper knows whether it has looked at the latest.
     moves: u64,
     /// How many sleepers have yet to look at the latest move ([`ManualClock::settle`]).
     unseen: usize,
+    /// The tasks sleeping on it ([`Clock::sleep_until_async`]), each by its own id: woken by every move.
+    wakers: Vec<(u64, std::task::Waker)>,
+    /// The next id a task's sleep takes.
+    next_waiter: u64,
 }
 
 /// The process's own origin for the system clock's monotonic readings: the first reading made.
@@ -140,6 +147,8 @@ impl ManualClock {
             sleepers: 0,
             moves: 0,
             unseen: 0,
+            wakers: Vec::new(),
+            next_waiter: 0,
         };
         ManualClock { clock: Clock(Arc::new(Source::Manual(Mutex::new(moved), Condvar::new()))) }
     }
@@ -186,6 +195,8 @@ impl ManualClock {
             m.moves += 1;
             m.unseen = m.sleepers;
             woken.notify_all();
+            // A task's sleep is woken as a thread's is; its runtime polls it, and the poll looks at the move.
+            m.wakers.iter().for_each(|(_, waker)| waker.wake_by_ref());
         }
     }
 }
