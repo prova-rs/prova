@@ -22,12 +22,12 @@ pub(crate) fn dirs_subcommand(args: Vec<String>) -> ExitCode {
     for arg in &args {
         match arg.as_str() {
             "-h" | "--help" => {
-                println!("{USAGE}");
+                prova_core::outln!("{USAGE}");
                 return ExitCode::SUCCESS;
             }
             "--json" => json = true,
             other => {
-                eprintln!("prova dirs: no option {other:?}: it takes --json alone\n\n{USAGE}");
+                prova_core::errln!("prova dirs: no option {other:?}: it takes --json alone\n\n{USAGE}");
                 return ExitCode::from(2);
             }
         }
@@ -35,26 +35,26 @@ pub(crate) fn dirs_subcommand(args: Vec<String>) -> ExitCode {
     match crate::build_lease::settled_dirs() {
         Ok(Some((target, build))) => {
             if json {
-                println!(
+                prova_core::outln!(
                     "{}",
                     serde_json::json!({ "target": target.display().to_string(), "build": build.display().to_string() })
                 );
             } else {
-                println!("target  {}\nbuild   {}", target.display(), build.display());
+                prova_core::outln!("target  {}\nbuild   {}", target.display(), build.display());
             }
             ExitCode::SUCCESS
         }
         Ok(None) => {
             let said = "not in a cargo project: no Cargo.toml here or above, so a run here builds nothing";
             if json {
-                println!("{}", serde_json::json!({ "said": said }));
+                prova_core::outln!("{}", serde_json::json!({ "said": said }));
             } else {
-                println!("{said}");
+                prova_core::outln!("{said}");
             }
             ExitCode::SUCCESS
         }
         Err(why) => {
-            eprintln!("prova dirs: the dirs couldn't be read: {why}");
+            prova_core::errln!("prova dirs: the dirs couldn't be read: {why}");
             ExitCode::FAILURE
         }
     }

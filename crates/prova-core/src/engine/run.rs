@@ -725,7 +725,7 @@ impl ResourceTable {
                     return false;
                 }
                 Err(e) => {
-                    eprintln!(
+                    crate::errln!(
                         "prova: lock {:?}: {e} — holding within this run only (visible \
                          degradation, never silent)",
                         r.token
@@ -938,7 +938,7 @@ pub(super) async fn run_plan(
     let mut started = vec![false; n];
     let mut resources = ResourceTable::default();
     if let Some(why) = ancestor_upgrade_refusal(leaves, config) {
-        eprintln!("prova: {why}");
+        crate::errln!("prova: {why}");
         summary.failed += 1;
         return;
     }

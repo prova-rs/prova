@@ -455,7 +455,7 @@ fn a_patch_through_a_symlink_is_refused_by_name() {
 /// where this host has no cargo-nextest.
 fn nextest_repo(tag: &str) -> Option<Repo> {
     if !Command::new("cargo").args(["nextest", "--version"]).output().is_ok_and(|o| o.status.success()) {
-        eprintln!("skipped: this host has no cargo-nextest");
+        prova_core::errln!("skipped: this host has no cargo-nextest");
         return None;
     }
     let repo = Repo::with(

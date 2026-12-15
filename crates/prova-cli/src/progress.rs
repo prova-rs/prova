@@ -155,7 +155,7 @@ impl StderrProgress {
                         announce(entry);
                         entry.said_at = elapsed;
                     } else if let Some(line) = still_line(entry, elapsed) {
-                        let _ = writeln!(std::io::stderr(), "{line}");
+                        let _ = writeln!(prova_core::console::stderr(), "{line}");
                         entry.said_at = elapsed;
                         entry.moved = Moved::default();
                     }
@@ -194,7 +194,7 @@ fn still_line(entry: &Live, elapsed: Duration) -> Option<String> {
 /// Emit the retroactive start line for an activity that has proven slow enough to matter.
 fn announce(entry: &mut Live) {
     let detail = entry.detail.as_deref().map(|d| format!(" ({d})")).unwrap_or_default();
-    let _ = writeln!(std::io::stderr(), "prova: {} {}{}…", entry.kind.verb(), entry.subject, detail);
+    let _ = writeln!(prova_core::console::stderr(), "prova: {} {}{}…", entry.kind.verb(), entry.subject, detail);
     entry.announced = true;
 }
 
@@ -271,7 +271,7 @@ impl Progress for StderrProgress {
             // single line rather than a start/done pair for something already over.
             let note = note.map(|n| format!(", {n}")).unwrap_or_default();
             let _ = writeln!(
-                std::io::stderr(),
+                prova_core::console::stderr(),
                 "prova: {} {} — {:.1}s{}",
                 kind.verb(),
                 subject,
@@ -282,7 +282,7 @@ impl Progress for StderrProgress {
         }
         let note = note.map(|n| format!(", {n}")).unwrap_or_default();
         let _ = writeln!(
-            std::io::stderr(),
+            prova_core::console::stderr(),
             "prova: {} {} — done in {:.1}s{}",
             kind.verb(),
             subject,

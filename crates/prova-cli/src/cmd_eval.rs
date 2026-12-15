@@ -11,7 +11,7 @@ use super::*;
 /// driver; the retired top-level `prova falsify` is gone.)
 pub(crate) fn falsify_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{FALSIFY_HELP}");
+        prova_core::outln!("{FALSIFY_HELP}");
         return ExitCode::SUCCESS;
     }
     let mut full = vec!["--falsify".to_string(), "--allow-empty".to_string()];
@@ -71,7 +71,7 @@ struct EvalCli {
 /// `prova eval --help`. Its own function because the text is longer than the parser around
 /// it, and a usage string is the one part of an argument loop that never shares its logic.
 fn print_eval_help() {
-    println!(
+    prova_core::outln!(
         "usage: prova eval '<lua code>' [--format json] [--profile NAME] [--manifest PATH] [-P name=source]\n\
          \n\
          run a one-shot Lua snippet in the full prova environment — built-in modules\n\
@@ -113,7 +113,7 @@ fn parse_eval_args(args: Vec<String>) -> Result<EvalCli, ExitCode> {
         }
         if let Some(v) = value_flag(&arg, &mut it, &["--package", "-P", "--plugin"]) {
             if arg.starts_with("--plugin") {
-                eprintln!("prova: `--plugin` is deprecated — use `--package` (retires at 1.0)");
+                prova_core::errln!("prova: `--plugin` is deprecated — use `--package` (retires at 1.0)");
             }
             packages.push(v);
             continue;
@@ -123,7 +123,7 @@ fn parse_eval_args(args: Vec<String>) -> Result<EvalCli, ExitCode> {
                 "json" => force_json = true,
                 "console" => {}
                 other => {
-                    eprintln!("prova eval: unknown format {other:?} (expected console|json)");
+                    prova_core::errln!("prova eval: unknown format {other:?} (expected console|json)");
                     return Err(crate::exit::config());
                 }
             }
@@ -139,7 +139,7 @@ fn parse_eval_args(args: Vec<String>) -> Result<EvalCli, ExitCode> {
                 use std::io::Read;
                 let mut buf = String::new();
                 if let Err(e) = std::io::stdin().read_to_string(&mut buf) {
-                    eprintln!("prova eval: cannot read snippet from stdin: {e}");
+                    prova_core::errln!("prova eval: cannot read snippet from stdin: {e}");
                     return Err(crate::exit::host());
                 }
                 code = Some(buf);
@@ -150,7 +150,7 @@ fn parse_eval_args(args: Vec<String>) -> Result<EvalCli, ExitCode> {
             "--" if code.is_none() => match it.next() {
                 Some(snippet) => code = Some(snippet),
                 None => {
-                    eprintln!("prova eval: `--` with no snippet after it");
+                    prova_core::errln!("prova eval: `--` with no snippet after it");
                     return Err(crate::exit::config());
                 }
             },
@@ -161,7 +161,7 @@ fn parse_eval_args(args: Vec<String>) -> Result<EvalCli, ExitCode> {
             // boundary (docs/design/agent-ergonomics.md#eval-snippet-starting-with-a-comment).
             // A real flag is one word; whitespace or a newline means we are holding source.
             other if other.starts_with("--") && other.chars().any(char::is_whitespace) => {
-                eprintln!(
+                prova_core::errln!(
                     "prova eval: this looks like Lua beginning with a comment, not a flag — an \
          argument starting with `--` is parsed as one. Pass the snippet after a `--` \
          separator (`prova eval -- '<code>'`), read it from stdin (`-`), or put a \
@@ -170,23 +170,23 @@ fn parse_eval_args(args: Vec<String>) -> Result<EvalCli, ExitCode> {
                 return Err(crate::exit::config());
             }
             other if other.starts_with('-') && other.len() > 1 => {
-                eprintln!("prova eval: unknown flag {other}");
+                prova_core::errln!("prova eval: unknown flag {other}");
                 return Err(crate::exit::config());
             }
             other if code.is_none() => code = Some(other.to_string()),
             other => {
-                eprintln!("prova eval: unexpected argument {other:?} (expected one snippet)");
+                prova_core::errln!("prova eval: unexpected argument {other:?} (expected one snippet)");
                 return Err(crate::exit::config());
             }
         }
     }
 
     let Some(code) = code else {
-        eprintln!("usage: prova eval '<lua code>'   (or `prova eval -` to read the snippet from stdin)");
+        prova_core::errln!("usage: prova eval '<lua code>'   (or `prova eval -` to read the snippet from stdin)");
         return Err(crate::exit::config());
     };
     if code.trim().is_empty() {
-        eprintln!("prova eval: the snippet is empty");
+        prova_core::errln!("prova eval: the snippet is empty");
         return Err(crate::exit::config());
     }
     Ok(EvalCli { code, profile, manifest_path, packages, force_json })
@@ -201,7 +201,7 @@ pub(crate) fn eval_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> 
     let layout = match XdgSystemLayout::new() {
         Ok(layout) => layout,
         Err(err) => {
-            eprintln!("prova: cannot determine home directories: {err}");
+            prova_core::errln!("prova: cannot determine home directories: {err}");
             return crate::exit::host();
         }
     };
@@ -214,7 +214,7 @@ pub(crate) fn eval_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> 
         match home::find(Path::new(".")) {
             Ok(h) => h,
             Err(e) => {
-                eprintln!("prova: {e}");
+                prova_core::errln!("prova: {e}");
                 return crate::exit::config();
             }
         }
@@ -239,7 +239,7 @@ pub(crate) fn eval_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> 
             ExitCode::SUCCESS
         }
         Err(err) => {
-            eprintln!("prova eval: {err}");
+            prova_core::errln!("prova eval: {err}");
             ExitCode::FAILURE
         }
     }
@@ -250,15 +250,15 @@ pub(crate) fn eval_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> 
 pub(crate) fn print_eval_value(value: &serde_json::Value, force_json: bool) {
     use serde_json::Value as J;
     if force_json {
-        println!("{}", serde_json::to_string_pretty(value).unwrap_or_else(|_| "null".into()));
+        prova_core::outln!("{}", serde_json::to_string_pretty(value).unwrap_or_else(|_| "null".into()));
         return;
     }
     match value {
         J::Null => {}
-        J::Bool(b) => println!("{b}"),
-        J::Number(n) => println!("{n}"),
-        J::String(s) => println!("{s}"),
-        other => println!("{}", serde_json::to_string_pretty(other).unwrap_or_else(|_| "null".into())),
+        J::Bool(b) => prova_core::outln!("{b}"),
+        J::Number(n) => prova_core::outln!("{n}"),
+        J::String(s) => prova_core::outln!("{s}"),
+        other => prova_core::outln!("{}", serde_json::to_string_pretty(other).unwrap_or_else(|_| "null".into())),
     }
 }
 
@@ -272,7 +272,7 @@ pub(crate) fn broker_subcommand(args: Vec<String>) -> ExitCode {
     #[cfg(not(unix))]
     {
         let _ = args;
-        eprintln!("prova broker: the placement transport is a unix socket — not available on this platform");
+        prova_core::errln!("prova broker: the placement transport is a unix socket — not available on this platform");
         ExitCode::FAILURE
     }
 }

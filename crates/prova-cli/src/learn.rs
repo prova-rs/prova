@@ -1037,14 +1037,14 @@ pub fn run(args: Vec<String>) -> ExitCode {
         match arg.as_str() {
             "-h" | "--help" => {
                 let env = RenderEnv::at(Path::new("."));
-                println!("usage: prova learn [<topic>]\n\n{}", listing(&env, Transport::Cli));
+                prova_core::outln!("usage: prova learn [<topic>]\n\n{}", listing(&env, Transport::Cli));
                 return ExitCode::SUCCESS;
             }
             other if !other.starts_with('-') && topic_arg.is_none() => {
                 topic_arg = Some(other.to_string());
             }
             other => {
-                eprintln!("prova learn: unexpected argument {other:?}\nusage: prova learn [<topic>]");
+                prova_core::errln!("prova learn: unexpected argument {other:?}\nusage: prova learn [<topic>]");
                 return crate::exit::config();
             }
         }
@@ -1053,11 +1053,11 @@ pub fn run(args: Vec<String>) -> ExitCode {
     let env = RenderEnv::at(Path::new("."));
     match answer(topic_arg.as_deref(), &env, Transport::Cli) {
         Ok(text) => {
-            println!("{}", text.trim_end());
+            prova_core::outln!("{}", text.trim_end());
             ExitCode::SUCCESS
         }
         Err(message) => {
-            eprintln!("prova learn: {message}");
+            prova_core::errln!("prova learn: {message}");
             crate::exit::config()
         }
     }

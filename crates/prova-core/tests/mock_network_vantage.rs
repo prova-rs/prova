@@ -20,7 +20,7 @@ fn mock_network_vantage_wiring() {
     // only the test harness — a prova *user* meets this prompt solely when a proof explicitly asks
     // for an off-box `network` mock, which is exactly when being network-reachable is intended.
     if std::env::var_os("PROVA_TEST_NETWORK_VANTAGE").is_none() {
-        eprintln!(
+        prova_core::errln!(
             "skipping mock_network_vantage: binds 0.0.0.0 (macOS firewall prompt). \
              Set PROVA_TEST_NETWORK_VANTAGE=1 to run."
         );

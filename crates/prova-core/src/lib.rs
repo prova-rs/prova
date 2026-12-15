@@ -9,6 +9,7 @@ pub mod barrier;
 pub mod baselines;
 pub mod cliffs;
 pub mod conduct_cache;
+pub mod console;
 mod disk_full;
 mod engine;
 pub mod help;

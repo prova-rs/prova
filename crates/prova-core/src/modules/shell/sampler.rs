@@ -179,13 +179,13 @@ pub(crate) fn sample(p: Proc, opts: &SampleOpts) {
     tokio::task::spawn_blocking(move || {
         let path = into.join(format!("{}-{}.txt", p.pid, short_name(&p.command)));
         match write_sample(&p, after, &path) {
-            Ok(()) => eprintln!(
+            Ok(()) => crate::errln!(
                 "prova: sampled pid {} past {}s, its stacks and open files: {}",
                 p.pid,
                 after.as_secs(),
                 path.display()
             ),
-            Err(e) => eprintln!("prova: could not sample pid {} into {}: {e}", p.pid, path.display()),
+            Err(e) => crate::errln!("prova: could not sample pid {} into {}: {e}", p.pid, path.display()),
         }
     });
 }

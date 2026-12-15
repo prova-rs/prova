@@ -15,20 +15,20 @@ pub(crate) fn reconcile_unreferenced(registry: Option<&prova_core::SnapshotRegis
     }
     match policy {
         "delete" => {
-            eprintln!("prova: deleting {} unreferenced snapshot(s):", orphans.len());
+            prova_core::errln!("prova: deleting {} unreferenced snapshot(s):", orphans.len());
             for p in &orphans {
                 let _ = std::fs::remove_file(p);
-                eprintln!("  deleted {}", p.display());
+                prova_core::errln!("  deleted {}", p.display());
             }
         }
         _ => {
-            eprintln!(
+            prova_core::errln!(
                 "prova: {} unreferenced snapshot(s) (no test referenced them; \
                  `--unreferenced delete` to remove):",
                 orphans.len()
             );
             for p in &orphans {
-                eprintln!("  {}", p.display());
+                prova_core::errln!("  {}", p.display());
             }
         }
     }
@@ -117,11 +117,11 @@ pub(crate) fn report_annotations(outcome: &annotations::Outcome) {
         format!("; package annotations linked for {}", outcome.linked_packages.join(", "))
     };
     if outcome.luarc_created {
-        eprintln!("prova: wrote .luarc.json (editor IDE support enabled{linked})");
+        prova_core::errln!("prova: wrote .luarc.json (editor IDE support enabled{linked})");
     } else if outcome.luarc_updated {
-        eprintln!("prova: updated .luarc.json (IDE annotation entries reconciled{linked})");
+        prova_core::errln!("prova: updated .luarc.json (IDE annotation entries reconciled{linked})");
     } else if outcome.luarc_hint {
-        eprintln!(
+        prova_core::errln!(
             "prova: .luarc.json is not plain JSON, so prova cannot merge its IDE annotation \
              entries — add them by hand, or set [luals] manage = \"never\" to silence this"
         );
@@ -465,7 +465,7 @@ pub(crate) fn layer_cli_packages(
                 adhoc.insert(name.to_string(), manifest::PackageSource::Path(source.to_string()));
             }
             _ => {
-                eprintln!("prova: -P expects name=source, got {entry:?}");
+                prova_core::errln!("prova: -P expects name=source, got {entry:?}");
                 return Err(crate::exit::config());
             }
         }
@@ -486,7 +486,7 @@ pub(crate) fn layer_cli_packages(
             packages_resolved.roots.extend(resolved.roots);
         }
         Err(e) => {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             return Err(e.exit());
         }
     }
@@ -509,7 +509,7 @@ fn resolve_manifest_packages(
         force: force_update || resolved.updates.force(),
         offline,
         interval: resolved.updates.interval_duration().map_err(|e| {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             crate::exit::config()
         })?,
     };
@@ -524,7 +524,7 @@ fn resolve_manifest_packages(
         &git_opts,
     )
     .map_err(|e| {
-        eprintln!("prova: {e}");
+        prova_core::errln!("prova: {e}");
         e.exit()
     })?;
 
@@ -555,7 +555,7 @@ fn resolve_manifest_packages(
                 };
                 if let Some(name) = name {
                     if prova_core::RESERVED_NAMESPACES.contains(&name.as_str()) {
-                        eprintln!(
+                        prova_core::errln!(
                             "prova: packages directory {}: `{name}` is a reserved prova namespace — a \
                              package cannot shadow a bundled global; rename it",
                             root.display()
@@ -611,7 +611,7 @@ fn resolve_capabilities(
             // capability it meant to register silently missing, so every gated test would skip and
             // the run would be green. That is the vacuous green, one level out from the suite.
             Err(e) => {
-                eprintln!("prova: {e}");
+                prova_core::errln!("prova: {e}");
                 return Err(crate::exit::config());
             }
         }
@@ -625,7 +625,7 @@ fn resolve_capabilities(
         &engine,
     )
     .map_err(|e| {
-        eprintln!("prova: {e}");
+        prova_core::errln!("prova: {e}");
         crate::exit::config()
     })?;
     for reg in &resolved.capabilities.registrations {
@@ -675,13 +675,13 @@ fn check_must_run(
     }
     if !unmet.is_empty() {
         for line in &unmet {
-            eprintln!("{line}");
+            prova_core::errln!("{line}");
         }
         // A broken declaration is the change's, whatever this host has: it wins over an unmet guarantee.
         if broken {
             return Err(crate::exit::config());
         }
-        eprintln!(
+        prova_core::errln!(
             "prova: a guaranteed capability is a promise about this environment — an unmet one is a \
              broken environment, not a skipped test. Fix the environment, or drop it from `must_run`."
         );
@@ -702,7 +702,7 @@ fn parse_output_modes(cli_format: Option<Format>, resolved: &manifest::Resolved)
             Some("tap") => Format::Tap,
             None | Some("console") => Format::Console,
             Some(other) => {
-                eprintln!("prova: unknown format {other:?} in manifest (expected console|json|tap)");
+                prova_core::errln!("prova: unknown format {other:?} in manifest (expected console|json|tap)");
                 return Err(crate::exit::config());
             }
         },
@@ -712,7 +712,7 @@ fn parse_output_modes(cli_format: Option<Format>, resolved: &manifest::Resolved)
         Some(s) => match report::ColorMode::parse(s) {
             Some(mode) => Some(mode),
             None => {
-                eprintln!("prova: unknown color {s:?} in manifest (expected auto|always|never)");
+                prova_core::errln!("prova: unknown color {s:?} in manifest (expected auto|always|never)");
                 return Err(crate::exit::config());
             }
         },
@@ -722,7 +722,7 @@ fn parse_output_modes(cli_format: Option<Format>, resolved: &manifest::Resolved)
         Some(s) => match progress::Mode::parse(s) {
             Ok(mode) => Some(mode),
             Err(e) => {
-                eprintln!("prova: {e} (in manifest)");
+                prova_core::errln!("prova: {e} (in manifest)");
                 return Err(crate::exit::config());
             }
         },
@@ -732,7 +732,7 @@ fn parse_output_modes(cli_format: Option<Format>, resolved: &manifest::Resolved)
         Some(s) => match report::GhaMode::parse(s) {
             Some(mode) => Some(mode),
             None => {
-                eprintln!("prova: unknown github {s:?} in manifest (expected auto|on|off)");
+                prova_core::errln!("prova: unknown github {s:?} in manifest (expected auto|on|off)");
                 return Err(crate::exit::config());
             }
         },
@@ -767,21 +767,21 @@ pub(crate) fn resolve_from_manifest(
     let path = &home.manifest;
 
     let text = std::fs::read_to_string(path).map_err(|_| {
-        eprintln!("prova: cannot read manifest {}", path.display());
+        prova_core::errln!("prova: cannot read manifest {}", path.display());
         crate::exit::config()
     })?;
 
     let manifest = Manifest::parse(&text).map_err(|e| {
-        eprintln!("prova: {e}");
+        prova_core::errln!("prova: {e}");
         crate::exit::config()
     })?;
     let mut resolved = manifest.resolve(profile.as_deref()).map_err(|e| {
-        eprintln!("prova: {e}");
+        prova_core::errln!("prova: {e}");
         // A path in the profile slot (usually `prova run <path>`) is a slip with a specific fix —
         // but only once no lane claims the name: a declared lane always wins its own name.
         if let Some(name) = profile.as_deref().filter(|n| !manifest.profiles.contains_key(*n)) {
             if name.contains('/') || Path::new(name).exists() {
-                eprintln!(
+                prova_core::errln!(
                     "prova: `{name}` is a path, not a lane (a [profiles.<name>] from prova.toml) \
                      — run files/dirs with `prova {name}`"
                 );
@@ -790,16 +790,16 @@ pub(crate) fn resolve_from_manifest(
         crate::exit::config()
     })?;
     if require_proofs && resolved.proofs.is_empty() && resolved.suites.is_empty() {
-        eprintln!("prova: manifest {} defines no proofs or suites to run", path.display());
+        prova_core::errln!("prova: manifest {} defines no proofs or suites to run", path.display());
         return Err(crate::exit::config());
     }
 
     let manage = resolved.luals.manage().map_err(|e| {
-        eprintln!("prova: {e}");
+        prova_core::errln!("prova: {e}");
         crate::exit::config()
     })?;
     let skipped_after = manifest.cliffs.skipped_after().map_err(|e| {
-        eprintln!("prova: {e}");
+        prova_core::errln!("prova: {e}");
         crate::exit::config()
     })?;
 
@@ -812,21 +812,21 @@ pub(crate) fn resolve_from_manifest(
     // consumer's DIRECT dependencies before anything is fetched, and named on stderr and in the
     // run record (gap 01a103f0).
     let mut overrides = crate::dep_override::from_env(std::env::vars()).map_err(|e| {
-        eprintln!("prova: {e}");
+        prova_core::errln!("prova: {e}");
         crate::exit::config()
     })?;
     for entry in dep_overrides {
         overrides.push(crate::dep_override::parse(entry, "--dep").map_err(|e| {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             crate::exit::config()
         })?);
     }
     let applied = crate::dep_override::apply(&mut resolved.dependencies, &overrides).map_err(|e| {
-        eprintln!("prova: {e}");
+        prova_core::errln!("prova: {e}");
         crate::exit::config()
     })?;
     for a in &applied {
-        eprintln!("prova: dependency override, this run only: {}", a.line());
+        prova_core::errln!("prova: dependency override, this run only: {}", a.line());
     }
 
     let packages_resolved = resolve_manifest_packages(&resolved, home, layout, force_update, offline)?;

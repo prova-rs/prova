@@ -313,7 +313,7 @@ pub(crate) fn run(main: impl FnOnce() -> ExitCode) -> ExitCode {
     match take(PathBuf::from(at)) {
         Ok(job) => *live() = Some(job),
         Err(why) => {
-            eprintln!("prova: {why}");
+            prova_core::errln!("prova: {why}");
             return crate::exit::host();
         }
     }
@@ -338,7 +338,7 @@ pub(super) fn end(exit: u8) {
     job.record.state = State::Done;
     job.record.outcome = Some(Outcome { exit, last_line, runs });
     if let Err(why) = write(&job.at, &job.record) {
-        eprintln!("prova: {why}");
+        prova_core::errln!("prova: {why}");
     }
 }
 

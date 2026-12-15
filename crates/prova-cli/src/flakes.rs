@@ -222,7 +222,7 @@ pub(crate) fn append_ledger(home: Option<&crate::home::Home>, events: &[FlakeEve
         let store = crate::var::state(h, clock);
         if let Err(e) = prova_core::ledger::append_flakes(store.as_ref(), events) {
             let ledger = store.location(prova_core::StateKind::Flakes);
-            eprintln!("prova: the flake ledger {ledger} could not be written ({e})");
+            prova_core::errln!("prova: the flake ledger {ledger} could not be written ({e})");
         }
     }
 }
@@ -236,12 +236,12 @@ pub(crate) fn exit_for(flaky: usize, warn: bool) -> std::process::ExitCode {
     }
     let plural = if flaky == 1 { "" } else { "s" };
     if warn {
-        eprintln!(
+        prova_core::errln!(
             "prova: {flaky} FLAKY test{plural} — reported, not failed (--flakes=warn); see .prova/var/flakes.jsonl"
         );
         return std::process::ExitCode::SUCCESS;
     }
-    eprintln!(
+    prova_core::errln!(
         "prova: {flaky} FLAKY test{plural} — failed and passed on the same tree: a concurrency defect, not \
          load (each is recapped above with the line that reproduces it); --flakes=warn reports \
          without failing"

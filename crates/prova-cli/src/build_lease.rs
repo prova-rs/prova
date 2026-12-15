@@ -67,7 +67,7 @@ pub(crate) fn hold() -> Held {
         Err(why) => {
             // Said, never silent (E m/33453): a run with no lease reads to the sweep as an idle dir, so a gate whose
             // binaries vanish mid-run must be able to tell this from the sweep ignoring a held lease.
-            eprintln!("prova: the build dir's lease is not held: {why}; the sweep may reclaim it mid-run");
+            prova_core::errln!("prova: the build dir's lease is not held: {why}; the sweep may reclaim it mid-run");
             return Held { _file: None, dir: None, _target: None };
         }
     };
@@ -82,14 +82,14 @@ fn target_held(target: &Path, build: &Path) -> Option<File> {
     }
     match take(target, SWEEP_WAIT, Some(OPENED_AFTER)) {
         Ok(Take::Held(file)) => {
-            eprintln!("prova: holding the target dir's lease at {}", target.join(LEASE).display());
+            prova_core::errln!("prova: holding the target dir's lease at {}", target.join(LEASE).display());
             Some(file)
         }
         Ok(Take::Opened) => {
             // Herald's gate at 9fc0efc (and every main since 20ff71d): the gate opens its warm target as a space, and
             // `space::host::open` holds the lease exclusively for the gate's life. Waiting on it held every prova in
             // the gate, nested ones too, for SWEEP_WAIT, so proofs with a 60 s bound timed out.
-            eprintln!(
+            prova_core::errln!(
                 "prova: the target dir {} is held open by its producer (its lease says so, or, with no line, stayed in \
                  place, held, for {}ms): no sweep can delete it while it's open, so this run goes on without its own \
                  lease on it",
@@ -99,7 +99,7 @@ fn target_held(target: &Path, build: &Path) -> Option<File> {
             None
         }
         Err(e) => {
-            eprintln!(
+            prova_core::errln!(
                 "prova: the target dir's lease ({}) could not be held: {e}; the sweep may reclaim it mid-run",
                 target.display()
             );
@@ -119,11 +119,11 @@ fn held_at(dir: PathBuf) -> Held {
         Ok(file) => {
             // Said once, with the path (L m/33465): the sweep honours a held lease, so a gate that loses its binaries
             // mid-run reads here whether this run held the dir the sweep deleted, by value.
-            eprintln!("prova: holding the build dir's lease at {}", dir.join(LEASE).display());
+            prova_core::errln!("prova: holding the build dir's lease at {}", dir.join(LEASE).display());
             Held { _file: Some(file), dir: Some(dir), _target: None }
         }
         Err(e) => {
-            eprintln!(
+            prova_core::errln!(
                 "prova: the build dir's lease ({}) could not be held: {e}; the sweep may reclaim it mid-run",
                 dir.display()
             );
@@ -185,7 +185,7 @@ fn take(dir: &Path, wait: std::time::Duration, opened_after: Option<std::time::D
         };
         match file.try_lock_shared() {
             Ok(()) if is_the_path(&file, &path) => return Ok(Take::Held(file)),
-            Ok(()) => eprintln!(
+            Ok(()) => prova_core::errln!(
                 "prova: the lease at {} moved away as it was granted (the sweep took the old dir); taking the new one",
                 path.display()
             ),
@@ -194,13 +194,13 @@ fn take(dir: &Path, wait: std::time::Duration, opened_after: Option<std::time::D
                 // Rule 4: the wait is bounded. A sweep deletes one dir in seconds; past SWEEP_WAIT the run goes on
                 // unprotected, said, never waits for good.
                 if opened_after.is_some() {
-                    eprintln!(
+                    prova_core::errln!(
                         "prova: {} is held now, by the volume's sweep deleting it or by its producer holding it open; \
                          looking which",
                         dir.display()
                     );
                 } else {
-                    eprintln!("prova: the build volume's sweep holds {} now; waiting for it", dir.display());
+                    prova_core::errln!("prova: the build volume's sweep holds {} now; waiting for it", dir.display());
                 }
                 #[cfg(test)]
                 tests::waiting_now(dir);

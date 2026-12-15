@@ -59,7 +59,7 @@ fn parse(argv: Vec<String>) -> Result<Args, ExitCode> {
         ..Args::default()
     };
     let bad = |why: String| -> ExitCode {
-        eprintln!("prova stress: {why}\n\n{USAGE}");
+        prova_core::errln!("prova stress: {why}\n\n{USAGE}");
         crate::exit::config()
     };
     let mut it = argv.into_iter();
@@ -79,7 +79,7 @@ fn parse(argv: Vec<String>) -> Result<Args, ExitCode> {
         };
         match flag.as_str() {
             "-h" | "--help" => {
-                print!("{USAGE}");
+                prova_core::out!("{USAGE}");
                 return Err(ExitCode::SUCCESS);
             }
             "-k" => {
@@ -206,7 +206,7 @@ pub(crate) fn run(argv: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     let _tree = match crate::plant::hold_for_run(std::path::Path::new(".")) {
         Ok(held) => held,
         Err(why) => {
-            eprintln!("prova: {why}");
+            prova_core::errln!("prova: {why}");
             return crate::exit::host();
         }
     };
@@ -217,7 +217,7 @@ pub(crate) fn run(argv: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     #[cfg(not(unix))]
     {
         let _ = a;
-        eprintln!("prova stress: unix only — it needs process groups and signals");
+        prova_core::errln!("prova stress: unix only — it needs process groups and signals");
         crate::exit::host()
     }
 }
@@ -281,11 +281,12 @@ mod unix {
         // cargo lane — a sweep or a conduct elsewhere never races it over target/.
         let _hold = prova_core::locks::hold("cargo", false, false, Some(&home.dir))
             .map_err(|e| format!("cannot hold the cargo lock: {e}"))?;
-        eprintln!("prova stress: cargo {}", argv.join(" "));
+        prova_core::errln!("prova stress: cargo {}", argv.join(" "));
         let out = std::process::Command::new("cargo")
             .args(&argv)
             .current_dir(&home.dir)
-            .stderr(std::process::Stdio::inherit())
+            // cargo's own progress, live: prova's own build of the package, before any proof runs.
+            .stderr(prova_core::console::passthrough())
             .output()
             .map_err(|e| format!("cannot run cargo nextest list: {e}"))?;
         if !out.status.success() {
@@ -380,11 +381,11 @@ mod unix {
     /// listing itself failed) (E m/14323).
     fn prepare(a: &Args) -> Result<(crate::home::Home, crate::manifest::Manifest, Vec<Case>), ExitCode> {
         let refuse = |why: String| {
-            eprintln!("prova stress: {why}");
+            prova_core::errln!("prova stress: {why}");
             crate::exit::config()
         };
         let failed = |why: String| {
-            eprintln!("prova stress: {why}");
+            prova_core::errln!("prova stress: {why}");
             crate::exit::host()
         };
         let cwd = std::env::current_dir().unwrap_or_default();
@@ -422,11 +423,11 @@ mod unix {
                 .spawn()
             {
                 Ok(c) => burners.push(c),
-                Err(e) => eprintln!("prova stress: cannot start a burner: {e}"),
+                Err(e) => prova_core::errln!("prova stress: cannot start a burner: {e}"),
             }
         }
-        println!("stress: burner pids: {}", pid_list(&burners));
-        let _ = std::io::stdout().flush();
+        prova_core::outln!("stress: burner pids: {}", pid_list(&burners));
+        let _ = prova_core::console::stdout().flush();
         burners
     }
 
@@ -443,7 +444,7 @@ mod unix {
             let _ = b.wait();
         }
         if !burners.is_empty() {
-            println!("stress: burners killed: {}", pid_list(burners));
+            prova_core::outln!("stress: burners killed: {}", pid_list(burners));
         }
     }
 
@@ -492,11 +493,14 @@ mod unix {
                 if crate::interrupt::raised() {
                     let (n, left) = stop_all(&live, &pids, STOP_WITHIN);
                     if !left.is_empty() {
-                        eprintln!("prova stress: killed, and still there after {}s: {left:?}", STOP_WITHIN.as_secs());
+                        prova_core::errln!(
+                            "prova stress: killed, and still there after {}s: {left:?}",
+                            STOP_WITHIN.as_secs()
+                        );
                     }
                     let _ = std::fs::remove_dir_all(&tmp_root);
-                    println!("stress: stopped by a signal; killed {n} copy group(s) and the burners");
-                    let _ = std::io::stdout().flush();
+                    prova_core::outln!("stress: stopped by a signal; killed {n} copy group(s) and the burners");
+                    let _ = prova_core::console::stdout().flush();
                     std::process::exit(130);
                 }
                 std::thread::sleep(Duration::from_millis(25));
@@ -545,7 +549,7 @@ mod unix {
                             tally.first_failure = std::fs::read_to_string(&log).ok().as_deref().and_then(first_failure);
                         }
                         tally.logs.push(log.display().to_string());
-                        println!("FAIL {key} ({:.1}s) -> {}", started.elapsed().as_secs_f64(), log.display());
+                        prova_core::outln!("FAIL {key} ({:.1}s) -> {}", started.elapsed().as_secs_f64(), log.display());
                     }
                 })
             })
@@ -569,12 +573,12 @@ mod unix {
         let out_dir = crate::var::path(&home).join("stress").join(&run_id);
         let fail_dir = out_dir.join("fail");
         if let Err(e) = crate::var::dir(&home).and_then(|_| std::fs::create_dir_all(&fail_dir)) {
-            eprintln!("prova stress: cannot create {}: {e}", fail_dir.display());
+            prova_core::errln!("prova stress: cannot create {}: {e}", fail_dir.display());
             return crate::exit::host();
         }
         let tmp_root = short_temp_base().join(format!("ps{}", std::process::id()));
         let _ = std::fs::create_dir_all(&tmp_root);
-        println!(
+        prova_core::outln!(
             "stress: {} case(s) x {} copies = {} runs, par {}, burners {} (run {run_id})",
             cases.len(),
             a.copies,
@@ -582,7 +586,7 @@ mod unix {
             a.par,
             a.burners
         );
-        println!("stress: tmp root {}", tmp_root.display());
+        prova_core::outln!("stress: tmp root {}", tmp_root.display());
 
         let mut burners = start_burners(a.burners);
         let live: Arc<Mutex<Live>> = Arc::default();
@@ -656,21 +660,21 @@ mod unix {
             let store = crate::var::state(home, clock);
             if let Err(e) = prova_core::ledger::append_flakes(store.as_ref(), &flakes) {
                 let ledger = store.location(prova_core::StateKind::Flakes);
-                eprintln!("prova stress: the flake ledger {ledger} could not be written ({e})");
+                prova_core::errln!("prova stress: the flake ledger {ledger} could not be written ({e})");
             }
         }
         let failing: Vec<(&String, &Tally)> = tallies.iter().filter(|(_, t)| t.fail > 0).collect();
-        println!("\nstress: {} of {} case(s) failed at least once", failing.len(), cases.len());
+        prova_core::outln!("\nstress: {} of {} case(s) failed at least once", failing.len(), cases.len());
         let mut sorted = failing.clone();
         sorted.sort_by(|x, y| y.1.fail.cmp(&x.1.fail));
         for (key, t) in &sorted {
             let label = if t.pass > 0 { "FLAKY" } else { "RED" };
-            println!("  {label}  {}/{}  {key}", t.fail, t.pass + t.fail);
+            prova_core::outln!("  {label}  {}/{}  {key}", t.fail, t.pass + t.fail);
             if let Some(m) = &t.first_failure {
-                println!("        ↳ {m}");
+                prova_core::outln!("        ↳ {m}");
             }
         }
-        println!("stress: summary {}", summary_path.display());
+        prova_core::outln!("stress: summary {}", summary_path.display());
         if failing.is_empty() {
             ExitCode::SUCCESS
         } else {

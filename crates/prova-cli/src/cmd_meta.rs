@@ -9,7 +9,7 @@ pub(crate) fn package_subcommand(args: Vec<String>) -> ExitCode {
         Some("lint") => {
             let files: Vec<String> = args.collect();
             if files.is_empty() {
-                eprintln!("usage: prova package lint <file>...");
+                prova_core::errln!("usage: prova package lint <file>...");
                 return crate::exit::config();
             }
             let mut ok = true;
@@ -36,25 +36,25 @@ pub(crate) fn package_subcommand(args: Vec<String>) -> ExitCode {
                             Some(prova_core::PackageShape::Library) => "library".to_string(),
                             None => "namespace".to_string(),
                         };
-                        println!("ok   {file}  ({detail})");
+                        prova_core::outln!("ok   {file}  ({detail})");
                         // Advisory (non-fatal): a published plugin should ship a LuaCATS stub so
                         // consumers of `require("<name>")` get editor completion. The archetype
                         // generates it; warn when it's absent so the ecosystem stays IDE-ready.
                         if let Some(warning) = missing_stub_warning(&ns) {
-                            println!("     warn: {warning}");
+                            prova_core::outln!("     warn: {warning}");
                         }
                     }
                     Ok(report) => {
                         ok = false;
-                        println!("FAIL {file}");
+                        prova_core::outln!("FAIL {file}");
                         for issue in &report.issues {
-                            println!("       - {issue}");
+                            prova_core::outln!("       - {issue}");
                         }
                     }
                     Err(err) => {
                         ok = false;
-                        println!("FAIL {file}");
-                        println!("       - could not load: {err}");
+                        prova_core::outln!("FAIL {file}");
+                        prova_core::outln!("       - could not load: {err}");
                     }
                 }
             }
@@ -65,11 +65,11 @@ pub(crate) fn package_subcommand(args: Vec<String>) -> ExitCode {
             }
         }
         Some(other) => {
-            eprintln!("prova: unknown package subcommand {other:?} (expected: lint)");
+            prova_core::errln!("prova: unknown package subcommand {other:?} (expected: lint)");
             crate::exit::config()
         }
         None => {
-            eprintln!("usage: prova package lint <file>...");
+            prova_core::errln!("usage: prova package lint <file>...");
             crate::exit::config()
         }
     }
@@ -133,24 +133,24 @@ fn explain_capability(name: &str, clock: &prova_clock::Clock) -> ExitCode {
     // One column width for every row, wide enough for the longest label the explanation can carry —
     // a ragged report is harder to scan than a wide one.
     const W: usize = 14;
-    println!("{}", e.name);
-    println!("  {:<W$}{}", "kind", e.kind);
+    prova_core::outln!("{}", e.name);
+    prova_core::outln!("  {:<W$}{}", "kind", e.kind);
     for (label, value) in &e.detail {
         // Multi-line command output stays readable: indent continuation lines under the column.
         let value = value.replace('\n', &format!("\n  {:<W$}", ""));
-        println!("  {label:<W$}{value}");
+        prova_core::outln!("  {label:<W$}{value}");
     }
-    println!("  {:<W$}{}", "status", if e.available { "MET" } else { "UNMET" });
+    prova_core::outln!("  {:<W$}{}", "status", if e.available { "MET" } else { "UNMET" });
     match e.version {
-        Some(v) => println!("  {:<W$}{v}", "version"),
-        None => println!("  {:<W$}(none — a constraint cannot be confirmed)", "version"),
+        Some(v) => prova_core::outln!("  {:<W$}{v}", "version"),
+        None => prova_core::outln!("  {:<W$}(none — a constraint cannot be confirmed)", "version"),
     }
     ExitCode::SUCCESS
 }
 
 pub(crate) fn capabilities_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!(
+        prova_core::outln!(
             "usage: prova capabilities [<name>]\n\n\
              With no argument: lists what VARIES on this host, plus everything this package's\n\
              manifest declares or references, each MET or UNMET with the reason.\n\n\
@@ -167,7 +167,7 @@ pub(crate) fn capabilities_subcommand(args: Vec<String>, clock: &prova_clock::Cl
     // capability expression with a constraint (`"dotnet >= 9"`) must be quoted as one word.
     let positional: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
     if positional.len() > 1 {
-        eprintln!(
+        prova_core::errln!(
             "prova: capabilities: expected at most one capability name, got {} — quote an \
              expression with a constraint as one argument (\"dotnet >= 9\")",
             positional.len()
@@ -191,8 +191,8 @@ pub(crate) fn capabilities_subcommand(args: Vec<String>, clock: &prova_clock::Cl
     // Host probes that genuinely vary by machine or environment. `network`/`internet` are
     // deliberately absent: prova assumes them today (no probe), and an always-MET row is noise.
     const VARIABLE_HOST: &[&str] = &["docker", "github", "unix", "windows"];
-    println!("what varies on this host (any binary on PATH is also a capability):");
-    println!();
+    prova_core::outln!("what varies on this host (any binary on PATH is also a capability):");
+    prova_core::outln!();
     let mut met = 0usize;
     let mut total = 0usize;
     let mut report = |name: &str, origin: Option<&str>, caps: &prova_core::Capabilities| {
@@ -201,10 +201,10 @@ pub(crate) fn capabilities_subcommand(args: Vec<String>, clock: &prova_clock::Cl
         match caps.expr_status(name) {
             Ok(None) => {
                 met += 1;
-                println!("  MET    {name:<16}{suffix}");
+                prova_core::outln!("  MET    {name:<16}{suffix}");
             }
-            Ok(Some(reason)) => println!("  UNMET  {name:<16} {reason}{suffix}"),
-            Err(e) => println!("  ERROR  {name:<16} {e}{suffix}"),
+            Ok(Some(reason)) => prova_core::outln!("  UNMET  {name:<16} {reason}{suffix}"),
+            Err(e) => prova_core::outln!("  ERROR  {name:<16} {e}{suffix}"),
         }
     };
     for name in VARIABLE_HOST {
@@ -223,9 +223,9 @@ pub(crate) fn capabilities_subcommand(args: Vec<String>, clock: &prova_clock::Cl
     // What this package references — deduped, first origin wins the label.
     let mut seen: std::collections::BTreeSet<String> = VARIABLE_HOST.iter().map(|s| s.to_string()).collect();
     if !package.is_empty() {
-        println!();
-        println!("what this package references:");
-        println!();
+        prova_core::outln!();
+        prova_core::outln!("what this package references:");
+        prova_core::outln!();
         for (expr, origin) in &package {
             if seen.insert(expr.clone()) {
                 report(expr, Some(origin), &caps);
@@ -240,17 +240,20 @@ pub(crate) fn capabilities_subcommand(args: Vec<String>, clock: &prova_clock::Cl
         .copied()
         .collect();
     let missing: Vec<&str> = natives.iter().filter(|n| matches!(caps.expr_status(n), Ok(Some(_)))).copied().collect();
-    println!();
+    prova_core::outln!();
     if missing.is_empty() {
-        println!("  compiled in (always available in this build): {} — batteries, not checks", natives.join(", "));
+        prova_core::outln!(
+            "  compiled in (always available in this build): {} — batteries, not checks",
+            natives.join(", ")
+        );
     } else {
-        println!("  missing from THIS BUILD (feature-gated):");
+        prova_core::outln!("  missing from THIS BUILD (feature-gated):");
         for name in &missing {
             report(name, Some("compiled-in module"), &caps);
         }
     }
-    println!();
-    println!("  {met}/{total} met · per-test `requires` gate at run time (`prova learn capabilities`)");
+    prova_core::outln!();
+    prova_core::outln!("  {met}/{total} met · per-test `requires` gate at run time (`prova learn capabilities`)");
     ExitCode::SUCCESS
 }
 
@@ -264,7 +267,7 @@ pub(crate) fn introspect_subcommand(args: Vec<String>) -> ExitCode {
     let mut filter: Option<String> = None;
     for arg in args {
         if arg == "-h" || arg == "--help" {
-            println!(
+            prova_core::outln!(
                 "usage: prova introspect [<filter>]\n\n\
                  The prova API surface — every function/method/value as its signature + one-line\n\
                  summary, parsed from the LuaCATS stubs (never drifts from editor completion).\n\
@@ -275,11 +278,11 @@ pub(crate) fn introspect_subcommand(args: Vec<String>) -> ExitCode {
             return ExitCode::SUCCESS;
         }
         if arg.starts_with('-') {
-            eprintln!("prova: introspect: unexpected flag {arg:?}\nusage: prova introspect [<filter>]");
+            prova_core::errln!("prova: introspect: unexpected flag {arg:?}\nusage: prova introspect [<filter>]");
             return crate::exit::config();
         }
         if filter.is_some() {
-            eprintln!("prova: introspect: one filter at a time\nusage: prova introspect [<filter>]");
+            prova_core::errln!("prova: introspect: one filter at a time\nusage: prova introspect [<filter>]");
             return crate::exit::config();
         }
         filter = Some(arg);
@@ -291,23 +294,23 @@ pub(crate) fn introspect_subcommand(args: Vec<String>) -> ExitCode {
     };
     if entries.is_empty() {
         match &filter {
-            Some(n) => println!("prova: nothing in the API surface matches {n:?}"),
-            None => println!("prova: no API entries"),
+            Some(n) => prova_core::outln!("prova: nothing in the API surface matches {n:?}"),
+            None => prova_core::outln!("prova: no API entries"),
         }
         return ExitCode::SUCCESS;
     }
     for e in &entries {
         // name + signature on one line (`shell.run(cmd, opts?) -> string`); the summary indented
         // under it. Without the name the signature is unattributable — the bug this format avoids.
-        println!("  {}{}", e.name, e.signature);
+        prova_core::outln!("  {}{}", e.name, e.signature);
         if !e.summary.is_empty() {
-            println!("      {}", e.summary);
+            prova_core::outln!("      {}", e.summary);
         }
     }
-    println!();
+    prova_core::outln!();
     match &filter {
-        Some(n) => println!("  {} entries matching {n:?}", entries.len()),
-        None => println!("  {} entries in the core API surface", entries.len()),
+        Some(n) => prova_core::outln!("  {} entries matching {n:?}", entries.len()),
+        None => prova_core::outln!("  {} entries in the core API surface", entries.len()),
     }
     ExitCode::SUCCESS
 }

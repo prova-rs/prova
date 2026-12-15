@@ -20,7 +20,7 @@ pub(crate) fn warn_once(key: &'static str, msg: &str) {
     let mut set =
         WARNED.get_or_init(|| Mutex::new(BTreeSet::new())).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if set.insert(key) {
-        eprintln!("prova: {msg}");
+        prova_core::errln!("prova: {msg}");
     }
 }
 

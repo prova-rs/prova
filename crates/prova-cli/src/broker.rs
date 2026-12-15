@@ -75,7 +75,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
                 None => return usage("--offer needs a slot kind"),
             },
             "--help" | "-h" => {
-                println!(
+                prova_core::outln!(
                     "prova broker — the single-machine reference placement broker (docs/design/placement.md)\n\n\
                      usage: prova broker --socket <path> [--offer <kind>]...\n\n\
                      Spec scaffolding: the conformance suite (proofs/spec/placement/) spawns this so\n\
@@ -99,7 +99,10 @@ pub fn run(args: Vec<String>) -> ExitCode {
     if socket.exists() {
         // Never steal an address: a stale file and a live broker look identical from here, and
         // binding over a live one would strand its clients mid-lease.
-        eprintln!("prova broker: {} already exists — remove it if stale, or choose another path", socket.display());
+        prova_core::errln!(
+            "prova broker: {} already exists — remove it if stale, or choose another path",
+            socket.display()
+        );
         return ExitCode::FAILURE;
     }
 
@@ -116,17 +119,17 @@ pub fn run(args: Vec<String>) -> ExitCode {
                 let mut byte = [0u8; 1];
                 let _ = std::io::Read::read(&mut woken, &mut byte);
                 let _ = std::fs::remove_file(&socket);
-                eprintln!("prova broker: stopped by signal; {} removed", socket.display());
+                prova_core::errln!("prova broker: stopped by signal; {} removed", socket.display());
                 std::process::exit(0);
             });
         }
-        Err(e) => eprintln!("prova broker: a stop signal will end this broker without its teardown ({e})"),
+        Err(e) => prova_core::errln!("prova broker: a stop signal will end this broker without its teardown ({e})"),
     }
 
     let listener = match UnixListener::bind(&socket) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("prova broker: cannot bind {}: {e}", socket.display());
+            prova_core::errln!("prova broker: cannot bind {}: {e}", socket.display());
             return ExitCode::FAILURE;
         }
     };
@@ -143,9 +146,9 @@ pub fn run(args: Vec<String>) -> ExitCode {
     }
 
     let state = Arc::new(Broker::new(offers));
-    println!("prova broker: listening on unix://{}", socket.display());
+    prova_core::outln!("prova broker: listening on unix://{}", socket.display());
     // The parent that spawned us may be scraping for readiness.
-    let _ = std::io::stdout().flush();
+    let _ = prova_core::console::stdout().flush();
 
     for conn in listener.incoming() {
         match conn {
@@ -154,7 +157,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
                 std::thread::spawn(move || serve(stream, state));
             }
             Err(e) => {
-                eprintln!("prova broker: accept failed: {e}");
+                prova_core::errln!("prova broker: accept failed: {e}");
                 return ExitCode::FAILURE;
             }
         }
@@ -163,7 +166,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
 }
 
 fn usage(problem: &str) -> ExitCode {
-    eprintln!("prova broker: {problem} (see `prova broker --help`)");
+    prova_core::errln!("prova broker: {problem} (see `prova broker --help`)");
     ExitCode::FAILURE
 }
 

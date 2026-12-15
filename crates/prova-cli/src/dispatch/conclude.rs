@@ -68,7 +68,7 @@ pub(super) fn conclude_run(
         let published = accounts.reports.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !published.is_empty() {
             let names = published.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ");
-            println!("reports: {names} — read with `prova reports <name>`");
+            prova_core::outln!("reports: {names} — read with `prova reports <name>`");
         }
     }
 
@@ -99,7 +99,7 @@ pub(super) fn conclude_run(
         let bound =
             accounts.attached.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|n| n == want);
         if !bound {
-            eprintln!(
+            prova_core::errln!(
                 "prova: --topology {want:?}: the suite never declared it (prova.topology({want:?}, …)) — nothing ran against the held instance"
             );
             return crate::exit::config();
@@ -114,7 +114,7 @@ pub(super) fn conclude_run(
             Some(h) => {
                 prova_core::baselines::update(&h.dir, &measurements, selection).print();
             }
-            None => eprintln!("prova: --update-baseline: no project home; nothing to write"),
+            None => prova_core::errln!("prova: --update-baseline: no project home; nothing to write"),
         }
     }
 
@@ -151,7 +151,7 @@ pub(super) fn conclude_run(
     let heeded_due = reminders.iter().filter(|e| e.is_due() && effective_heed.heeds(e)).count();
     if heeded_due > 0 {
         let plural = if heeded_due == 1 { "" } else { "s" };
-        eprintln!(
+        prova_core::errln!(
             "prova: {heeded_due} heeded reminder{plural} due — this context heeds the \
              attention account (heed / --heed); see `prova reminders`"
         );
@@ -165,11 +165,12 @@ pub(super) fn conclude_run(
     // composition.
     if let Some(budget) = env.budget {
         if summary.duration > budget {
-            eprintln!(
+            prova_core::errln!(
                 "prova: lane over budget — the suite ran {:.1?} against a {:.1?} budget \
                  (`budget` in the manifest). A heavy proof in the wrong lane? Switches gate the \
                  heavy legs (`prova learn switches`), and a conduct belongs behind one.",
-                summary.duration, budget
+                summary.duration,
+                budget
             );
             return ExitCode::FAILURE;
         }
@@ -191,12 +192,12 @@ fn verdict_exit(
         crate::flakes::exit_for(summary.flaky, cli.flakes_warn.unwrap_or(false))
     } else if let Some(causes) = infra.filter(|_| !orphan_red) {
         let n = causes.len();
-        eprintln!(
+        prova_core::errln!(
             "prova: infra: rerun. {n} failure{} the host caused, none the change's (exit 2):",
             if n == 1 { "" } else { "s" }
         );
         for (path, cause) in causes {
-            eprintln!("  {path}: {cause}");
+            prova_core::errln!("  {path}: {cause}");
         }
         crate::exit::host()
     } else {
@@ -229,7 +230,7 @@ fn infra_only(
 /// gate (Herald) reads as "try again later", never a bounce.
 fn not_now() -> Option<ExitCode> {
     prova_core::admission_refused().then(|| {
-        eprintln!(
+        prova_core::errln!(
             "prova: not now — horai refused a build admission (exit {}); this run has no verdict",
             prova_core::HORAI_NOT_NOW
         );

@@ -247,7 +247,7 @@ pub fn store(home: &Option<Home>, record: &Record, also: Option<&Path>, clock: &
         if let Err(e) = std::fs::write(dest, &text) {
             // The var/ copy is a byproduct; an explicitly requested one is an instruction, and
             // silently not honoring it would be its own small lie.
-            eprintln!("prova: --record: could not write {}: {e}", dest.display());
+            prova_core::errln!("prova: --record: could not write {}: {e}", dest.display());
         }
     }
 }
@@ -376,7 +376,7 @@ pub(crate) fn show_subcommand(args: Vec<String>) -> std::process::ExitCode {
     while let Some(arg) = it.next() {
         let slot = match arg.as_str() {
             "-h" | "--help" => {
-                println!("usage: prova run show <run-id> --format json [--manifest PATH]");
+                prova_core::outln!("usage: prova run show <run-id> --format json [--manifest PATH]");
                 return std::process::ExitCode::SUCCESS;
             }
             "--format" => &mut format,
@@ -386,32 +386,32 @@ pub(crate) fn show_subcommand(args: Vec<String>) -> std::process::ExitCode {
                 continue;
             }
             other => {
-                eprintln!("prova run show: unexpected argument {other:?}");
+                prova_core::errln!("prova run show: unexpected argument {other:?}");
                 return crate::exit::config();
             }
         };
         match it.next() {
             Some(v) => *slot = Some(v),
             None => {
-                eprintln!("prova run show: {arg} needs a value");
+                prova_core::errln!("prova run show: {arg} needs a value");
                 return crate::exit::config();
             }
         }
     }
     let Some(id) = id else {
-        eprintln!("prova run show: name the run, `prova run show <run-id> --format json`");
+        prova_core::errln!("prova run show: name the run, `prova run show <run-id> --format json`");
         return crate::exit::config();
     };
     if format.as_deref().is_some_and(|f| f != "json") {
-        eprintln!("prova run show: --format json is the one format");
+        prova_core::errln!("prova run show: --format json is the one format");
         return crate::exit::config();
     }
     if !is_run_id(&id) {
-        eprintln!("prova run show: {id:?} isn't a prova run id (run-<ms>-<node>-<pid>, or run-<ms>-<pid>)");
+        prova_core::errln!("prova run show: {id:?} isn't a prova run id (run-<ms>-<node>-<pid>, or run-<ms>-<pid>)");
         return crate::exit::config();
     }
     if let Err(why) = var::check_env() {
-        eprintln!("prova: {why}");
+        prova_core::errln!("prova: {why}");
         return crate::exit::config();
     }
     let home = match crate::cmd_topo::resolve_home(manifest_path.as_deref()) {
@@ -421,7 +421,7 @@ pub(crate) fn show_subcommand(args: Vec<String>) -> std::process::ExitCode {
     let dir = var::path(&home);
     let state = var::store(&home);
     let Some((kind, key)) = find_run(&state, &id) else {
-        eprintln!("prova run show: no run {id} in {}", prova_core::emit_path(&dir));
+        prova_core::errln!("prova run show: no run {id} in {}", prova_core::emit_path(&dir));
         return crate::exit::config();
     };
     let path = state.path_of(kind, &key);
@@ -430,11 +430,11 @@ pub(crate) fn show_subcommand(args: Vec<String>) -> std::process::ExitCode {
     }) {
         Ok(r) => r,
         Err(why) => {
-            eprintln!("prova run show: {why}");
+            prova_core::errln!("prova run show: {why}");
             return crate::exit::config();
         }
     };
-    println!("{}", shown(&record, &path));
+    prova_core::outln!("{}", shown(&record, &path));
     std::process::ExitCode::SUCCESS
 }
 

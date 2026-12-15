@@ -378,19 +378,19 @@ pub fn teach_undeclared(names: &[String]) {
     if names.is_empty() {
         return;
     }
-    eprintln!();
-    eprintln!(
+    prova_core::errln!();
+    prova_core::errln!(
         "prova: {} undeclared {} probed on PATH ([capabilities] \"*\" = \"warn\"). Declare them:",
         names.len(),
         if names.len() == 1 { "capability was" } else { "capabilities were" }
     );
-    eprintln!();
-    eprintln!("    [capabilities]");
+    prova_core::errln!();
+    prova_core::errln!("    [capabilities]");
     for name in names {
-        eprintln!("    {name} = {{ command = {name:?} }}");
+        prova_core::errln!("    {name} = {{ command = {name:?} }}");
     }
-    eprintln!();
-    eprintln!("prova: then set \"*\" = \"error\" to close the vocabulary. (`prova learn capabilities`)");
+    prova_core::errln!();
+    prova_core::errln!("prova: then set \"*\" = \"error\" to close the vocabulary. (`prova learn capabilities`)");
 }
 
 #[cfg(test)]

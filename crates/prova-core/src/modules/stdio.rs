@@ -883,7 +883,8 @@ async fn interpose(
         Some(mut cmd) => {
             cmd.stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::inherit())
+                // The double's own server's diagnostics, live; the exchange itself is piped and recorded.
+                .stderr(crate::console::passthrough())
                 .kill_on_drop(true);
             Some(cmd.spawn()?)
         }

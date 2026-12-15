@@ -310,7 +310,7 @@ pub(super) fn parse_opts(t: &mlua::Table) -> mlua::Result<UnitOpts> {
             // per load, keep working until 1.0.
             static WARNED: std::sync::Once = std::sync::Once::new();
             WARNED.call_once(|| {
-                eprintln!(
+                crate::errln!(
                     "prova: `resources = {{ … }}` is deprecated — the option is `locks` (same \
                      grammar: prova.writes/reads/port; retires at 1.0)"
                 );

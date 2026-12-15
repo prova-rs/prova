@@ -273,7 +273,7 @@ impl Said {
     /// Keep `line`, and print it unless `quiet` (said already, by another store in this process).
     fn say(&self, line: String, quiet: bool) {
         if !quiet {
-            eprintln!("{line}");
+            crate::errln!("{line}");
         }
         if let Ok(mut lines) = self.0.lock() {
             lines.push(line);
@@ -704,7 +704,7 @@ impl ServiceStore {
         // service this record, never the run.
         if let Err(e) = self.files.put(Kind::Outbox, &id, &json) {
             if !SAID_UNOWED.swap(true, Ordering::Relaxed) {
-                eprintln!(
+                crate::errln!(
                     "prova: the state outbox {} could not be written ({e}): this run's {} record stays in its \
                      files and will not reach the state service {}",
                     self.files.location(Kind::Outbox),

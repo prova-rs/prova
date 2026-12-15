@@ -590,7 +590,7 @@ impl ScriptIoHandle for CapturingIoHandle {
                         // Headless never prompts, and the terminal driver treats a skipped
                         // overwrite prompt as a decline — preserve, with the decision visible.
                         ExistingFilePolicy::Prompt => {
-                            eprintln!(
+                            prova_core::errln!(
                                 "archetect: preserved existing {} (if_exists = Prompt; headless renders never prompt)",
                                 info.destination
                             );
@@ -621,7 +621,7 @@ impl ScriptIoHandle for CapturingIoHandle {
             // The archetype's user-facing output (`output.print`) — stdout, when forwarding is on.
             ScriptMessage::Print(m) => {
                 if self.forward_print {
-                    println!("{m}");
+                    prova_core::outln!("{m}");
                 }
                 lock(&self.printed).push(m);
             }
@@ -632,7 +632,7 @@ impl ScriptIoHandle for CapturingIoHandle {
             | ScriptMessage::Display(m) => {
                 let mut last = lock(&self.last_diag);
                 if last.as_deref() != Some(m.as_str()) {
-                    eprintln!("{m}");
+                    prova_core::errln!("{m}");
                     *last = Some(m);
                 }
             }

@@ -11,7 +11,7 @@ pub(crate) fn run_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> E
     let mut args = args.into_iter().peekable();
     match args.peek().map(String::as_str) {
         Some("-h") | Some("--help") => {
-            println!(
+            prova_core::outln!(
                 "usage: prova run [<lane>] [run options]\n\
                  \x20      prova run --list [--json]\n\
                  \x20      prova run show <run-id> --format json\n\n\
@@ -40,14 +40,14 @@ pub(crate) fn run_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> E
                 let home = match home::find(std::path::Path::new(".")) {
                     Ok(Some(h)) => h,
                     Ok(None) => {
-                        println!(
+                        prova_core::outln!(
                             "{}",
                             serde_json::json!({ "schema": 1, "manifest": null, "default": null, "profiles": [] })
                         );
                         return ExitCode::SUCCESS;
                     }
                     Err(e) => {
-                        eprintln!("prova: {e}");
+                        prova_core::errln!("prova: {e}");
                         return crate::exit::config();
                     }
                 };
@@ -60,7 +60,7 @@ pub(crate) fn run_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> E
                     .iter()
                     .map(|(name, p)| serde_json::json!({ "name": name, "about": lane_line(p) }))
                     .collect();
-                println!(
+                prova_core::outln!(
                     "{}",
                     serde_json::json!({
                         "schema": 1,
@@ -79,13 +79,13 @@ pub(crate) fn run_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> E
                 Ok(m) => m,
                 Err(code) => return code,
             };
-            println!("  {:<12}  the [run] table — what bare `prova` runs", "(default)");
+            prova_core::outln!("  {:<12}  the [run] table — what bare `prova` runs", "(default)");
             for (name, p) in &manifest.profiles {
-                println!("  {:<12}  {}", name, lane_line(p));
+                prova_core::outln!("  {:<12}  {}", name, lane_line(p));
             }
             if manifest.profiles.is_empty() {
-                println!();
-                println!("  No lanes declared — add [profiles.<name>] tables to prova.toml.");
+                prova_core::outln!();
+                prova_core::outln!("  No lanes declared — add [profiles.<name>] tables to prova.toml.");
             }
             ExitCode::SUCCESS
         }
@@ -266,7 +266,7 @@ fn provision_runner(home: &Home, runner: &crate::manifest::RunnerSection, force:
         match prova_core::locks::hold_timed(token, false, false, Some(&home.dir)) {
             Ok((handle, waited)) => {
                 if waited >= std::time::Duration::from_millis(400) {
-                    eprintln!(
+                    prova_core::errln!(
                         "prova: waited {:.1}s for lock {token:?} (held by another prova instance) \
                          before provisioning the subject",
                         waited.as_secs_f64()
@@ -274,7 +274,7 @@ fn provision_runner(home: &Home, runner: &crate::manifest::RunnerSection, force:
                 }
                 held.push(handle);
             }
-            Err(e) => eprintln!(
+            Err(e) => prova_core::errln!(
                 "prova: [runner] lock {token:?}: {e} — provisioning without the cross-instance \
                  hold (visible degradation, never silent)"
             ),
@@ -292,11 +292,7 @@ fn provision_runner(home: &Home, runner: &crate::manifest::RunnerSection, force:
     // The build writes to OUR stderr and reads no stdin: a run's stdout carries the report
     // (`--format json`), and inside `prova mcp` stdin and stdout ARE the JSON-RPC channel — a
     // line of build chatter there is a corrupt frame, a read is a stolen request.
-    let status = command
-        .current_dir(&home.dir)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::from(std::io::stderr()))
-        .status();
+    let status = build_status(&mut command, &home.dir);
     drop(held);
     match status {
         Ok(s) if s.success() => {
@@ -309,14 +305,14 @@ fn provision_runner(home: &Home, runner: &crate::manifest::RunnerSection, force:
             None
         }
         Ok(s) => {
-            eprintln!(
+            prova_core::errln!(
                 "prova: [runner] build failed ({s}) — the declared runner could not be \
                  provisioned; fix the build, or invoke a prova without this manifest"
             );
             Some(crate::exit::host())
         }
         Err(e) => {
-            eprintln!("prova: [runner] build could not start: {e}");
+            prova_core::errln!("prova: [runner] build could not start: {e}");
             Some(crate::exit::host())
         }
     }
@@ -332,7 +328,7 @@ pub(crate) fn declared_subject(home: &Home) -> Option<Result<crate::manifest::Ru
     // would put the conductor in the subject's seat — the installed binary judging the tree,
     // the exact footgun this section exists to kill.
     let Some(bin) = table.get("bin").and_then(|v| v.as_str()) else {
-        eprintln!(
+        prova_core::errln!(
             "prova: [runner] declares no readable `bin` — the subject cannot be resolved; fix \
              the manifest ([runner] bin = \"<home-relative path>\")"
         );
@@ -416,7 +412,7 @@ pub(crate) fn subject_bin(home: Option<&Home>) -> Option<std::path::PathBuf> {
 pub(crate) fn switches_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     for arg in &args {
         if arg == "-h" || arg == "--help" {
-            println!(
+            prova_core::outln!(
                 "usage: prova switches\n\n\
                  Lists every declared opt-in class (`switch = \"<class>\"` on a test, group, or\n\
                  suite.config): how many tests it gates, and who throws it — [run] (every run),\n\
@@ -450,7 +446,7 @@ pub(crate) fn locks_subcommand(args: Vec<String>) -> ExitCode {
     for arg in &args {
         match arg.as_str() {
             "-h" | "--help" => {
-                println!(
+                prova_core::outln!(
                     "usage: prova locks [--machine] [--all]\n\n\
                      Every lock token in scope, held or free, with who is holding it — the\n\
                      answer to \"what is my build queued behind?\" (`prova learn locks`).\n\n\
@@ -466,7 +462,7 @@ pub(crate) fn locks_subcommand(args: Vec<String>) -> ExitCode {
             "--machine" => machine = true,
             "--all" => all = true,
             other => {
-                eprintln!("prova: locks: unknown option {other:?} (see --help)");
+                prova_core::errln!("prova: locks: unknown option {other:?} (see --help)");
                 return crate::exit::config();
             }
         }
@@ -477,7 +473,7 @@ pub(crate) fn locks_subcommand(args: Vec<String>) -> ExitCode {
     let mut scopes: Vec<(&str, bool)> = Vec::new();
     if all || !machine {
         if project_dir.is_none() && !all && !machine {
-            eprintln!(
+            prova_core::errln!(
                 "prova: no prova.toml found walking up — package locks need a package \
                  (use --machine for the box-wide tokens)"
             );
@@ -499,7 +495,10 @@ pub(crate) fn locks_subcommand(args: Vec<String>) -> ExitCode {
             // even looking in the same place as the other process?", and a silent skip is how a
             // forked lock directory stays invisible
             // (docs/design/architecture.md#machine-lock-dir-follows-tmpdir).
-            println!("{label}  ({}) — no tokens", prova_core::locks::lock_dir(is_machine, project_dir).display());
+            prova_core::outln!(
+                "{label}  ({}) — no tokens",
+                prova_core::locks::lock_dir(is_machine, project_dir).display()
+            );
             any = true;
             continue;
         }
@@ -507,29 +506,34 @@ pub(crate) fn locks_subcommand(args: Vec<String>) -> ExitCode {
         // The directory once, not the path per row: every token below is `<token>.lock` inside
         // it, and that address is the contract — an external tool joins the house rule by
         // flocking a file here, so printing it is teaching, not decoration.
-        println!("{label}  ({})", prova_core::locks::lock_dir(is_machine, project_dir).display());
+        prova_core::outln!("{label}  ({})", prova_core::locks::lock_dir(is_machine, project_dir).display());
         for row in rows {
             let state = if row.held { "HELD" } else { "free" };
-            println!("  {state:<4}  {}", row.token);
+            prova_core::outln!("  {state:<4}  {}", row.token);
             for entry in &row.holders {
                 match entry {
                     prova_core::locks::holder::Entry::Live(h) => {
                         let mode = if h.shared { "reader" } else { "writer" };
                         let held_in = h.package.as_deref().map(|p| format!(" (in {p})"));
-                        println!("          {mode} pid {} — {}{}", h.pid, h.what, held_in.unwrap_or_default());
+                        prova_core::outln!(
+                            "          {mode} pid {} — {}{}",
+                            h.pid,
+                            h.what,
+                            held_in.unwrap_or_default()
+                        );
                     }
                     prova_core::locks::holder::Entry::Unreadable { pid, why } => {
-                        println!("          pid {pid} — record unreadable ({why})");
+                        prova_core::outln!("          pid {pid} — record unreadable ({why})");
                     }
                 }
             }
             if row.held && row.holders.is_empty() {
-                println!("          held by an unregistered holder (an external tool on the same file)");
+                prova_core::outln!("          held by an unregistered holder (an external tool on the same file)");
             }
         }
     }
     if !any {
-        println!("no lock tokens yet (a token's file appears the first time it is held)");
+        prova_core::outln!("no lock tokens yet (a token's file appears the first time it is held)");
     }
     ExitCode::SUCCESS
 }
@@ -542,7 +546,7 @@ type LockRequest = (String, bool, bool, prova_core::locks::WaitPolicy, Vec<Strin
 /// the exit code a usage error or a bad duration should produce.
 fn parse_lock_args(args: Vec<String>) -> Result<Option<LockRequest>, ExitCode> {
     let usage = || {
-        eprintln!(
+        prova_core::errln!(
             "usage: prova lock <token> [--reads] [--machine] [--wait-timeout <dur>] \
              -- <command> [args…]"
         );
@@ -556,7 +560,7 @@ fn parse_lock_args(args: Vec<String>) -> Result<Option<LockRequest>, ExitCode> {
     let command: Vec<String> = loop {
         match it.next().as_deref() {
             Some("-h") | Some("--help") => {
-                println!(
+                prova_core::outln!(
                     "usage: prova lock <token> [--reads] [--machine] [--wait-timeout <dur>] \
                      -- <command> [args…]\n\n\
                      Hold the package lock <token> while <command> runs — the same flock the\n\
@@ -578,7 +582,7 @@ fn parse_lock_args(args: Vec<String>) -> Result<Option<LockRequest>, ExitCode> {
             Some("--wait-timeout") => match it.next().as_deref().map(parse_wait_timeout) {
                 Some(Ok(bound)) => policy.bound = bound,
                 Some(Err(e)) => {
-                    eprintln!("prova: lock: --wait-timeout {e}");
+                    prova_core::errln!("prova: lock: --wait-timeout {e}");
                     return Err(crate::exit::config());
                 }
                 None => return usage(),
@@ -618,7 +622,7 @@ pub(crate) fn lock_subcommand(args: Vec<String>) -> ExitCode {
 
     let home = home::find(std::path::Path::new(".")).ok().flatten();
     if home.is_none() && !machine {
-        eprintln!(
+        prova_core::errln!(
             "prova: no prova.toml found walking up — a package lock needs a package \
              (use --machine for a box-wide token, or run inside a package)"
         );
@@ -636,9 +640,12 @@ pub(crate) fn lock_subcommand(args: Vec<String>) -> ExitCode {
         _ => {
             match prova_core::locks::lock_path(&token, machine, project_dir) {
                 Some(p) => {
-                    eprintln!("prova: waiting for lock {token:?} — {}", prova_core::locks::holder::describe_holders(&p))
+                    prova_core::errln!(
+                        "prova: waiting for lock {token:?} — {}",
+                        prova_core::locks::holder::describe_holders(&p)
+                    )
                 }
-                None => eprintln!("prova: waiting for lock {token:?}…"),
+                None => prova_core::errln!("prova: waiting for lock {token:?}…"),
             }
             let since = std::time::Instant::now();
             prova_core::locks::hold_with(&token, shared, machine, project_dir, &policy)
@@ -648,7 +655,7 @@ pub(crate) fn lock_subcommand(args: Vec<String>) -> ExitCode {
     let _held = match held {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("prova: lock {token:?}: {e}");
+            prova_core::errln!("prova: lock {token:?}: {e}");
             return crate::exit::host();
         }
     };
@@ -669,15 +676,30 @@ pub(crate) fn lock_subcommand(args: Vec<String>) -> ExitCode {
             // this wrapper is where an operator watches a queued build, and "done in 841.8s"
             // sends them to profile a command that ran for 190s.
             if let Some(said) = waited_said(&token, waited, ran_from.elapsed()) {
-                eprintln!("{said}");
+                prova_core::errln!("{said}");
             }
             ExitCode::from(status.code().unwrap_or(1) as u8)
         }
         Err(e) => {
-            eprintln!("prova: lock: cannot run {:?}: {e}", command[0]);
+            prova_core::errln!("prova: lock: cannot run {:?}: {e}", command[0]);
             crate::exit::host()
         }
     }
+}
+
+/// The project's own build, run with its stdout on prova's stderr. Its output is passed through as it is,
+/// unmasked: it is the project's build, run before any proof, and a pipe here would hold its live output
+/// (docs/design/gate-signals.md#console-is-redacted names this exception).
+#[allow(clippy::disallowed_methods, reason = "a child's stdout handed our stderr fd; the build is the project's own")]
+fn build_status(
+    command: &mut std::process::Command,
+    dir: &std::path::Path,
+) -> std::io::Result<std::process::ExitStatus> {
+    command
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::from(std::io::stderr()))
+        .status()
 }
 
 #[cfg(test)]

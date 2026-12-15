@@ -112,7 +112,7 @@ fn install_fixtures(lua: &Lua, prova: &Table, col: &SharedCollector) -> mlua::Re
                         )));
                     }
                     if scope == ScopeKind::Suite && c.singleton_suite {
-                        eprintln!(
+                        crate::errln!(
                             "prova: {}: fixture {name:?} is Scope.Suite in a file that is its \
                              own suite — no suite.lua groups this directory, so the scope \
                              behaves as Scope.File; add a suite.lua to share across the \
@@ -867,43 +867,76 @@ fn install_injection(lua: &Lua, config: &RunConfig) -> mlua::Result<()> {
     Ok(())
 }
 
-/// Under a machine report (`RunConfig::print_to_stderr`), a suite's `print` writes to stderr, as Lua's own does to stdout: its arguments through `tostring`, joined by tabs,
-/// then a newline (E, 2026-11-19). stdout is the report's alone. Under `--format json` it is one JSON event per line,
+/// A suite's own output, masked (docs/design/gate-signals.md#console-is-redacted): `print`, `io.write`, and the
+/// `io.stdout` and `io.stderr` handles write through [`crate::console`], each call's text masked before it is
+/// written. `print` keeps Lua's shape: its arguments through `tostring`, joined by tabs, then a newline.
+///
+/// Under a machine report (`to_stderr`, `RunConfig::print_to_stderr`), what would go to stdout goes to stderr
+/// instead (E, 2026-11-19): stdout is the report's alone. Under `--format json` it is one JSON event per line,
 /// and a suite's print there (substrate's "workspace conduct: …") made a strict reader refuse the whole verdict.
-fn install_print_to_stderr(lua: &Lua) -> mlua::Result<()> {
-    let print = lua.create_function(|lua, args: mlua::MultiValue| {
-        let tostring: mlua::Function = lua.globals().get("tostring")?;
-        let mut line = String::new();
-        for (i, v) in args.into_iter().enumerate() {
-            if i > 0 {
-                line.push('\t');
-            }
-            line.push_str(&tostring.call::<mlua::String>(v)?.to_string_lossy());
-        }
-        line.push('\n');
+/// A child a suite spawns never inherits stdout (shell pipes it), and one that would is refused by name
+/// (D m/19762): os.execute, and io.popen in a write mode (its "r" mode pipes the child's stdout to the suite).
+///
+/// The handles are stand-ins, not files: they `write`, `flush`, `setvbuf` and `close` (a no-op), and
+/// `io.output()` stays Lua's own, which only `io.write` reaches here.
+fn install_masked_output(lua: &Lua, to_stderr: bool) -> mlua::Result<()> {
+    let write = lua.create_function(move |_, (to_err, text): (bool, mlua::String)| {
         use std::io::Write as _;
-        let mut err = std::io::stderr().lock();
-        drop(err.write_all(line.as_bytes()));
-        drop(err.flush());
+        let text = text.to_string_lossy();
+        // A fresh writer per call: each call's text is masked whole, and written before this returns.
+        if to_err || to_stderr {
+            drop(crate::console::stderr().write_all(text.as_bytes()));
+        } else {
+            drop(crate::console::stdout().write_all(text.as_bytes()));
+        }
         Ok(())
     })?;
-    lua.globals().set("print", print)?;
-    // The rest of Lua's ways to stdout (D m/19352): io.write, io.stdout and the default output all go to stderr, so a
-    // suite's own bytes can never land in the report. A child a suite spawns never inherits stdout (shell pipes it).
-    // A child that would inherit stdout is refused by name (D m/19762): os.execute, and io.popen in a write mode
-    // (its "r" mode pipes the child's stdout to the suite, so it stays).
-    lua.load(
-        r#"io.output(io.stderr); io.stdout = io.stderr; io.write = function(...) return io.stderr:write(...) end
-local refuse = "under --format json or tap a child would write into the report: use prova's shell module (shell.run)"
-os.execute = function() error("os.execute: " .. refuse, 2) end
-local popen = io.popen
-io.popen = function(cmd, mode)
-  if mode ~= nil and not tostring(mode):find("^r") then error("io.popen in mode " .. tostring(mode) .. ": " .. refuse, 2) end
-  return popen(cmd, mode)
-end"#,
-    )
-    .set_name("=prova:stdout-to-stderr")
-    .exec()
+    let chunk: mlua::Function = lua
+        .load(
+            r##"local write, to_stderr = ...
+local real_stderr = io.stderr
+local function joined(sep, ...)
+  local n, parts = select("#", ...), {}
+  for i = 1, n do parts[i] = tostring((select(i, ...))) end
+  return table.concat(parts, sep)
+end
+local function handle(to_err, name)
+  local h = {}
+  function h:write(...)
+    for i = 1, select("#", ...) do
+      local v = select(i, ...)
+      if type(v) ~= "string" and type(v) ~= "number" then
+        error("bad argument #" .. i .. " to 'write' (string expected, got " .. type(v) .. ")", 2)
+      end
+      write(to_err, tostring(v))
+    end
+    return self
+  end
+  function h:flush() return self end
+  function h:setvbuf() return true end
+  function h:close() return true end
+  function h:lines() error(name .. " is write-only", 2) end
+  function h:read() error(name .. " is write-only", 2) end
+  return setmetatable(h, { __tostring = function() return "file (" .. name .. ")" end, __name = "FILE*" })
+end
+print = function(...) write(false, joined("\t", ...) .. "\n") end
+io.stdout = handle(false, "stdout")
+io.stderr = handle(true, "stderr")
+io.write = function(...) return io.stdout:write(...) end
+if to_stderr then
+  io.output(real_stderr)
+  local refuse = "under --format json or tap a child would write into the report: use prova's shell module (shell.run)"
+  os.execute = function() error("os.execute: " .. refuse, 2) end
+  local popen = io.popen
+  io.popen = function(cmd, mode)
+    if mode ~= nil and not tostring(mode):find("^r") then error("io.popen in mode " .. tostring(mode) .. ": " .. refuse, 2) end
+    return popen(cmd, mode)
+  end
+end"##,
+        )
+        .set_name("=prova:masked-output")
+        .into_function()?;
+    chunk.call::<()>((write, to_stderr))
 }
 
 pub(super) fn build_lua(root_name: String, config: &RunConfig) -> mlua::Result<(Lua, SharedCollector)> {
@@ -915,9 +948,7 @@ pub(super) fn build_lua(root_name: String, config: &RunConfig) -> mlua::Result<(
         .collect();
     let lua = Lua::new();
     install_os_env(&lua)?;
-    if config.print_to_stderr {
-        install_print_to_stderr(&lua)?;
-    }
+    install_masked_output(&lua, config.print_to_stderr)?;
 
     let prova = lua.create_table()?;
     install_registration(&lua, &prova, &col)?;

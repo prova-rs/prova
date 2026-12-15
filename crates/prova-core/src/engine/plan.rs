@@ -480,7 +480,7 @@ pub(super) fn plan_input_reuse(
             Ok(d) => d,
             Err(why) => {
                 if said.insert(why.clone()) {
-                    eprintln!("prova: --reuse: {why}: its leaves execute, never carried");
+                    crate::errln!("prova: --reuse: {why}: its leaves execute, never carried");
                 }
                 continue;
             }

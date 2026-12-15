@@ -313,7 +313,7 @@ impl OutputReaders {
         };
         if tokio::time::timeout(READERS_WITHIN, ended).await.is_err() {
             let pid = pid.map_or_else(String::new, |pid| format!(" (pid {pid})"));
-            eprintln!(
+            crate::errln!(
                 "prova: a spawned process{pid} has ended, but something it started still holds its output open: what was \
                  read of it may be missing its end"
             );
@@ -1179,7 +1179,7 @@ fn note_refusal(cmd: &CommandSpec, code: i32) {
     if refused {
         NOT_NOW.store(true, std::sync::atomic::Ordering::SeqCst);
     } else if code == HORAI_NOT_NOW {
-        eprintln!("prova: exit 75 without a horai refusal: {cmd} failed");
+        crate::errln!("prova: exit 75 without a horai refusal: {cmd} failed");
     }
 }
 
@@ -1458,7 +1458,7 @@ mod double_spawn_tests {
     #[test]
     fn a_nextest_run_is_spawned_without_double_spawn_and_nothing_else_is() {
         if std::env::var_os(NEXTEST_DOUBLE_SPAWN).is_some() {
-            eprintln!("skipped: this host sets {NEXTEST_DOUBLE_SPAWN}, which wins by design");
+            crate::errln!("skipped: this host sets {NEXTEST_DOUBLE_SPAWN}, which wins by design");
             return;
         }
         assert_eq!(set("cargo nextest run --workspace --profile prova").as_deref(), Some("0"));

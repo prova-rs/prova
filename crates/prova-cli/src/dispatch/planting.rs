@@ -14,13 +14,13 @@ impl Cli {
             match v.parse::<usize>() {
                 Ok(n) if n >= 1 => {
                     if let Some(why) = crate::plant::runs_refused(n) {
-                        eprintln!("prova: --runs {why}");
+                        prova_core::errln!("prova: --runs {why}");
                         return Err(crate::exit::config());
                     }
                     self.runs = Some(n);
                 }
                 _ => {
-                    eprintln!("prova: --runs expects a positive integer, got {v:?}");
+                    prova_core::errln!("prova: --runs expects a positive integer, got {v:?}");
                     return Err(crate::exit::config());
                 }
             }
@@ -35,7 +35,7 @@ impl Cli {
     pub(super) fn plant_ask(&self) -> Result<Option<crate::plant::Ask>, ExitCode> {
         let Some(patch) = &self.patch else {
             if self.plant.is_none() && (self.runs.is_some() || !self.cases.is_empty()) {
-                eprintln!(
+                prova_core::errln!(
                     "prova: --runs and --case judge a plant — pass them with `prova tests falsify --patch <diff>`"
                 );
                 return Err(crate::exit::config());
@@ -43,11 +43,13 @@ impl Cli {
             return Ok(None);
         };
         if !self.falsify || self.plant.is_some() {
-            eprintln!("prova: --patch plants a defect for `prova tests falsify --patch <diff>`; it is not a run flag");
+            prova_core::errln!(
+                "prova: --patch plants a defect for `prova tests falsify --patch <diff>`; it is not a run flag"
+            );
             return Err(crate::exit::config());
         }
         if self.update_snapshots || self.update_baseline.is_some() {
-            eprintln!(
+            prova_core::errln!(
                 "prova: --patch restores the tree it found, so it takes no --update-snapshots or --update-baseline"
             );
             return Err(crate::exit::config());
@@ -68,7 +70,7 @@ fn hold_tree(cli: &Cli, home: Option<&Home>) -> Result<Option<crate::plant::Held
     }
     let start = home.map_or_else(|| PathBuf::from("."), |h| h.dir.clone());
     crate::plant::hold_for_run(&start).map(Some).map_err(|why| {
-        eprintln!("prova: {why}");
+        prova_core::errln!("prova: {why}");
         crate::exit::host()
     })
 }
@@ -87,7 +89,7 @@ pub(super) fn drive_plant(cli_args: Vec<String>, mut cli: Cli, ask: crate::plant
         Err(code) => return code,
     };
     let Some(home) = home else {
-        eprintln!("prova: --patch needs a package (a prova.toml) to record its runs in");
+        prova_core::errln!("prova: --patch needs a package (a prova.toml) to record its runs in");
         return crate::exit::config();
     };
     let roots: Vec<PathBuf> = env.env.resume_roots.iter().map(|r| home.dir.join(r)).collect();

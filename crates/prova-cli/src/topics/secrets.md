@@ -30,11 +30,13 @@ still resumes. A token-shaped value is masked even there.
 | Attachments (`t:attach`) | 0.30.32 |
 | `prova ps`, including connection-string passwords | after 0.30.32 |
 | Unsigned (`alg: none`) JWTs, in each of the above | after 0.30.32 |
+| The console: every report format, prova's own narration, and a suite's `print`, `io.write`, `io.stdout` and `io.stderr` | after 0.30.32 |
 
-**The console isn't masked yet.** What a run prints is not redacted: its report, a failure's
-message, `t:log` lines shown on failure, a slow `shell.run`'s command line, and anything a proof
-`print`s. In CI the console is the job log, which anyone who can read the repository can see.
-Masking it is planned, and this table will say from which version.
+**The console** is masked line by line, since in CI it is the job log. One line passes whole: an
+`::add-mask::<value>` command, so the runner registers the secret, not its mask. Not masked: what
+goes through `io.output()`'s own file handle, a secret split across two separate writes, and the
+live output of a child prova runs for itself (the project's build, cargo); a proof's own commands
+run through `shell.run`, which pipes them.
 
 ## What a package must still do itself
 

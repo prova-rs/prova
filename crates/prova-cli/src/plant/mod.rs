@@ -90,7 +90,7 @@ fn refused_by_journal(root: &Path) -> Option<String> {
     match journal::sweep(root) {
         Ok(journal::Found::Clear(restored)) => {
             for id in restored {
-                eprintln!("prova: restored plant {id} left by a dead run");
+                prova_core::errln!("prova: restored plant {id} left by a dead run");
             }
             None
         }
@@ -123,7 +123,7 @@ pub(crate) fn boot() -> Option<ExitCode> {
         return None;
     }
     let why = refused_by_journal(&root)?;
-    eprintln!("prova: {why}");
+    prova_core::errln!("prova: {why}");
     let args: Vec<String> = std::env::args().skip(1).collect();
     if reads_no_tree(&args) {
         return None;
@@ -176,7 +176,7 @@ impl Guard {
                             Ok(()) => format!("plant {id}: stopped by a signal; tree restored"),
                             Err(why) => format!("plant {id}: stopped by a signal; tree NOT restored: {why}"),
                         };
-                        eprintln!("prova: {line}");
+                        prova_core::errln!("prova: {line}");
                         job::note(&line, &[]);
                     }
                     job::end(130);
@@ -199,7 +199,7 @@ impl Drop for Guard {
     fn drop(&mut self) {
         self.done.store(true, Ordering::SeqCst);
         if let Err(why) = self.restore() {
-            eprintln!("prova: the plant's tree was NOT restored: {why}");
+            prova_core::errln!("prova: the plant's tree was NOT restored: {why}");
         }
     }
 }
@@ -239,7 +239,7 @@ struct Ready {
 }
 
 fn refuse(code: ExitCode, why: impl std::fmt::Display) -> ExitCode {
-    eprintln!("prova: --patch: {why}");
+    prova_core::errln!("prova: --patch: {why}");
     code
 }
 
@@ -321,7 +321,7 @@ fn plant_and_judge(
         let restored = guard.restore();
         return Err(refuse(crate::exit::host(), format!("{why} (tree restored: {restored:?})")));
     }
-    eprintln!("prova: plant {id}: {} file(s) planted; {} run(s) to judge", ready.changes.len(), ask.runs);
+    prova_core::errln!("prova: plant {id}: {} file(s) planted; {} run(s) to judge", ready.changes.len(), ask.runs);
     let plant = PlantRun {
         id: id.clone(),
         tree: planted_tree(&ready.clean, &ready.patch),
@@ -346,7 +346,7 @@ fn plant_and_judge(
 fn stamp_runs(home: &Home, id: &str, ready: &Ready, runs: Vec<stamp::Judged>, clean: &Record) {
     let stamp = stamp::of(id, journal::sha256_hex(&ready.patch), &ready.changes, &runs, clean);
     if let Err(why) = stamp::write(home, &ready.patch, &stamp, runs) {
-        eprintln!("prova: plant {id}: its runs are not stamped, so they are no evidence to a reader: {why}");
+        prova_core::errln!("prova: plant {id}: its runs are not stamped, so they are no evidence to a reader: {why}");
     }
 }
 
@@ -358,7 +358,7 @@ fn baseline(
     (ask, home, id, ready): (&Ask, &Home, &str, &Ready),
     clock: &prova_clock::Clock,
 ) -> Result<Ran, ExitCode> {
-    eprintln!("prova: plant {id}: running the selection on the clean tree first");
+    prova_core::errln!("prova: plant {id}: running the selection on the clean tree first");
     let args: Vec<String> = args.iter().filter(|a| *a != "--falsify").cloned().collect();
     let plant = PlantRun {
         id: id.into(),
@@ -443,13 +443,13 @@ fn finish(
                 Err(e) => format!("tree NOT restored: {e} (journal kept at {journal})"),
             };
             let line = format!("plant {id}: {why}; {tail}");
-            println!("{line}");
+            prova_core::outln!("{line}");
             job::note(&line, &[]);
             return if restored.is_ok() { no_verdict_code() } else { crate::exit::host() };
         }
     };
     let line = verdict::last_line(id, &verdicts, restored, journal);
-    println!("{line}");
+    prova_core::outln!("{line}");
     job::note(&line, &verdicts);
     if restored.is_err() {
         crate::exit::host()

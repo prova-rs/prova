@@ -26,12 +26,12 @@ pub(crate) fn flakes_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -
     let mut it = args.into_iter().peekable();
     match it.peek().map(String::as_str) {
         Some("-h" | "--help") => {
-            println!("{USAGE}");
+            prova_core::outln!("{USAGE}");
             ExitCode::SUCCESS
         }
         Some("classes") => {
             for (name, says) in FLAKE_CLASSES {
-                println!("{name:<17} {says}");
+                prova_core::outln!("{name:<17} {says}");
             }
             ExitCode::SUCCESS
         }
@@ -56,11 +56,11 @@ fn found_home() -> Result<home::Home, ExitCode> {
     match home::find(std::path::Path::new(".")) {
         Ok(Some(h)) => Ok(h),
         Ok(None) => {
-            eprintln!("prova: no prova.toml found: the flake ledger belongs to a package (`prova init`)");
+            prova_core::errln!("prova: no prova.toml found: the flake ledger belongs to a package (`prova init`)");
             Err(crate::exit::config())
         }
         Err(e) => {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             Err(crate::exit::config())
         }
     }
@@ -75,12 +75,12 @@ fn list(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
             "--class" => match it.next() {
                 Some(c) => class = Some(c),
                 None => {
-                    eprintln!("prova: flakes: --class needs a class (`prova flakes classes`, or `unclassed`)");
+                    prova_core::errln!("prova: flakes: --class needs a class (`prova flakes classes`, or `unclassed`)");
                     return crate::exit::config();
                 }
             },
             other => {
-                eprintln!("prova: flakes: unknown argument {other:?}\n\n{USAGE}");
+                prova_core::errln!("prova: flakes: unknown argument {other:?}\n\n{USAGE}");
                 return crate::exit::config();
             }
         }
@@ -92,7 +92,7 @@ fn list(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     let ledger = match ledger_of(&home, clock) {
         Ok(l) => l,
         Err(why) => {
-            eprintln!("prova: flakes: {why}");
+            prova_core::errln!("prova: flakes: {why}");
             return crate::exit::config();
         }
     };
@@ -107,7 +107,7 @@ fn list(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
         .collect();
     if shown.is_empty() {
         let scope = class.map_or(String::new(), |c| format!(" of class {c}"));
-        println!("no flakes{scope} in this package's ledger");
+        prova_core::outln!("no flakes{scope} in this package's ledger");
         return ExitCode::SUCCESS;
     }
     for e in shown {
@@ -118,12 +118,18 @@ fn list(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
                 "first_failure": e.first_failure, "source": e.source, "tree": e.tree,
                 "class": named.map(|k| &k.class), "why": named.map(|k| &k.why),
             });
-            println!("{line}");
+            prova_core::outln!("{line}");
         } else {
             let class = named.map_or("unclassed".to_owned(), |k| format!("{} ({})", k.class, k.why));
-            println!("{}  {}  failed in {}, passed in {}  [{class}]", e.at, e.test, e.failed_run, e.passed_run);
+            prova_core::outln!(
+                "{}  {}  failed in {}, passed in {}  [{class}]",
+                e.at,
+                e.test,
+                e.failed_run,
+                e.passed_run
+            );
             if let Some(first) = &e.first_failure {
-                println!("      {first}");
+                prova_core::outln!("      {first}");
             }
         }
     }
@@ -142,7 +148,7 @@ fn classify(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
         }
     }
     let [test, failed_run, class] = positional.as_slice() else {
-        eprintln!("prova: flakes class: needs <test> <failed-run> <class> --why \"…\"\n\n{USAGE}");
+        prova_core::errln!("prova: flakes class: needs <test> <failed-run> <class> --why \"…\"\n\n{USAGE}");
         return crate::exit::config();
     };
     let home = match found_home() {
@@ -152,7 +158,7 @@ fn classify(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     let ledger = match ledger_of(&home, clock) {
         Ok(l) => l,
         Err(why) => {
-            eprintln!("prova: flakes class: {why}");
+            prova_core::errln!("prova: flakes class: {why}");
             return crate::exit::config();
         }
     };
@@ -161,18 +167,18 @@ fn classify(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
         match prova_core::ledger::classify(&ledger, test, failed_run, class, why.as_deref().unwrap_or(""), &at) {
             Ok(c) => c,
             Err(refused) => {
-                eprintln!("prova: flakes class: refused: {refused}");
+                prova_core::errln!("prova: flakes class: refused: {refused}");
                 return crate::exit::config();
             }
         };
     let store = crate::var::state(&home, clock);
     if let Err(e) = prova_core::ledger::append_classed(store.as_ref(), &classed) {
-        eprintln!(
+        prova_core::errln!(
             "prova: flakes class: the flake ledger {} could not be written ({e})",
             store.location(prova_core::StateKind::Flakes)
         );
         return crate::exit::config();
     }
-    println!("{test} failed in {failed_run}: class {class}");
+    prova_core::outln!("{test} failed in {failed_run}: class {class}");
     ExitCode::SUCCESS
 }

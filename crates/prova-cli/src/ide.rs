@@ -36,7 +36,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Some(other) => {
-            eprintln!("prova ide: unknown subcommand {other:?} (expected: setup)");
+            prova_core::errln!("prova ide: unknown subcommand {other:?} (expected: setup)");
             return crate::exit::config();
         }
     }
@@ -49,7 +49,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
                 match Manage::parse(Some(v.as_str())) {
                     Ok(m) => manage = m,
                     Err(e) => {
-                        eprintln!("prova ide setup: {e}");
+                        prova_core::errln!("prova ide setup: {e}");
                         return crate::exit::config();
                     }
                 }
@@ -59,7 +59,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             other => {
-                eprintln!("prova ide setup: unknown option {other:?}");
+                prova_core::errln!("prova ide setup: unknown option {other:?}");
                 return crate::exit::config();
             }
         }
@@ -68,11 +68,13 @@ pub fn run(args: Vec<String>) -> ExitCode {
     let home = match home::find(std::path::Path::new(".")) {
         Ok(Some(h)) => h,
         Ok(None) => {
-            eprintln!("prova ide setup: no prova.toml found in this directory or any parent — run `prova init` first");
+            prova_core::errln!(
+                "prova ide setup: no prova.toml found in this directory or any parent — run `prova init` first"
+            );
             return crate::exit::config();
         }
         Err(e) => {
-            eprintln!("prova ide setup: {e}");
+            prova_core::errln!("prova ide setup: {e}");
             return crate::exit::config();
         }
     };
@@ -80,7 +82,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
     let layout = match XdgSystemLayout::new() {
         Ok(l) => l,
         Err(err) => {
-            eprintln!("prova ide setup: cannot locate cache directory: {err}");
+            prova_core::errln!("prova ide setup: cannot locate cache directory: {err}");
             return crate::exit::host();
         }
     };
@@ -88,7 +90,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
     match wire(&home, manage, &layout) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("prova ide setup: {err}");
+            prova_core::errln!("prova ide setup: {err}");
             crate::exit::host()
         }
     }
@@ -100,9 +102,9 @@ pub fn run(args: Vec<String>) -> ExitCode {
 /// resolves it (the run path already syncs annotations).
 pub fn wire(home: &Home, manage: Manage, layout: &dyn SystemLayout) -> Result<(), String> {
     let outcome = annotations::setup(home, &Default::default(), manage, layout, crate::PROVA_VERSION)?;
-    println!("prova: core IDE annotations at {}", outcome.core_dir.display());
+    prova_core::outln!("prova: core IDE annotations at {}", outcome.core_dir.display());
     if outcome.luarc_created {
-        println!("prova: wrote .luarc.json — open this project in your editor for completion");
+        prova_core::outln!("prova: wrote .luarc.json — open this project in your editor for completion");
         // The pointer holds absolute, machine-local paths, so it is not shareable and should not be
         // committed. prova won't edit the user's .gitignore — it says so once, here.
         //
@@ -111,23 +113,23 @@ pub fn wire(home: &Home, manage: Manage, layout: &dyn SystemLayout) -> Result<()
         // that is already done is the kind of small wrongness that makes a tool feel careless, and
         // on a fresh `prova init` it was the only inaccurate line in the output.
         if !luarc_already_ignored(&home.dir) {
-            println!("prova: note — .luarc.json holds machine-local paths; add it to .gitignore");
+            prova_core::outln!("prova: note — .luarc.json holds machine-local paths; add it to .gitignore");
         }
     } else if outcome.luarc_updated {
-        println!("prova: merged prova's annotation entries into .luarc.json");
+        prova_core::outln!("prova: merged prova's annotation entries into .luarc.json");
     }
     if outcome.luarc_hint {
-        println!(
+        prova_core::outln!(
             "prova: .luarc.json is not plain JSON — merge skipped; add prova's entries by hand, \
              or set [luals] manage = \"never\""
         );
     }
-    println!("prova: plugin annotations are linked automatically as you declare them and run `prova`");
+    prova_core::outln!("prova: plugin annotations are linked automatically as you declare them and run `prova`");
     Ok(())
 }
 
 fn print_help() {
-    println!(
+    prova_core::outln!(
         "usage: prova ide setup [--manage auto|always|never]\n\
          \n\
          install the shared LuaLS core stubs and create/merge this project's .luarc.json so the\n\
