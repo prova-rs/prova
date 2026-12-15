@@ -335,12 +335,17 @@ fn load_archetypes(reg: &RegistryRef, dir: &Path, warnings: &mut Vec<String>) ->
 
 /// Every archetype the configured registries serve, sorted by (name, registry). Warnings are
 /// returned rather than printed so the caller decides whether this is a listing or a lookup.
-pub fn archetypes(layout: &dyn SystemLayout, warnings: &mut Vec<String>) -> Result<Vec<ArchetypeEntry>, String> {
-    let git_opts = GitFetchOptions::default();
+/// `git_opts` is the caller's: `prova init` passes its own -U and --offline, and checks the remote
+/// on every render (registry.md#update-flag-means-cached-assets).
+pub fn archetypes(
+    layout: &dyn SystemLayout,
+    git_opts: &GitFetchOptions,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<ArchetypeEntry>, String> {
     let mut out = Vec::new();
     let mut errors = Vec::new();
     for reg in &configured(layout)? {
-        match registry_dir(reg, layout, &git_opts) {
+        match registry_dir(reg, layout, git_opts) {
             Ok((dir, _lease)) => out.extend(load_archetypes(reg, &dir, warnings)),
             Err(e) => errors.push(e),
         }
@@ -359,9 +364,10 @@ pub fn archetypes(layout: &dyn SystemLayout, warnings: &mut Vec<String>) -> Resu
 pub fn lookup_archetype(
     key: &str,
     layout: &dyn SystemLayout,
+    git_opts: &GitFetchOptions,
     warnings: &mut Vec<String>,
 ) -> Result<Option<ArchetypeEntry>, String> {
-    let all = archetypes(layout, warnings)?;
+    let all = archetypes(layout, git_opts, warnings)?;
     let hits: Vec<ArchetypeEntry> = all.into_iter().filter(|a| a.name == key).collect();
     if hits.len() > 1 {
         let names = hits.iter().map(|a| a.registry.clone()).collect::<Vec<_>>().join(", ");

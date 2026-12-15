@@ -83,7 +83,7 @@ struct InitCli {
     headless: bool,
     defaults: bool,
     // Freshness knobs, matching `prova` (run) and `archetect`: `--offline` forbids the network,
-    // `-U` distrusts the archetype cache and re-probes the source (one -U meaning everywhere:
+    // `-U` distrusts the registry index and the archetype cache and re-probes both (one -U meaning everywhere:
     // refresh cached assets — registry.md#update-flag-means-cached-assets).
     offline: bool,
     update: bool,
@@ -145,9 +145,11 @@ fn parse_args(args: Vec<String>) -> Result<InitCli, ExitCode> {
                      prompt is an error); --defaults takes each prompt's default; --no-ide skips\n\
                      IDE wiring.\n\
                      \n\
-                     --offline uses only what is already cached, never the network;\n\
-                     -U/--update distrusts the archetype cache and re-probes the source — the\n\
-                     cure when a moved tag (the floating-major `v1` convention) renders stale."
+                     A render asks the registry for its newest entry every time, so a release\n\
+                     registered since the last render renders now. --offline uses only what is\n\
+                     already cached, the registry index and the archetype, never the network;\n\
+                     -U/--update distrusts both caches and re-probes the source — the cure when\n\
+                     a moved tag (the floating-major `v1` convention) renders stale."
                 );
                 return Err(ExitCode::SUCCESS);
             }
@@ -226,8 +228,16 @@ fn resolve_entry(
         Some(k) => k,
         None => select_key(&catalog)?,
     };
+    // The registry index is a cached asset this render touches, so -U and --offline reach it as they
+    // reach the archetype. A render is rare and by hand, so it checks the remote every time (one
+    // ls-remote) instead of trusting a day-old index: a release registered an hour ago renders now.
+    let git_opts = crate::packages::GitFetchOptions {
+        force: cli.update,
+        offline: cli.offline,
+        interval: std::time::Duration::ZERO,
+    };
     let mut warnings = Vec::new();
-    let entry = match crate::catalog::resolve(&catalog, &key, sys_layout, &mut warnings) {
+    let entry = match crate::catalog::resolve(&catalog, &key, sys_layout, &git_opts, &mut warnings) {
         Ok(e) => e,
         Err(err) => {
             for w in &warnings {

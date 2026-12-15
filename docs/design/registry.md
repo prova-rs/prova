@@ -233,7 +233,8 @@ Exactly the package rules, reused verbatim — a registry is just another mutabl
 - Fetched through `archetect-git-cache` into `~/.cache/prova`, default-branch (mutable) pin.
 - Refresh is TTL-gated by `[updates] interval` (default 1 day); past the interval a cheap
   `git ls-remote` hash check decides whether to pull. `-U`/`--update` forces; `--offline` serves
-  the cache and never touches the network.
+  the cache and never touches the network. `prova init` takes no TTL: it makes the hash check on
+  every render (see update-flag-means-cached-assets below).
 - Entries are parsed on demand and held in memory for the invocation. No secondary index, no
   local database — the git checkout *is* the cache.
 
@@ -320,9 +321,13 @@ Contents: write). Remaining: the MCP mirror of the verbs, and item 6 (update erg
 <!-- claim: update-flag-means-cached-assets recorded=2026-08-12 -->
 One spelling, one meaning: **-U refreshes the cached assets the invocation touches, everywhere,
 and nothing else.** On a run it forces the git package sources past their freshness gates; on
-the registry verbs it re-fetches the registry cache; on `prova init` it distrusts the archetype
-checkout and re-probes the source (archetect `Configuration::with_force_update`, pinned at
-v3.4.3 where it shipped). The [runner] provision force-rebuild moved OFF -U to its own spelling
+the registry verbs it re-fetches the registry cache; on `prova init` it re-fetches the registry
+index and distrusts the archetype checkout, re-probing its source (archetect
+`Configuration::with_force_update`, pinned at v3.4.3 where it shipped). `--offline` is its mirror
+on every door: on `prova init` both the index and the archetype come from the cache, and nothing
+reaches the network. A render is rare and by hand, so `prova init` doesn't trust the index's
+`[updates] interval`: it checks the remote every time (one `ls-remote`), and a release registered
+since the last render renders now, with no flag. The [runner] provision force-rebuild moved OFF -U to its own spelling
 (manifest.md#provision-refresh-respelling): a provision is a build product of the working tree,
 not a cached remote asset, and the flag that means "distrust your caches" never also means
 "rebuild my subject".
