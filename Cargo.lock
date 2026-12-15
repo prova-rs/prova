@@ -3054,6 +3054,9 @@ dependencies = [
 [[package]]
 name = "prova-clock"
 version = "0.30.32"
+dependencies = [
+ "tokio",
+]
 
 [[package]]
 name = "prova-core"

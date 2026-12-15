@@ -14,6 +14,11 @@ impl Mono {
         Mono(offset)
     }
 
+    /// How far this is past the clock's own origin.
+    pub(crate) fn offset(self) -> Duration {
+        self.0
+    }
+
     /// How long after `earlier` this is, or zero if it isn't after it.
     pub fn saturating_since(self, earlier: Mono) -> Duration {
         self.0.saturating_sub(earlier.0)
