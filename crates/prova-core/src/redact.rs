@@ -74,7 +74,9 @@ fn shapes() -> &'static [(Regex, &'static str)] {
             (r"\bsk-ant-[A-Za-z0-9_-]{20,}", "anthropic-key"),
             (r"\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}", "api-key"),
             (r"\bAIza[A-Za-z0-9_-]{35}\b", "google-api-key"),
-            (r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b", "jwt"),
+            // Signed or not: an unsigned (`alg: none`) token ends at its second dot, and its claims are
+            // what a reader would take, so the signature is optional here.
+            (r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.(?:[A-Za-z0-9_-]{8,}\b)?", "jwt"),
         ]
         .into_iter()
         // A fixed pattern always compiles (the unit tests exercise each); one that didn't would only
@@ -318,6 +320,8 @@ mod tests {
         assert_eq!(r.apply("AKIAABCDEFGHIJKLMNOP"), "[redacted:aws-access-key-id]");
         assert_eq!(r.apply("xoxb-1234567890-abc"), "[redacted:slack-token]");
         assert_eq!(r.apply("eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl"), "[redacted:jwt]");
+        assert_eq!(r.apply("t=eyJhbGciOiJub25lIn0.eyJzdWIiOiIx. ok"), "t=[redacted:jwt] ok", "unsigned, alg none");
+        assert_eq!(r.apply("eyJhbGciOiJub25lIn0.eyJzdWIiOiIx."), "[redacted:jwt]", "unsigned, at the end");
         let pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----";
         assert_eq!(r.apply(pem), "[redacted:private-key]");
         assert_eq!(r.apply("ghp_short"), "ghp_short", "too short to be a token");

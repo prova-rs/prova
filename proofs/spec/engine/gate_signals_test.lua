@@ -219,6 +219,25 @@ prova.test("leaks", function(t) t:expect(os.getenv("DEPLOY_TOKEN") .. " %s " .. 
   t:expect(record(root).failures["a_test › leaks"].line, "the record still parses"):equals(1)
 end)
 
+prova.test("an unsigned JWT a failing proof printed is masked like a signed one", {
+  covers = "docs/design/gate-signals.md#artifacts-are-redacted",
+}, function(t)
+  -- alg none: header {"alg":"none"}, claims {"sub":"deploy-bot"}, and an empty signature.
+  local unsigned = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJkZXBsb3ktYm90In0."
+  local root = project(t, string.format([[
+prova.test("leaks", function(t) t:expect("token %s here"):equals("x") end)
+]], unsigned))
+  local junit = root .. "/out.xml"
+  local r = shell.run({ prova.bin, "--junit", junit }, { cwd = root, timeout = "120s", merge_stderr = true,
+    env = { GITHUB_EVENT_NAME = "", GITHUB_SHA = "" } })
+  t:expect(r.code, r.stdout):equals(1)
+  for _, path in ipairs({ root .. "/.prova/var/last-run.json", junit }) do
+    local text = fs.read(path)
+    t:expect(text, path):never():contains("eyJzdWIiOiJkZXBsb3ktYm90In0")
+    t:expect(text, path):contains("[redacted:jwt]")
+  end
+end)
+
 prova.test("redaction spares what a record is joined on, and the record still resumes", {
   requires = { "git" },
   covers = "docs/design/gate-signals.md#artifacts-are-redacted",
@@ -345,4 +364,17 @@ prova.test("a deputed case that says the disk was full is the host's too, unless
   -- A case that never ran beside one that met a full disk: the host's both, and no one kind claims the other.
   local _, mixed = adopting(t, case("writes", full) .. case("gone", '<error type="execution failure" message="no such file"/>'))
   t:expect(mixed.infra_kind, mixed.message):equals("never-ran")
+end)
+
+prova.test("learn secrets says what is masked, where, since when, and what a package still owes", {
+  covers = "docs/design/gate-signals.md#masking-is-taught",
+}, function(t)
+  local r = shell.run({ prova.bin, "learn", "secrets" }, { merge_stderr = true })
+  t:expect(r.code, r.stdout):equals(0)
+  for _, said in ipairs({ "[redacted:", "0.30.25", "run record", "JUnit", "attachments", "unsigned",
+    "console isn't masked", "argv", "::add-mask::" }) do
+    t:expect(r.stdout:lower(), said):contains(said:lower())
+  end
+  t:expect(shell.run({ prova.bin, "learn", "masking" }, { merge_stderr = true }).stdout, "an alias resolves")
+    :contains("what prova masks")
 end)
