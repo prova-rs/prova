@@ -283,7 +283,7 @@ const VERBS: &[Verb] = &[
     },
     Verb {
         name: "ps",
-        help: "  prova ps                  list running topologies",
+        help: "  prova ps [--json]         list running topologies: endpoints and their values' plain fields",
         run: ps_subcommand,
     },
     Verb {
