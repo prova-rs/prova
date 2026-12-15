@@ -236,7 +236,7 @@ async fn drive_bounded(
         bounds((state.timeout_cap, item.timeout, item.idle_timeout), (falsify_judges(item, state), state.planted));
 
     let leaf = qualify_leaf_path(&item.path, state.file_paths.get(item.file).map(std::path::PathBuf::as_path));
-    let call = super::row_bound::within(wall, leaf, call);
+    let call = super::row_bound::within(wall, leaf, &state.clock, call);
     if wall.is_none() && idle.is_none() {
         return Ok(call.await);
     }
@@ -388,7 +388,7 @@ pub(super) async fn run_one(
     };
 
     let file = state.file_path_str(item.file);
-    let start = Instant::now();
+    let start = state.clock.now_mono();
 
     let falsifier_error = run_falsifier(item, state, &ctx_ud).await;
 
@@ -405,7 +405,8 @@ pub(super) async fn run_one(
             // cleanup is most likely to raise, so its errors are reported rather than dropped.
             let errors = teardown_scope(&test_scope).await;
             let message = exceeded.message(falsify_judges(item, state));
-            let mut out = vec![failed_early(item, file.clone(), message, start.elapsed(), &run)];
+            let mut out =
+                vec![failed_early(item, file.clone(), message, state.clock.now_mono().saturating_since(start), &run)];
             out.extend(teardown_results(&item.path, errors, file.as_deref(), item.line));
             // RETURNED HERE, never falling through to `invert_for_falsify`
             // (docs/design/lifecycle.md#falsify-bounds-a-hanging-mutant). Under falsify a red body
@@ -416,7 +417,7 @@ pub(super) async fn run_one(
             return out;
         }
     };
-    let duration = start.elapsed();
+    let duration = state.clock.now_mono().saturating_since(start);
 
     let (outcome, message, assertions, advice) = {
         let r = lock(&run);

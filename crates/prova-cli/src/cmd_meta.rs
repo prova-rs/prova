@@ -88,7 +88,7 @@ pub(crate) fn package_subcommand(args: Vec<String>) -> ExitCode {
 /// Parsed raw — never `resolve_from_manifest`, whose `must_run` gate would FAIL on exactly the unmet
 /// guarantee this report exists to show. `caps` is replaced with the project's own vocabulary, so
 /// every row below probes with the factory a run would use.
-fn package_capability_refs(caps: &mut prova_core::Capabilities) -> Vec<(String, String)> {
+fn package_capability_refs(caps: &mut prova_core::Capabilities, clock: &prova_clock::Clock) -> Vec<(String, String)> {
     let mut package: Vec<(String, String)> = Vec::new();
     let Some(home) = home::find(std::path::Path::new(".")).ok().flatten() else {
         return package;
@@ -114,7 +114,7 @@ fn package_capability_refs(caps: &mut prova_core::Capabilities) -> Vec<(String, 
     }
     // The declared vocabulary, from the one resolver the MCP tool also calls — so the two surfaces
     // cannot disagree about what a name means here.
-    let (vocabulary, origins) = crate::capabilities::project_vocabulary(&home, &m);
+    let (vocabulary, origins) = crate::capabilities::project_vocabulary(&home, &m, clock);
     package.extend(origins);
     *caps = vocabulary;
     package
@@ -126,9 +126,9 @@ fn package_capability_refs(caps: &mut prova_core::Capabilities) -> Vec<(String, 
 /// This closes a real diagnostic gap. An unmet capability used to report only `"foo" is
 /// unavailable`, and a wrong-version skip only the numbers — with no way to see which command
 /// produced them. The version came from somewhere, and "somewhere" was unprintable.
-fn explain_capability(name: &str) -> ExitCode {
+fn explain_capability(name: &str, clock: &prova_clock::Clock) -> ExitCode {
     let mut caps = prova_core::Capabilities::default();
-    let _ = package_capability_refs(&mut caps);
+    let _ = package_capability_refs(&mut caps, clock);
     let e = caps.explain(name);
     // One column width for every row, wide enough for the longest label the explanation can carry —
     // a ragged report is harder to scan than a wide one.
@@ -148,7 +148,7 @@ fn explain_capability(name: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-pub(crate) fn capabilities_subcommand(args: Vec<String>) -> ExitCode {
+pub(crate) fn capabilities_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!(
             "usage: prova capabilities [<name>]\n\n\
@@ -178,7 +178,7 @@ pub(crate) fn capabilities_subcommand(args: Vec<String>) -> ExitCode {
         // The name, not the expression: `capabilities "dotnet >= 9"` explains `dotnet` and reports
         // the version it found, which is what the caller is trying to see.
         let bare = name.split(|c: char| c.is_whitespace() || "<>=^~".contains(c)).next().unwrap_or(name);
-        return explain_capability(bare);
+        return explain_capability(bare, clock);
     }
     // The report answers "what in my world that VARIES is available to me?" — a fact that cannot
     // be false on any machine is not a capability check. So: the variable host probes, then what
@@ -186,7 +186,7 @@ pub(crate) fn capabilities_subcommand(args: Vec<String>) -> ExitCode {
     // batteries only when a slim build actually lacks one.
     let mut caps = prova_core::Capabilities::default();
 
-    let package = package_capability_refs(&mut caps);
+    let package = package_capability_refs(&mut caps, clock);
 
     // Host probes that genuinely vary by machine or environment. `network`/`internet` are
     // deliberately absent: prova assumes them today (no probe), and an always-MET row is noise.
@@ -338,13 +338,20 @@ mod tests {
         // `capabilities` takes an OPTIONAL name (the explain form), so one positional is valid and
         // two is the shell-quoting mistake — a constraint must arrive as one argument
         // (`capabilities "dotnet >= 9"`).
-        assert_eq!(code(capabilities_subcommand(argv(&["docker", "unix"]))), usage, "at most one capability name");
         assert_eq!(
-            code(capabilities_subcommand(argv(&["docker"]))),
+            code(capabilities_subcommand(argv(&["docker", "unix"]), &prova_clock::ManualClock::new().clock())),
+            usage,
+            "at most one capability name"
+        );
+        assert_eq!(
+            code(capabilities_subcommand(argv(&["docker"]), &prova_clock::ManualClock::new().clock())),
             code(ExitCode::SUCCESS),
             "explaining one capability is a report"
         );
-        assert_eq!(code(capabilities_subcommand(argv(&["--help"]))), code(ExitCode::SUCCESS));
+        assert_eq!(
+            code(capabilities_subcommand(argv(&["--help"]), &prova_clock::ManualClock::new().clock())),
+            code(ExitCode::SUCCESS)
+        );
 
         assert_eq!(code(introspect_subcommand(argv(&["--bogus"]))), usage, "unknown flag");
         assert_eq!(code(introspect_subcommand(argv(&["a", "b"]))), usage, "one filter at a time");

@@ -65,15 +65,16 @@ pub(super) fn run_blocking(env: &McpEnv, req: RunRequest) -> Result<(serde_json:
         Some(v) => prova_core::RequiresMode::parse(v).map_err(|e| format!("requires: {e}"))?,
         None => prova_core::RequiresMode::Skip,
     };
-    let mut config = crate::engine_config(jobs, &call.dependencies, Some(&call.home), prova_core::progress::null())
-        .with_capabilities(call.capabilities.clone())
-        .with_promises_only(req.selection.promises.unwrap_or(false))
-        .with_falsify(req.selection.falsify.unwrap_or(false))
-        // Thrown switches: the resolution's ([run] ∪ profile) ∪ the call's own — same union the
-        // CLI's `-s` performs (docs/design/manifest.md#switches-not-env-capabilities).
-        .with_switches(call.switches.iter().cloned().chain(req.selection.switches.clone().unwrap_or_default()))
-        .with_due(req.due.unwrap_or(false))
-        .with_requires(requires);
+    let mut config =
+        crate::engine_config(jobs, &call.dependencies, Some(&call.home), prova_core::progress::null(), &env.clock)
+            .with_capabilities(call.capabilities.clone())
+            .with_promises_only(req.selection.promises.unwrap_or(false))
+            .with_falsify(req.selection.falsify.unwrap_or(false))
+            // Thrown switches: the resolution's ([run] ∪ profile) ∪ the call's own — same union the
+            // CLI's `-s` performs (docs/design/manifest.md#switches-not-env-capabilities).
+            .with_switches(call.switches.iter().cloned().chain(req.selection.switches.clone().unwrap_or_default()))
+            .with_due(req.due.unwrap_or(false))
+            .with_requires(requires);
     config.selection = selection;
 
     let mut reporter = FailureCollector::default();
@@ -160,7 +161,7 @@ pub(super) fn attest_blocking(env: &McpEnv, req: AttestRequest) -> Result<(serde
         ));
     };
 
-    let proofs = crate::collect_obligations(&call.home, &manifest, &call.dependencies)?;
+    let proofs = crate::collect_obligations(&call.home, &manifest, &call.dependencies, &env.clock)?;
     let bindings: Vec<String> = proofs
         .iter()
         .filter(|p| p.covers.iter().any(|c| crate::claims::split_pin(c).0 == address))
@@ -201,7 +202,7 @@ fn account_blocking(env: &McpEnv, package: Option<&str>) -> Result<prova_core::l
     let manifest = std::fs::read_to_string(&call.home.manifest)
         .map_err(|e| e.to_string())
         .and_then(|text| crate::manifest::Manifest::parse(&text))?;
-    crate::evidence_account(&call.home, &manifest, &call.dependencies)
+    crate::evidence_account(&call.home, &manifest, &call.dependencies, &env.clock)
 }
 
 /// `evidence` — the whole account, through the same computation as the CLI verb.
@@ -252,9 +253,10 @@ pub(super) fn list_blocking(env: &McpEnv, req: SelectionArgs) -> Result<(serde_j
     }
 
     let suites = crate::collect_suites(&call.base_dir, &call.declared, &call.proofs, true)?;
-    let mut config = crate::engine_config(1, &call.dependencies, Some(&call.home), prova_core::progress::null())
-        .with_capabilities(call.capabilities.clone())
-        .with_promises_only(req.promises.unwrap_or(false));
+    let mut config =
+        crate::engine_config(1, &call.dependencies, Some(&call.home), prova_core::progress::null(), &env.clock)
+            .with_capabilities(call.capabilities.clone())
+            .with_promises_only(req.promises.unwrap_or(false));
     config.selection = selection;
 
     let mut nodes: Vec<serde_json::Value> = Vec::new();
@@ -286,7 +288,7 @@ pub(super) fn eval_blocking(
             (Some(call.home), call.dependencies)
         }
     };
-    let config = crate::engine_config(1, &plugins, home.as_ref(), prova_core::progress::null());
+    let config = crate::engine_config(1, &plugins, home.as_ref(), prova_core::progress::null(), &env.clock);
     eval_snippet(&code, &config).map(|value| (value, false)).map_err(|e| e.to_string())
 }
 
@@ -370,9 +372,10 @@ pub(super) fn up_blocking(
     // have stood it up is moot — the holder that did had what it needed.
     guard_detached_holder(&call.home, &name)?;
 
-    let mut config = crate::engine_config(1, &call.dependencies, Some(&call.home), prova_core::progress::null())
-        .with_capabilities(call.capabilities.clone())
-        .with_ports(if req.fixed.unwrap_or(false) { PortMode::Fixed } else { PortMode::Auto });
+    let mut config =
+        crate::engine_config(1, &call.dependencies, Some(&call.home), prova_core::progress::null(), &env.clock)
+            .with_capabilities(call.capabilities.clone())
+            .with_ports(if req.fixed.unwrap_or(false) { PortMode::Fixed } else { PortMode::Auto });
     let mut requested_requires: Vec<String> = Vec::new();
     for (alias, decl) in &call.topologies {
         let resolved =
@@ -662,7 +665,7 @@ pub(super) fn capabilities_blocking(env: &McpEnv) -> Result<(serde_json::Value, 
             .map_err(|e| e.to_string())
             .and_then(|t| crate::manifest::Manifest::parse(&t))
         {
-            Ok(m) => crate::capabilities::project_vocabulary(&home, &m),
+            Ok(m) => crate::capabilities::project_vocabulary(&home, &m, &env.clock),
             Err(_) => (prova_core::Capabilities::default(), Vec::new()),
         },
         _ => (prova_core::Capabilities::default(), Vec::new()),
@@ -785,8 +788,9 @@ pub(super) fn reminders_blocking(env: &McpEnv, req: RemindersRequest) -> Result<
     };
     let call = env.resolve_call(None, req.package.as_deref())?;
     let suites = crate::collect_suites(&call.base_dir, &call.declared, &call.proofs, true)?;
-    let mut config = crate::engine_config(1, &call.dependencies, Some(&call.home), prova_core::progress::null())
-        .with_capabilities(call.capabilities.clone());
+    let mut config =
+        crate::engine_config(1, &call.dependencies, Some(&call.home), prova_core::progress::null(), &env.clock)
+            .with_capabilities(call.capabilities.clone());
     // The same selection axes the CLI verb takes, filtered where the CLI filters (in
     // collect_reminders), so the two surfaces cannot drift on what a narrowed lane shows.
     config.selection = prova_core::Selection {
@@ -840,8 +844,9 @@ pub(super) fn reminders_blocking(env: &McpEnv, req: RemindersRequest) -> Result<
 pub(super) fn switches_blocking(env: &McpEnv, req: SwitchesRequest) -> Result<(serde_json::Value, bool), String> {
     let call = env.resolve_call(None, req.package.as_deref())?;
     let suites = crate::collect_suites(&call.base_dir, &call.declared, &call.proofs, true)?;
-    let config = crate::engine_config(1, &call.dependencies, Some(&call.home), prova_core::progress::null())
-        .with_capabilities(call.capabilities.clone());
+    let config =
+        crate::engine_config(1, &call.dependencies, Some(&call.home), prova_core::progress::null(), &env.clock)
+            .with_capabilities(call.capabilities.clone());
     let census = prova_core::collect_switch_census(&suites, &config);
     let mut throwers: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
     if let Ok(text) = std::fs::read_to_string(&call.home.manifest) {

@@ -250,6 +250,7 @@ pub fn eval_snippet(code: &str, config: &RunConfig) -> mlua::Result<serde_json::
         timeout_cap: config.timeout_cap,
         conducts: config.conducts.clone(),
         progress: std::sync::Arc::clone(config.progress()),
+        clock: config.clock().clone(),
         project_dir: config.project_dir.clone(),
         run_id: None,
         attachments: super::attach::root(None),

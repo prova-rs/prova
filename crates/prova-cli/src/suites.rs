@@ -405,6 +405,7 @@ pub(crate) fn engine_config(
     packages_resolved: &packages::ResolvedPackages,
     home: Option<&Home>,
     progress: std::sync::Arc<dyn prova_core::Progress>,
+    clock: &prova_clock::Clock,
 ) -> RunConfig {
     // The ambient plugin dir is declared in the manifest (`[run] plugin_root`) — nothing global,
     // nothing from the environment, nothing from the cwd. Discovery locates `prova.toml`; from there
@@ -414,7 +415,9 @@ pub(crate) fn engine_config(
         .with_module(prova_archetect::install)
         // Activity reporting rides RunConfig, not the reporter: it is stderr-only and ephemeral,
         // while the reporter carries durable results to stdout (see prova_core::progress).
-        .with_progress(progress);
+        .with_progress(progress)
+        // The one clock main made (docs/design/clock.md#one-clock): every time the engine reads is its.
+        .with_clock(clock.clone());
     if let Some(root) = &packages_resolved.search_root {
         config = config.with_package_root(root.clone());
     }
@@ -579,8 +582,9 @@ fn resolve_capabilities(
     resolved: &manifest::Resolved,
     home: &Home,
     packages_resolved: &packages::ResolvedPackages,
+    clock: &prova_clock::Clock,
 ) -> Result<prova_core::Capabilities, ExitCode> {
-    let engine = engine_config(1, packages_resolved, Some(home), prova_core::progress::null());
+    let engine = engine_config(1, packages_resolved, Some(home), prova_core::progress::null(), clock);
 
     // The companion first, so the manifest can be layered ON TOP of it: while both mechanisms exist,
     // the current one wins (docs/design/capabilities.md#manifest-wins-over-the-companion).
@@ -758,6 +762,7 @@ pub(crate) fn resolve_from_manifest(
     // Run-scoped `--dep name=<tag|rev|path>` overrides (`PROVA_DEP_<NAME>` is read here too, so
     // every verb that resolves a manifest honours the env form): see dep_override.
     dep_overrides: &[String],
+    clock: &prova_clock::Clock,
 ) -> Result<ManifestRun, ExitCode> {
     let path = &home.manifest;
 
@@ -825,7 +830,7 @@ pub(crate) fn resolve_from_manifest(
     }
 
     let packages_resolved = resolve_manifest_packages(&resolved, home, layout, force_update, offline)?;
-    let capabilities = resolve_capabilities(config_override, &resolved, home, &packages_resolved)?;
+    let capabilities = resolve_capabilities(config_override, &resolved, home, &packages_resolved, clock)?;
     check_must_run(profile.as_deref(), &resolved, &capabilities)?;
     let jobs = cli_jobs.or(resolved.jobs).unwrap_or(1);
     let (format, color, progress, github) = parse_output_modes(cli_format, &resolved)?;

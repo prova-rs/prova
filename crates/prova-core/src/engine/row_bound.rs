@@ -6,19 +6,20 @@
 use std::future::Future;
 use std::time::Duration;
 
-use tokio::time::Instant;
+use prova_clock::{Clock, Mono};
 
 tokio::task_local! {
-    /// When the row being polled ends, or `None` when nothing bounds it. Scoped to the row's own future, so rows that
-    /// run side by side on one thread each read their own.
-    static ENDS: Option<Instant>;
+    /// When the row being polled ends on the run's clock, and that clock, or `None` when nothing bounds it. Scoped to
+    /// the row's own future, so rows that run side by side on one thread each read their own.
+    static ENDS: Option<(Mono, Clock)>;
     /// The row's file-qualified path.
     static LEAF: String;
 }
 
-/// Drive `body` as the row at `leaf`, whose wall bound is `wall`, counted from now.
-pub(super) async fn within<F: Future>(wall: Option<Duration>, leaf: String, body: F) -> F::Output {
-    LEAF.scope(leaf, ENDS.scope(wall.map(|w| Instant::now() + w), body)).await
+/// Drive `body` as the row at `leaf`, whose wall bound is `wall`, counted from now on the run's `clock`.
+pub(super) async fn within<F: Future>(wall: Option<Duration>, leaf: String, clock: &Clock, body: F) -> F::Output {
+    let ends = wall.map(|w| (clock.now_mono() + w, clock.clone()));
+    LEAF.scope(leaf, ENDS.scope(ends, body)).await
 }
 
 /// The file-qualified path of the row running, or `None` when none is.
@@ -34,11 +35,11 @@ pub const RUN_ENDS_AT: &str = "PROVA_RUN_ENDS_AT";
 /// `prova.time_left()`: the seconds left before the running row is ended, never below zero: its own wall bound (its
 /// `timeout`, its group's or the run's), or the runner's ([`RUN_ENDS_AT`]), whichever is sooner. `None` when neither
 /// bounds it.
-pub(super) fn time_left() -> Option<f64> {
-    let row = ENDS.try_with(|ends| *ends).ok().flatten();
-    let row = row.map(|ends| ends.saturating_duration_since(Instant::now()).as_secs_f64());
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs_f64());
-    let run = now.and_then(|now| left_until(std::env::var(RUN_ENDS_AT).ok().as_deref(), now));
+pub(super) fn time_left(clock: &Clock) -> Option<f64> {
+    let row = ENDS.try_with(Clone::clone).ok().flatten();
+    let row = row.map(|(ends, row_clock)| ends.saturating_since(row_clock.now_mono()).as_secs_f64());
+    let now = clock.now_wall().unix_nanos() as f64 / 1e9;
+    let run = left_until(std::env::var(RUN_ENDS_AT).ok().as_deref(), now);
     match (row, run) {
         (Some(row), Some(run)) => Some(row.min(run)),
         (one, other) => one.or(other),

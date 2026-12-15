@@ -198,7 +198,7 @@ fn attest_args(args: Vec<String>) -> Result<(Option<String>, Vec<PathBuf>), Exit
     Ok((address, record_paths))
 }
 
-pub(crate) fn attest_subcommand(args: Vec<String>) -> ExitCode {
+pub(crate) fn attest_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     let (address, record_paths) = match attest_args(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
@@ -210,7 +210,7 @@ pub(crate) fn attest_subcommand(args: Vec<String>) -> ExitCode {
     };
     // `&[]`: the attest/evidence verbs carry no `-P` of their own; the RUN's layering is threaded
     // through `evaluate_run_reminders` instead, where the invocation actually has it.
-    let (manifest, packages_resolved) = match resolve_for_obligations(&home, &[]) {
+    let (manifest, packages_resolved) = match resolve_for_obligations(&home, &[], clock) {
         Ok(pair) => pair,
         Err(code) => return code,
     };
@@ -219,14 +219,14 @@ pub(crate) fn attest_subcommand(args: Vec<String>) -> ExitCode {
     // mixed in silently, never a record quietly dropped (docs/plans/attest-across-records.md).
     if !record_paths.is_empty() {
         return match load_named_records(&record_paths) {
-            Ok(records) => attest_over_records(&home, &manifest, &packages_resolved, address, &records),
+            Ok(records) => attest_over_records(&home, &manifest, &packages_resolved, address, &records, clock),
             Err(code) => code,
         };
     }
 
     // No address: the pipeline's question. Reconcile the whole account into one exit code.
     let Some(address) = address else {
-        return attest_all(&home, &manifest, &packages_resolved);
+        return attest_all(&home, &manifest, &packages_resolved, clock);
     };
 
     if let Some(rest) = address.strip_prefix("junit:") {
@@ -248,7 +248,7 @@ pub(crate) fn attest_subcommand(args: Vec<String>) -> ExitCode {
         return code;
     }
 
-    let proofs = match collect_obligations(&home, &manifest, &packages_resolved) {
+    let proofs = match collect_obligations(&home, &manifest, &packages_resolved, clock) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("prova: {e}");
@@ -409,6 +409,7 @@ fn resolve_claim_address(
 pub(crate) fn resolve_for_obligations(
     home: &home::Home,
     cli_packages: &[String],
+    clock: &prova_clock::Clock,
 ) -> Result<(Manifest, packages::ResolvedPackages), ExitCode> {
     let manifest = read_manifest(home)?;
     let layout = match XdgSystemLayout::new() {
@@ -418,7 +419,7 @@ pub(crate) fn resolve_for_obligations(
             return Err(crate::exit::host());
         }
     };
-    let mut run = resolve_from_manifest(home, None, None, None, None, &layout, false, false, false, &[])?;
+    let mut run = resolve_from_manifest(home, None, None, None, None, &layout, false, false, false, &[], clock)?;
     // The obligation readers EXECUTE proof files to collect their `covers`, so they must resolve
     // the same package set the run did — `-P name=source` included
     // (docs/design/agent-ergonomics.md#reminder-reconcile-ignores-adhoc-packages). Resolving the
@@ -445,14 +446,15 @@ pub(crate) fn evaluate_run_reminders(
     measurements: &[prova_core::Measurement],
     // The run's own `-P` layering, carried here so reconciliation sees the run's package set.
     cli_packages: &[String],
+    clock: &prova_clock::Clock,
 ) -> Vec<record::ReminderEntry> {
     // One scan feeds both the owed count and the spec items a draw-down condition reads — the
     // anchors are already in hand, so exposing their properties costs nothing extra.
     let reconciled = (|| -> Result<(usize, Vec<prova_core::SpecItem>), String> {
-        let (manifest, packages_resolved) =
-            resolve_for_obligations(home, cli_packages).map_err(|_| "could not resolve the package".to_string())?;
+        let (manifest, packages_resolved) = resolve_for_obligations(home, cli_packages, clock)
+            .map_err(|_| "could not resolve the package".to_string())?;
         let claims = crate::spec_sources::scan(home, &manifest, &packages_resolved)?;
-        let proofs = collect_obligations(home, &manifest, &packages_resolved)?;
+        let proofs = collect_obligations(home, &manifest, &packages_resolved, clock)?;
         let owed = claims::reconcile(&claims, &proofs).len();
         let specs = claims
             .iter()
@@ -553,6 +555,7 @@ pub(crate) fn attest_all(
     home: &home::Home,
     manifest: &Manifest,
     packages_resolved: &packages::ResolvedPackages,
+    clock: &prova_clock::Clock,
 ) -> ExitCode {
     let scanned = match crate::spec_sources::scan(home, manifest, packages_resolved) {
         Ok(c) => c,
@@ -579,7 +582,7 @@ pub(crate) fn attest_all(
     if let Err(code) = refuse_local(&recorded, "—") {
         return code;
     }
-    let proofs = match collect_obligations(home, manifest, packages_resolved) {
+    let proofs = match collect_obligations(home, manifest, packages_resolved, clock) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("prova: {e}");
@@ -694,6 +697,7 @@ fn attest_over_records(
     packages_resolved: &packages::ResolvedPackages,
     address: Option<String>,
     records: &[prova_core::ledger::Record],
+    clock: &prova_clock::Clock,
 ) -> ExitCode {
     use prova_core::ledger::JointAttested;
     let addresses = match joint_addresses(home, manifest, packages_resolved, address) {
@@ -706,7 +710,7 @@ fn attest_over_records(
         );
         return ExitCode::SUCCESS;
     }
-    let proofs = match collect_obligations(home, manifest, packages_resolved) {
+    let proofs = match collect_obligations(home, manifest, packages_resolved, clock) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("prova: {e}");
@@ -759,10 +763,11 @@ pub(crate) fn evidence_account(
     home: &home::Home,
     manifest: &Manifest,
     packages_resolved: &packages::ResolvedPackages,
+    clock: &prova_clock::Clock,
 ) -> Result<prova_core::ledger::Account, String> {
     // A report, so a malformed anchor is a MALFORMED debt, never a refusal of the whole account.
     let (claims, malformed) = crate::spec_sources::scan_reporting(home, manifest, packages_resolved)?;
-    let proofs = collect_obligations(home, manifest, packages_resolved)?;
+    let proofs = collect_obligations(home, manifest, packages_resolved, clock)?;
     // Tolerant on purpose, and `.ok()` is the whole of it: a missing record and an unreadable one
     // both mean "no evidence of a run", which the account already renders as an absence rather than
     // a zero. Propagating the error instead would make `prova evidence` fail outright on a corrupt
@@ -842,7 +847,7 @@ fn print_evidence_console(home: &home::Home, account: prova_core::ledger::Accoun
     }
 }
 
-pub(crate) fn evidence_subcommand(args: Vec<String>) -> ExitCode {
+pub(crate) fn evidence_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     let mut force_json = false;
 
     let mut it = args.into_iter();
@@ -878,11 +883,11 @@ pub(crate) fn evidence_subcommand(args: Vec<String>) -> ExitCode {
         Ok(h) => h,
         Err(code) => return code,
     };
-    let (manifest, packages_resolved) = match resolve_for_obligations(&home, &[]) {
+    let (manifest, packages_resolved) = match resolve_for_obligations(&home, &[], clock) {
         Ok(pair) => pair,
         Err(code) => return code,
     };
-    let account = match evidence_account(&home, &manifest, &packages_resolved) {
+    let account = match evidence_account(&home, &manifest, &packages_resolved, clock) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("prova: {e}");
@@ -917,9 +922,10 @@ pub(crate) fn collect_obligations(
     home: &home::Home,
     manifest: &Manifest,
     packages_resolved: &packages::ResolvedPackages,
+    clock: &prova_clock::Clock,
 ) -> Result<Vec<prova_core::ProofObligation>, String> {
     let resolved = manifest.resolve(None)?;
-    let config = engine_config(1, packages_resolved, Some(home), prova_core::progress::null());
+    let config = engine_config(1, packages_resolved, Some(home), prova_core::progress::null(), clock);
     let mut out = Vec::new();
     for dir in find_proof_dirs(&home.dir, &resolved.proofs) {
         let suites = discover_suites(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -979,9 +985,18 @@ mod tests {
     fn attest_grammar_refuses_extra_arguments() {
         let code = |c: ExitCode| format!("{c:?}");
         let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(code(attest_subcommand(argv(&["--help"]))), code(ExitCode::SUCCESS));
-        assert_eq!(code(attest_subcommand(argv(&["--bogus"]))), code(crate::exit::config()));
-        assert_eq!(code(attest_subcommand(argv(&["one", "two"]))), code(crate::exit::config()));
+        assert_eq!(
+            code(attest_subcommand(argv(&["--help"]), &prova_clock::ManualClock::new().clock())),
+            code(ExitCode::SUCCESS)
+        );
+        assert_eq!(
+            code(attest_subcommand(argv(&["--bogus"]), &prova_clock::ManualClock::new().clock())),
+            code(crate::exit::config())
+        );
+        assert_eq!(
+            code(attest_subcommand(argv(&["one", "two"]), &prova_clock::ManualClock::new().clock())),
+            code(crate::exit::config())
+        );
     }
 
     /// A minimal package in a tempdir: a manifest with a docs spec source, one anchored claim
@@ -1025,7 +1040,10 @@ end)
         let home = home::find(&dir).unwrap().expect("the tempdir package has a manifest");
 
         // Absence of evidence is not absence of a problem: no record fails the attestation.
-        assert_eq!(code(attest_subcommand(argv(&["never-preempt"]))), code(ExitCode::FAILURE));
+        assert_eq!(
+            code(attest_subcommand(argv(&["never-preempt"]), &prova_clock::ManualClock::new().clock())),
+            code(ExitCode::FAILURE)
+        );
 
         let store = |executed: record::Executed, skip: bool| {
             let mut record = prova_core::ledger::Record {
@@ -1085,29 +1103,59 @@ end)
 
         // A passing run attests, through the bare id and the full address alike.
         store(record::Executed::Passed, false);
-        assert_eq!(code(attest_subcommand(argv(&["never-preempt"]))), code(ExitCode::SUCCESS));
-        assert_eq!(code(attest_subcommand(argv(&["docs/design.md#never-preempt"]))), code(ExitCode::SUCCESS));
+        assert_eq!(
+            code(attest_subcommand(argv(&["never-preempt"]), &prova_clock::ManualClock::new().clock())),
+            code(ExitCode::SUCCESS)
+        );
+        assert_eq!(
+            code(attest_subcommand(argv(&["docs/design.md#never-preempt"]), &prova_clock::ManualClock::new().clock())),
+            code(ExitCode::SUCCESS)
+        );
         // Unbound addresses fail: an unclaimed anchor, and a ticket spelling (no `#`, no anchor —
         // resolution falls through untouched by design).
-        assert_eq!(code(attest_subcommand(argv(&["docs/design.md#ghost"]))), code(ExitCode::FAILURE));
-        assert_eq!(code(attest_subcommand(argv(&["PROJ-123"]))), code(ExitCode::FAILURE));
+        assert_eq!(
+            code(attest_subcommand(argv(&["docs/design.md#ghost"]), &prova_clock::ManualClock::new().clock())),
+            code(ExitCode::FAILURE)
+        );
+        assert_eq!(
+            code(attest_subcommand(argv(&["PROJ-123"]), &prova_clock::ManualClock::new().clock())),
+            code(ExitCode::FAILURE)
+        );
 
         // Red and no-evidence outcomes attest nothing.
         store(record::Executed::Promised, false);
-        assert_eq!(code(attest_subcommand(argv(&["never-preempt"]))), code(ExitCode::FAILURE));
+        assert_eq!(
+            code(attest_subcommand(argv(&["never-preempt"]), &prova_clock::ManualClock::new().clock())),
+            code(ExitCode::FAILURE)
+        );
         store(record::Executed::Passed, true); // skipped for want of docker
-        assert_eq!(code(attest_subcommand(argv(&["never-preempt"]))), code(ExitCode::FAILURE));
+        assert_eq!(
+            code(attest_subcommand(argv(&["never-preempt"]), &prova_clock::ManualClock::new().clock())),
+            code(ExitCode::FAILURE)
+        );
 
         // Deputed addresses answer from the record's deputed rows; malformed spellings are usage.
         store(record::Executed::Passed, false);
-        assert_eq!(code(attest_subcommand(argv(&["junit:SuiteA#case_1"]))), code(ExitCode::SUCCESS));
-        assert_eq!(code(attest_subcommand(argv(&["junit:SuiteA#ghost"]))), code(ExitCode::FAILURE));
-        assert_eq!(code(attest_subcommand(argv(&["junit:no-hash"]))), code(crate::exit::config()));
+        assert_eq!(
+            code(attest_subcommand(argv(&["junit:SuiteA#case_1"]), &prova_clock::ManualClock::new().clock())),
+            code(ExitCode::SUCCESS)
+        );
+        assert_eq!(
+            code(attest_subcommand(argv(&["junit:SuiteA#ghost"]), &prova_clock::ManualClock::new().clock())),
+            code(ExitCode::FAILURE)
+        );
+        assert_eq!(
+            code(attest_subcommand(argv(&["junit:no-hash"]), &prova_clock::ManualClock::new().clock())),
+            code(crate::exit::config())
+        );
 
         // A bare id carried by two anchors is ambiguous — exit 2, candidates listed.
         std::fs::write(dir.join("docs/other.md"), "<!-- claim: never-preempt -->\nA second anchor with the same id.\n")
             .unwrap();
-        assert_eq!(code(attest_subcommand(argv(&["never-preempt"]))), code(crate::exit::config()));
+        assert_eq!(
+            code(attest_subcommand(argv(&["never-preempt"]), &prova_clock::ManualClock::new().clock())),
+            code(crate::exit::config())
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1130,8 +1178,12 @@ end)
         );
 
         let home = home::find(&dir).unwrap().expect("the tempdir package has a manifest");
-        let (manifest, packages_resolved) = resolve_for_obligations(&home, &[]).map_err(|_| "resolve failed").unwrap();
-        let account = evidence_account(&home, &manifest, &packages_resolved).unwrap();
+        let (manifest, packages_resolved) =
+            resolve_for_obligations(&home, &[], &prova_clock::ManualClock::new().clock())
+                .map_err(|_| "resolve failed")
+                .unwrap();
+        let account =
+            evidence_account(&home, &manifest, &packages_resolved, &prova_clock::ManualClock::new().clock()).unwrap();
 
         assert_eq!(account.claimed, 1);
         assert_eq!(account.bound, 1, "the covering proof binds the claim");

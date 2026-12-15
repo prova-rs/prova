@@ -554,7 +554,7 @@ fn file_input_passes(
         .collect();
     // When the run began, handed to the dep-info expansion (rule 3): its duration back from now,
     // a second earlier for the clock's grain, so a file touched during the run never reads as older.
-    let now = std::time::SystemTime::now();
+    let now = config.clock().now_wall().to_system_time();
     let run_began = now.checked_sub(summary.duration + std::time::Duration::from_secs(1)).unwrap_or(now);
     if let Err(e) = prova_core::reuse::file_passes(
         ir.store.as_ref(),
@@ -563,6 +563,7 @@ fn file_input_passes(
         &passed,
         run_id,
         (run_began, summary.dep_info_elsewhere.as_deref()),
+        now,
     ) {
         let at = ir.store.location(prova_core::StateKind::Reuse);
         eprintln!("prova: --reuse store {at} could not be written ({e}); passes not filed");

@@ -448,6 +448,7 @@ pub(crate) struct RunEnv {
 /// named paths live in a package, its manifest still supplies plugins, capabilities, and run
 /// defaults. Otherwise read the home's `prova.toml` (a `proofs` name-pattern rooted at home).
 fn resolve_env(cli: &mut Cli, home: &Option<Home>, layout: &XdgSystemLayout) -> Result<RunEnv, ExitCode> {
+    let clock = &cli.clock.clone();
     let explicit = !cli.explicit_paths.is_empty();
     if !explicit {
         let Some(home) = &home else {
@@ -465,6 +466,7 @@ fn resolve_env(cli: &mut Cli, home: &Option<Home>, layout: &XdgSystemLayout) -> 
             cli.offline,
             true,
             &cli.deps,
+            clock,
         )?;
         return Ok(RunEnv {
             // `home.dir` IS the package root (the parent of a nested `.prova/`/`prova/` nook), so
@@ -497,6 +499,7 @@ fn resolve_env(cli: &mut Cli, home: &Option<Home>, layout: &XdgSystemLayout) -> 
                 cli.offline,
                 false,
                 &cli.deps,
+                clock,
             )?;
             env.suites = BTreeMap::new();
             env.manage = Manage::Never;
@@ -625,30 +628,35 @@ fn build_config(
             eprintln!("prova: {why}");
             crate::exit::config()
         })?;
-    let mut config =
-        engine_config(env.env.jobs, &env.env.dependencies, home.as_ref(), std::sync::Arc::clone(progress_sink))
-            .with_update_snapshots(cli.update_snapshots)
-            .with_due(cli.due)
-            .with_leaves(leaves)
-            .with_requires(resolve_requires(cli)?)
-            .with_promises_only(cli.promises_only)
-            .with_proofs_only(cli.proofs_only)
-            .with_falsify(cli.falsify)
-            .with_planted(cli.plant.as_ref().is_some_and(|p| !p.baseline))
-            .with_accounts_read(cli.plant.as_ref().map(|p| p.accounts.clone()))
-            .with_timeout_cap(cli.timeout_cap)
-            // A machine report owns stdout, one record per line: a suite's print goes to stderr (E, 2026-11-19).
-            .with_print_to_stderr(!matches!(env.env.format, Format::Console))
-            // Thrown switches: the manifest's ([run] ∪ profile) ∪ the CLI's `-s` — all doors union
-            // (docs/design/manifest.md#switches-not-env-capabilities).
-            .with_switches(env.env.switches.iter().cloned().chain(cli.switches.iter().cloned()))
-            .with_capabilities(std::mem::take(&mut env.env.capabilities))
-            .with_globals_inject(std::mem::take(&mut env.env.globals_inject))
-            .with_deputed_tracking(deputed.clone())
-            .with_measurement_tracking(measurements.clone())
-            // Custody lives beside the rest of prova's generated state, and only when there IS a package:
-            // without one there is nowhere durable to file an artifact, so a report names where it lies.
-            .with_report_tracking(reports.clone(), home.as_ref().map(|h| h.dir.join(".prova/var/reports")));
+    let mut config = engine_config(
+        env.env.jobs,
+        &env.env.dependencies,
+        home.as_ref(),
+        std::sync::Arc::clone(progress_sink),
+        &cli.clock,
+    )
+    .with_update_snapshots(cli.update_snapshots)
+    .with_due(cli.due)
+    .with_leaves(leaves)
+    .with_requires(resolve_requires(cli)?)
+    .with_promises_only(cli.promises_only)
+    .with_proofs_only(cli.proofs_only)
+    .with_falsify(cli.falsify)
+    .with_planted(cli.plant.as_ref().is_some_and(|p| !p.baseline))
+    .with_accounts_read(cli.plant.as_ref().map(|p| p.accounts.clone()))
+    .with_timeout_cap(cli.timeout_cap)
+    // A machine report owns stdout, one record per line: a suite's print goes to stderr (E, 2026-11-19).
+    .with_print_to_stderr(!matches!(env.env.format, Format::Console))
+    // Thrown switches: the manifest's ([run] ∪ profile) ∪ the CLI's `-s` — all doors union
+    // (docs/design/manifest.md#switches-not-env-capabilities).
+    .with_switches(env.env.switches.iter().cloned().chain(cli.switches.iter().cloned()))
+    .with_capabilities(std::mem::take(&mut env.env.capabilities))
+    .with_globals_inject(std::mem::take(&mut env.env.globals_inject))
+    .with_deputed_tracking(deputed.clone())
+    .with_measurement_tracking(measurements.clone())
+    // Custody lives beside the rest of prova's generated state, and only when there IS a package:
+    // without one there is nowhere durable to file an artifact, so a report names where it lies.
+    .with_report_tracking(reports.clone(), home.as_ref().map(|h| h.dir.join(".prova/var/reports")));
     // `[modules]` and each module's proofs directory (docs/plans/module-proofs.md): what a module
     // adapter reads as `prova.modules`, and what `t.module` answers from.
     if let Some(h) = home.as_ref() {
@@ -1048,7 +1056,7 @@ fn store_run_record(
     let reminders: Vec<record::ReminderEntry> = match &home {
         Some(h) if full_run => {
             if summary.reminders_declared > 0 {
-                evaluate_run_reminders(h, suites, config, summary, measurements, &cli.packages)
+                evaluate_run_reminders(h, suites, config, summary, measurements, &cli.packages, &cli.clock)
             } else {
                 Vec::new()
             }

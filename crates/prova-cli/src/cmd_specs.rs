@@ -37,7 +37,7 @@ pub(crate) fn spec_scan_roots(manifest: &Manifest) -> Vec<String> {
 /// Reports, never gates. The single exception is an unreadable anchor or a duplicate claim id: a
 /// defect rather than unfinished work. It is listed as MALFORMED with the rest of the account and
 /// the exit is non-zero, but it never stops the other claims being answered.
-pub(crate) fn owed_subcommand(args: Vec<String>) -> ExitCode {
+pub(crate) fn owed_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     let pinning = args.iter().any(|a| a == "--pin");
     let home = match resolve_home(None) {
         Ok(h) => h,
@@ -45,7 +45,7 @@ pub(crate) fn owed_subcommand(args: Vec<String>) -> ExitCode {
     };
     // `&[]`: the query verbs take no `-P` of their own — thread the entries here if they ever do,
     // because collection EXECUTES the proof files and must resolve what they require.
-    let (manifest, packages_resolved) = match resolve_for_obligations(&home, &[]) {
+    let (manifest, packages_resolved) = match resolve_for_obligations(&home, &[], clock) {
         Ok(pair) => pair,
         Err(code) => return code,
     };
@@ -64,7 +64,7 @@ pub(crate) fn owed_subcommand(args: Vec<String>) -> ExitCode {
         }
     };
 
-    let proofs = match collect_obligations(&home, &manifest, &packages_resolved) {
+    let proofs = match collect_obligations(&home, &manifest, &packages_resolved, clock) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("prova: {e}");
@@ -533,7 +533,7 @@ pub(crate) fn specs_subcommand(args: Vec<String>, clock: &prova_clock::Clock) ->
         Err(code) => return code,
     };
     // Resolved as the ledger verbs resolve it: a package source reads a dependency's checkout.
-    let (manifest, packages_resolved) = match resolve_for_obligations(&home, &[]) {
+    let (manifest, packages_resolved) = match resolve_for_obligations(&home, &[], clock) {
         Ok(pair) => pair,
         Err(code) => return code,
     };
@@ -696,7 +696,7 @@ mod tests {
         assert_eq!(code(promote_claim(Some("lease-renewal".into()))), code(ExitCode::SUCCESS));
 
         // `owed` reports the two uncovered claims and still exits 0 — reports never gate.
-        assert_eq!(code(owed_subcommand(vec![])), code(ExitCode::SUCCESS));
+        assert_eq!(code(owed_subcommand(vec![], &prova_clock::ManualClock::new().clock())), code(ExitCode::SUCCESS));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

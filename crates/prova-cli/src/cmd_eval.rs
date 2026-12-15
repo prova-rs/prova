@@ -192,7 +192,7 @@ fn parse_eval_args(args: Vec<String>) -> Result<EvalCli, ExitCode> {
     Ok(EvalCli { code, profile, manifest_path, packages, force_json })
 }
 
-pub(crate) fn eval_subcommand(args: Vec<String>) -> ExitCode {
+pub(crate) fn eval_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     let EvalCli { code, profile, manifest_path, packages: cli_packages, force_json } = match parse_eval_args(args) {
         Ok(cli) => cli,
         Err(code) => return code,
@@ -220,16 +220,18 @@ pub(crate) fn eval_subcommand(args: Vec<String>) -> ExitCode {
         }
     };
     let (mut packages_resolved, sources) = match &home {
-        Some(home) => match resolve_from_manifest(home, profile, None, None, None, &layout, false, false, false, &[]) {
-            Ok(r) => (r.dependencies, r.sources),
-            Err(code) => return code,
-        },
+        Some(home) => {
+            match resolve_from_manifest(home, profile, None, None, None, &layout, false, false, false, &[], clock) {
+                Ok(r) => (r.dependencies, r.sources),
+                Err(code) => return code,
+            }
+        }
         None => (packages::ResolvedPackages::default(), BTreeMap::new()),
     };
     if let Err(code) = layer_cli_packages(&cli_packages, &layout, &sources, &mut packages_resolved) {
         return code;
     }
-    let config = engine_config(1, &packages_resolved, home.as_ref(), prova_core::progress::null());
+    let config = engine_config(1, &packages_resolved, home.as_ref(), prova_core::progress::null(), clock);
 
     match prova_core::eval_snippet(&code, &config) {
         Ok(value) => {

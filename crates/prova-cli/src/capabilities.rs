@@ -303,6 +303,7 @@ pub fn resolve(table: &BTreeMap<String, CapabilityEntry>) -> Result<ResolvedCapa
 pub fn project_vocabulary(
     home: &crate::home::Home,
     m: &crate::manifest::Manifest,
+    clock: &prova_clock::Clock,
 ) -> (prova_core::Capabilities, Vec<(String, String)>) {
     let mut caps = prova_core::Capabilities::default();
     let mut origins: Vec<(String, String)> = Vec::new();
@@ -314,7 +315,7 @@ pub fn project_vocabulary(
         search_root: m.run.packages.as_ref().map(|d| home.dir.join(d)),
         ..Default::default()
     };
-    let engine = crate::suites::engine_config(1, &pkgs, Some(home), prova_core::progress::null());
+    let engine = crate::suites::engine_config(1, &pkgs, Some(home), prova_core::progress::null(), clock);
 
     // The deprecated companion first, so the manifest layers on top of it — the same precedence a
     // run applies (docs/design/capabilities.md#manifest-wins-over-the-companion).

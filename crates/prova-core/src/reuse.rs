@@ -289,8 +289,8 @@ pub fn file_passes(
     passed: &BTreeMap<String, u64>,
     run_id: &str,
     (run_began, elsewhere): (SystemTime, Option<&str>),
+    now: SystemTime,
 ) -> StateResult<usize> {
-    let now = SystemTime::now();
     let at = humantime::format_rfc3339_seconds(now).to_string();
     let env = |v: &str| std::env::var(v).ok();
     let mut reads: Option<Result<Reads, String>> = None;
@@ -506,7 +506,9 @@ mod tests {
             .map(|(p, k)| (p.to_string(), k.to_string()))
             .collect();
         let passed: BTreeMap<String, u64> = [("f › ok".to_string(), 3), ("f › res".to_string(), 0)].into();
-        assert_eq!(file_passes(&files(&store), None, &keys, &passed, "run-1", (SystemTime::now(), None)).unwrap(), 2);
+        // One moment for both: when the run began and when its passes are filed are the same instant here.
+        let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_797_000_000);
+        assert_eq!(file_passes(&files(&store), None, &keys, &passed, "run-1", (at, None), at).unwrap(), 2);
         assert!(lookup(&files(&store), "k-red", "f › red").is_none(), "a failure is never reusable");
 
         let resumed: BTreeSet<String> = ["f › res".to_string()].into();

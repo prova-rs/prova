@@ -149,7 +149,7 @@ const VERBS: &[Verb] = &[
         name: "eval",
         help: "  prova eval '<code>'       run a one-shot Lua snippet in the full prova environment and print\n\
                \x20                           the returned value (`-` reads the snippet from stdin)",
-        run: Run::Args(eval_subcommand),
+        run: Run::Timed(eval_subcommand),
     },
     Verb {
         name: "skill",
@@ -174,7 +174,7 @@ const VERBS: &[Verb] = &[
         help: "  prova owed                what this package still owes: open promises, unproven claims,\n\
                \x20                           covers pointing at prose that is not there, due reminders, and\n\
                \x20                           proofs skipped in every run past [cliffs] skipped_after",
-        run: Run::Args(owed_subcommand),
+        run: Run::Timed(owed_subcommand),
     },
     Verb {
         name: "specs",
@@ -210,13 +210,13 @@ const VERBS: &[Verb] = &[
         name: "attest",
         help: "  prova attest [<address>]  did the proof covering this claim actually RUN? Fails when it was\n\
                \x20                           skipped, deselected or absent; no address gates EVERY claim (CI)",
-        run: Run::Args(attest_subcommand),
+        run: Run::Timed(attest_subcommand),
     },
     Verb {
         name: "evidence",
         help: "  prova evidence            the whole account: CLAIMED / BOUND / PROMISED / ATTESTED with\n\
                \x20                           counts, then what is owed — where does this project stand?",
-        run: Run::Args(evidence_subcommand),
+        run: Run::Timed(evidence_subcommand),
     },
     Verb {
         name: "reports",
@@ -235,17 +235,17 @@ const VERBS: &[Verb] = &[
         name: "capabilities",
         help: "  prova capabilities        what prova can detect on THIS host: the built-in capability\n\
                \x20                           vocabulary (docker, github, native clients…), each met or unmet",
-        run: Run::Args(capabilities_subcommand),
+        run: Run::Timed(capabilities_subcommand),
     },
     Verb {
         name: "mcp",
         help: "  prova mcp                 serve an MCP stdio server whose tools mirror the CLI (run, list, eval)",
-        run: Run::Args(mcp::run),
+        run: Run::Timed(mcp::run),
     },
     Verb {
         name: "up",
         help: "  prova up [<topology>] [<url>]  list/stand up a topology — local, or from a git repo that advertises it",
-        run: Run::Args(up_subcommand),
+        run: Run::Timed(up_subcommand),
     },
     Verb {
         name: "stress",

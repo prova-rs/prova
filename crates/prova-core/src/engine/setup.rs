@@ -311,7 +311,7 @@ fn install_retry(lua: &Lua, prova: &Table) -> mlua::Result<()> {
 }
 
 /// The async utilities: `prova.sleep` and `prova.retry`.
-fn install_utilities(lua: &Lua, prova: &Table) -> mlua::Result<()> {
+fn install_utilities(lua: &Lua, prova: &Table, clock: &prova_clock::Clock) -> mlua::Result<()> {
     // prova.infra(msg) — fail this node for a cause in the environment, not the code under proof (a
     // build tool that cannot read the workspace, a toolchain that cannot run). The node is `failed` as
     // ever; its JSON event also says `cause = "infra"` and the line, BY VALUE, so a gate never reads
@@ -344,7 +344,8 @@ fn install_utilities(lua: &Lua, prova: &Table) -> mlua::Result<()> {
     // bound by the same rule the runtime enforces it, never a narrower copy (house rule 2).
     prova.set("seconds", lua.create_function(|_, bound: Value| Ok(seconds(&bound)))?)?;
     // prova.time_left(): what is left of the running row's wall bound, so a wait inside it ends first.
-    prova.set("time_left", lua.create_function(|_, ()| Ok(super::row_bound::time_left()))?)?;
+    let clock = clock.clone();
+    prova.set("time_left", lua.create_function(move |_, ()| Ok(super::row_bound::time_left(&clock)))?)?;
 
     prova.set(
         "sleep",
@@ -922,7 +923,7 @@ pub(super) fn build_lua(root_name: String, config: &RunConfig) -> mlua::Result<(
     install_registration(&lua, &prova, &col)?;
     install_fixtures(&lua, &prova, &col)?;
     install_remind(&lua, &prova, &col)?;
-    install_utilities(&lua, &prova)?;
+    install_utilities(&lua, &prova, config.clock())?;
     install_resources(&lua, &prova)?;
     install_run_facts(&lua, &prova, config)?;
     lua.globals().set("prova", prova)?;

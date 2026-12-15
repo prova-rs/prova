@@ -75,6 +75,7 @@ fn resolve_mcp_env(
     profile: Option<String>,
     manifest_path: Option<String>,
     cli_packages: Vec<String>,
+    clock: &prova_clock::Clock,
 ) -> Result<Arc<McpEnv>, ExitCode> {
     let layout = match XdgSystemLayout::new() {
         Ok(layout) => layout,
@@ -83,14 +84,21 @@ fn resolve_mcp_env(
             return Err(crate::exit::host());
         }
     };
-    let env = McpEnv { layout, manifest_path, profile, cli_packages, snapshot: std::sync::OnceLock::new() };
+    let env = McpEnv {
+        layout,
+        manifest_path,
+        profile,
+        cli_packages,
+        snapshot: std::sync::OnceLock::new(),
+        clock: clock.clone(),
+    };
     env.start()?;
     Ok(Arc::new(env))
 }
 
 /// `prova mcp [--profile NAME] [--manifest PATH] [-P name=source]` — resolve the environment once
 /// (same home/manifest/plugins resolution as the run path), then serve until the client hangs up.
-pub fn run(args: Vec<String>) -> ExitCode {
+pub fn run(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     let mut profile: Option<String> = None;
     let mut manifest_path: Option<String> = None;
     let mut cli_packages: Vec<String> = Vec::new();
@@ -143,7 +151,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
         }
     }
 
-    let env = match resolve_mcp_env(profile, manifest_path, cli_packages) {
+    let env = match resolve_mcp_env(profile, manifest_path, cli_packages, clock) {
         Ok(env) => env,
         Err(code) => return code,
     };
@@ -209,6 +217,8 @@ struct McpEnv {
     cli_packages: Vec<String>,
     /// The startup package, once resolved ([`McpEnv::snapshot`]).
     snapshot: std::sync::OnceLock<Snapshot>,
+    /// The one clock main made (docs/design/clock.md#one-clock), for every call this server answers.
+    clock: prova_clock::Clock,
 }
 
 /// The manifest-resolved inputs one tool call runs with.
@@ -291,6 +301,7 @@ impl McpEnv {
                     false,
                     true,
                     &[],
+                    &self.clock,
                 )
                 .map_err(|_| {
                     format!(
