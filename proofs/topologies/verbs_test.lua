@@ -183,6 +183,8 @@ function M.orders(ctx)
     hook_url = "https://pw-gen-tok-0123456789@127.0.0.1/x",
     odbc_braced = "Server=127.0.0.1;PWD={pw-gen-br;ace}}x};Database=app",
     mark_conn = "postgres://app:pw-gen-q?u#x@127.0.0.1:5436/app",
+    -- Sorts last, past ps's 20 lines, so ps cuts it and only --json says it.
+    xe_conn = 'jdbc:oracle:thin:app/"pw-gen-or@cl e"@127.0.0.1:1521/svc',
     tenants = { [os.getenv("DEMO_API_TOKEN")] = "svc-a" },
   }
 end
@@ -228,6 +230,7 @@ return M
     :contains("    odbc_braced = Server=127.0.0.1;PWD=[redacted:password];Database=app")
   t:expect(ps.stdout, "a password holding ? and # masked outside http")
     :contains("    mark_conn = postgres://app:[redacted:password]@127.0.0.1:5436/app")
+  t:expect(ps.stdout, "a field past 20 lines is cut, and --json named"):contains("    … 1 more (prova ps --json)")
   t:expect(ps.stdout, "a secret used as a key masked"):contains("    tenants.[redacted:DEMO_API_TOKEN] = svc-a")
   t:expect(ps.stdout, "where the kubeconfig is"):contains("    kubeconfig = /tmp/kind-a.kubeconfig")
   t:expect(ps.stdout, "a nested field by its path"):contains("    cluster.name = kind-a")
@@ -242,6 +245,8 @@ return M
   t:expect(all[1].name):equals("orders")
   t:expect(all[1].value.kubeconfig):equals("/tmp/kind-a.kubeconfig")
   t:expect(all[1].endpoints[1].url, "an endpoint's password masked"):equals("postgres://app:[redacted:password]@127.0.0.1:5432/app")
+  t:expect(all[1].value.xe_conn, "Oracle's user/password@ masked, a quoted one past its quote")
+    :equals("jdbc:oracle:thin:app/[redacted:password]@127.0.0.1:1521/svc")
   t:expect(all[1].endpoints[2].url):equals("http://127.0.0.1:19999")
 end)
 

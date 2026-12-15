@@ -1,6 +1,6 @@
 //! Passwords inside connect strings (docs/design/topologies.md#ps-shows-the-value): what a factory
 //! generates and hands back in its value, which no environment names and no token shape matches.
-//! Three forms, each masked where it stands so the rest still says where it points. Masking too
+//! Four forms, each masked where it stands so the rest still says where it points. Masking too
 //! much is fine here; too little is not.
 //!
 //! 1. A URL's userinfo, `scheme://user:password@host`: the password runs to the LAST `@` before
@@ -16,6 +16,9 @@
 //!    doubled one (.NET's `"a""b"`) not closing it, and one opening with `{` (ODBC) past its closing
 //!    `}`, a doubled `}}` not closing it. Then, in a string holding a `;` (.NET, ODBC) it runs to the
 //!    next `;`, and else (a query, libpq) to whitespace or `&` that no backslash escapes.
+//! 4. Oracle's `jdbc:oracle:<driver>:user/password@…`, which has no `://`: the password runs from the
+//!    first `/` to the last `@` before whitespace (or the quote that opened it), past its own closing
+//!    quote when it opens with one (`user/"p@ss word"@host`).
 
 use std::sync::OnceLock;
 
@@ -27,7 +30,7 @@ const MASK: &str = "[redacted:password]";
 
 /// `text` with the password of every connect string in it masked.
 pub fn connect_strings(text: &str) -> String {
-    named_values(&net_dsn(&url_userinfo(text)))
+    named_values(&net_dsn(&url_userinfo(&oracle(text))))
 }
 
 /// Whether a connect string's `name` holds a secret: what [`is_secret_name`] says of an environment
@@ -80,6 +83,38 @@ fn url_userinfo(text: &str) -> String {
         rest = &rest[last_at..];
     }
     out.push_str(rest);
+    out
+}
+
+/// Form 4: each `jdbc:oracle:<driver>:user/password@` password.
+fn oracle(text: &str) -> String {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"(?i)jdbc:oracle:[a-z0-9]+:").ok());
+    let Some(re) = re else { return text.to_string() };
+    let mut out = String::with_capacity(text.len());
+    let mut pos = 0;
+    for m in re.find_iter(text) {
+        if m.start() < pos {
+            continue;
+        }
+        let opened_by = text[..m.start()].chars().next_back().filter(|c| matches!(c, '"' | '\''));
+        let rest = &text[m.end()..];
+        let user_len = rest
+            .find(|c: char| matches!(c, '/' | '@') || c.is_whitespace() || Some(c) == opened_by)
+            .unwrap_or(rest.len());
+        if !rest[user_len..].starts_with('/') {
+            continue;
+        }
+        let pw = &rest[user_len + 1..];
+        let from = if pw.starts_with('"') { opened_len(pw) } else { 0 };
+        let token_end =
+            from + pw[from..].find(|c: char| c.is_whitespace() || Some(c) == opened_by).unwrap_or(pw.len() - from);
+        let Some(at) = pw[from..token_end].rfind('@') else { continue };
+        out.push_str(&text[pos..m.end() + user_len + 1]);
+        out.push_str(MASK);
+        pos = m.end() + user_len + 1 + from + at;
+    }
+    out.push_str(&text[pos..]);
     out
 }
 
@@ -218,6 +253,16 @@ mod tests {
             ("postgres://user:pa#ss@h/db", "postgres://user:[redacted:password]@h/db"),
             ("mysql://root:p?w@h:3306/db", "mysql://root:[redacted:password]@h:3306/db"),
             ("redis://:a#b@h:6379", "redis://:[redacted:password]@h:6379"),
+            ("jdbc:oracle:thin:scott/tiger@h:1521:orcl", "jdbc:oracle:thin:scott/[redacted:password]@h:1521:orcl"),
+            ("jdbc:oracle:thin:scott/tiger@//h:1521/svc", "jdbc:oracle:thin:scott/[redacted:password]@//h:1521/svc"),
+            ("JDBC:Oracle:Thin:scott/ti/g@r@h/svc", "JDBC:Oracle:Thin:scott/[redacted:password]@h/svc"),
+            (r#"jdbc:oracle:thin:scott/"ti@g er"@h/svc"#, "jdbc:oracle:thin:scott/[redacted:password]@h/svc"),
+            (
+                "jdbc:oracle:oci:app/pw@(DESCRIPTION=(ADDRESS=(HOST=h)(PORT=1521)))",
+                "jdbc:oracle:oci:app/[redacted:password]@(DESCRIPTION=(ADDRESS=(HOST=h)(PORT=1521)))",
+            ),
+            ("url='jdbc:oracle:thin:a/b@h' next", "url='jdbc:oracle:thin:a/[redacted:password]@h' next"),
+            (r#"["jdbc:oracle:thin:a/b@h","u@v"]"#, r#"["jdbc:oracle:thin:a/[redacted:password]@h","u@v"]"#),
         ];
         let wrong: Vec<String> = masked
             .iter()
@@ -242,6 +287,10 @@ mod tests {
             "Server=h;Password=[redacted:password];",
             "https://h:8443/x@y",
             "Server=h;Database=app;",
+            "jdbc:oracle:thin:@//h:1521/svc",
+            "jdbc:oracle:thin:@h:1521:orcl",
+            "jdbc:oracle:thin:@(DESCRIPTION=(ADDRESS=(HOST=h))(CONNECT_DATA=(SERVICE_NAME=a@b)))",
+            "jdbc:oracle:thin:scott/[redacted:password]@h/svc",
         ];
         for text in plain {
             assert_eq!(m(text), text, "{text}");
