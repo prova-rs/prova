@@ -123,7 +123,7 @@ end)
 -- A nextest-shaped account: each binary its own suite, a lib's and an integration test's, and another package's case of
 -- the same name, which never discharges a marker of this one's.
 local MARKED_XML = [[<testsuites>
-<testsuite name="demo"><testcase name="tests::holds" classname="demo"/><testcase name="tests::breaks" classname="demo"><failure message="boom"/></testcase></testsuite>
+<testsuite name="demo"><testcase name="tests::holds" classname="demo"/><testcase name="tests::holds_on_one_line" classname="demo"/><testcase name="tests::breaks" classname="demo"><failure message="boom"/></testcase></testsuite>
 <testsuite name="demo::wire"><testcase name="over_the_wire" classname="demo::wire"/></testsuite>
 <testsuite name="other"><testcase name="tests::renamed_since" classname="other"/></testsuite>
 </testsuites>]]
@@ -135,7 +135,8 @@ local function marked_tree(t, lib)
   fs.mkdir(proj .. "/crates/demo/tests")
   fs.write(proj .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
   fs.write(proj .. "/out.xml", MARKED_XML)
-  fs.write(proj .. "/crates/demo/Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n')
+  -- A list before `name` (authors, keywords) is still the [package] section.
+  fs.write(proj .. "/crates/demo/Cargo.toml", '[package]\nauthors = ["a"]\nname = "demo"\nversion = "0.1.0"\n\n[dependencies]\nname = "not-this"\n')
   fs.write(proj .. "/crates/demo/src/lib.rs", lib)
   fs.write(proj .. "/crates/demo/tests/wire.rs", "// claim: a-thing-holds\n#[test]\nfn over_the_wire() {}\n")
   fs.write(proj .. "/proofs/claims_test.lua", 'junit.claims(prova.root .. "/out.xml", { doc = "SPEC.md" })\n')
@@ -152,10 +153,16 @@ prova.test("junit.claims: a claim is bound by a marker beside its test, one clai
     "#[cfg(test)]", "mod tests {", "    // claim: a-thing-holds", "    #[test]", "    fn holds() {}", "",
     "    #[tokio::test(flavor = \"multi_thread\")]", "    // claim: OTHER.md#it-breaks", "    async fn breaks() {}", "",
     "    // claim: was-renamed", "    #[test]", "    fn renamed_since() {}", "",
-    "    // claim: floats", "", "    #[test]", "    fn after_a_blank() {}", "}", "" }, "\n"))
+    "    // claim: floats", "", "    #[test]", "    fn after_a_blank() {}", "",
+    "    // claim: SPEC.md#it-breaks", "    #[test] fn holds_on_one_line() {}", "}", "" }, "\n"))
   t:expect(out, "two markers, a lib's and an integration test's, discharge one claim")
     :contains('"outcome":"passed","path":"claim a-thing-holds — spoken for by its unit tests"')
-  t:expect(out, "a red case fails its claim"):contains('"outcome":"failed","path":"claim it-breaks — spoken for by its unit tests"')
+  t:expect(out, "a red case fails its claim, named by its doc where that isn't the proof's own")
+    :contains('"outcome":"failed","path":"claim OTHER.md#it-breaks — spoken for by its unit tests"')
+  t:expect(out, "the same anchor in the proof's own doc is a claim of its own name, its fn read after an attribute on its line")
+    :contains('"outcome":"passed","path":"claim it-breaks — spoken for by its unit tests"')
+  t:expect(out, "the fn after an attribute on one line is bound, so it isn't said to bind no fn")
+    :never():contains("lib.rs:20: the marker binds no fn")
   t:expect(out, "naming the case"):contains("tests::breaks — failed")
   t:expect(out, "a test renamed in the account is red, never discharged by another package's case")
     :contains('"outcome":"failed","path":"claim was-renamed — spoken for by its unit tests"')
@@ -172,7 +179,7 @@ prova.test("junit.claims: a claim says the doc it covers, from its marker or the
   local function covering(claim)
     return shell.run({ prova.bin, "--covering", claim, "--list" }, { cwd = proj, merge_stderr = true }).stdout
   end
-  t:expect(covering("OTHER.md#elsewhere"), "the marker's own doc"):contains("claim elsewhere")
+  t:expect(covering("OTHER.md#elsewhere"), "the marker's own doc, in its name"):contains("claim OTHER.md#elsewhere")
   t:expect(covering("OTHER.md#elsewhere"), "and only it"):never():contains("claim a-thing-holds")
   t:expect(covering("SPEC.md#a-thing-holds"), "the proof's default"):contains("claim a-thing-holds")
 end)
