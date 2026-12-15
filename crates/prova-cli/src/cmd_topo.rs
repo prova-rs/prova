@@ -51,7 +51,7 @@ fn topology_flags(
 /// `prova up <topology>` — stand up a named topology (the same definition tests use) and hold it
 /// running until Ctrl-C, printing each resource's endpoint. Discovers the topology in the manifest's
 /// test files, resolves declared plugins, and hands off to the engine's held-execution mode.
-pub(crate) fn up_subcommand(args: Vec<String>) -> ExitCode {
+pub(crate) fn up_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     const USAGE: &str = "usage: prova up [<topology>] [<git-url>] [--fixed] [--profile NAME] [--manifest PATH]\n\
         \n\
         with no topology, list the topologies this package defines.\n\
@@ -90,15 +90,15 @@ pub(crate) fn up_subcommand(args: Vec<String>) -> ExitCode {
     };
 
     if let Some(url) = url {
-        return up_from_git(name.as_deref(), &url, fixed);
+        return up_from_git(name.as_deref(), &url, fixed, clock);
     }
 
     // No name → the discovery form: list what's defined (like `prova init` listing templates).
     let Some(name) = name else {
-        return up_list(profile, manifest_path);
+        return up_list(profile, manifest_path, clock);
     };
 
-    let prep = match build_topology_run("up", Some(&name), profile, manifest_path, fixed) {
+    let prep = match build_topology_run("up", Some(&name), profile, manifest_path, fixed, clock) {
         Ok(p) => p,
         Err(code) => return code,
     };
@@ -274,8 +274,8 @@ fn guard_double_provision(verb: &str, home: &Home, name: &str) -> Result<(), Exi
 /// `prova up` with no name — list the topologies this package defines, so you can see what's there
 /// before standing one up (the mirror of `prova init` listing templates). Only registers topologies
 /// (execs the definition files); no factory runs, so this needs no docker.
-pub(crate) fn up_list(profile: Option<String>, manifest_path: Option<String>) -> ExitCode {
-    let prep = match build_topology_run("up", None, profile, manifest_path, false) {
+pub(crate) fn up_list(profile: Option<String>, manifest_path: Option<String>, clock: &prova_clock::Clock) -> ExitCode {
+    let prep = match build_topology_run("up", None, profile, manifest_path, false, clock) {
         Ok(p) => p,
         Err(code) => return code,
     };
@@ -302,7 +302,7 @@ pub(crate) fn up_list(profile: Option<String>, manifest_path: Option<String>) ->
 /// stands one up. The repo is fetched (pinned, freshness-gated) like a git `[plugins]` source, its
 /// `[[plugin.topologies]]` advertisement is read, and a standalone engine registers the chosen
 /// topology — no local prova package required.
-pub(crate) fn up_from_git(name: Option<&str>, url: &str, fixed: bool) -> ExitCode {
+pub(crate) fn up_from_git(name: Option<&str>, url: &str, fixed: bool, clock: &prova_clock::Clock) -> ExitCode {
     let layout = match XdgSystemLayout::new() {
         Ok(l) => l,
         Err(err) => {
@@ -358,7 +358,7 @@ pub(crate) fn up_from_git(name: Option<&str>, url: &str, fixed: bool) -> ExitCod
         }
     }
 
-    let config = engine_config(1, &src.dependencies, None, prova_core::progress::null())
+    let config = engine_config(1, &src.dependencies, None, prova_core::progress::null(), clock)
         .with_ports(if fixed { PortMode::Fixed } else { PortMode::Auto })
         .with_topology_registration(name, &src.require_name, &adv.factory, None);
 
@@ -449,6 +449,7 @@ pub(crate) fn build_topology_run(
     profile: Option<String>,
     manifest_path: Option<String>,
     fixed: bool,
+    clock: &prova_clock::Clock,
 ) -> Result<TopologyRun, ExitCode> {
     let layout = XdgSystemLayout::new().map_err(|err| {
         eprintln!("prova: cannot determine home directories: {err}");
@@ -458,7 +459,7 @@ pub(crate) fn build_topology_run(
     // Locate the package (the manifest tells us where topologies + plugins live).
     let home = resolve_home(manifest_path.as_deref())?;
 
-    let run = resolve_from_manifest(&home, profile, None, None, None, &layout, false, false, true, &[])?;
+    let run = resolve_from_manifest(&home, profile, None, None, None, &layout, false, false, true, &[], clock)?;
 
     // The inhabited verbs resolve topologies from `[topologies]` REGISTRATIONS ONLY — never by
     // scanning code. A topology has exactly two consumers and they enter by different doors: a test
@@ -498,7 +499,7 @@ pub(crate) fn build_topology_run(
     // Build the engine config with the declared plugins (so the topology's `require(...)` resolves).
     // `--fixed` pins ports for external reachability; the default is random (like tests), so several
     // topologies can be inhabited at once without colliding.
-    let mut config = engine_config(1, &run.dependencies, Some(&home), progress::sink(progress::Mode::Auto))
+    let mut config = engine_config(1, &run.dependencies, Some(&home), progress::sink(progress::Mode::Auto), clock)
         .with_ports(if fixed { PortMode::Fixed } else { PortMode::Auto });
     // Manifest topologies (`[topologies]`) desugar to `prova.topology` registrations the engine execs
     // after the files — so `prova up <name>` and the listing form see them as first-class. The factory

@@ -214,6 +214,8 @@ pub(super) struct RunState {
     /// (docs/design/agent-ergonomics.md#narrate-lock-waits) — a `Scope.Run` reader queued behind
     /// another worker's conduct is the one wait that lands inside the reader's own duration.
     pub(super) progress: std::sync::Arc<dyn crate::progress::Progress>,
+    /// The run's one clock ([`crate::RunConfig::clock`]): every time a row reads comes from it.
+    pub(super) clock: prova_clock::Clock,
 }
 
 impl RunState {

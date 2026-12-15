@@ -378,6 +378,9 @@ pub struct RunConfig {
     /// carries durable results to stdout. Defaults to a silent sink, so a library consumer or a test
     /// pays nothing.
     progress: std::sync::Arc<dyn crate::progress::Progress>,
+    /// The run's one clock (docs/design/clock.md): the binary makes it once and hands it in
+    /// ([`RunConfig::with_clock`]); a library consumer that hands none reads the system's.
+    clock: prova_clock::Clock,
     /// `[globals] inject = [...]`: the module names (bundled and/or plugin) bound as unqualified
     /// ambient globals. Non-injected modules stay reachable as `prova.<name>` / `require(name)` — they
     /// are simply not ambient. The core authoring globals `prova`/`Scope` are always injected on top.
@@ -492,6 +495,7 @@ impl Default for RunConfig {
             switches: std::collections::BTreeSet::new(),
             conducts: ConductRegistry::default(),
             progress: std::sync::Arc::new(crate::progress::NullProgress),
+            clock: prova_clock::Clock::system(),
             // Default to injecting the full bundled set, so any RunConfig that does not customize
             // injection (eval, up, watch) still exposes the ambient globals — matching the old
             // "empty exclude = inject all" default. The manifest-run path overrides this with the
@@ -530,6 +534,18 @@ impl RunConfig {
     pub fn with_progress(mut self, progress: std::sync::Arc<dyn crate::progress::Progress>) -> Self {
         self.progress = progress;
         self
+    }
+
+    /// Hand the run its clock: the one the binary made (docs/design/clock.md#one-clock), or a test's
+    /// `ManualClock`, so every time the engine reads comes from it.
+    pub fn with_clock(mut self, clock: prova_clock::Clock) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// The run's clock, for every part of the engine that reads time.
+    pub fn clock(&self) -> &prova_clock::Clock {
+        &self.clock
     }
 
     /// The activity sink, for the module layer to bracket its blocking regions with.
@@ -1154,6 +1170,7 @@ fn execute_collected(
             timeout_cap: config.timeout_cap,
             conducts: config.conducts.clone(),
             progress: std::sync::Arc::clone(config.progress()),
+            clock: config.clock().clone(),
             project_dir: config.project_dir.clone(),
             run_id: config.run_id.clone(),
             attachments: attach::root(config.var_dir.as_deref()),
@@ -1181,7 +1198,7 @@ fn execute_collected(
         ..Summary::default()
     };
     block_on_local(&rt, async {
-        let started = Instant::now();
+        let started = config.clock().now_mono();
         run_plan(lua, &plan, &state, config, reporter, &mut summary).await;
         // Scopes tear down inner→outer: every file scope, then the suite (test scopes already torn
         // down per-test). A failure in any of them is reported as its own leaf — a suite whose
@@ -1189,7 +1206,7 @@ fn execute_collected(
         let mut late = teardown_file_scopes(&state).await;
         late.extend(teardown_results("suite", teardown_scope(&state.suite).await, None, None));
         emit_finished(reporter, &mut summary, &late);
-        summary.duration = started.elapsed();
+        summary.duration = config.clock().now_mono().saturating_since(started);
         summary.dep_info_elsewhere = crate::cargo_deps::watched(lua);
     });
     Ok(summary)

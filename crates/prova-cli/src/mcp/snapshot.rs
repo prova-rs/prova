@@ -103,6 +103,7 @@ impl McpEnv {
                     false,
                     true,
                     &[],
+                    &self.clock,
                 )?;
                 sources = r.sources;
                 Snapshot {
