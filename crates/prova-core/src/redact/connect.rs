@@ -17,8 +17,9 @@
 //!    `}`, a doubled `}}` not closing it. Then, in a string holding a `;` (.NET, ODBC) it runs to the
 //!    next `;`, and else (a query, libpq) to whitespace or `&` that no backslash escapes.
 //! 4. Oracle's `jdbc:oracle:<driver>:user/password@…`, which has no `://`: the password runs from the
-//!    first `/` to the last `@` before whitespace (or the quote that opened it), past its own closing
-//!    quote when it opens with one (`user/"p@ss word"@host`).
+//!    first `/` to the last `@(` (a descriptor's) or else the last `@` before whitespace (or the quote
+//!    that opened it), past its own closing quote when it opens with one (`user/"p@ss word"@host`).
+//!    With no `@`, as in OCI's `user/password`, it runs to the token's end; an empty one is left be.
 
 use std::sync::OnceLock;
 
@@ -106,16 +107,39 @@ fn oracle(text: &str) -> String {
             continue;
         }
         let pw = &rest[user_len + 1..];
-        let from = if pw.starts_with('"') { opened_len(pw) } else { 0 };
-        let token_end =
-            from + pw[from..].find(|c: char| c.is_whitespace() || Some(c) == opened_by).unwrap_or(pw.len() - from);
-        let Some(at) = pw[from..token_end].rfind('@') else { continue };
+        let Some(end) = oracle_password_len(pw, opened_by) else { continue };
         out.push_str(&text[pos..m.end() + user_len + 1]);
         out.push_str(MASK);
-        pos = m.end() + user_len + 1 + from + at;
+        pos = m.end() + user_len + 1 + end;
     }
     out.push_str(&text[pos..]);
     out
+}
+
+/// How far the password at the start of `pw` (just past `user/`) runs, or `None` when it is empty (the
+/// wallet or OS-auth form, `jdbc:oracle:thin:/@h`). A password opening with `"` runs past its closing `"`
+/// (Oracle's quoted password), and from its start when that quote never closes. Then it runs to the
+/// `@` that starts where the string points: the last `@(` (a descriptor, whose values may hold an `@`),
+/// else the last `@`, within the token (to whitespace, or the quote that opened the string). When the
+/// token has none, a quote inside it is the password's own and the search runs on to whitespace. With
+/// no `@` at all (OCI's local default, `user/password`), the whole token is the password.
+fn oracle_password_len(pw: &str, opened_by: Option<char>) -> Option<usize> {
+    let from = match pw.strip_prefix('"') {
+        Some(quoted) => quoted.find('"').map_or(0, |close| close + 2),
+        None => 0,
+    };
+    let end_at = |stop_at_quote: bool| {
+        from + pw[from..]
+            .find(|c: char| c.is_whitespace() || (stop_at_quote && Some(c) == opened_by))
+            .unwrap_or(pw.len() - from)
+    };
+    let at_in = |end: usize| {
+        let token = &pw[from..end];
+        token.rfind("@(").or_else(|| token.rfind('@')).map(|at| from + at)
+    };
+    let token_end = end_at(true);
+    let end = at_in(token_end).or_else(|| at_in(end_at(false))).unwrap_or(token_end);
+    (end > 0).then_some(end)
 }
 
 /// Whether `after` (the text after a `:`) begins with a port: digits, then `/`, `?`, `#`,
@@ -263,6 +287,19 @@ mod tests {
             ),
             ("url='jdbc:oracle:thin:a/b@h' next", "url='jdbc:oracle:thin:a/[redacted:password]@h' next"),
             (r#"["jdbc:oracle:thin:a/b@h","u@v"]"#, r#"["jdbc:oracle:thin:a/[redacted:password]@h","u@v"]"#),
+            // A quote that never closes is part of the password, which runs to the token's last @.
+            (r#"jdbc:oracle:thin:a/"ti@ger@h"#, "jdbc:oracle:thin:a/[redacted:password]@h"),
+            // A quote inside a token its own quote opened is the password's.
+            ("'jdbc:oracle:thin:a/p'w@h'", "'jdbc:oracle:thin:a/[redacted:password]@h'"),
+            (r#""jdbc:oracle:thin:a/p"w@h""#, r#""jdbc:oracle:thin:a/[redacted:password]@h""#),
+            // OCI's local default names no host: the whole token is the password.
+            ("jdbc:oracle:oci:scott/tiger", "jdbc:oracle:oci:scott/[redacted:password]"),
+            ("'jdbc:oracle:oci:scott/tiger' x", "'jdbc:oracle:oci:scott/[redacted:password]' x"),
+            // A descriptor's own @ is where it points, not the password's.
+            (
+                "jdbc:oracle:thin:app/pw@(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=a@b)))",
+                "jdbc:oracle:thin:app/[redacted:password]@(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=a@b)))",
+            ),
         ];
         let wrong: Vec<String> = masked
             .iter()
@@ -291,6 +328,9 @@ mod tests {
             "jdbc:oracle:thin:@h:1521:orcl",
             "jdbc:oracle:thin:@(DESCRIPTION=(ADDRESS=(HOST=h))(CONNECT_DATA=(SERVICE_NAME=a@b)))",
             "jdbc:oracle:thin:scott/[redacted:password]@h/svc",
+            // The wallet or OS-auth form has no password to mask.
+            "jdbc:oracle:thin:/@h:1521/svc",
+            "jdbc:oracle:oci:/@(DESCRIPTION=(ADDRESS=(HOST=h)))",
         ];
         for text in plain {
             assert_eq!(m(text), text, "{text}");
