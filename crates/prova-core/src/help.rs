@@ -43,6 +43,9 @@ pub struct HelpEntry {
     pub signature: String,
     /// The stub's prose, collapsed to one line.
     pub summary: String,
+    /// A class's fields, as (name, type, note): what [`filter`] searches when a needle names an
+    /// option rather than a function. Empty for a function or method.
+    pub fields: Vec<(String, String, Option<String>)>,
 }
 
 /// Split a LuaCATS type off its trailing `# note` comment.
@@ -75,6 +78,13 @@ type OpenClass = (String, String, Vec<(String, String, Option<String>)>, bool);
 /// `---@deprecated`, which keeps the stub resolving in an editor while the help surface stops
 /// advertising it.
 fn flush_class(class: &mut Option<OpenClass>, out: &mut Vec<HelpEntry>) {
+    flush_class_as(class, out, None);
+}
+
+/// [`flush_class`], also entering the class under `alias`: the global it types when that global is
+/// not the class's own name (`pkg = {}` after `---@class prova.PackageInfo`), so asking for `pkg`
+/// finds it.
+fn flush_class_as(class: &mut Option<OpenClass>, out: &mut Vec<HelpEntry>, alias: Option<&str>) {
     if let Some((name, summary, fields, deprecated)) = class.take() {
         if deprecated {
             return;
@@ -87,12 +97,26 @@ fn flush_class(class: &mut Option<OpenClass>, out: &mut Vec<HelpEntry>) {
             })
             .collect::<Vec<_>>()
             .join(", ");
-        out.push(HelpEntry {
-            name,
-            signature: if body.is_empty() { "{}".into() } else { format!("{{ {body} }}") },
-            summary,
-        });
+        let signature = if body.is_empty() { "{}".to_string() } else { format!("{{ {body} }}") };
+        if let Some(alias) = alias {
+            out.push(HelpEntry {
+                name: alias.to_string(),
+                signature: format!(": {name} {signature}"),
+                summary: summary.clone(),
+                fields: fields.clone(),
+            });
+        }
+        out.push(HelpEntry { name, signature, summary, fields });
     }
+}
+
+/// `NAME = {}` declaring a global after a class that is not NAME's own (`prova.NAME`): the global's
+/// name, so the class is entered under it too.
+fn typed_global<'a>(line: &'a str, class: &Option<OpenClass>) -> Option<&'a str> {
+    let (class_name, ..) = class.as_ref()?;
+    let name = line.strip_suffix("= {}")?.trim_end();
+    let own = name == class_name || class_name.strip_prefix("prova.") == Some(name);
+    (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !own).then_some(name)
 }
 
 /// The modules a stub declares as `---@class prova.str` + `local str = {}`. Such a module is NOT a
@@ -213,7 +237,7 @@ pub fn parse_stub_with(src: &str, keep_deprecated: bool) -> Vec<HelpEntry> {
                     None => format!("({args})"),
                 };
                 if !name.is_empty() && (keep_deprecated || !deprecated) {
-                    out.push(HelpEntry { name, signature: sig, summary: collapse(&prose) });
+                    out.push(HelpEntry { name, signature: sig, summary: collapse(&prose), fields: Vec::new() });
                 }
             }
             prose.clear();
@@ -225,7 +249,8 @@ pub fn parse_stub_with(src: &str, keep_deprecated: bool) -> Vec<HelpEntry> {
         modules.saw_line(t);
         // Any other line ends an open block (e.g. `local ShellResult = {}` after a class).
         if !t.is_empty() {
-            flush_class(&mut class, &mut out);
+            let alias = typed_global(t, &class);
+            flush_class_as(&mut class, &mut out, alias);
         }
         if t.is_empty() {
             prose.clear();
@@ -272,13 +297,49 @@ pub fn entries_with_packages<'a>(package_roots: impl IntoIterator<Item = &'a std
 }
 
 /// Case-insensitive substring match across name and summary — `help("shell")`, `help("retry")`.
+///
+/// Two more answers, so an option is found without opening a stub:
+/// - a class's field whose name or note matches is its own entry, `<Class>.<field>`
+///   (`help("stdin")` finds `prova.ShellOpts.stdin`), unless the class itself already matched;
+/// - a needle naming a function exactly brings the classes its signature names
+///   (`help("shell.run")` shows `prova.ShellOpts` and `prova.ShellResult` beside it).
 pub fn filter(entries: &[HelpEntry], needle: &str) -> Vec<HelpEntry> {
     let n = needle.to_lowercase();
-    entries
-        .iter()
-        .filter(|e| e.name.to_lowercase().contains(&n) || e.summary.to_lowercase().contains(&n))
-        .cloned()
-        .collect()
+    let hit = |e: &HelpEntry| e.name.to_lowercase().contains(&n) || e.summary.to_lowercase().contains(&n);
+    let mut out: Vec<HelpEntry> = entries.iter().filter(|e| hit(e)).cloned().collect();
+    for class in entries.iter().filter(|e| !e.fields.is_empty() && !hit(e)) {
+        for (field, ty, note) in &class.fields {
+            let (bare, optional) = match field.strip_suffix('?') {
+                Some(bare) => (bare, true),
+                None => (field.as_str(), false),
+            };
+            let name = format!("{}.{bare}", class.name);
+            let note = note.clone().unwrap_or_default();
+            if name.to_lowercase().contains(&n) || note.to_lowercase().contains(&n) {
+                let signature = format!("{}: {ty}", if optional { "?" } else { "" });
+                out.push(HelpEntry { name, signature, summary: note, fields: Vec::new() });
+            }
+        }
+    }
+    for function in entries.iter().filter(|e| e.name.to_lowercase() == n && e.signature.starts_with('(')) {
+        for class in entries.iter().filter(|c| !c.fields.is_empty() && names_type(&function.signature, &c.name)) {
+            out.push(class.clone());
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out.dedup_by(|a, b| a.name == b.name);
+    out
+}
+
+/// Whether `signature` names the type `ty` as a whole word: `prova.ShellOpts` in
+/// `(opts?: prova.ShellOpts)`, but not in `prova.ShellOptsMore`.
+fn names_type(signature: &str, ty: &str) -> bool {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.';
+    signature.match_indices(ty).any(|(at, _)| {
+        let before = signature[..at].chars().next_back();
+        let after = signature[at + ty.len()..].chars().next();
+        !before.is_some_and(word) && !after.is_some_and(word)
+    })
 }
 
 #[cfg(test)]

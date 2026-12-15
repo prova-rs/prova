@@ -227,7 +227,7 @@ fn load_module(lua: &Lua, path: &Path) -> mlua::Result<Value> {
 ///   resolve the consumer's `target/`, not its own. `plugin.dir` is always the plugin's real home, so
 ///   `plugin.dir .. "/../../../target/debug/tool"` finds the plugin's binary wherever it is consumed.
 /// - **`require`** — shadowed by a scoped one *only* when the plugin declares private dependencies.
-fn package_env(lua: &Lua, path: &Path) -> mlua::Result<mlua::Table> {
+pub(crate) fn package_env(lua: &Lua, path: &Path) -> mlua::Result<mlua::Table> {
     let env = lua.create_table()?;
     // RAW set, deliberately: `__newindex` below forwards writes to the real globals, so a plain `set`
     // here would install these per-plugin bindings as *everyone's* (handing every consumer this
