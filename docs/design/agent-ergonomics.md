@@ -1967,3 +1967,32 @@ regime split) read 66.35% against its 71.9 floor, down from the 71.97% recorded 
 narrowing. That may be a real decline, or it may be platform-conditional code and docker-gated unit
 tests skipping on the runner — it is unverified either way, because the tripwire fired first. Worth
 settling once the basis is deterministic enough for the floor to be evaluated at all.
+
+# Round six — 2026-12-15 (package authors, without the source)
+
+Authors writing packages kept reaching for prova's Rust source to answer questions its own surface
+should answer: which options a call takes, and how a package finds the files it ships.
+
+## 17. An option is found by asking for it
+
+<!-- claim: introspect-finds-option-fields recorded=2026-12-15 -->
+A filter that matches a class's field, by its name or its note, returns that field as its own entry,
+`<Class>.<field>`, with its type and note. `introspect stdin` answers `prova.ShellOpts.stdin?: string`.
+A class the filter already matched is shown whole, its fields inside it, and not repeated field by
+field. The same filter serves `prova introspect`, the MCP `introspect` tool and `prova.help()`.
+
+<!-- claim: introspect-function-brings-its-shapes recorded=2026-12-15 -->
+A filter naming a function exactly also returns every class its signature names, so
+`introspect shell.run` shows `prova.ShellOpts` and `prova.ShellResult` beside it: its options and
+its result, without a second question.
+
+## 18. A package finds its own files, and lint agrees with a run
+
+<!-- claim: package-info-is-discoverable recorded=2026-12-15 -->
+`pkg`, the table a package's own chunks see, answers under its own name: `introspect pkg` returns
+it with its `dir`, and `learn package-authoring` says what it is for and where it is bound.
+
+<!-- claim: lint-loads-like-a-run recorded=2026-12-15 -->
+`prova package lint <file>` loads the file as a run loads a package: `pkg.dir` is the absolute
+directory holding the file, from whatever directory lint is run in, and the package's private
+`[dependencies]` resolve. A package that finds its fixtures through `pkg.dir` lints as it runs.

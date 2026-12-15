@@ -48,6 +48,11 @@ prova = ">=0.4"                   # compat-gated against the running prova
   `inner = { path = "deps/inner" }`) — isolated from consumers, no version bleed.
 - Ship `library/<name>.lua` (`---@meta <name>`) — it is what makes your API answerable in
   editors; lint warns without it.
+- Files the package ships (fixtures, templates, a helper script) are found through `pkg.dir`, the
+  absolute directory holding the package's entry file, wherever a consumer pins it from:
+  `pkg.dir .. "/fixtures/token.json"`. `prova.root` is the CONSUMER's root, never yours. `pkg` is
+  bound only in the package's own chunks (its entry and what it `require`s), on a run and under
+  `prova package lint` alike; `plugin` is its deprecated spelling. `prova introspect pkg`.
 
 ## Where packages live, nearest first
 

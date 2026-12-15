@@ -199,7 +199,12 @@ pub fn inspect_package(path: &Path, config: &RunConfig) -> mlua::Result<PackageR
     let code = std::fs::read_to_string(path)
         .map_err(|e| mlua::Error::RuntimeError(format!("cannot read {}: {e}", path.display())))?;
     let (lua, _col) = build_lua("plugin".to_string(), config)?;
-    let value: Value = lua.load(&code).set_name(file_chunk_name(path)).eval()?;
+    // Loaded as a run loads it: in the package's own environment, so `pkg.dir` names the directory
+    // a consumer's run would and its private `[dependencies]` resolve. The path is made absolute
+    // first, as package resolution makes it, so `prova package lint init.lua` binds a real directory.
+    let home = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let env = crate::packages::package_env(&lua, &home)?;
+    let value: Value = lua.load(&code).set_name(file_chunk_name(path)).set_environment(env).eval()?;
 
     let mut report = PackageReport::default();
     let Value::Table(ns) = value else {
