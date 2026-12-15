@@ -976,6 +976,32 @@ function junit.union(paths, opts) end
 ---@param opts { out: string }
 ---@return integer            # cases read as infra
 function junit.capacity(path, notes, opts) end
+--- One claim marker found in a crate's sources: `// claim: <anchor>` (or `<doc>#<anchor>`) among a test's attributes.
+---@class prova.JunitMarker
+---@field key string          # `<doc>#<anchor>`, the claim it binds
+---@field doc? string         # the doc the claim lives in, from the marker or `opts.doc`
+---@field anchor string
+---@field at string           # `<file>:<line>` of the marker
+---@field package? string     # the package the file builds in
+---@field suite? string       # its suite: the package, or `<package>::<integration file>`
+---@field fn? string          # the fn the next item names; nil when no fn follows (a red in `claims`)
+
+--- Every `// claim:` marker under `root` (src and tests of the crate and its workspace members,
+--- never a target dir), each bound to the fn the next item names, sorted by claim and place.
+---@param root string
+---@param opts? { doc?: string, sources?: string[] }
+---@return prova.JunitMarker[]
+function junit.marked(root, opts) end
+--- One claim per anchor the crate's sources mark, each discharged by its marked cases in
+--- `deputy`'s account (through `junit.claim`): the binding sits beside its test, so a change adds or
+--- drops a claim with the test and never edits a shared list. A marker with no fn, or no doc where
+--- `opts.doc` gives none, or a fn found twice in its package's suites, is red by file and line.
+--- ```lua
+--- junit.claims(deputy, { doc = "docs/specs/WIRE.md" })
+--- ```
+---@param deputy string|any   # a junit path, or a fixture whose value is the account
+---@param opts? { root?: string, doc?: string, sources?: string[], requires?: string[] }
+function junit.claims(deputy, opts) end
 
 ------------------------------------------------------------------------------------------
 -- sarif — the findings-ingestion seam (docs/design/verifiers.md): SARIF is to static-analysis
