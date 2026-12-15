@@ -211,14 +211,14 @@ fn identity(record: &Record) -> Vec<&str> {
     ids
 }
 
-pub fn store(home: &Option<Home>, record: &Record, also: Option<&Path>) {
+pub fn store(home: &Option<Home>, record: &Record, also: Option<&Path>, clock: &prova_clock::Clock) {
     let Ok(text) = serde_json::to_string_pretty(record).map(|t| prova_core::redact::artifact(&t, identity(record)))
     else {
         return;
     };
     if let Some(home) = home.as_ref() {
         if var::dir(home).is_ok() {
-            let state = var::state(home);
+            let state = var::state(home, clock);
             // A planted run is kept by id whatever its verdict (its green is a killed plant, and
             // `prova tests falsify --patch` names each of its runs for `run show` to read), and never
             // becomes `last-run.json`: its vacuous rows are the plant's, never the clean tree's, so a
@@ -592,7 +592,7 @@ mod tests {
         assert!(load(&home).is_none(), "a never-run package has no record");
 
         let record = minimal_record();
-        store(&Some(home.clone()), &record, None);
+        store(&Some(home.clone()), &record, None, &prova_clock::ManualClock::new().clock());
         let back = load(&home).expect("stored record loads");
         assert_eq!(back.summary.passed, 2);
         assert_eq!(back.deselected, vec!["f › other".to_string()]);
@@ -602,7 +602,7 @@ mod tests {
         assert!(load(&home).is_none(), "a corrupt record loads as None");
 
         let also = dir.join("artifacts").join("run.json");
-        store(&None, &record, Some(&also));
+        store(&None, &record, Some(&also), &prova_clock::ManualClock::new().clock());
         assert!(also.is_file(), "--record writes even with no package home");
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -616,11 +616,11 @@ mod tests {
         let home = home_in(&dir);
         let mut clean = minimal_record();
         clean.run_id = "run-1000000000010-1".into();
-        store(&Some(home.clone()), &clean, None);
+        store(&Some(home.clone()), &clean, None, &prova_clock::ManualClock::new().clock());
         let mut planted = minimal_record();
         planted.run_id = "run-1000000000011-1".into();
         planted.tree = Some("git:abc123+plant:00ff".into());
-        store(&Some(home.clone()), &planted, None);
+        store(&Some(home.clone()), &planted, None, &prova_clock::ManualClock::new().clock());
         assert_eq!(load(&home).expect("last").run_id, clean.run_id, "the clean run stays the last run");
         assert!(kept(&home, &planted.run_id).is_some(), "the planted run is kept by id");
     }
@@ -635,10 +635,10 @@ mod tests {
         red.run_id = "run-1000000000001-1".into();
         red.verdict = "red".into();
         red.summary.failed = 1;
-        store(&Some(home.clone()), &red, None);
+        store(&Some(home.clone()), &red, None, &prova_clock::ManualClock::new().clock());
         let mut green = minimal_record();
         green.run_id = "run-1000000000002-1".into();
-        store(&Some(home.clone()), &green, None);
+        store(&Some(home.clone()), &green, None, &prova_clock::ManualClock::new().clock());
         assert_eq!(load(&home).expect("last").run_id, green.run_id, "the rerun is the last run");
         assert_eq!(kept(&home, &red.run_id).expect("the red is kept").summary.failed, 1);
         assert!(kept(&home, &green.run_id).is_none(), "a green run keeps nothing");
@@ -646,7 +646,7 @@ mod tests {
         for n in 0..KEPT_RUNS_MAX + 3 {
             let mut r = red.clone();
             r.run_id = format!("run-{}-1", 2000000000000u64 + n as u64);
-            store(&Some(home.clone()), &r, None);
+            store(&Some(home.clone()), &r, None, &prova_clock::ManualClock::new().clock());
         }
         let held = std::fs::read_dir(var::path(&home).join(KEPT_RUNS)).expect("runs/").count();
         assert_eq!(held, KEPT_RUNS_MAX, "pruned to the newest");
@@ -670,7 +670,7 @@ mod tests {
             let mut r = minimal_record();
             r.run_id = id(n);
             r.verdict = "red".into();
-            store(&Some(home.clone()), &r, None);
+            store(&Some(home.clone()), &r, None, &prova_clock::ManualClock::new().clock());
         }
         assert!(is_run_id(&id(1)) && is_run_id(&id(2)), "both shapes are run ids");
         let held = std::fs::read_dir(var::path(&home).join(KEPT_RUNS)).expect("runs/").count();
@@ -692,11 +692,11 @@ mod tests {
         let mut red = minimal_record();
         red.run_id = "run-100-1".into();
         red.verdict = "red".into();
-        store(&Some(home.clone()), &red, None);
+        store(&Some(home.clone()), &red, None, &prova_clock::ManualClock::new().clock());
         let mut green = minimal_record();
         green.run_id = "run-200-1".into();
         green.verdict = "green".into();
-        store(&Some(home.clone()), &green, None);
+        store(&Some(home.clone()), &green, None, &prova_clock::ManualClock::new().clock());
         let var = var::path(&home);
         let state = var::store(&home);
         let found = |id: &str| find_run(&state, id).map(|(kind, key)| state.path_of(kind, &key));
@@ -868,8 +868,8 @@ mod tests {
         let old_ledger = var::dir(&old_home).unwrap().join("flakes.jsonl");
         before::append_flakes(&old_ledger, &first).unwrap();
         before::append_flakes(&old_ledger, &second).unwrap();
-        crate::flakes::append_ledger(Some(&new_home), &first);
-        crate::flakes::append_ledger(Some(&new_home), &second);
+        crate::flakes::append_ledger(Some(&new_home), &first, &prova_clock::ManualClock::new().clock());
+        crate::flakes::append_ledger(Some(&new_home), &second, &prova_clock::ManualClock::new().clock());
 
         // The run records: a red (last run and kept), a green (last run only), a planted (kept only).
         let mut red = minimal_record();
@@ -883,7 +883,7 @@ mod tests {
         planted.tree = Some("git:abc123+plant:00ff".into());
         for r in [&red, &green, &planted] {
             before::store(&old_home, r);
-            store(&Some(new_home.clone()), r, None);
+            store(&Some(new_home.clone()), r, None, &prova_clock::ManualClock::new().clock());
         }
 
         let (old_tree, new_tree) = (tree_of(&var::path(&old_home)), tree_of(&var::path(&new_home)));

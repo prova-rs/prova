@@ -6,10 +6,10 @@ use super::*;
 /// loud with full detail and kept promises demand graduation. `--allow-empty` rides along because an
 /// empty surface here means the burndown is COMPLETE — exit 0, not a selection error. (The
 /// tests-lane driver; the retired top-level `prova burndown` is gone.)
-pub(crate) fn burndown_subcommand(args: Vec<String>) -> ExitCode {
+pub(crate) fn burndown_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     let mut full = vec!["--promises".to_string(), "--due".to_string(), "--allow-empty".to_string()];
     full.extend(args);
-    run(full)
+    run(full, clock)
 }
 
 /// The spec scan roots for the obligation verbs — one door, so the resolution cannot drift between
@@ -430,17 +430,17 @@ pub(crate) fn promote_claim(id: Option<String>) -> ExitCode {
 /// of implementation) or PROOF (settled). A query verb; runs nothing. `--promises` / `--proofs`
 /// narrow to one state. This is the lane report `prova list` stood in for; `list` retires in a later
 /// increment (docs/plans/query-consolidation.md).
-pub(crate) fn tests_subcommand(args: Vec<String>) -> ExitCode {
+pub(crate) fn tests_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     // Drivers: `prova tests <driver>` acts on the lane. burndown/falsify are red→green worklists that
     // delegate to the run engine. Any other first arg (a `--flag`, or a file/dir path) falls through
     // to the report — `prova tests`, `prova tests --promises`, `prova tests path/to/dir`.
     match args.split_first() {
-        Some((first, rest)) if first == "burndown" => burndown_subcommand(rest.to_vec()),
-        Some((first, rest)) if first == "falsify" => falsify_subcommand(rest.to_vec()),
+        Some((first, rest)) if first == "burndown" => burndown_subcommand(rest.to_vec(), clock),
+        Some((first, rest)) if first == "falsify" => falsify_subcommand(rest.to_vec(), clock),
         _ => {
             let mut full = vec!["--list-tagged".to_string()];
             full.extend(args);
-            run(full)
+            run(full, clock)
         }
     }
 }
@@ -504,7 +504,7 @@ fn parse_specs_args(args: &[String]) -> Result<(Option<claims::Kind>, bool), Exi
 /// proofs no claim backs — a red→green gate the agent drives by writing the missing specs. It
 /// routes through the run/discover machinery (it reads the tests lane's `covers`), so it delegates
 /// to `run(--backfill)` rather than the `[specs]` scan the report below uses. `None`: no driver is named, so the report is asked for.
-fn specs_driver(args: &[String]) -> Option<ExitCode> {
+fn specs_driver(args: &[String], clock: &prova_clock::Clock) -> Option<ExitCode> {
     let (first, rest) = args.split_first()?;
     match first.as_str() {
         "promote" => Some(promote_claim(rest.first().cloned())),
@@ -513,14 +513,14 @@ fn specs_driver(args: &[String]) -> Option<ExitCode> {
         "backfill" => {
             let mut full = vec!["--backfill".to_string()];
             full.extend(rest.iter().cloned());
-            Some(run(full))
+            Some(run(full, clock))
         }
         _ => None,
     }
 }
 
-pub(crate) fn specs_subcommand(args: Vec<String>) -> ExitCode {
-    if let Some(code) = specs_driver(&args) {
+pub(crate) fn specs_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
+    if let Some(code) = specs_driver(&args, clock) {
         return code;
     }
     let (want, undated_only) = match parse_specs_args(&args) {
@@ -678,7 +678,7 @@ mod tests {
 
         // The report lists both states; the filters narrow it; all of it exits 0 (a query verb).
         for argv in [vec![], vec!["--claims".to_string()], vec!["--undated".to_string()]] {
-            assert_eq!(code(specs_subcommand(argv)), code(ExitCode::SUCCESS));
+            assert_eq!(code(specs_subcommand(argv, &prova_clock::ManualClock::new().clock())), code(ExitCode::SUCCESS));
         }
 
         // Promotion refusals: no id is usage, an unknown id is a failure naming it.

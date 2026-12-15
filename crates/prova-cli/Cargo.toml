@@ -19,6 +19,7 @@ path = "src/main.rs"
 [dependencies]
 glob = "0.3"
 prova-core = { path = "../prova-core" }
+prova-clock = { path = "../prova-clock" }
 # Shared git-source cache: TTL + remote-hash freshness gate for `[plugins]` git sources (the same
 # crate archetect uses, so both tools cache identically). Brings git2/libgit2 into this build.
 archetect-git-cache = { workspace = true }

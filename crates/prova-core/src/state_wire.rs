@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::state_client::{Action, Bounds, Event, Found, Id, Machine, Millis};
 use crate::state_store::{FileStore, Kind, StateError, StateResult, StateStore};
-use crate::state_time::{RealTime, StateTime};
+use crate::state_time::{ClockTime, StateTime};
 
 /// The generated `prova.state.v1` messages and client (the server half exists for the rows' fake).
 #[allow(clippy::all, missing_docs)]
@@ -599,22 +599,27 @@ pub struct ServiceStore {
 impl ServiceStore {
     /// A store over `files` that also sends to the service at `address`. Nothing is dialled until
     /// the first write (or read) that needs the service.
-    pub fn new(files: FileStore, address: impl Into<String>) -> ServiceStore {
-        ServiceStore::with_bounds(files, address, Bounds::default())
+    pub fn new(files: FileStore, address: impl Into<String>, clock: &prova_clock::Clock) -> ServiceStore {
+        ServiceStore::with_bounds(files, address, Bounds::default(), clock)
     }
 
     /// A store over `files` that also sends to the state service `name` on this host, on its unix
     /// socket at `socket` (`[state] service = "<name>"`). A socket that is not there is a service that
     /// does not answer: the files serve, said once by name, and what is owed waits in the outbox.
-    pub fn named(files: FileStore, name: &str, socket: &std::path::Path) -> ServiceStore {
-        let mut store = ServiceStore::new(files, format!("unix:{}", socket.display()));
+    pub fn named(files: FileStore, name: &str, socket: &std::path::Path, clock: &prova_clock::Clock) -> ServiceStore {
+        let mut store = ServiceStore::new(files, format!("unix:{}", socket.display()), clock);
         store.label = format!("{name} ({})", socket.display());
         store
     }
 
-    /// [`ServiceStore::new`] with the machine's bounds named.
-    pub fn with_bounds(files: FileStore, address: impl Into<String>, bounds: Bounds) -> ServiceStore {
-        ServiceStore::with_time(files, address, bounds, Arc::new(RealTime::new()))
+    /// [`ServiceStore::new`] with the machine's bounds named, its time read from `clock`.
+    pub fn with_bounds(
+        files: FileStore,
+        address: impl Into<String>,
+        bounds: Bounds,
+        clock: &prova_clock::Clock,
+    ) -> ServiceStore {
+        ServiceStore::with_time(files, address, bounds, Arc::new(ClockTime::new(clock)))
     }
 
     /// [`ServiceStore::with_bounds`] on a named time source (a [`crate::state_time::ManualTime`] in

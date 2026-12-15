@@ -64,3 +64,32 @@ fn the_system_clock_moves_forward() {
     assert!(b >= a);
     assert!(clock.now_wall().unix_secs() > 1_700_000_000);
 }
+
+/// A wait the hand wakes (a bounded wait moves onto the clock only with one): a sleeper on a manual clock returns
+/// once the hand moves it to its deadline, at the now it woke at, and never earlier; one whose deadline has passed
+/// returns at once. RED with a sleeper that looks at its deadline only once (it wakes at the first move, 9 s, short of 10 s).
+#[test]
+fn a_sleeper_on_a_manual_clock_wakes_when_the_hand_reaches_its_deadline() {
+    let hand = ManualClock::new();
+    let clock = hand.clock();
+    let deadline = clock.now_mono() + Duration::from_secs(10);
+    let sleeper = {
+        let clock = clock.clone();
+        std::thread::spawn(move || clock.sleep_until(deadline))
+    };
+    hand.wait_for_sleepers(1);
+    hand.advance(Duration::from_secs(9));
+    hand.settle();
+    hand.advance(Duration::from_secs(3));
+    let woke = sleeper.join().expect("the sleeper ends");
+    assert!(woke >= deadline, "woke at {woke:?}, before its deadline {deadline:?}");
+    assert_eq!(clock.sleep_until(deadline), clock.now_mono(), "a deadline already passed returns at once");
+    assert_eq!(clock.sleep(Duration::ZERO), clock.now_mono());
+}
+
+#[test]
+fn the_system_clocks_sleep_ends_at_its_deadline() {
+    let clock = Clock::system();
+    let deadline = clock.now_mono() + Duration::from_millis(5);
+    assert!(clock.sleep_until(deadline) >= deadline);
+}

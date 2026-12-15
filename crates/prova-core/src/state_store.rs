@@ -222,7 +222,7 @@ impl FileStore {
 /// [`crate::state_wire::ServiceStore`] that writes the same files first and also sends the flake
 /// ledger and run records to the service it names ([`target_of`]: a bare name is this host's socket
 /// for that service, anything else an explicit address).
-pub fn open(files: FileStore, service: Option<&str>) -> Box<dyn StateStore> {
+pub fn open(files: FileStore, service: Option<&str>, clock: &prova_clock::Clock) -> Box<dyn StateStore> {
     let Some(service) = service.map(str::trim).filter(|s| !s.is_empty()) else { return Box::new(files) };
     match target_of(service, run_dir().as_deref()) {
         ServiceTarget::Named { name, socket: None } => {
@@ -235,10 +235,10 @@ pub fn open(files: FileStore, service: Option<&str>) -> Box<dyn StateStore> {
         }
         #[cfg(feature = "grpc")]
         ServiceTarget::Named { name, socket: Some(socket) } => {
-            Box::new(crate::state_wire::ServiceStore::named(files, &name, &socket))
+            Box::new(crate::state_wire::ServiceStore::named(files, &name, &socket, clock))
         }
         #[cfg(feature = "grpc")]
-        ServiceTarget::Address(address) => Box::new(crate::state_wire::ServiceStore::new(files, address)),
+        ServiceTarget::Address(address) => Box::new(crate::state_wire::ServiceStore::new(files, address, clock)),
         #[cfg(not(feature = "grpc"))]
         _ => {
             say_once(&format!(

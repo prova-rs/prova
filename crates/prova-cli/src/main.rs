@@ -103,7 +103,24 @@ struct Verb {
     name: &'static str,
     /// This verb's lines in `prova --help`, exactly as printed (including indentation).
     help: &'static str,
-    run: fn(Vec<String>) -> ExitCode,
+    run: Run,
+}
+
+/// How a verb runs: on its arguments alone, or also on the one clock `main` made (docs/design/clock.md), for a
+/// verb that reads time. A verb moves to `Timed` as its reads move onto the handed-in clock.
+#[derive(Clone, Copy)]
+enum Run {
+    Args(fn(Vec<String>) -> ExitCode),
+    Timed(fn(Vec<String>, &prova_clock::Clock) -> ExitCode),
+}
+
+impl Run {
+    fn on(self, args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
+        match self {
+            Run::Args(run) => run(args),
+            Run::Timed(run) => run(args, clock),
+        }
+    }
 }
 
 /// Every subcommand, in `--help` order. The run path (`prova [<file-or-dir>...]`) is the
@@ -114,200 +131,200 @@ const VERBS: &[Verb] = &[
         help: "  prova init [<key>]        render a catalog archetype into this package (interactive if no key),\n\
                \x20                           then wire LuaLS IDE support\n\
                \x20 prova init --list         list the init catalog: the archetypes prova can scaffold from",
-        run: init::run,
+        run: Run::Args(init::run),
     },
     Verb {
         name: "ide",
         help: "  prova ide setup           (re)wire this package's LuaLS support: core stubs + .luarc.json",
-        run: ide::run,
+        run: Run::Args(ide::run),
     },
     Verb {
         name: "run",
         help: "  prova run [<lane>]        run the suite through a named lane ([profiles.<lane>]) — sugar\n\
                \x20                           for `--profile`; `prova run --list` lists this package's lanes;\n\
                \x20                           `prova run show <run-id> --format json` prints one run's record",
-        run: run_subcommand,
+        run: Run::Timed(run_subcommand),
     },
     Verb {
         name: "eval",
         help: "  prova eval '<code>'       run a one-shot Lua snippet in the full prova environment and print\n\
                \x20                           the returned value (`-` reads the snippet from stdin)",
-        run: eval_subcommand,
+        run: Run::Args(eval_subcommand),
     },
     Verb {
         name: "skill",
         help: "  prova skill               print the agent skill (how to drive Prova); --install writes it\n\
                \x20                           to .claude/skills/prova/SKILL.md at the package root",
-        run: skill_subcommand,
+        run: Run::Args(skill_subcommand),
     },
     Verb {
         name: "learn",
         help: "  prova learn [<topic>]     the topic catalog: progressive disclosure of how Prova works\n\
                \x20                           (no topic lists them; slots render THIS package's facts)",
-        run: learn::run,
+        run: Run::Args(learn::run),
     },
     Verb {
         name: "introspect",
         help: "  prova introspect [<filter>]  the API surface: every function/value as signature +\n\
                \x20                           summary (the CLI twin of `prova.help()`; learn's shapes sibling)",
-        run: introspect_subcommand,
+        run: Run::Args(introspect_subcommand),
     },
     Verb {
         name: "owed",
         help: "  prova owed                what this package still owes: open promises, unproven claims,\n\
                \x20                           covers pointing at prose that is not there, due reminders, and\n\
                \x20                           proofs skipped in every run past [cliffs] skipped_after",
-        run: owed_subcommand,
+        run: Run::Args(owed_subcommand),
     },
     Verb {
         name: "specs",
         help: "  prova specs               the specs lane: claims + backlog items, state-tagged;\n\
                \x20                           --claims/--backlog narrow; drivers: `capture`, `promote <id>`, `backfill`",
-        run: specs_subcommand,
+        run: Run::Timed(specs_subcommand),
     },
     Verb {
         name: "tests",
         help: "  prova tests               the tests lane: every node, state-tagged PROMISE/PROOF;\n\
                \x20                           --promises/--proofs narrow; `burndown`/`falsify` drive",
-        run: tests_subcommand,
+        run: Run::Timed(tests_subcommand),
     },
     Verb {
         name: "reminders",
         help: "  prova reminders           the attention account: every `prova.remind` with its recorded\n\
                \x20                           state (DUE / WATCHING / UNEVALUATED); exits non-zero when any is due",
-        run: reminders_subcommand,
+        run: Run::Timed(reminders_subcommand),
     },
     Verb {
         name: "flakes",
         help: "  prova flakes              the flake ledger: every test that failed and passed on one tree, with\n\
                \x20                           its class; `class <test> <run> <class> --why` names one, `classes` lists them",
-        run: cmd_flakes::flakes_subcommand,
+        run: Run::Timed(cmd_flakes::flakes_subcommand),
     },
     Verb {
         name: "switches",
         help: "  prova switches            every declared opt-in class (`switch = ...`): how many tests it\n\
                \x20                           gates, and who throws it — a profile, [run], or ad-hoc only",
-        run: switches_subcommand,
+        run: Run::Timed(switches_subcommand),
     },
     Verb {
         name: "attest",
         help: "  prova attest [<address>]  did the proof covering this claim actually RUN? Fails when it was\n\
                \x20                           skipped, deselected or absent; no address gates EVERY claim (CI)",
-        run: attest_subcommand,
+        run: Run::Args(attest_subcommand),
     },
     Verb {
         name: "evidence",
         help: "  prova evidence            the whole account: CLAIMED / BOUND / PROMISED / ATTESTED with\n\
                \x20                           counts, then what is owed — where does this project stand?",
-        run: evidence_subcommand,
+        run: Run::Args(evidence_subcommand),
     },
     Verb {
         name: "reports",
         help: "  prova reports [<name>]    the report account: artifacts the last run produced, each with\n\
                \x20                           a one-line summary and its forms; --kind prints one path alone",
-        run: cmd_reports::reports_subcommand,
+        run: Run::Args(cmd_reports::reports_subcommand),
     },
     Verb {
         name: "dirs",
         help: "  prova dirs [--json]       the cargo target and build dirs a run here builds into, settled for\n\
                \x20                           this checkout as a run settles them (a foreign one replaced, said),\n\
                \x20                           and claimed for it, as a run claims them (.prova-checkout)",
-        run: cmd_dirs::dirs_subcommand,
+        run: Run::Args(cmd_dirs::dirs_subcommand),
     },
     Verb {
         name: "capabilities",
         help: "  prova capabilities        what prova can detect on THIS host: the built-in capability\n\
                \x20                           vocabulary (docker, github, native clients…), each met or unmet",
-        run: capabilities_subcommand,
+        run: Run::Args(capabilities_subcommand),
     },
     Verb {
         name: "mcp",
         help: "  prova mcp                 serve an MCP stdio server whose tools mirror the CLI (run, list, eval)",
-        run: mcp::run,
+        run: Run::Args(mcp::run),
     },
     Verb {
         name: "up",
         help: "  prova up [<topology>] [<url>]  list/stand up a topology — local, or from a git repo that advertises it",
-        run: up_subcommand,
+        run: Run::Args(up_subcommand),
     },
     Verb {
         name: "stress",
         help: "  prova stress [-E F] [-k P] --copies N [--par P] [--burners M]  run each selected nextest case\n\
                \x20                           as N isolated copies beside CPU burners — reproduce a FLAKY test\n\
                \x20                           on purpose (`prova stress --help`)",
-        run: cmd_stress::run,
+        run: Run::Timed(cmd_stress::run),
     },
     Verb {
         name: "lock",
         help: "  prova lock <token> [--reads] [--machine] -- <cmd>  hold a package lock while <cmd> runs — join\n\
                \x20                           the suite's house rules from any tool (`prova learn locks`)",
-        run: lock_subcommand,
+        run: Run::Args(lock_subcommand),
     },
     Verb {
         name: "locks",
         help: "  prova locks [--machine]   who holds what, right now — every token, held or free, with the\n\
                \x20                           pid and command behind each hold (`prova learn locks`)",
-        run: locks_subcommand,
+        run: Run::Args(locks_subcommand),
     },
     Verb {
         name: "relay",
         help: "  prova relay --to <addr>   pipe this process's stdio to a socket (tcp:// or unix://) — the adapter that makes a\n\
                \x20                           listening mock/proxy SPAWNABLE (`stdio.mock`, `stdio.proxy`)",
-        run: relay::run,
+        run: Run::Args(relay::run),
     },
     Verb {
         name: "broker",
         help: "  prova broker              spec scaffolding: the single-machine reference placement broker the\n\
                \x20                           conformance suite spawns — not needed to use prova (see placement.md)",
-        run: broker_subcommand,
+        run: Run::Args(broker_subcommand),
     },
     Verb {
         name: "start",
         help: "  prova start <topology>    stand up a topology detached (returns; use `down` to stop)",
-        run: start_subcommand,
+        run: Run::Args(start_subcommand),
     },
     Verb {
         name: "reap",
         help: "  prova reap                (internal) the conduct janitor a run spawns: sweeps leased process\n\
                \x20                           groups when the spawning prova dies (`prova learn reap`)",
-        run: |_args| {
+        run: Run::Args(|_args| {
             // Read registrations on stdin until the spawning prova dies (pipe EOF, delivered by
             // the kernel for every death), then sweep. Never invoked by hand; harmless if it is.
             std::process::ExitCode::from(prova_core::lease::reaper_main() as u8)
-        },
+        }),
     },
     Verb {
         name: "down",
         help: "  prova down <topology>     tear down a detached topology",
-        run: down_subcommand,
+        run: Run::Args(down_subcommand),
     },
     Verb {
         name: "ps",
         help: "  prova ps                  list running topologies",
-        run: ps_subcommand,
+        run: Run::Args(ps_subcommand),
     },
     Verb {
         name: "var-dir",
         help: "  prova var-dir [--manifest PATH]  this package's state directory, resolved (PROVA_VAR_DIR's\n\
                \x20                           keyed subdir when set), printed alone: what a tool removes by value",
-        run: var::var_dir_subcommand,
+        run: Run::Args(var::var_dir_subcommand),
     },
     Verb {
         name: "tree",
         help: "  prova tree --rev <rev>    the tree fingerprint a run at <rev> records, read from that revision\n\
                \x20                           through git, never the worktree (what `run show` names a run's tree by)",
-        run: tree::tree_subcommand,
+        run: Run::Args(tree::tree_subcommand),
     },
     Verb {
         name: "package",
         help: "  prova package lint <f>... check package files against the namespacing grammar",
-        run: package_subcommand,
+        run: Run::Args(package_subcommand),
     },
     Verb {
         name: "packages",
         help: "  prova packages [<query>]  search the configured package registries (no query lists all;\n\
                \x20                           `info <name>` details; `add <name>[@ref]` pins into [dependencies])",
-        run: registry::run,
+        run: Run::Args(registry::run),
     },
 ];
 
@@ -508,6 +525,9 @@ fn main_body() -> ExitCode {
     // binary you invoke conducts. `[runner]` names the binary UNDER TEST, provisioned just in
     // time by the run path and injected as `prova.bin` — see `cmd_run::provision_subject`.
 
+    // The one clock (docs/design/clock.md): made here, once, and handed to every verb that reads time.
+    let clock = prova_clock::Clock::system();
+
     // Subcommands dispatch through the verb table; everything else is the run path.
     let mut raw = std::env::args().skip(1).peekable();
     if let Some(first) = raw.peek() {
@@ -517,7 +537,7 @@ fn main_body() -> ExitCode {
             // A wrapped cargo that builds has its build dir held from the volume's sweep while it runs (build_lease).
             // `prova run` takes its own in dispatch::run, so the run's record names the lease it held.
             let _lease = (verb.name == "lock" && build_lease::wraps_heavy_cargo(&args)).then(build_lease::hold);
-            return (verb.run)(args);
+            return verb.run.on(args, &clock);
         }
         if let Some((old, new)) = DEPRECATED_VERBS.iter().find(|(old, _)| old == first) {
             eprintln!("prova: `prova {old}` is deprecated — use `prova {new}` (retires at 1.0)");
@@ -526,7 +546,7 @@ fn main_body() -> ExitCode {
                 return ExitCode::from(crate::exit::EXIT_INTERNAL);
             };
             raw.next();
-            return (verb.run)(raw.collect());
+            return verb.run.on(raw.collect(), &clock);
         }
         if let Some((old, replacement)) = RETIRED_VERBS.iter().find(|(old, _)| old == first) {
             eprintln!("prova: `prova {old}` was retired — use `{replacement}` (a state is a flag on its lane now)");
@@ -539,7 +559,7 @@ fn main_body() -> ExitCode {
     }
     // The run path builds too (its black-box proofs drive the workspace's artifacts): dispatch::run holds the build
     // dir's lease for the run, and its record names it.
-    run(std::env::args().skip(1).collect())
+    run(std::env::args().skip(1).collect(), &clock)
 }
 
 mod build_lease;

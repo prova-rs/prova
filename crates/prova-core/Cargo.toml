@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+prova-clock = { path = "../prova-clock" }
 # The assertion core (t:expect, :eventually, snapshots, the per-test record), Send-safe so a host
 # with mlua `send` (Substrate's vault proof host) links the same implementation.
 prova-expect = { path = "../prova-expect" }

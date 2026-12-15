@@ -2,7 +2,7 @@
   "schema": 1,
   "metrics": {
     "rust.clock.direct": {
-      "value": 144.0,
+      "value": 142.0,
       "direction": "lower_is_better"
     },
     "rust.clock.direct.prova-cli": {
@@ -10,7 +10,7 @@
       "direction": "lower_is_better"
     },
     "rust.clock.direct.prova-core": {
-      "value": 81.0,
+      "value": 79.0,
       "direction": "lower_is_better"
     },
     "rust.clock.direct.prova-expect": {

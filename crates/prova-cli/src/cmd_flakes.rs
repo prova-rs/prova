@@ -22,7 +22,7 @@ binary, oldest first, each with the class named for it.
                     (the fix, its commit or review). Appended, never rewritten: naming it again replaces the class.
   flakes classes    the classes, each with what it means.";
 
-pub(crate) fn flakes_subcommand(args: Vec<String>) -> ExitCode {
+pub(crate) fn flakes_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     let mut it = args.into_iter().peekable();
     match it.peek().map(String::as_str) {
         Some("-h" | "--help") => {
@@ -37,15 +37,15 @@ pub(crate) fn flakes_subcommand(args: Vec<String>) -> ExitCode {
         }
         Some("class") => {
             it.next();
-            classify(it.collect())
+            classify(it.collect(), clock)
         }
-        _ => list(it.collect()),
+        _ => list(it.collect(), clock),
     }
 }
 
-fn ledger_of(home: &home::Home) -> Result<FlakeLedger, String> {
+fn ledger_of(home: &home::Home, clock: &prova_clock::Clock) -> Result<FlakeLedger, String> {
     crate::var::dir(home).map_err(|e| e.to_string())?;
-    let store = crate::var::state(home);
+    let store = crate::var::state(home, clock);
     let bytes = store.read_log(prova_core::StateKind::Flakes).map_err(|e| {
         format!("the flake ledger {} could not be read ({e})", store.location(prova_core::StateKind::Flakes))
     })?;
@@ -66,7 +66,7 @@ fn found_home() -> Result<home::Home, ExitCode> {
     }
 }
 
-fn list(args: Vec<String>) -> ExitCode {
+fn list(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     let (mut class, mut json) = (None, false);
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
@@ -89,7 +89,7 @@ fn list(args: Vec<String>) -> ExitCode {
         Ok(h) => h,
         Err(code) => return code,
     };
-    let ledger = match ledger_of(&home) {
+    let ledger = match ledger_of(&home, clock) {
         Ok(l) => l,
         Err(why) => {
             eprintln!("prova: flakes: {why}");
@@ -130,7 +130,7 @@ fn list(args: Vec<String>) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn classify(args: Vec<String>) -> ExitCode {
+fn classify(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     let mut positional = Vec::new();
     let mut why = None;
     let mut it = args.into_iter();
@@ -149,7 +149,7 @@ fn classify(args: Vec<String>) -> ExitCode {
         Ok(h) => h,
         Err(code) => return code,
     };
-    let ledger = match ledger_of(&home) {
+    let ledger = match ledger_of(&home, clock) {
         Ok(l) => l,
         Err(why) => {
             eprintln!("prova: flakes class: {why}");
@@ -165,7 +165,7 @@ fn classify(args: Vec<String>) -> ExitCode {
                 return crate::exit::config();
             }
         };
-    let store = crate::var::state(&home);
+    let store = crate::var::state(&home, clock);
     if let Err(e) = prova_core::ledger::append_classed(store.as_ref(), &classed) {
         eprintln!(
             "prova: flakes class: the flake ledger {} could not be written ({e})",
