@@ -1190,9 +1190,13 @@ prova.test("a hold for named groups: " .. case.case, {
   else
     t:expect(infra, "never infra:\n" .. r.stdout):equals(0)
   end
-  local said = {}
+  local said, build_ms = {}, nil
   for _, m in ipairs(json.decode(fs.read(root .. "/.prova/var/last-run.json")).measurements) do
     if m.name:find("^hold%.") then said[m.name] = m.value end
+    if m.name == "build.ms.prova" then build_ms = m.value end
+  end
+  if not case.red or case.holds > 0 then
+    t:expect(build_ms, "how long its build took is in the run's record"):gte(0)
   end
   if case.record then
     t:expect(said["hold.rows.prova"], "the rows that ran under it"):equals(case.record.rows)
