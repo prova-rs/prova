@@ -115,6 +115,11 @@ pub const INFRA_REGISTRY_REFUSED: &str = "registry-refused";
 /// gate that tries elsewhere bounds how often it does.
 pub const INFRA_DISK_FULL: &str = "disk-full";
 
+/// `Failure::infra_kind` for a failure whose own message carries the operating system's words for a full file table,
+/// the process's (EMFILE) or the system's (ENFILE): no file could be opened, so a proof couldn't be read or a child
+/// spawned. The host's, as a full disk is; a change that leaks files can cause it too, so the same bound holds.
+pub const INFRA_FILES_FULL: &str = "files-full";
+
 /// A `prova.infra` cause as it travels from the body to the reporters: its first line and, when given, its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Infra {

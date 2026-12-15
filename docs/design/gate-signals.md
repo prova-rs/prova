@@ -91,6 +91,16 @@ run red, and words found only in a case's captured output change nothing. A case
 the disk's only when every failed try said so; otherwise it stays red, and says the try that failed
 for another reason.
 
+## A full file table is the host's
+
+<!-- claim: a-full-file-table-is-the-hosts -->
+A failure whose own message carries the operating system's words for a full file table ("Too many
+open files", the process's or, "in system", the whole host's) is infra too, kind `files-full`, read
+by the same words and numbers and the same rules as a full disk. A proof file that could not even be
+read is one: its suite fails to load, and its node is the host's, never the change's. Any other load
+error stays the change's. Its first line says the system's words; no count of open files is said,
+since by the time it is read the files are back.
+
 A change can fill a disk itself, and a test about full disks can fail while quoting the words. So a
 gate that tries a `disk-full` run again elsewhere bounds how often it does, and the same failure met
 twice is the change's. The run is never green either way.

@@ -310,6 +310,40 @@ prova.test("a full disk never excuses the failure beside it, nor one that only l
   t:expect(record(root).failures["a_test › logs"].infra_kind):is_nil()
 end)
 
+local FULL_FILES = "docs/design/gate-signals.md#a-full-file-table-is-the-hosts"
+
+prova.test("a failure that says no file could be opened is the host's, named files-full, the process's table or the system's", {
+  covers = FULL_FILES,
+}, function(t)
+  for _, words in ipairs({ "open /x/log: Too many open files (os error 24)", "Too many open files in system (os error 23)" }) do
+    local root = project(t, 'prova.test("full", function(t) error(' .. string.format("%q", words) .. ') end)\n' .. GREEN)
+    local r = run(root)
+    t:expect(r.code, r.stdout):equals(2)
+    local f = record(root).failures["a_test › full"]
+    t:expect(f.cause, f.message):equals("infra")
+    t:expect(f.infra_kind, f.message):equals("files-full")
+    t:expect(f.message:match("^[^\n]*"), "the system's own words open it"):contains(words)
+  end
+end)
+
+prova.test("a proof file that fails to load for want of a file is the host's, and any other load error the change's", {
+  covers = FULL_FILES,
+}, function(t)
+  local root = project(t, 'error("cannot read a_test.lua: Too many open files (os error 24)")\n')
+  local r = run(root)
+  t:expect(r.code, r.stdout):equals(2)
+  local failures = record(root).failures
+  local f = failures[next(failures)]
+  t:expect(f.cause, f.message):equals("infra")
+  t:expect(f.infra_kind, f.message):equals("files-full")
+
+  local broken = project(t, 'error("this proof does not load")\n')
+  local b = run(broken)
+  t:expect(b.code, b.stdout):equals(1)
+  local g = record(broken).failures
+  t:expect(g[next(g)].infra_kind, "a load error of the change's own"):is_nil()
+end)
+
 --- A proof that adopts one JUnit account of `cases`, run under the subject.
 local function adopting(t, cases)
   local root = project(t, 'prova.test("adopts", function(t) junit.verify(t, { results = prova.root .. "/r.xml" }) end)\n')

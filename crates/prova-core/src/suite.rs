@@ -374,7 +374,7 @@ fn run_pooled(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunConfig)
                     Err(err) => {
                         // Surface a collection/load error as a synthetic failed node for the suite.
                         let path = suite.name.clone();
-                        let message = err.to_string();
+                        let (message, infra) = load_error(&err.to_string());
                         let file = suite.error_file();
                         sink.event(&Event::NodeStarted { path: &path });
                         sink.event(&Event::NodeFinished {
@@ -386,7 +386,7 @@ fn run_pooled(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunConfig)
                             file: file.as_deref(),
                             line: None,
                             promise_reason: None,
-                            infra: None,
+                            infra: infra.as_ref(),
                             tags: &[],
                         });
                     }
@@ -505,7 +505,32 @@ fn forward(reporter: &mut dyn Reporter, summary: &mut Summary, event: OwnedEvent
 }
 
 fn report_suite_error(reporter: &mut dyn Reporter, summary: &mut Summary, suite: &Suite, message: &str) {
-    report_leaf(reporter, summary, &suite.name, suite.error_file().as_deref(), Some(message), Duration::ZERO);
+    let (message, infra) = load_error(message);
+    let file = suite.error_file();
+    reporter.event(&Event::NodeStarted { path: &suite.name });
+    summary.tally(Outcome::Failed);
+    reporter.event(&Event::NodeFinished {
+        path: &suite.name,
+        outcome: Outcome::Failed,
+        duration: Duration::ZERO,
+        assertions: 0,
+        message: Some(&message),
+        file: file.as_deref(),
+        line: None,
+        promise_reason: None,
+        infra: infra.as_ref(),
+        tags: &[],
+    });
+}
+
+/// A suite that failed to load, as its node says it: a host out of room (its proof file unreadable for want of a file,
+/// a disk full as it loaded) is the host's, typed and opening the message, as a test's own failure is; any other load
+/// error is the change's, said as it was.
+fn load_error(message: &str) -> (String, Option<crate::ledger::Infra>) {
+    match crate::disk_full::infra(message) {
+        Some(full) => (format!("infra: {}\n{message}", full.line), Some(full)),
+        None => (message.to_owned(), None),
+    }
 }
 
 /// A verdict no test's body gave, as a leaf of its own: red when there is a message.

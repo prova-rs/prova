@@ -432,14 +432,12 @@ pub(super) async fn run_one(
 
     let falsifying = falsify_judges(item, state) && (state.planted || item.falsifier.is_some());
     let typed = result.as_ref().err().and_then(super::setup::infra_cause);
-    // A failure prova didn't type, whose own message says a disk was full, is the host's: the line opens it.
+    // A failure prova didn't type, whose own message says the host ran out of room (a disk, or its file table), is
+    // the host's: the line opens it.
     let own = message.as_deref().filter(|_| typed.is_none() && outcome == Outcome::Failed);
-    let full = own.and_then(crate::disk_full::line);
+    let full = own.and_then(crate::disk_full::infra);
     let (message, infra) = match (full, message) {
-        (Some(line), Some(message)) => {
-            let kind = Some(crate::ledger::INFRA_DISK_FULL.to_owned());
-            (Some(format!("infra: {line}\n{message}")), Some(crate::ledger::Infra { line, kind }))
-        }
+        (Some(full), Some(message)) => (Some(format!("infra: {}\n{message}", full.line)), Some(full)),
         (_, message) => (message, typed),
     };
     // A plant that breaks what the row needs to run (a tool that can't read the workspace), or an environment

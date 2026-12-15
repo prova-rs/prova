@@ -356,21 +356,22 @@ fn close(case: &mut Case) {
     full_disk(case);
 }
 
-/// A failed case whose own message says a disk was full is the host's, kind
-/// [`crate::ledger::INFRA_DISK_FULL`], the room said on its first line. Its captured output never decides: a
+/// A failed case whose own message says the host ran out of room is the host's, kind
+/// [`crate::ledger::INFRA_DISK_FULL`] or [`crate::ledger::INFRA_FILES_FULL`], the room said on its first line. Its captured output never decides: a
 /// failure beside the words is evidence. One that failed more than once is the disk's only when every try was: else
 /// it stays red, and says the try that makes it so, never the disk.
 fn full_disk(case: &mut Case) {
     if !matches!(case.outcome, "failed" | "error") {
         return;
     }
-    let Some(line) = case.message.as_deref().and_then(crate::disk_full::line) else { return };
+    let Some(full) = case.message.as_deref().and_then(crate::disk_full::infra) else { return };
+    let line = full.line;
     if let Some(other) = case.other_try.take() {
         case.message = Some(capped(other));
         return;
     }
     case.outcome = "infra";
-    case.kind = Some(crate::ledger::INFRA_DISK_FULL.to_owned());
+    case.kind = full.kind;
     case.message = Some(capped(match case.message.take() {
         Some(own) if !line.contains(own.trim()) => format!("{line}\n{own}"),
         _ => line,
