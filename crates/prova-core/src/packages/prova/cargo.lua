@@ -1135,12 +1135,6 @@ local function nextest_store(workspace_root)
   return dir:sub(1, 1) == "/" and dir or (workspace_root .. "/" .. dir)
 end
 
-local function nextest_filter(names)
-  local parts = {}
-  for _, n in ipairs(names) do parts[#parts + 1] = "package(=" .. n .. ")" end
-  return table.concat(parts, " | ")
-end
-
 -- THE run's accounts: one per module, conducted or served. Run-scoped, so every suite on every
 -- worker shares one graph read and at most one conduct. The value is plain data (paths).
 cargo.accounts = prova.fixture("prova.cargo.accounts", Scope.Run, function()
@@ -1184,12 +1178,18 @@ cargo.accounts = prova.fixture("prova.cargo.accounts", Scope.Run, function()
     io.stderr:write("prova.cargo: selection off, conducting every module: " .. off .. "\n")
   end
   if off or #stale > 0 then
-    local argv = { "cargo", "nextest", "run", "--workspace", "--no-fail-fast", "--profile", settings.profile }
-    if not off then
-      local names = {}
-      for _, s in ipairs(stale) do names[#names + 1] = s.name end
-      argv[#argv + 1] = "-E"
-      argv[#argv + 1] = nextest_filter(names)
+    -- Selection on, each stale module is named as a package, never the workspace under a filter: a filter picks which
+    -- tests RUN, while the packages named pick which test programs are BUILT, and a workspace build makes every
+    -- member's, so one stale leaf paid for the whole workspace's test programs (16 min for a one-line edit, 6.5 of them
+    -- building test programs no stale module needed). Selection off, the whole workspace, as the audit.
+    local argv = { "cargo", "nextest", "run", "--no-fail-fast", "--profile", settings.profile }
+    if off then
+      table.insert(argv, 4, "--workspace")
+    else
+      for _, s in ipairs(stale) do
+        argv[#argv + 1] = "-p"
+        argv[#argv + 1] = s.name
+      end
     end
     for _, a in ipairs(settings.args) do argv[#argv + 1] = a end
     local artifact = nextest_store(g and g.workspace_root or prova.root) .. "/" .. settings.profile .. "/" .. settings.junit

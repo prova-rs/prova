@@ -122,6 +122,34 @@ prova.test("a change conducts exactly the modules it can reach, and the rest are
   expect_run(t, ws, "--uncached conducts everything (the audit)", 3, 0, "--uncached")
 end)
 
+--- A test program is built only for a module the run conducts: a workspace build of every member's tests is what made a
+--- one-line change in a big workspace pay for every crate's test programs (16 min for one crate's edit, 6.5 of them
+--- building test programs no stale module needed). `d` has tests and no proofs/, and nothing depends on it, so no run
+--- here ever needs its test program, and a run that builds every member's would make one.
+--- Whether cargo built `name`'s library test program in `build`: its fingerprint `test-lib-<name>`, which cargo writes
+--- for every unit test program it builds, in either layout (`.fingerprint/<name>-<hash>/` or
+--- `debug/build/<name>/<hash>/fingerprint/`).
+local function test_program(build, name)
+  return fs.glob(build, "**/test-lib-" .. name)[1]
+end
+
+prova.test("a run builds the test programs of the modules it conducts and no others", {
+  requires = { "cargo", "cargo-nextest", "git" },
+  covers = "docs/plans/module-proofs.md#2-the-adapter-answers-one-question",
+  timeout = "1800s",
+}, function(t)
+  local ws = t:use(workspace)
+  -- Read where this checkout's runs build, as every run settles it, so the test programs are looked for there.
+  local dirs = shell.run({ prova.bin, "dirs", "--json" }, { cwd = ws, env = { PROVA_HORAI = "0" }, check = true })
+  local build = json.decode(dirs.stdout).build
+  expect_run(t, ws, "the first run conducts all three", 3, 0)
+  t:expect(test_program(build, "b"), "b was conducted, so its test program was built in " .. build):is_truthy()
+  t:expect(test_program(build, "d"), "d is no module, so its test program is never built"):is_nil()
+  fs.write(ws .. "/a/src/lib.rs", fs.read(ws .. "/a/src/lib.rs") .. "\n// edited\n")
+  expect_run(t, ws, "an edit to a: only a", 1, 2)
+  t:expect(test_program(build, "d"), "nor on a run that conducts only a"):is_nil()
+end)
+
 --- A cargo wrapper that rebuilds after nextest exits (Horai's post-check) prints its own output last.
 --- A nextest whose build failed must still be said by nextest's own words: the excerpt ends at the
 --- wrapper's fixed line, and the whole output is kept in a file the error names (E m/38080: substrate
