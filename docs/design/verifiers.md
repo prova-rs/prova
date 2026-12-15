@@ -98,6 +98,17 @@ is infra by its own outcome: with no red beside it, the claim fails as infra too
 the run rather than bouncing it. Whether a case was infra is read from the case's outcome, never
 inferred from an assertion's text.
 
+<!-- claim: claim-marked-beside-its-test -->
+A claim's binding sits beside the test that discharges it: `// claim: <anchor>` (or
+`// claim: <doc>#<anchor>`) among a test fn's attributes and comments, with no blank line before the
+fn. `junit.claims(deputy, { doc = ..., requires = ... })` reads every marker in the crates' `src/` and
+`tests/`, and declares one claim per anchor, discharged through `junit.claim` by the marked cases in
+the deputy's account. So a change adds or drops a binding with its test, and never edits one shared
+list that every head conflicts in. A marker's fn is looked for in its own package's suites (the lib's
+and bins', or an integration test's by its file), so another package's case of the same name never
+discharges it. A fn found twice there, a marker that binds no fn, or one naming no doc where the proof
+gives none is red, by file and line.
+
 <!-- claim: deputed-not-nodes -->
 Deputed cases are never prova nodes. They cannot be selected, re-run, or falsified by prova —
 the deputy owns all of that — so they enter the account as their own row type, exactly as
