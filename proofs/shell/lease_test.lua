@@ -75,6 +75,18 @@ prova.test("an interrupted prova takes its conducts with it — Ctrl-C stays who
   covers = "docs/design/verifiers.md#conduct-lease-survives-prova-death",
   proves = "the trap that stalled the naive fix: conducts in their own groups stop hearing the terminal's SIGINT, so the lease must make interrupt behavior stronger than the shared-group accident it replaces — prova dies of SIGINT, the pipe closes, the sweep happens",
 }, function(t)
+  -- Its precondition, read by value: a child of this run dies of SIGINT. A run launched as a background job (a
+  -- non-interactive shell's `cmd &`) hands every child SIGINT ignored, and a process that ignores SIGINT is never
+  -- interrupted, so the claim can't be judged there: said as a skip, never read as the subject's red (seen 12-15:
+  -- the inner prova outlived its SIGINT by 60 s in a backgrounded run, and died at once from a terminal).
+  local probe = shell.spawn({ "sleep", "30" })
+  shell.run("kill -INT " .. probe.pid)
+  if not wait_until(function() return not probe:running() end, 5) then
+    probe:stop()
+    t:skip("this run's children ignore SIGINT (it was launched as a background job), so no prova here can be interrupted")
+    return
+  end
+
   local token = strays.duration("89.553")
   local proj = conducting_package(t, token)
   local inner = shell.spawn({ prova.bin }, { cwd = proj })
