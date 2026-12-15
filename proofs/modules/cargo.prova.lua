@@ -1140,6 +1140,8 @@ for _, case in ipairs({
     red = "hold_groups names bd", says = "no override of profile prova" },
   { case = "its wait ends inside the runner's own end", holds = 1, ends = 1200 + 60 + 300, says = LISTED,
     wait = 300 },
+  { case = "a marker a killed run left a day ago is removed, and one of today is another run's", holds = 1,
+    says = LISTED, markers = true },
 }) do
 prova.test("a hold for named groups: " .. case.case, {
   requires = { "cargo", "cargo-nextest", "sh" },
@@ -1158,7 +1160,19 @@ prova.test("a hold for named groups: " .. case.case, {
   local env = { PROVA_TEST_HOLD = hold }
   for k, v in pairs(case.env or {}) do env[k] = v end
   if case.ends then env.PROVA_RUN_ENDS_AT = tostring(os.time() + case.ends) end
+  local old, live
+  if case.markers then
+    env.TMPDIR = dir .. "/tmp"
+    old = string.format("%s/prova-hold-%d-1-dead", env.TMPDIR, os.time() - 2 * 24 * 3600)
+    live = string.format("%s/prova-hold-%d-1-live", env.TMPDIR, os.time() - 600)
+    fs.write(old, "1\n")
+    fs.write(live, "1\n")
+  end
   local r = run(root, "--format json", env)
+  if case.markers then
+    t:expect(fs.exists(old), "the killed run's marker is gone"):is_false()
+    t:expect(fs.exists(live), "another run's live marker is kept"):is_true()
+  end
   local held = fs.exists(log) and fs.read(log) or ""
   local _, holds = held:gsub("\n", "")
   t:expect(holds, "how many holds were asked for:\n" .. held .. "\n--- the run:\n" .. r.stdout):equals(case.holds)
