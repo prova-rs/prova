@@ -423,6 +423,20 @@ end
 
 local holds = 0
 
+--- A hold's marker older than this was left by a run killed between its grant and its read
+--- (a killed run). No hold waits and then runs for a day, so another run's live marker is never this old.
+cargo.MARKER_KEPT = 24 * 3600
+
+--- Remove each `prova-hold-<unix secs>-…` marker under `dir` written more than MARKER_KEPT before `now`.
+local function forget_old_markers(dir, now)
+  local ok, found = pcall(fs.glob, dir, "prova-hold-*")
+  if not ok then return end
+  for _, path in ipairs(found) do
+    local at = tonumber(path:match("/prova%-hold%-(%d+)%-[^/]*$"))
+    if at and now - at > cargo.MARKER_KEPT then pcall(fs.remove_all, path) end
+  end
+end
+
 --- `argv` as a hold is handed it: the moment it starts is when the hold was granted, so it writes that down and becomes
 --- the command. Read, never worked out from how long the tests took, which would count a second build check as a wait.
 --- Answers the argv and a function reading when that was, in Unix seconds, nil when nothing started. A host with no
@@ -430,8 +444,9 @@ local holds = 0
 local function marked(argv)
   if not fs.exists("/bin/sh") then return argv, function() return nil end end
   holds = holds + 1
-  local at = string.format("%s/prova-hold-%d-%d-%s", ((os.getenv("TMPDIR") or "/tmp"):gsub("/+$", "")), os.time(), holds,
-    tostring({}):match("0x(%x+)") or "")
+  local dir, now = ((os.getenv("TMPDIR") or "/tmp"):gsub("/+$", "")), os.time()
+  forget_old_markers(dir, now)
+  local at = string.format("%s/prova-hold-%d-%d-%s", dir, now, holds, tostring({}):match("0x(%x+)") or "")
   fs.remove_all(at)
   local line = { "/bin/sh", "-c", '{ date +%s > "$0"; } 2>/dev/null; exec "$@"', at }
   for _, a in ipairs(argv) do line[#line + 1] = a end
