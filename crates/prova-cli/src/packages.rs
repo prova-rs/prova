@@ -647,7 +647,7 @@ pub(crate) fn fetch_git(
             let cached = FetchOptions { offline: true, ..opts };
             match archetect_git_cache::resolve(url, gitref, &cache_root, &cached) {
                 Ok(resolved) => {
-                    eprintln!(
+                    prova_core::errln!(
                         "prova: warning: package {url}{}: its freshness check failed ({online}); using the cached copy",
                         gitref.map(|g| format!(" @ {g}")).unwrap_or_default()
                     );
@@ -661,8 +661,8 @@ pub(crate) fn fetch_git(
 
     // Only speak up when the cache actually changed — a silent freshness confirmation stays silent.
     match resolved.freshness {
-        Freshness::Cloned => eprintln!("prova: fetching package {url}"),
-        Freshness::Updated => eprintln!("prova: updating package {url}"),
+        Freshness::Cloned => prova_core::errln!("prova: fetching package {url}"),
+        Freshness::Updated => prova_core::errln!("prova: updating package {url}"),
         Freshness::UpToDate { .. } => {}
     }
     Ok((resolved.tree_dir.into_std_path_buf(), resolved.lease))

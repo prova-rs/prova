@@ -289,10 +289,10 @@ pub(super) async fn teardown_all_and_warn(state: &RunState) {
     let mut late = teardown_file_scopes(state).await;
     late.extend(teardown_results("suite", teardown_scope(&state.suite).await, None, None));
     for r in &late {
-        eprintln!("prova: {} failed: {}", r.path, r.message.as_deref().unwrap_or("(no message)"));
+        crate::errln!("prova: {} failed: {}", r.path, r.message.as_deref().unwrap_or("(no message)"));
     }
     if !late.is_empty() {
-        eprintln!("prova: {} teardown failure(s) — resources may still be running; check `docker ps`", late.len());
+        crate::errln!("prova: {} teardown failure(s) — resources may still be running; check `docker ps`", late.len());
     }
 }
 

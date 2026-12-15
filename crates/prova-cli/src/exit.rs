@@ -66,7 +66,7 @@ pub(crate) fn panics_in_main_are_internal(body: fn() -> ExitCode) -> ExitCode {
         Ok(code) => code,
         Err(panic) if reader_gone(panic.as_ref()) => ExitCode::from(EXIT_PIPE),
         Err(_) => {
-            eprintln!(
+            prova_core::errln!(
                 "prova: internal error (a panic, prova's own bug): exit {EXIT_INTERNAL}; report it to prova's owner"
             );
             ExitCode::from(EXIT_INTERNAL)
@@ -93,7 +93,7 @@ pub(crate) fn planted_panic() {
         Ok("joined") => {
             let joined = std::thread::spawn(|| panic!("a planted panic on a joined thread (PROVA_TEST_PANIC)")).join();
             if joined.is_err() {
-                eprintln!("prova: the planted thread panicked; its site says so and goes on");
+                prova_core::errln!("prova: the planted thread panicked; its site says so and goes on");
             }
         }
         _ => {}

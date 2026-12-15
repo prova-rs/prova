@@ -422,7 +422,7 @@ fn scope_tempdir(this: &Ctx, key: Value, opts: Option<Table>) -> mlua::Result<St
         Some(socket) => {
             let short = crate::scratch::short::short_dir(&key, &socket).map_err(rt)?;
             if let Some(told) = short.told {
-                eprintln!("    · {told}");
+                crate::errln!("    · {told}");
                 prova_expect::lock(&this.run).logs.push(told);
             }
             short.dir
@@ -611,7 +611,7 @@ impl UserData for Ctx {
         methods.add_method("log", |_, this, msg: String| {
             // stderr keeps stdout clean for the JSON protocol; the line is also kept on the test's record and
             // reported as `Event::Logged` before its `NodeFinished` (the JUnit case's `<system-out>`).
-            eprintln!("    · {msg}");
+            crate::errln!("    · {msg}");
             prova_expect::lock(&this.run).logs.push(msg);
             Ok(())
         });

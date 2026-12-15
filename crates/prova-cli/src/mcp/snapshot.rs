@@ -36,7 +36,7 @@ impl McpEnv {
             Ok(_tree) => {
                 let _ = self.snapshot.set(self.resolve()?);
             }
-            Err(why) => eprintln!("prova mcp: {why}; serving what reads no tree until then"),
+            Err(why) => prova_core::errln!("prova mcp: {why}; serving what reads no tree until then"),
         }
         Ok(())
     }
@@ -85,7 +85,7 @@ impl McpEnv {
 
     fn resolve(&self) -> Result<Snapshot, ExitCode> {
         let home = self.find_home().map_err(|e| {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             crate::exit::config()
         })?;
         let mut sources = BTreeMap::new();

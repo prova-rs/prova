@@ -105,13 +105,15 @@ pub fn observe(home: &Home, record: &prova_core::ledger::Record) -> Option<Strin
     let streaks = match read(&store) {
         Ok(s) => s,
         Err(e @ (Unreadable::Foreign(_) | Unreadable::Unclear(_))) => {
-            eprintln!("prova: could not read the skip fold {name}: {e}; left as it is, and no cliff is said from it");
+            prova_core::errln!(
+                "prova: could not read the skip fold {name}: {e}; left as it is, and no cliff is said from it"
+            );
             return Some(format!("{name} could not be read: {e}"));
         }
         Err(e @ Unreadable::Broken(_)) => {
             // Torn or hand-edited: the history is lost either way, so the fold starts over from this run
             // (its streaks are then this run's, which can claim no cliff yet).
-            eprintln!("prova: could not read the skip fold {name}: {e}; it starts over from this run");
+            prova_core::errln!("prova: could not read the skip fold {name}: {e}; it starts over from this run");
             let unread = format!("{name} could not be read: {e}");
             return keep(&store, &name, Streaks::default(), &run).or(Some(unread));
         }
@@ -126,7 +128,7 @@ fn keep(store: &dyn StateStore, name: &str, mut streaks: Streaks, run: &Observat
         .map_err(|e| e.to_string())
         .and_then(|text| store.put(StateKind::Last, SKIPS_KEY, &text).map_err(|e| e.to_string()));
     let Err(e) = kept else { return None };
-    eprintln!("prova: could not keep the skip fold {name}: {e}; this run's skips and runs are not in it");
+    prova_core::errln!("prova: could not keep the skip fold {name}: {e}; this run's skips and runs are not in it");
     Some(format!("this run could not be kept in {name}: {e}"))
 }
 
@@ -155,8 +157,8 @@ pub fn print_for(home: Option<&Home>, window: Duration, unread: Option<String>) 
     match unread.map_or_else(|| cliffs(home, SystemTime::now(), window), Err) {
         Ok(cliffs) => print(&cliffs, window),
         Err(why) => {
-            println!();
-            println!("  {}", unread_line(&why));
+            prova_core::outln!();
+            prova_core::outln!("  {}", unread_line(&why));
         }
     }
 }
@@ -166,13 +168,13 @@ pub fn print(cliffs: &[Cliff], window: Duration) {
     if cliffs.is_empty() {
         return;
     }
-    println!();
+    prova_core::outln!();
     for c in cliffs {
-        println!("  CLIFF  {}", line(c));
+        prova_core::outln!("  CLIFF  {}", line(c));
     }
-    println!();
+    prova_core::outln!();
     let noun = if cliffs.len() == 1 { "proof" } else { "proofs" };
-    println!(
+    prova_core::outln!(
         "  {} {noun} skipped in every run for {} or more — a skip is no verdict ([cliffs] skipped_after)",
         cliffs.len(),
         spelled(window)

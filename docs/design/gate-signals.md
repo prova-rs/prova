@@ -65,6 +65,24 @@ registered secrets there.
 ## A registry's refusal is the host's
 
 
+<!-- claim: console-is-redacted recorded=2026-12-15 -->
+In CI a run's console is the job log, readable by anyone who can read the repository, so it is
+masked like every artifact, by the same redactor, line by line, before it is written: the report in
+every format (human, JSON, TAP), prova's own narration on stderr, and what a suite writes itself
+(`print`, `io.write`, `io.stdout`, `io.stderr`). One line passes whole: a GitHub Actions
+`::add-mask::<value>` command, which registers its value with the runner, which never shows that
+line. Masking it would register the mask instead of the secret.
+
+This holds by construction. `clippy.toml` disallows `println!`, `print!`, `eprintln!`, `eprint!`,
+`std::io::stdout`, `std::io::stderr`, `std::process::Stdio::inherit`, `tokio::io::stdout` and
+`tokio::io::stderr`, and the workspace gates on clippy at `-D warnings`, so new code can only reach
+the terminal through `prova_core::console` (`outln!`, `errln!`, `Masked`). Each exception is an
+`#[allow(..., reason = "...")]` at its site, and is one of these: a build script talking to Cargo,
+the release tool, the relay's byte channel, and `console::passthrough()`, a child prova runs for
+itself (the project's build, cargo listing tests, a stdio double's own server) whose output goes to
+the terminal as it is. A proof's own command never does: `shell.run` pipes it. What stays outside the
+masking: `io.output()`'s own file handle, and a secret split across two separate writes of a suite.
+
 <!-- claim: masking-is-taught recorded=2026-12-15 -->
 `prova learn secrets` says what is masked, in which outputs, since which prova version, what is not
 masked yet, and what a package must still do itself. A package author learns it there, never from

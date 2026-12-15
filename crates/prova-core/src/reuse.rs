@@ -319,7 +319,7 @@ pub fn file_passes(
         n += 1;
     }
     if let Some(Err(why)) = &reads {
-        eprintln!(
+        crate::errln!(
             "prova: --reuse: {}: {why}: its passes are not filed, so they execute next time",
             crate::cargo_deps::DEP_INFO
         );

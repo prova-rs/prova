@@ -118,20 +118,20 @@ fn journal_key(cli: &Cli, config: &prova_core::RunConfig) -> Vec<String> {
 
 /// A `--resume` refusal that is the caller's: flags that contradict it, or no package (78, E m/14323).
 fn refuse<T>(why: impl std::fmt::Display) -> Result<T, ExitCode> {
-    eprintln!("prova: --resume: {why}");
+    prova_core::errln!("prova: --resume: {why}");
     Err(crate::exit::config())
 }
 
 /// A `--resume` refusal that is the runtime's: the tracked tree couldn't be read (2).
 fn refuse_state<T>(why: impl std::fmt::Display) -> Result<T, ExitCode> {
-    eprintln!("prova: --resume: {why}");
+    prova_core::errln!("prova: --resume: {why}");
     Err(crate::exit::host())
 }
 
 /// A `--resume` the journal can't lend (nothing journaled, the tree or prova changed since): the caller's ask not
 /// fitting the state, so 78, never a 2 a caller would pace and retry for a run that can never succeed (E m/14356).
 fn nothing_to_resume<T>(why: impl std::fmt::Display) -> Result<T, ExitCode> {
-    eprintln!("prova: --resume: nothing to resume ({why}); run without --resume");
+    prova_core::errln!("prova: --resume: nothing to resume ({why}); run without --resume");
     Err(crate::exit::config())
 }
 
@@ -161,7 +161,7 @@ pub(super) fn plan_journal(
         }
         // A plant's run records the plant's own tree (`settle`), and keeps no journal: nothing resumes from it.
         if let Some(p) = &cli.plant {
-            eprintln!("prova: a run under plant {}: it records the tree {}", p.id, p.tree);
+            prova_core::errln!("prova: a run under plant {}: it records the tree {}", p.id, p.tree);
             return Ok(None);
         }
         return Ok(narrowed_plan(cli, home, config, resume_roots));
@@ -304,7 +304,7 @@ pub(super) fn conduct_fresh(cli: &Cli) -> bool {
 
 /// A `--reuse` refusal that is the caller's: flags that make a reused pass dishonest, or no package (78).
 fn refuse_reuse<T>(why: impl std::fmt::Display) -> Result<T, ExitCode> {
-    eprintln!("prova: --reuse: {why}");
+    prova_core::errln!("prova: --reuse: {why}");
     Err(crate::exit::config())
 }
 
@@ -351,7 +351,7 @@ fn plan_input_reuse(
     let store = crate::var::store(h);
     let dir = store.home_of(prova_core::StateKind::Reuse);
     if cli.reuse && std::fs::create_dir_all(&dir).is_err() {
-        eprintln!("prova: --reuse: the store {} cannot be created", dir.display());
+        prova_core::errln!("prova: --reuse: the store {} cannot be created", dir.display());
         return Err(crate::exit::host());
     }
     let store = std::sync::Arc::new(store);
@@ -401,7 +401,7 @@ fn carried(
     }
     let reuse = prior.passes();
     let killed = if prior.end.is_none() { ", which never finished," } else { "" };
-    eprintln!(
+    prova_core::errln!(
         "prova: --resume: {} pass{} carried forward from {who}{killed} over the same tree; \
          executing the rest",
         reuse.len(),
@@ -464,7 +464,7 @@ pub(super) fn settle(
         if after.as_deref() == Some(plan.header.tree.as_str()) {
             Some(plan.header.tree.clone())
         } else {
-            eprintln!(
+            prova_core::errln!(
                 "prova: the tracked tree changed during this run — its verdicts belong to no single \
                  tree, so it cannot be resumed from"
             );
@@ -534,7 +534,7 @@ fn file_input_passes(
 ) {
     let Some(ir) = config.input_reuse.as_ref() else { return };
     if cli.reuse {
-        eprintln!(
+        prova_core::errln!(
             "prova: --reuse: {} of {} input-declared leaves carried forward (inputs unchanged)",
             summary.reused_inputs.len(),
             summary.input_keys.len()
@@ -566,7 +566,7 @@ fn file_input_passes(
         now,
     ) {
         let at = ir.store.location(prova_core::StateKind::Reuse);
-        eprintln!("prova: --reuse store {at} could not be written ({e}); passes not filed");
+        prova_core::errln!("prova: --reuse store {at} could not be written ({e}); passes not filed");
     }
 }
 
@@ -579,5 +579,5 @@ fn archetect_local() -> bool {
 /// Said once on stderr when a run will record no tree, with why: a reader of the run (Themis's red
 /// run, a resume) finds no tree, and the run's own output names the reason, never a silent drop.
 fn untreed(why: &str) {
-    eprintln!("prova: this run records no tree: {why}");
+    prova_core::errln!("prova: this run records no tree: {why}");
 }

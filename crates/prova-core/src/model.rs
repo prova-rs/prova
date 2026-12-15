@@ -521,19 +521,19 @@ impl Reporter for ConsoleReporter {
                     Outcome::Skipped => "SKIP",
                     Outcome::Promised => "PROMISED",
                 };
-                println!("  {mark}  {path}  ({duration:.1?}, {assertions} assert)");
+                crate::outln!("  {mark}  {path}  ({duration:.1?}, {assertions} assert)");
                 if let (Outcome::Failed, Some(m)) = (outcome, message) {
-                    println!("          ↳ {m}");
+                    crate::outln!("          ↳ {m}");
                 }
                 // An open promise is expected-red: first line only, no traceback noise.
                 if let (Outcome::Promised, Some(m)) = (outcome, message) {
                     if let Some(first) = m.lines().next() {
-                        println!("          ↳ {first}");
+                        crate::outln!("          ↳ {first}");
                     }
                 }
             }
             Event::RunFinished { summary } => {
-                println!(
+                crate::outln!(
                     "\n{} passed, {} failed{}, {} skipped{}{}{}   in {:.1?}",
                     summary.passed,
                     summary.failed,

@@ -1,3 +1,20 @@
 # Function-size gate: clippy::too_many_lines fires past this (proofs/quality — the census
 # ratchets the count, so the giants are grandfathered debt, not silent).
 too-many-lines-threshold = 100
+
+# What prova prints is masked (docs/design/gate-signals.md#console-is-redacted): every line through the
+# redactor the artifacts use. These are disallowed so nothing reaches the terminal another way; their
+# masked twins live in prova_core::console. A deliberate raw write carries `#[allow(..., reason = "...")]`.
+disallowed-macros = [
+    { path = "std::println", reason = "use prova_core::outln! — it masks secrets (gate-signals.md#console-is-redacted)" },
+    { path = "std::print", reason = "use prova_core::out! — it masks secrets" },
+    { path = "std::eprintln", reason = "use prova_core::errln! — it masks secrets" },
+    { path = "std::eprint", reason = "use prova_core::err! — it masks secrets" },
+]
+disallowed-methods = [
+    { path = "std::io::stdout", reason = "use prova_core::console::stdout() — a Masked writer" },
+    { path = "std::io::stderr", reason = "use prova_core::console::stderr() — a Masked writer" },
+    { path = "std::process::Stdio::inherit", reason = "a child on the terminal is unmasked: pipe it, or say why with prova_core::console::passthrough()" },
+    { path = "tokio::io::stdout", reason = "use prova_core::console, or say why at the site" },
+    { path = "tokio::io::stderr", reason = "use prova_core::console, or say why at the site" },
+]

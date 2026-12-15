@@ -95,7 +95,7 @@ impl DockerRun {
             assert_eq!(s.passed, 0);
         }
         if !self.infra.is_empty() {
-            eprintln!("infra (the host, not the proof):\n  - {}", self.infra.join("\n  - "));
+            prova_core::errln!("infra (the host, not the proof):\n  - {}", self.infra.join("\n  - "));
         }
     }
 }

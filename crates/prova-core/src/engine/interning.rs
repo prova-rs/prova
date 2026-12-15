@@ -94,7 +94,7 @@ impl TopologyPool {
             // is about to behave differently from the one that was asked for, and the reason
             // (the OS refused a thread) is visible only at this point.
             Err(e) => {
-                eprintln!("prova: cannot hold run-wide topologies: {e}");
+                crate::errln!("prova: cannot hold run-wide topologies: {e}");
                 None
             }
         };

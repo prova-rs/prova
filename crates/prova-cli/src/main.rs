@@ -476,7 +476,7 @@ fn value_flag(arg: &str, args: &mut impl Iterator<Item = String>, names: &[&str]
 fn read_manifest(home: &home::Home) -> Result<Manifest, ExitCode> {
     std::fs::read_to_string(&home.manifest).map_err(|e| e.to_string()).and_then(|text| Manifest::parse(&text)).map_err(
         |e| {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             crate::exit::config()
         },
     )
@@ -494,7 +494,7 @@ fn main_body() -> ExitCode {
     // would have recorded anything (see `var`). An active override then announces itself on stderr,
     // so relocated state can never be an invisible machine difference.
     if let Err(diagnostic) = var::check_env() {
-        eprintln!("prova: {diagnostic}");
+        prova_core::errln!("prova: {diagnostic}");
         return crate::exit::config();
     }
     var::announce();
@@ -503,7 +503,7 @@ fn main_body() -> ExitCode {
     let _gate_dir = match gate_tmpdir::settle() {
         Ok(dir) => dir,
         Err(why) => {
-            eprintln!("prova: infra: {why}");
+            prova_core::errln!("prova: infra: {why}");
             return crate::exit::host();
         }
     };
@@ -540,20 +540,22 @@ fn main_body() -> ExitCode {
             return verb.run.on(args, &clock);
         }
         if let Some((old, new)) = DEPRECATED_VERBS.iter().find(|(old, _)| old == first) {
-            eprintln!("prova: `prova {old}` is deprecated — use `prova {new}` (retires at 1.0)");
+            prova_core::errln!("prova: `prova {old}` is deprecated — use `prova {new}` (retires at 1.0)");
             let Some(verb) = VERBS.iter().find(|v| v.name == *new) else {
-                eprintln!("prova: internal: deprecated verb `{old}` maps to unknown `{new}`");
+                prova_core::errln!("prova: internal: deprecated verb `{old}` maps to unknown `{new}`");
                 return ExitCode::from(crate::exit::EXIT_INTERNAL);
             };
             raw.next();
             return verb.run.on(raw.collect(), &clock);
         }
         if let Some((old, replacement)) = RETIRED_VERBS.iter().find(|(old, _)| old == first) {
-            eprintln!("prova: `prova {old}` was retired — use `{replacement}` (a state is a flag on its lane now)");
+            prova_core::errln!(
+                "prova: `prova {old}` was retired — use `{replacement}` (a state is a flag on its lane now)"
+            );
             return crate::exit::config();
         }
         if let Some((name, teach)) = MCP_SPELLINGS.iter().find(|(name, _)| name == first) {
-            eprintln!("prova: `{name}` is not a CLI verb — {teach}");
+            prova_core::errln!("prova: `{name}` is not a CLI verb — {teach}");
             return crate::exit::config();
         }
     }
@@ -1015,11 +1017,11 @@ const SKILL: &str = include_str!("skill.md");
 fn skill_subcommand(args: Vec<String>) -> ExitCode {
     let install = args.iter().any(|a| a == "--install");
     if let Some(bad) = args.iter().find(|a| *a != "--install") {
-        eprintln!("prova: skill: unknown argument {bad:?} (expected --install or nothing)");
+        prova_core::errln!("prova: skill: unknown argument {bad:?} (expected --install or nothing)");
         return crate::exit::config();
     }
     if !install {
-        print!("{SKILL}");
+        prova_core::out!("{SKILL}");
         return ExitCode::SUCCESS;
     }
     let root = match home::find(&std::env::current_dir().unwrap_or_default()) {
@@ -1029,9 +1031,9 @@ fn skill_subcommand(args: Vec<String>) -> ExitCode {
     let dir = root.join(".claude/skills/prova");
     let path = dir.join("SKILL.md");
     if let Err(err) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, SKILL)) {
-        eprintln!("prova: skill: could not write {}: {err}", path.display());
+        prova_core::errln!("prova: skill: could not write {}: {err}", path.display());
         return crate::exit::host();
     }
-    println!("wrote {}", path.display());
+    prova_core::outln!("wrote {}", path.display());
     ExitCode::SUCCESS
 }

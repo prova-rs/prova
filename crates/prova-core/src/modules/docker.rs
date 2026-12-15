@@ -1222,7 +1222,7 @@ mod tests {
     #[test]
     fn injected_empty_bindings_recover_or_fail_loudly_and_are_counted() {
         if !crate::docker_runs_linux_containers() {
-            eprintln!("skipping: docker is not available");
+            crate::errln!("skipping: docker is not available");
             return;
         }
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
@@ -1295,7 +1295,7 @@ mod tests {
     #[test]
     fn a_container_that_exited_is_not_counted_as_a_runtime_defect() {
         if !crate::docker_runs_linux_containers() {
-            eprintln!("skipping: docker is not available");
+            crate::errln!("skipping: docker is not available");
             return;
         }
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");

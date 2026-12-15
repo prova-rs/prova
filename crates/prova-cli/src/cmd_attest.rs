@@ -5,7 +5,7 @@ use super::*;
 pub(crate) fn reminders_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     for arg in &args {
         if arg == "-h" || arg == "--help" {
-            println!(
+            prova_core::outln!(
                 "usage: prova reminders [--due | --watching] [-k PATTERN] [--tags TAGS] [--node NAME]\n\
                  \x20      prova reminders burndown       drive DUE reminders to green (a run with --heed)\n\n\
                  Lists every declared `prova.remind`, with the state the last run recorded overlaid:\n\
@@ -43,7 +43,7 @@ pub(crate) fn reminders_subcommand(args: Vec<String>, clock: &prova_clock::Clock
             Ok(true) => {}
             Ok(false) => rest.push(arg),
             Err(e) => {
-                eprintln!("prova: reminders: {e}");
+                prova_core::errln!("prova: reminders: {e}");
                 return crate::exit::config();
             }
         }
@@ -67,7 +67,7 @@ pub(crate) fn list_reminders(
     state: Option<&str>,
 ) -> ExitCode {
     if declared.is_empty() {
-        println!(
+        prova_core::outln!(
             "prova: no reminders declared — add `prova.remind(name, {{ when = … }}, message)` to a \
              proof (`prova learn reminders`)"
         );
@@ -91,8 +91,8 @@ pub(crate) fn list_reminders(
         order.retain(|d| states.get(d.name.as_str()).is_some_and(|e| e.state == want));
         if order.is_empty() {
             match want {
-                "due" => println!("prova: nothing due — the world holds still"),
-                _ => println!("prova: nothing watching"),
+                "due" => prova_core::outln!("prova: nothing due — the world holds still"),
+                _ => prova_core::outln!("prova: nothing watching"),
             }
             return ExitCode::SUCCESS;
         }
@@ -105,32 +105,40 @@ pub(crate) fn list_reminders(
             Some(e) if e.state == "due" => {
                 due += 1;
                 match &e.why {
-                    Some(w) => println!("  {:<12} {} — {w}", "DUE", d.name),
-                    None => println!("  {:<12} {}", "DUE", d.name),
+                    Some(w) => prova_core::outln!("  {:<12} {} — {w}", "DUE", d.name),
+                    None => prova_core::outln!("  {:<12} {}", "DUE", d.name),
                 }
-                println!("               ↳ {}", d.message);
+                prova_core::outln!("               ↳ {}", d.message);
             }
             Some(e) if e.state == "unevaluated" => {
                 unevaluated += 1;
-                println!("  {:<12} {} — {}", "UNEVALUATED", d.name, e.why.as_deref().unwrap_or("could not evaluate"));
+                prova_core::outln!(
+                    "  {:<12} {} — {}",
+                    "UNEVALUATED",
+                    d.name,
+                    e.why.as_deref().unwrap_or("could not evaluate")
+                );
             }
             Some(_) => {
                 watching += 1;
-                println!("  {:<12} {}", "WATCHING", d.name);
+                prova_core::outln!("  {:<12} {}", "WATCHING", d.name);
             }
             None => {
                 pending += 1;
-                println!("  {:<12} {}", "—", d.name);
+                prova_core::outln!("  {:<12} {}", "—", d.name);
             }
         }
     }
-    println!();
+    prova_core::outln!();
     match state {
-        Some(want) => println!("  {} {want} of {} declared", due + watching, declared.len()),
+        Some(want) => prova_core::outln!("  {} {want} of {} declared", due + watching, declared.len()),
         None => {
-            println!("  {} declared · {due} due, {unevaluated} unevaluated, {watching} watching", declared.len());
+            prova_core::outln!(
+                "  {} declared · {due} due, {unevaluated} unevaluated, {watching} watching",
+                declared.len()
+            );
             if pending > 0 {
-                println!("  {pending} not yet evaluated — run `prova` for live status");
+                prova_core::outln!("  {pending} not yet evaluated — run `prova` for live status");
             }
         }
     }
@@ -165,7 +173,9 @@ fn attest_args(args: Vec<String>) -> Result<(Option<String>, Vec<PathBuf>), Exit
             match args.next() {
                 Some(path) => record_paths.push(PathBuf::from(path)),
                 None => {
-                    eprintln!("prova: attest: --record needs a path (a record a run emitted with `--record <path>`)");
+                    prova_core::errln!(
+                        "prova: attest: --record needs a path (a record a run emitted with `--record <path>`)"
+                    );
                     return Err(crate::exit::config());
                 }
             }
@@ -173,7 +183,7 @@ fn attest_args(args: Vec<String>) -> Result<(Option<String>, Vec<PathBuf>), Exit
         }
         match arg.as_str() {
             "-h" | "--help" => {
-                println!(
+                prova_core::outln!(
                     "usage: prova attest [<doc.md#claim-id> | <claim-id>] [--record <path>]...\n\n\
                      Reports whether the proof covering an obligation actually executed in the last\n\
                      recorded run. A skipped, deselected or absent proof attests nothing.\n\n\
@@ -190,7 +200,9 @@ fn attest_args(args: Vec<String>) -> Result<(Option<String>, Vec<PathBuf>), Exit
                 address = Some(other.to_string());
             }
             other => {
-                eprintln!("prova: attest: unexpected argument {other:?}\nusage: prova attest [<doc.md#claim-id>]");
+                prova_core::errln!(
+                    "prova: attest: unexpected argument {other:?}\nusage: prova attest [<doc.md#claim-id>]"
+                );
                 return Err(crate::exit::config());
             }
         }
@@ -240,8 +252,8 @@ pub(crate) fn attest_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -
     // No record at all is the absence of evidence, not the absence of a problem. Treating it as
     // fine would make the atom opt-out by simply never running anything.
     let Some(recorded) = record::load(&home) else {
-        println!("prova: attest {address}");
-        println!("  ↳ no run has been recorded here — run the suite first (`prova`)");
+        prova_core::outln!("prova: attest {address}");
+        prova_core::outln!("  ↳ no run has been recorded here — run the suite first (`prova`)");
         return ExitCode::FAILURE;
     };
     if let Err(code) = refuse_local(&recorded, &address) {
@@ -251,7 +263,7 @@ pub(crate) fn attest_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -
     let proofs = match collect_obligations(&home, &manifest, &packages_resolved, clock) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -265,17 +277,19 @@ pub(crate) fn attest_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -
         .collect();
 
     let verdict = record::attest(&recorded, &bindings);
-    println!("prova: attest {address}");
+    prova_core::outln!("prova: attest {address}");
     match &verdict {
         record::Attested::Yes { path } => match recorded.reused_from.get(path) {
             // Said as what happened: the pass was carried forward, not executed in this record's
             // run — and on which warrant, since "its declared inputs" is not "the identical tree".
-            Some(origin) if recorded.reused_inputs.contains_key(path) => println!(
+            Some(origin) if recorded.reused_inputs.contains_key(path) => prova_core::outln!(
                 "  ↳ attested — {path} passed in run {origin}, reused because its declared inputs \
                  are unchanged"
             ),
-            Some(origin) => println!("  ↳ attested — {path} passed in run {origin}, reused over the identical tree"),
-            None => println!("  ↳ attested — {path} ran and passed"),
+            Some(origin) => {
+                prova_core::outln!("  ↳ attested — {path} passed in run {origin}, reused over the identical tree")
+            }
+            None => prova_core::outln!("  ↳ attested — {path} ran and passed"),
         },
         record::Attested::Red { path, outcome } => {
             let what = match outcome {
@@ -288,15 +302,15 @@ pub(crate) fn attest_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -
                     unreachable!("a passing proof attests, reused or executed")
                 }
             };
-            println!("  ↳ NOT attested — {path} {what}");
+            prova_core::outln!("  ↳ NOT attested — {path} {what}");
         }
         record::Attested::NoEvidence { path, why } => {
-            println!("  ↳ NOT attested — {path} did not execute in the recorded run");
-            println!("    ({why})");
+            prova_core::outln!("  ↳ NOT attested — {path} did not execute in the recorded run");
+            prova_core::outln!("    ({why})");
         }
         record::Attested::Unbound => {
-            println!("  ↳ NOT attested — no proof declares `covers = \"{address}\"`");
-            println!("    (`prova owed` lists every obligation and its binding)");
+            prova_core::outln!("  ↳ NOT attested — no proof declares `covers = \"{address}\"`");
+            prova_core::outln!("    (`prova owed` lists every obligation and its binding)");
         }
     }
     if verdict.is_attested() {
@@ -314,49 +328,49 @@ fn attest_deputed(home: &home::Home, address: &str, rest: &str) -> ExitCode {
     let (suite, name) = match rest.split_once('#') {
         Some(pair) => pair,
         None => {
-            eprintln!("prova: a deputed address is junit:<suite>#<case>, got {address:?}");
+            prova_core::errln!("prova: a deputed address is junit:<suite>#<case>, got {address:?}");
             return crate::exit::config();
         }
     };
     let Some(recorded) = record::load(home) else {
-        println!("prova: attest {address}");
-        println!("  ↳ no run has been recorded here — run the suite first (`prova`)");
+        prova_core::outln!("prova: attest {address}");
+        prova_core::outln!("  ↳ no run has been recorded here — run the suite first (`prova`)");
         return ExitCode::FAILURE;
     };
     if let Err(code) = refuse_local(&recorded, address) {
         return code;
     }
-    println!("prova: attest {address}");
+    prova_core::outln!("prova: attest {address}");
     let row = recorded.deputed.iter().find(|d| d.verifier == "junit" && d.suite == suite && d.name == name);
     match row {
         Some(d) if d.outcome == "passed" => {
-            println!("  ↳ attested — the deputed case ran and passed (from {})", d.file);
+            prova_core::outln!("  ↳ attested — the deputed case ran and passed (from {})", d.file);
             ExitCode::SUCCESS
         }
         Some(d) => {
             match &d.message {
-                Some(m) => println!("  ↳ NOT attested — the deputed case {}: {m}", d.outcome),
-                None => println!("  ↳ NOT attested — the deputed case {}", d.outcome),
+                Some(m) => prova_core::outln!("  ↳ NOT attested — the deputed case {}: {m}", d.outcome),
+                None => prova_core::outln!("  ↳ NOT attested — the deputed case {}", d.outcome),
             }
             ExitCode::FAILURE
         }
         None => {
             if recorded.deputed_narrowed {
-                println!(
+                prova_core::outln!(
                     "  ↳ NOT attested — no ingested case matches ({} deputed rows, and the \
                      recorded run was NARROWED: the case may simply not have been conducted — \
                      run unnarrowed to attest the full account)",
                     recorded.deputed.len()
                 );
             } else {
-                println!(
+                prova_core::outln!(
                     "  ↳ NOT attested — no ingested case matches ({} deputed rows in the record)",
                     recorded.deputed.len()
                 );
             }
             // A resumed run adopts nothing for a leaf it carried: the case may be in the run that did.
             for (leaf, at) in &recorded.deputed_elsewhere {
-                println!("    ({leaf} was carried: run {} holds the {} cases it adopted)", at.run, at.cases);
+                prova_core::outln!("    ({leaf} was carried: run {} holds the {} cases it adopted)", at.run, at.cases);
             }
             ExitCode::FAILURE
         }
@@ -381,7 +395,7 @@ fn resolve_claim_address(
     let scanned = match crate::spec_sources::scan(home, manifest, packages_resolved) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             return Err(e.code());
         }
     };
@@ -390,10 +404,10 @@ fn resolve_claim_address(
         1 => Ok(matches[0].address.clone()),
         0 => Ok(address),
         n => {
-            println!("prova: attest {address}");
-            println!("  ambiguous — {n} claims match:");
+            prova_core::outln!("prova: attest {address}");
+            prova_core::outln!("  ambiguous — {n} claims match:");
             for m in matches {
-                println!("    {}", m.address);
+                prova_core::outln!("    {}", m.address);
             }
             Err(crate::exit::config())
         }
@@ -415,7 +429,7 @@ pub(crate) fn resolve_for_obligations(
     let layout = match XdgSystemLayout::new() {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             return Err(crate::exit::host());
         }
     };
@@ -473,7 +487,7 @@ pub(crate) fn evaluate_run_reminders(
     let (owed, specs) = match reconciled {
         Ok(pair) => pair,
         Err(e) => {
-            eprintln!("prova: reminders not evaluated — could not reconcile the ledger: {e}");
+            prova_core::errln!("prova: reminders not evaluated — could not reconcile the ledger: {e}");
             return record::load(home).map(|r| r.reminders).unwrap_or_default();
         }
     };
@@ -501,24 +515,24 @@ pub(crate) fn print_reminders(entries: &[record::ReminderEntry]) {
     if due.is_empty() && unevaluated.is_empty() {
         return;
     }
-    println!();
+    prova_core::outln!();
     for e in &due {
         match &e.why {
-            Some(w) => println!("  DUE  {} — {w}", e.name),
-            None => println!("  DUE  {}", e.name),
+            Some(w) => prova_core::outln!("  DUE  {} — {w}", e.name),
+            None => prova_core::outln!("  DUE  {}", e.name),
         }
-        println!("       ↳ {}", e.message);
+        prova_core::outln!("       ↳ {}", e.message);
     }
     for e in &unevaluated {
-        println!("  UNEVALUATED  {} — {}", e.name, e.why.as_deref().unwrap_or("could not evaluate"));
+        prova_core::outln!("  UNEVALUATED  {} — {}", e.name, e.why.as_deref().unwrap_or("could not evaluate"));
     }
-    println!();
+    prova_core::outln!();
     let plural = if due.len() == 1 { "" } else { "s" };
     let mut line = format!("  {} reminder{plural} due", due.len());
     if !unevaluated.is_empty() {
         line.push_str(&format!(", {} unevaluated", unevaluated.len()));
     }
-    println!("{line}");
+    prova_core::outln!("{line}");
 }
 
 /// How the run was narrowed, spelled the way it was asked for.
@@ -560,7 +574,7 @@ pub(crate) fn attest_all(
     let scanned = match crate::spec_sources::scan(home, manifest, packages_resolved) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             return e.code();
         }
     };
@@ -569,14 +583,14 @@ pub(crate) fn attest_all(
     // pipeline, which is the opposite of the point.
     let claims: Vec<&claims::Claim> = scanned.iter().filter(|c| c.kind == claims::Kind::Claim).collect();
     if claims.is_empty() {
-        println!(
+        prova_core::outln!(
             "prova: attest — no claims declared here (no `[specs]` docs, or no `<!-- claim: id -->` anchors); nothing to gate on"
         );
         return ExitCode::SUCCESS;
     }
     let Some(recorded) = record::load(home) else {
-        println!("prova: attest — no run has been recorded here; run the suite first (`prova`)");
-        println!("  {} claim(s) declared, none attested", claims.len());
+        prova_core::outln!("prova: attest — no run has been recorded here; run the suite first (`prova`)");
+        prova_core::outln!("  {} claim(s) declared, none attested", claims.len());
         return ExitCode::FAILURE;
     };
     if let Err(code) = refuse_local(&recorded, "—") {
@@ -585,13 +599,13 @@ pub(crate) fn attest_all(
     let proofs = match collect_obligations(home, manifest, packages_resolved, clock) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             return ExitCode::FAILURE;
         }
     };
 
     let mut attested = 0usize;
-    println!("prova: attest — {} claim(s)", claims.len());
+    prova_core::outln!("prova: attest — {} claim(s)", claims.len());
     for claim in &claims {
         let bindings: Vec<String> = proofs
             .iter()
@@ -602,20 +616,20 @@ pub(crate) fn attest_all(
         match &verdict {
             record::Attested::Yes { path } => {
                 attested += 1;
-                println!("  ATTESTED  {}  — {path}", claim.address);
+                prova_core::outln!("  ATTESTED  {}  — {path}", claim.address);
             }
             record::Attested::Red { path, .. } => {
-                println!("  NOT       {}  — {path} did not pass", claim.address);
+                prova_core::outln!("  NOT       {}  — {path} did not pass", claim.address);
             }
             record::Attested::NoEvidence { path, why } => {
-                println!("  NOT       {}  — {path} did not execute ({why})", claim.address);
+                prova_core::outln!("  NOT       {}  — {path} did not execute ({why})", claim.address);
             }
             record::Attested::Unbound => {
-                println!("  NOT       {}  — no proof declares `covers` for it", claim.address);
+                prova_core::outln!("  NOT       {}  — no proof declares `covers` for it", claim.address);
             }
         }
     }
-    println!("\n  {attested} of {} attested", claims.len());
+    prova_core::outln!("\n  {attested} of {} attested", claims.len());
     if attested == claims.len() {
         ExitCode::SUCCESS
     } else {
@@ -632,13 +646,13 @@ fn refuse_local(recorded: &prova_core::ledger::Record, address: &str) -> Result<
     if recorded.local_renders.is_empty() {
         return Ok(());
     }
-    println!("prova: attest {address}");
-    println!(
+    prova_core::outln!("prova: attest {address}");
+    prova_core::outln!(
         "  ↳ run {} rendered local checkouts ({}): it proves code on this machine that no one pushed, so it is not evidence",
         recorded.run_id,
         recorded.local_renders.join(", ")
     );
-    println!("  run the suite again without `--archetect-local` or `local = true`, then attest");
+    prova_core::outln!("  run the suite again without `--archetect-local` or `local = true`, then attest");
     Err(crate::exit::config())
 }
 
@@ -648,8 +662,8 @@ fn load_named_records(paths: &[PathBuf]) -> Result<Vec<prova_core::ledger::Recor
         match prova_core::ledger::read_record(path) {
             Ok(r) => records.push(r),
             Err(e) => {
-                println!("prova: attest — {e}");
-                println!("  a named record that can't be read is refused, not skipped: a job that failed to emit its record must not shrink the evidence");
+                prova_core::outln!("prova: attest — {e}");
+                prova_core::outln!("  a named record that can't be read is refused, not skipped: a job that failed to emit its record must not shrink the evidence");
                 return Err(crate::exit::config());
             }
         }
@@ -658,8 +672,10 @@ fn load_named_records(paths: &[PathBuf]) -> Result<Vec<prova_core::ledger::Recor
         refuse_local(r, "—")?;
     }
     if let Err(e) = prova_core::ledger::one_tree(&records) {
-        println!("prova: attest — {e}");
-        println!("  records are joined only over one tree: a pass on another tree is not evidence for this one");
+        prova_core::outln!("prova: attest — {e}");
+        prova_core::outln!(
+            "  records are joined only over one tree: a pass on another tree is not evidence for this one"
+        );
         return Err(crate::exit::config());
     }
     Ok(records)
@@ -675,13 +691,15 @@ fn joint_addresses(
 ) -> Result<Vec<String>, ExitCode> {
     match address {
         Some(a) if a.starts_with("junit:") => {
-            println!("prova: attest — a deputed address (junit:…) reads the last run only; --record joins claims");
+            prova_core::outln!(
+                "prova: attest — a deputed address (junit:…) reads the last run only; --record joins claims"
+            );
             Err(crate::exit::config())
         }
         Some(a) => resolve_claim_address(home, manifest, packages_resolved, a).map(|a| vec![a]),
         None => {
             let scanned = crate::spec_sources::scan(home, manifest, packages_resolved).map_err(|e| {
-                eprintln!("prova: {e}");
+                prova_core::errln!("prova: {e}");
                 e.code()
             })?;
             Ok(scanned.iter().filter(|c| c.kind == claims::Kind::Claim).map(|c| c.address.clone()).collect())
@@ -705,7 +723,7 @@ fn attest_over_records(
         Err(code) => return code,
     };
     if addresses.is_empty() {
-        println!(
+        prova_core::outln!(
             "prova: attest — no claims declared here (no `[specs]` docs, or no `<!-- claim: id -->` anchors); nothing to gate on"
         );
         return ExitCode::SUCCESS;
@@ -713,11 +731,11 @@ fn attest_over_records(
     let proofs = match collect_obligations(home, manifest, packages_resolved, clock) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             return ExitCode::FAILURE;
         }
     };
-    println!("prova: attest — {} claim(s) over {} record(s)", addresses.len(), records.len());
+    prova_core::outln!("prova: attest — {} claim(s) over {} record(s)", addresses.len(), records.len());
     let mut attested = 0usize;
     for address in &addresses {
         let bindings: Vec<String> = proofs
@@ -728,7 +746,7 @@ fn attest_over_records(
         match prova_core::ledger::attest_over(records, &bindings) {
             JointAttested::Yes { path, run } => {
                 attested += 1;
-                println!("  ATTESTED  {address}  — {path} ({run})");
+                prova_core::outln!("  ATTESTED  {address}  — {path} ({run})");
             }
             JointAttested::Red { path, outcome, run, passed_in } => {
                 let what = match outcome {
@@ -737,19 +755,19 @@ fn attest_over_records(
                     _ => "failed",
                 };
                 match passed_in {
-                    Some(ok) => println!("  NOT       {address}  — {path} passed in {ok}, {what} in {run}"),
-                    None => println!("  NOT       {address}  — {path} {what} in {run}"),
+                    Some(ok) => prova_core::outln!("  NOT       {address}  — {path} passed in {ok}, {what} in {run}"),
+                    None => prova_core::outln!("  NOT       {address}  — {path} {what} in {run}"),
                 }
             }
             JointAttested::NoEvidence { path, why } => {
-                println!("  NOT       {address}  — {path} did not execute ({why})");
+                prova_core::outln!("  NOT       {address}  — {path} did not execute ({why})");
             }
             JointAttested::Unbound => {
-                println!("  NOT       {address}  — no proof declares `covers` for it");
+                prova_core::outln!("  NOT       {address}  — no proof declares `covers` for it");
             }
         }
     }
-    println!("\n  {attested} of {} attested", addresses.len());
+    prova_core::outln!("\n  {attested} of {} attested", addresses.len());
     if attested == addresses.len() {
         ExitCode::SUCCESS
     } else {
@@ -789,14 +807,14 @@ pub(crate) fn evidence_account(
 /// sections (each absent entirely when nothing was adopted or declared, so a package that opted
 /// into neither pays no output), and the owed tally.
 fn print_evidence_console(home: &home::Home, account: prova_core::ledger::Account) {
-    println!("prova: evidence for {}", home.dir.display());
-    println!();
-    println!("  CLAIMED   {:>4}   anchored claims in the declared docs", account.claimed);
-    println!("  BOUND     {:>4}   covered by at least one proof", account.bound);
-    println!("  PROMISED  {:>4}   proofs authored ahead of implementation", account.promised);
+    prova_core::outln!("prova: evidence for {}", home.dir.display());
+    prova_core::outln!();
+    prova_core::outln!("  CLAIMED   {:>4}   anchored claims in the declared docs", account.claimed);
+    prova_core::outln!("  BOUND     {:>4}   covered by at least one proof", account.bound);
+    prova_core::outln!("  PROMISED  {:>4}   proofs authored ahead of implementation", account.promised);
     match account.attested {
-        Some(n) => println!("  ATTESTED  {:>4}   covering proof executed and passed in the recorded run", n),
-        None => println!("  ATTESTED     —   no run recorded — run the suite first (`prova`)"),
+        Some(n) => prova_core::outln!("  ATTESTED  {:>4}   covering proof executed and passed in the recorded run", n),
+        None => prova_core::outln!("  ATTESTED     —   no run recorded — run the suite first (`prova`)"),
     }
 
     // The deputed account (docs/design/verifiers.md): verdicts other verifiers produced,
@@ -805,9 +823,9 @@ fn print_evidence_console(home: &home::Home, account: prova_core::ledger::Accoun
     let deputed = record::load(home).map(|r| r.deputed).unwrap_or_default();
     if !deputed.is_empty() {
         let red = deputed.iter().filter(|d| d.outcome == "failed" || d.outcome == "error").count();
-        println!();
+        prova_core::outln!();
         let narrowed = record::load(home).map(|r| r.deputed_narrowed).unwrap_or(false);
-        println!(
+        prova_core::outln!(
             "  DEPUTED   {:>4}   cases adopted from other verifiers ({} red){}",
             deputed.len(),
             red,
@@ -821,29 +839,29 @@ fn print_evidence_console(home: &home::Home, account: prova_core::ledger::Accoun
     let reminders = record::load(home).map(|r| r.reminders).unwrap_or_default();
     if !reminders.is_empty() {
         let count = |s: &str| reminders.iter().filter(|e| e.state == s).count();
-        println!();
-        println!("  DUE       {:>4}   reminders owed attention (`prova reminders`)", count("due"));
-        println!("  WATCHING  {:>4}   reminders armed — checked, the world holds still", count("watching"));
+        prova_core::outln!();
+        prova_core::outln!("  DUE       {:>4}   reminders owed attention (`prova reminders`)", count("due"));
+        prova_core::outln!("  WATCHING  {:>4}   reminders armed — checked, the world holds still", count("watching"));
         let unevaluated = count("unevaluated");
         if unevaluated > 0 {
-            println!("  UNEVAL    {:>4}   reminder conditions that could not run", unevaluated);
+            prova_core::outln!("  UNEVAL    {:>4}   reminder conditions that could not run", unevaluated);
         }
     }
 
     let owed = account.owed;
     if owed.is_empty() {
-        println!("\n  nothing owed");
+        prova_core::outln!("\n  nothing owed");
     } else {
         use std::collections::BTreeMap;
         let mut by_status: BTreeMap<&'static str, usize> = BTreeMap::new();
         for o in &owed {
             *by_status.entry(o.status.tag()).or_default() += 1;
         }
-        println!("\nowed:");
+        prova_core::outln!("\nowed:");
         for (tag, count) in by_status {
-            println!("  {tag:<9} {count:>4}");
+            prova_core::outln!("  {tag:<9} {count:>4}");
         }
-        println!("  (`prova owed` lists each one; `prova attest` gates on the account)");
+        prova_core::outln!("  (`prova owed` lists each one; `prova attest` gates on the account)");
     }
 }
 
@@ -857,7 +875,7 @@ pub(crate) fn evidence_subcommand(args: Vec<String>, clock: &prova_clock::Clock)
                 "json" => force_json = true,
                 "console" => {}
                 other => {
-                    eprintln!("prova evidence: unknown format {other:?} (expected console|json)");
+                    prova_core::errln!("prova evidence: unknown format {other:?} (expected console|json)");
                     return crate::exit::config();
                 }
             }
@@ -865,7 +883,7 @@ pub(crate) fn evidence_subcommand(args: Vec<String>, clock: &prova_clock::Clock)
         }
         match arg.as_str() {
             "-h" | "--help" => {
-                println!(
+                prova_core::outln!(
                     "usage: prova evidence [--format json]\n\n\
                      The whole account: CLAIMED / BOUND / PROMISED / ATTESTED with counts, then\n\
                      what is owed. `prova owed` lists each debt; `prova attest` gates on the account.\n\n\
@@ -874,7 +892,9 @@ pub(crate) fn evidence_subcommand(args: Vec<String>, clock: &prova_clock::Clock)
                 return ExitCode::SUCCESS;
             }
             other => {
-                eprintln!("prova: evidence: unexpected argument {other:?}\nusage: prova evidence [--format json]");
+                prova_core::errln!(
+                    "prova: evidence: unexpected argument {other:?}\nusage: prova evidence [--format json]"
+                );
                 return crate::exit::config();
             }
         }
@@ -890,16 +910,16 @@ pub(crate) fn evidence_subcommand(args: Vec<String>, clock: &prova_clock::Clock)
     let account = match evidence_account(&home, &manifest, &packages_resolved, clock) {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             return ExitCode::FAILURE;
         }
     };
 
     if force_json {
         match serde_json::to_string(&account) {
-            Ok(text) => println!("{text}"),
+            Ok(text) => prova_core::outln!("{text}"),
             Err(e) => {
-                eprintln!("prova: evidence: cannot serialize account: {e}");
+                prova_core::errln!("prova: evidence: cannot serialize account: {e}");
                 return ExitCode::FAILURE;
             }
         }

@@ -110,7 +110,7 @@ fn docker_available() -> bool {
 fn manifest_plugin_provisions_and_ctx_tears_down() {
     let _docker = common::docker_guard();
     if !docker_available() {
-        eprintln!("skipping: docker is not available");
+        prova_core::errln!("skipping: docker is not available");
         return;
     }
     let dir = scratch("docker");

@@ -80,7 +80,7 @@ fn resolve_mcp_env(
     let layout = match XdgSystemLayout::new() {
         Ok(layout) => layout,
         Err(err) => {
-            eprintln!("prova: cannot determine home directories: {err}");
+            prova_core::errln!("prova: cannot determine home directories: {err}");
             return Err(crate::exit::host());
         }
     };
@@ -115,14 +115,14 @@ pub fn run(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
         }
         if let Some(v) = crate::value_flag(&arg, &mut it, &["--package", "-P", "--plugin"]) {
             if arg.starts_with("--plugin") {
-                eprintln!("prova: `--plugin` is deprecated — use `--package` (retires at 1.0)");
+                prova_core::errln!("prova: `--plugin` is deprecated — use `--package` (retires at 1.0)");
             }
             cli_packages.push(v);
             continue;
         }
         match arg.as_str() {
             "-h" | "--help" => {
-                println!(
+                prova_core::outln!(
                     "usage: prova mcp [--profile NAME] [--manifest PATH] [-P name=source]\n\
                      \n\
                      serve Prova as an MCP stdio server. Tools mirror the CLI one-to-one:\n\
@@ -145,7 +145,7 @@ pub fn run(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             other => {
-                eprintln!("prova mcp: unexpected argument {other:?}");
+                prova_core::errln!("prova mcp: unexpected argument {other:?}");
                 return crate::exit::config();
             }
         }
@@ -164,7 +164,7 @@ pub fn run(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(err) => {
-            eprintln!("prova mcp: cannot start async runtime: {err}");
+            prova_core::errln!("prova mcp: cannot start async runtime: {err}");
             return crate::exit::host();
         }
     };
@@ -190,17 +190,17 @@ pub fn run(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     let leftovers: Vec<(String, WarmHandle)> =
         warm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).drain().collect();
     for (name, handle) in leftovers {
-        eprintln!("prova mcp: tearing down held topology {name:?} on shutdown");
+        prova_core::errln!("prova mcp: tearing down held topology {name:?} on shutdown");
         drop(handle.tx);
         if handle.join.join().is_err() {
-            eprintln!("prova mcp: holder thread for topology {name:?} panicked during teardown");
+            prova_core::errln!("prova mcp: holder thread for topology {name:?} panicked during teardown");
         }
     }
 
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("prova mcp: {err}");
+            prova_core::errln!("prova mcp: {err}");
             ExitCode::FAILURE
         }
     }

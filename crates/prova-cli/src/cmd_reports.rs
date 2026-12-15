@@ -67,7 +67,7 @@ pub(crate) fn reports_subcommand(args: Vec<String>) -> ExitCode {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "-h" | "--help" => {
-                println!(
+                prova_core::outln!(
                     "usage: prova reports [<name>] [--kind <kind>] [-c|--choose]\n\n\
                      The report account: every artifact the last run published, with the one line\n\
                      that says what it shows and every form it is available in.\n\n\
@@ -91,13 +91,13 @@ pub(crate) fn reports_subcommand(args: Vec<String>) -> ExitCode {
             "--kind" => match it.next() {
                 Some(k) => kind = Some(k),
                 None => {
-                    eprintln!("prova: reports: --kind needs a value (json, html, xml, …)");
+                    prova_core::errln!("prova: reports: --kind needs a value (json, html, xml, …)");
                     return crate::exit::config();
                 }
             },
             other if other.starts_with("--kind=") => kind = Some(other["--kind=".len()..].to_string()),
             other if other.starts_with('-') => {
-                eprintln!("prova: reports: unknown flag {other:?} (see --help)");
+                prova_core::errln!("prova: reports: unknown flag {other:?} (see --help)");
                 return crate::exit::config();
             }
             other => name = Some(other.to_string()),
@@ -107,22 +107,24 @@ pub(crate) fn reports_subcommand(args: Vec<String>) -> ExitCode {
     let home = match home::find(std::path::Path::new(".")) {
         Ok(Some(h)) => h,
         Ok(None) => {
-            eprintln!("prova: no prova.toml found — reports belong to a package (`prova init`)");
+            prova_core::errln!("prova: no prova.toml found — reports belong to a package (`prova init`)");
             return crate::exit::config();
         }
         Err(e) => {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             return crate::exit::config();
         }
     };
     // `--kind` addresses a form, so it needs to know WHICH report — otherwise the answer is
     // ambiguous the moment a second report exists.
     if kind.is_some() && name.is_none() {
-        eprintln!("prova: reports: --kind addresses a form of ONE report — name it (`prova reports <name> --kind …`)");
+        prova_core::errln!(
+            "prova: reports: --kind addresses a form of ONE report — name it (`prova reports <name> --kind …`)"
+        );
         return crate::exit::config();
     }
     if pick && kind.is_some() {
-        eprintln!("prova: reports: --choose picks a form for you — drop --kind, or drop --choose");
+        prova_core::errln!("prova: reports: --choose picks a form for you — drop --kind, or drop --choose");
         return crate::exit::config();
     }
     match (name, pick) {
@@ -141,26 +143,25 @@ pub(crate) fn reports_subcommand(args: Vec<String>) -> ExitCode {
 /// still not what a program wants, so a non-terminal stdout falls back to printing the path. That
 /// keeps the flag safe to acquire by accident in either spelling.
 fn open_named(home: &Home, name: &str) -> ExitCode {
-    use std::io::IsTerminal;
     let reports = match rows(home) {
         Ok(r) => r,
         Err(code) => return code,
     };
     let Some(report) = reports.iter().find(|r| r.name == name) else {
         let known: Vec<&str> = reports.iter().map(|r| r.name.as_str()).collect();
-        eprintln!("prova: no report named {name:?} — the last run published: {}", known.join(", "));
+        prova_core::errln!("prova: no report named {name:?} — the last run published: {}", known.join(", "));
         return crate::exit::config();
     };
     let Some((kind, path)) = human_form(report) else {
-        eprintln!(
+        prova_core::errln!(
             "prova: report {name:?} has no form a person would open (looked for: {}) —              address a machine form with `prova reports {name} --kind <kind>`",
             HUMAN_KINDS.join(", ")
         );
         return crate::exit::config();
     };
-    if !std::io::stdout().is_terminal() {
-        eprintln!("prova: reports --choose: stdout is not a terminal — printing the path instead");
-        println!("{path}");
+    if !prova_core::console::stdout_is_terminal() {
+        prova_core::errln!("prova: reports --choose: stdout is not a terminal — printing the path instead");
+        prova_core::outln!("{path}");
         return ExitCode::SUCCESS;
     }
     open_pick(name, kind, path)
@@ -173,7 +174,7 @@ fn rows(home: &Home) -> Result<Vec<prova_core::ledger::ReportRow>, ExitCode> {
         // No record at all is a different situation from a record with no reports, and the remedy
         // differs: run something, versus publish something.
         None => {
-            println!("prova: no run has been recorded yet — reports appear once a run publishes one");
+            prova_core::outln!("prova: no run has been recorded yet — reports appear once a run publishes one");
             Err(ExitCode::SUCCESS)
         }
     }
@@ -225,8 +226,8 @@ fn choose(home: &Home) -> ExitCode {
         })
         .collect();
 
-    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-        eprintln!(
+    if !std::io::stdin().is_terminal() || !prova_core::console::stdout_is_terminal() {
+        prova_core::errln!(
             "prova: reports --choose needs a terminal to present a menu on — listing instead \
              (address one directly with `prova reports <name> --kind <kind>`)"
         );
@@ -239,7 +240,7 @@ fn choose(home: &Home) -> ExitCode {
         if reports.is_empty() {
             return list(home);
         }
-        println!(
+        prova_core::outln!(
             "prova: the last run published no report a person would open (looked for: {})\n  \
              machine-readable forms are still there — `prova reports` lists them",
             HUMAN_KINDS.join(", ")
@@ -250,11 +251,11 @@ fn choose(home: &Home) -> ExitCode {
     match inquire::Select::new("Open a report:", picks).prompt() {
         Ok(pick) => open_pick(&pick.name, &pick.kind, &pick.path),
         Err(inquire::InquireError::OperationCanceled | inquire::InquireError::OperationInterrupted) => {
-            eprintln!("prova: reports: cancelled");
+            prova_core::errln!("prova: reports: cancelled");
             ExitCode::from(130)
         }
         Err(err) => {
-            eprintln!("prova: reports: selection failed: {err}");
+            prova_core::errln!("prova: reports: selection failed: {err}");
             crate::exit::host()
         }
     }
@@ -264,12 +265,12 @@ fn choose(home: &Home) -> ExitCode {
 fn open_pick(name: &str, kind: &str, path: &str) -> ExitCode {
     match open_path(path) {
         Ok(()) => {
-            println!("prova: opening {name} ({kind})\n  {path}");
+            prova_core::outln!("prova: opening {name} ({kind})\n  {path}");
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("prova: could not open {path}: {e}");
-            println!("{path}");
+            prova_core::errln!("prova: could not open {path}: {e}");
+            prova_core::outln!("{path}");
             crate::exit::host()
         }
     }
@@ -282,25 +283,25 @@ fn list(home: &Home) -> ExitCode {
         Err(code) => return code,
     };
     if reports.is_empty() {
-        println!(
+        prova_core::outln!(
             "prova: the last run published no reports\n  \
              a conduct publishes one with `report.publish{{ name, summary, forms }}` \
              (`prova learn verifiers`)"
         );
         return ExitCode::SUCCESS;
     }
-    println!("prova: reports from the last run\n");
+    prova_core::outln!("prova: reports from the last run\n");
     for r in &reports {
         let kinds: Vec<&str> = r.forms.keys().map(String::as_str).collect();
-        println!("  {}", r.name);
-        println!("    {}", r.summary);
-        println!("    forms: {}", kinds.join(", "));
+        prova_core::outln!("  {}", r.name);
+        prova_core::outln!("    {}", r.summary);
+        prova_core::outln!("    forms: {}", kinds.join(", "));
         if !r.explains.is_empty() {
-            println!("    explains: {}", r.explains.join(", "));
+            prova_core::outln!("    explains: {}", r.explains.join(", "));
         }
-        println!();
+        prova_core::outln!();
     }
-    println!("  address one with `prova reports <name>`, or a form with `--kind <kind>`");
+    prova_core::outln!("  address one with `prova reports <name>`, or a form with `--kind <kind>`");
     ExitCode::SUCCESS
 }
 
@@ -313,7 +314,7 @@ fn one(home: &Home, name: &str, kind: Option<&str>) -> ExitCode {
     let Some(report) = reports.iter().find(|r| r.name == name) else {
         // Name what DOES exist: the commonest reason to be here is a half-remembered name.
         let known: Vec<&str> = reports.iter().map(|r| r.name.as_str()).collect();
-        eprintln!(
+        prova_core::errln!(
             "prova: no report named {name:?}{}",
             if known.is_empty() {
                 " — the last run published none".to_string()
@@ -329,26 +330,26 @@ fn one(home: &Home, name: &str, kind: Option<&str>) -> ExitCode {
     if let Some(kind) = kind {
         match report.forms.get(kind) {
             Some(path) => {
-                println!("{path}");
+                prova_core::outln!("{path}");
                 return ExitCode::SUCCESS;
             }
             None => {
                 let kinds: Vec<&str> = report.forms.keys().map(String::as_str).collect();
-                eprintln!("prova: report {name:?} has no {kind:?} form — it comes in: {}", kinds.join(", "));
+                prova_core::errln!("prova: report {name:?} has no {kind:?} form — it comes in: {}", kinds.join(", "));
                 return crate::exit::config();
             }
         }
     }
 
-    println!("prova: report {}\n", report.name);
-    println!("  {}", report.summary);
+    prova_core::outln!("prova: report {}\n", report.name);
+    prova_core::outln!("  {}", report.summary);
     if !report.explains.is_empty() {
-        println!("\n  evidence for: {}", report.explains.join(", "));
+        prova_core::outln!("\n  evidence for: {}", report.explains.join(", "));
     }
-    println!("\n  forms:");
+    prova_core::outln!("\n  forms:");
     for (kind, path) in &report.forms {
-        println!("    {kind:<6} {path}");
+        prova_core::outln!("    {kind:<6} {path}");
     }
-    println!("\n  a path alone: `prova reports {} --kind <kind>`", report.name);
+    prova_core::outln!("\n  a path alone: `prova reports {} --kind <kind>`", report.name);
     ExitCode::SUCCESS
 }

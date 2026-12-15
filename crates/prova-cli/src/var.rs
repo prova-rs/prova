@@ -88,7 +88,7 @@ pub fn check_env() -> Result<(), String> {
 /// so `--format json`/`tap` consumers are unaffected.
 pub fn announce() {
     if let Ok(Some(root)) = override_root() {
-        eprintln!("prova: state directory overridden by {VAR_DIR_ENV} → {}", root.display());
+        prova_core::errln!("prova: state directory overridden by {VAR_DIR_ENV} → {}", root.display());
     }
 }
 
@@ -173,24 +173,24 @@ pub(crate) fn var_dir_subcommand(args: Vec<String>) -> std::process::ExitCode {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "-h" | "--help" => {
-                println!("usage: prova var-dir [--manifest PATH]");
+                prova_core::outln!("usage: prova var-dir [--manifest PATH]");
                 return std::process::ExitCode::SUCCESS;
             }
             "--manifest" => match it.next() {
                 Some(v) => manifest_path = Some(v),
                 None => {
-                    eprintln!("prova var-dir: --manifest needs a path");
+                    prova_core::errln!("prova var-dir: --manifest needs a path");
                     return crate::exit::config();
                 }
             },
             other => {
-                eprintln!("prova var-dir: unexpected argument {other:?}");
+                prova_core::errln!("prova var-dir: unexpected argument {other:?}");
                 return crate::exit::config();
             }
         }
     }
     if let Err(why) = check_env() {
-        eprintln!("prova: {why}");
+        prova_core::errln!("prova: {why}");
         return crate::exit::config();
     }
     let home = match crate::cmd_topo::resolve_home(manifest_path.as_deref()) {
@@ -198,7 +198,7 @@ pub(crate) fn var_dir_subcommand(args: Vec<String>) -> std::process::ExitCode {
         Err(code) => return code,
     };
     announce();
-    println!("{}", path(&home).display());
+    prova_core::outln!("{}", path(&home).display());
     std::process::ExitCode::SUCCESS
 }
 

@@ -43,8 +43,8 @@ fn prova_acceptance_tests_itself() {
         .expect("run prova on its own self-test suite");
 
     if !output.status.success() {
-        eprintln!("--- prova self-test stdout ---\n{}", String::from_utf8_lossy(&output.stdout));
-        eprintln!("--- prova self-test stderr ---\n{}", String::from_utf8_lossy(&output.stderr));
+        prova_core::errln!("--- prova self-test stdout ---\n{}", String::from_utf8_lossy(&output.stdout));
+        prova_core::errln!("--- prova self-test stderr ---\n{}", String::from_utf8_lossy(&output.stderr));
     }
     assert!(output.status.success(), "prova's self-test suite must pass (prova testing prova)");
 }

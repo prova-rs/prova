@@ -66,7 +66,7 @@ fn package_state() -> Option<PackageState> {
     {
         Ok(resolved) => resolved.packages_dir,
         Err(err) => {
-            eprintln!(
+            prova_core::errln!(
                 "prova init: note — could not read {}: {err} (rendering without `prova_plugin_root`)",
                 home.manifest.display()
             );
@@ -116,26 +116,26 @@ fn parse_args(args: Vec<String>) -> Result<InitCli, ExitCode> {
             "-U" | "--update" => cli.update = true,
             "--answer" | "-a" => {
                 let Some(pair) = it.next() else {
-                    eprintln!("prova init: --answer expects key=value");
+                    prova_core::errln!("prova init: --answer expects key=value");
                     return Err(crate::exit::config());
                 };
                 match pair.split_once('=') {
                     Some((k, v)) => cli.answers.push((k.to_string(), v.to_string())),
                     None => {
-                        eprintln!("prova init: --answer expects key=value, got {pair:?}");
+                        prova_core::errln!("prova init: --answer expects key=value, got {pair:?}");
                         return Err(crate::exit::config());
                     }
                 }
             }
             "--switch" | "-s" => {
                 let Some(name) = it.next() else {
-                    eprintln!("prova init: --switch expects a name");
+                    prova_core::errln!("prova init: --switch expects a name");
                     return Err(crate::exit::config());
                 };
                 cli.switches.push(name);
             }
             "-h" | "--help" => {
-                println!(
+                prova_core::outln!(
                     "usage: prova init [<key>] [--list] [--answer k=v]... [--switch name]... \
                      [--defaults] [--headless] [--no-ide] [--offline] [-U]\n\
                      \n\
@@ -152,12 +152,12 @@ fn parse_args(args: Vec<String>) -> Result<InitCli, ExitCode> {
                 return Err(ExitCode::SUCCESS);
             }
             other if other.starts_with('-') => {
-                eprintln!("prova init: unknown option {other:?}");
+                prova_core::errln!("prova init: unknown option {other:?}");
                 return Err(crate::exit::config());
             }
             other => {
                 if let Some(prior) = &cli.key {
-                    eprintln!("prova init: expected one catalog key, got {prior:?} and {other:?}");
+                    prova_core::errln!("prova init: expected one catalog key, got {prior:?} and {other:?}");
                     return Err(crate::exit::config());
                 }
                 cli.key = Some(other.to_string());
@@ -214,7 +214,7 @@ fn resolve_entry(
     let catalog = match crate::catalog::Catalog::load(sys_layout) {
         Ok(c) => c,
         Err(err) => {
-            eprintln!("prova init: {err}");
+            prova_core::errln!("prova init: {err}");
             return Err(crate::exit::config());
         }
     };
@@ -231,21 +231,21 @@ fn resolve_entry(
         Ok(e) => e,
         Err(err) => {
             for w in &warnings {
-                eprintln!("prova init: {w}");
+                prova_core::errln!("prova init: {w}");
             }
-            eprintln!("prova init: {err}");
+            prova_core::errln!("prova init: {err}");
             return Err(crate::exit::config());
         }
     };
     for w in &warnings {
-        eprintln!("prova init: {w}");
+        prova_core::errln!("prova init: {w}");
     }
     // Refuse to clobber — unless the entry declares it AUGMENTS an initialized package
     // (`in_package = "allow"`), in which case the archetype decides what to write.
     if entry.in_package == crate::catalog::InPackage::Deny {
         for existing in ["prova.toml", ".prova.toml", "prova/prova.toml", ".prova/prova.toml"] {
             if Path::new(".").join(existing).is_file() {
-                eprintln!("prova init: already initialized ({existing} exists)");
+                prova_core::errln!("prova init: already initialized ({existing} exists)");
                 return Err(crate::exit::config());
             }
         }
@@ -264,7 +264,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
     let sys_layout = match prova_core::XdgSystemLayout::new() {
         Ok(l) => l,
         Err(err) => {
-            eprintln!("prova init: cannot locate config directory: {err}");
+            prova_core::errln!("prova init: cannot locate config directory: {err}");
             return crate::exit::host();
         }
     };
@@ -281,9 +281,9 @@ pub fn run(args: Vec<String>) -> ExitCode {
 
     let destination = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let answers = prova_archetect::string_answers(merged);
-    println!("prova: rendering {key:?} from {} ({})", entry.source, entry.origin);
+    prova_core::outln!("prova: rendering {key:?} from {} ({})", entry.source, entry.origin);
     if !entry.description.is_empty() {
-        println!("prova: {}", entry.description);
+        prova_core::outln!("prova: {}", entry.description);
     }
     if let Err(err) = prova_archetect::render_interactive(
         &entry.source,
@@ -292,7 +292,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
         switches,
         prova_archetect::RenderMode { defaults: use_defaults, headless, offline, update: *update },
     ) {
-        eprintln!("prova init: render failed: {err}");
+        prova_core::errln!("prova init: render failed: {err}");
         return crate::exit::host();
     }
 
@@ -302,24 +302,26 @@ pub fn run(args: Vec<String>) -> ExitCode {
         match crate::home::find(root) {
             Ok(Some(home)) => {
                 if let Err(err) = crate::ide::wire(&home, crate::manifest::Manage::Always, &sys_layout) {
-                    eprintln!("prova init: IDE annotations: {err}");
+                    prova_core::errln!("prova init: IDE annotations: {err}");
                     return crate::exit::host();
                 }
             }
             Ok(None) => {
-                println!("prova: no prova.toml was rendered — skipping IDE wiring (run `prova ide setup` later)");
+                prova_core::outln!(
+                    "prova: no prova.toml was rendered — skipping IDE wiring (run `prova ide setup` later)"
+                );
             }
             Err(err) => {
-                eprintln!("prova init: {err}");
+                prova_core::errln!("prova init: {err}");
                 return crate::exit::config();
             }
         }
     }
 
     if state.is_some() && entry.in_package == crate::catalog::InPackage::Allow {
-        println!("\nprova: rendered {key:?} into the existing package. Run `prova` to execute the suite.");
+        prova_core::outln!("\nprova: rendered {key:?} into the existing package. Run `prova` to execute the suite.");
     } else {
-        println!("\nprova: initialized. Run `prova` to execute the suite.");
+        prova_core::outln!("\nprova: initialized. Run `prova` to execute the suite.");
     }
     ExitCode::SUCCESS
 }
@@ -331,7 +333,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
 fn select_key(catalog: &crate::catalog::Catalog) -> Result<String, ExitCode> {
     use std::io::IsTerminal;
     if !std::io::stdin().is_terminal() {
-        eprintln!(
+        prova_core::errln!(
             "prova init: no archetype given, and stdin is not a terminal to choose from — pass a \
              key (see `prova init --list`), or run in an interactive terminal"
         );
@@ -349,11 +351,11 @@ fn select_key(catalog: &crate::catalog::Catalog) -> Result<String, ExitCode> {
     match inquire::Select::new("Select a prova init archetype:", choices).with_starting_cursor(start).prompt() {
         Ok(choice) => Ok(choice.key),
         Err(inquire::InquireError::OperationCanceled | inquire::InquireError::OperationInterrupted) => {
-            eprintln!("prova init: cancelled");
+            prova_core::errln!("prova init: cancelled");
             Err(ExitCode::from(130))
         }
         Err(err) => {
-            eprintln!("prova init: selection failed: {err}");
+            prova_core::errln!("prova init: selection failed: {err}");
             Err(crate::exit::host())
         }
     }

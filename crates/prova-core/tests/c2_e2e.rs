@@ -19,7 +19,7 @@ fn c2_containerized_sut_reaches_host_bound_mock() {
     // every leg (.github/workflows/build.yml) so the ubuntu leg still runs it in full; locally it
     // stays quiet. (`requires { "docker" }` already self-skips this where no daemon exists.)
     if std::env::var_os("PROVA_TEST_NETWORK_VANTAGE").is_none() {
-        eprintln!(
+        prova_core::errln!(
             "skipping c2_e2e: binds 0.0.0.0 (macOS firewall prompt). \
              Set PROVA_TEST_NETWORK_VANTAGE=1 to run."
         );

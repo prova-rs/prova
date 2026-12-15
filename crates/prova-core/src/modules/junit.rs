@@ -114,7 +114,7 @@ fn apply_run_notes(cases: &mut [Case]) -> usize {
     // Said once per notes handed: every junit.load of the account reads the same notes (11 times in one fabric gate's
     // log).
     if read > 0 && !RUN_NOTES_SAID.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        eprintln!("prova: {read} case(s) never had the host's capacity slot, read as infra ({})", path.display());
+        crate::errln!("prova: {read} case(s) never had the host's capacity slot, read as infra ({})", path.display());
     }
     read
 }

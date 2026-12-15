@@ -322,30 +322,30 @@ pub(crate) fn tree_subcommand(args: Vec<String>) -> std::process::ExitCode {
     while let Some(arg) = it.next() {
         let slot = match arg.as_str() {
             "-h" | "--help" => {
-                println!("usage: prova tree --rev <rev> [--manifest PATH]");
+                prova_core::outln!("usage: prova tree --rev <rev> [--manifest PATH]");
                 return std::process::ExitCode::SUCCESS;
             }
             "--rev" => &mut rev,
             "--manifest" => &mut manifest_path,
             other => {
-                eprintln!("prova tree: unexpected argument {other:?}");
+                prova_core::errln!("prova tree: unexpected argument {other:?}");
                 return crate::exit::config();
             }
         };
         match it.next() {
             Some(v) => *slot = Some(v),
             None => {
-                eprintln!("prova tree: {arg} needs a value");
+                prova_core::errln!("prova tree: {arg} needs a value");
                 return crate::exit::config();
             }
         }
     }
     let Some(rev) = rev else {
-        eprintln!("prova tree: --rev <rev> names the revision to fingerprint");
+        prova_core::errln!("prova tree: --rev <rev> names the revision to fingerprint");
         return crate::exit::config();
     };
     if let Err(why) = crate::var::check_env() {
-        eprintln!("prova: {why}");
+        prova_core::errln!("prova: {why}");
         return crate::exit::config();
     }
     let home = match crate::cmd_topo::resolve_home(manifest_path.as_deref()) {
@@ -358,11 +358,11 @@ pub(crate) fn tree_subcommand(args: Vec<String>) -> std::process::ExitCode {
     };
     match fingerprint_rev(&home, &manifest.resume.roots, &rev, VCS_PATIENCE) {
         Ok(tree) => {
-            println!("{tree}");
+            prova_core::outln!("{tree}");
             std::process::ExitCode::SUCCESS
         }
         Err(why) => {
-            eprintln!("prova tree: {why}");
+            prova_core::errln!("prova tree: {why}");
             crate::exit::config()
         }
     }

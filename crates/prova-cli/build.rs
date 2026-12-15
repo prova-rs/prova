@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_macros, reason = "a build script talks to Cargo on stdout; it prints no secrets")]
 fn main() {
     configure_windows();
 }

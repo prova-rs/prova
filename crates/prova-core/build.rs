@@ -13,6 +13,7 @@
 //! prereleases from ranges that do not name one. A `-dev` suffix would make every dev build fail
 //! every `[requires] prova` gate — verified, not assumed. `+dev` is visible to a human and
 //! invisible to the comparison, which is exactly the split we want.
+#![allow(clippy::disallowed_macros, reason = "a build script talks to Cargo on stdout; it prints no secrets")]
 
 use std::process::Command;
 

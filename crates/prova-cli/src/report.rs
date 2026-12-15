@@ -113,7 +113,7 @@ struct Recap {
 /// buffered, so long runs keep their live feedback. Headers print lazily (only above a leaf
 /// that actually prints), so `--quiet` shows exactly the chains that lead to failures.
 pub struct HumanReporter {
-    out: AutoStream<Stdout>,
+    out: prova_core::console::Masked<AutoStream<Stdout>>,
     /// Suppress `PASS`/`SKIP` lines (`--quiet`): failures, the recap, and the summary remain.
     quiet: bool,
     /// Base for displaying source paths (the manifest home, else the cwd) — locations render
@@ -128,10 +128,16 @@ pub struct HumanReporter {
     attached: std::collections::HashMap<String, Vec<(String, String)>>,
 }
 
+/// The terminal stream the human report colours, wrapped in `Masked` by its one caller.
+#[allow(clippy::disallowed_methods, reason = "wrapped in console::Masked at once (HumanReporter::new)")]
+fn raw_stdout(color: ColorMode) -> AutoStream<Stdout> {
+    AutoStream::new(std::io::stdout(), color.choice())
+}
+
 impl HumanReporter {
     pub fn new(color: ColorMode, quiet: bool, rel_root: PathBuf) -> Self {
         Self {
-            out: AutoStream::new(std::io::stdout(), color.choice()),
+            out: prova_core::console::Masked::new(raw_stdout(color)),
             quiet,
             rel_root,
             failures: Vec::new(),
@@ -311,7 +317,7 @@ impl GitHubReporter {
         line: Option<u32>,
         path: &str,
     ) {
-        println!("::{level} {}::{}", self.props(file, line, path), gha_escape_data(detail));
+        prova_core::outln!("::{level} {}::{}", self.props(file, line, path), gha_escape_data(detail));
         self.rows.push(SummaryRow {
             mark,
             path: path.to_string(),

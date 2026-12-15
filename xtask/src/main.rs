@@ -5,6 +5,10 @@
 //! Note: there is deliberately **no `fmt` task**. Prova's tree is not `rustfmt`-clean — a blanket
 //! `cargo fmt` churns ~17 unrelated files — so formatting is hand-matched to the surrounding style
 //! rather than automated here.
+#![allow(
+    clippy::disallowed_macros,
+    reason = "the release tool runs no proofs and holds no run secrets; its output is its own"
+)]
 
 use std::path::PathBuf;
 use std::process::Command;

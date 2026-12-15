@@ -230,19 +230,19 @@ impl UpdateReport {
     /// refused). A convenience for CLI/embedder callers; the fields are public for other renderings.
     pub fn print(&self) -> bool {
         for line in &self.established {
-            eprintln!("prova: baseline established {line}");
+            crate::errln!("prova: baseline established {line}");
         }
         for line in &self.tightened {
-            eprintln!("prova: baseline tightened {line}");
+            crate::errln!("prova: baseline tightened {line}");
         }
         for line in &self.held {
-            eprintln!("prova: baseline held {line}");
+            crate::errln!("prova: baseline held {line}");
         }
         for line in &self.refused {
-            eprintln!("prova: baseline REFUSED {line}");
+            crate::errln!("prova: baseline REFUSED {line}");
         }
         if self.established.is_empty() && self.tightened.is_empty() && self.held.is_empty() && self.refused.is_empty() {
-            eprintln!("prova: --update-baseline: no measurements recorded this run");
+            crate::errln!("prova: --update-baseline: no measurements recorded this run");
         }
         self.refused.is_empty()
     }

@@ -236,7 +236,7 @@ impl Writer {
         let Ok(mut text) = serde_json::to_string(line) else { return };
         text.push('\n');
         if let Err(e) = file.write_all(text.as_bytes()) {
-            eprintln!("prova: the run journal could not be written ({e}); this run cannot be resumed");
+            prova_core::errln!("prova: the run journal could not be written ({e}); this run cannot be resumed");
             self.file = None;
         }
     }

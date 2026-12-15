@@ -372,7 +372,7 @@ prova.test("learn secrets says what is masked, where, since when, and what a pac
   local r = shell.run({ prova.bin, "learn", "secrets" }, { merge_stderr = true })
   t:expect(r.code, r.stdout):equals(0)
   for _, said in ipairs({ "[redacted:", "0.30.25", "run record", "JUnit", "attachments", "unsigned",
-    "console isn't masked", "argv", "::add-mask::" }) do
+    "the console", "argv", "::add-mask::" }) do
     t:expect(r.stdout:lower(), said):contains(said:lower())
   end
   t:expect(shell.run({ prova.bin, "learn", "masking" }, { merge_stderr = true }).stdout, "an alias resolves")

@@ -34,16 +34,16 @@ fn topology_flags(
         match arg.as_str() {
             "--fixed" => fixed = true,
             "-h" | "--help" => {
-                println!("{usage}");
+                prova_core::outln!("{usage}");
                 return Err(ExitCode::SUCCESS);
             }
             other if other.starts_with('-') => {
-                eprintln!("prova {verb}: unknown flag {other}");
+                prova_core::errln!("prova {verb}: unknown flag {other}");
                 return Err(crate::exit::config());
             }
             other if positionals.len() < max_positionals => positionals.push(other.to_string()),
             other => {
-                eprintln!("prova {verb}: unexpected argument {other:?}");
+                prova_core::errln!("prova {verb}: unexpected argument {other:?}");
                 return Err(crate::exit::config());
             }
         }
@@ -84,7 +84,7 @@ pub(crate) fn up_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> Ex
         [a] => (Some(a.clone()), None),
         [a, b] if packages::is_git_source(b) => (Some(a.clone()), Some(b.clone())),
         [a, b] => {
-            eprintln!(
+            prova_core::errln!(
                 "prova up: expected `<topology> <url>`, but {b:?} is not a git source (and {a:?} was already given)"
             );
             return crate::exit::config();
@@ -117,7 +117,7 @@ pub(crate) fn up_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> Ex
         return code;
     }
 
-    eprintln!("prova: standing up topology {name:?}…");
+    prova_core::errln!("prova: standing up topology {name:?}…");
 
     let state_home = home.clone();
     let state_name = name.clone();
@@ -127,8 +127,8 @@ pub(crate) fn up_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> Ex
         // so a reader the instant it exits must find the block there; written after, `start` could
         // return inside the gap.
         print_endpoints(&state_name, endpoints);
-        println!("\n  holding — Ctrl-C to tear down");
-        let _ = std::io::Write::flush(&mut std::io::stdout());
+        prova_core::outln!("\n  holding — Ctrl-C to tear down");
+        let _ = std::io::Write::flush(&mut prova_core::console::stdout());
         planted_ready_gap();
         // Flip to ready, now that endpoints and the rehydration payload are real.
         let record = runstate::Record {
@@ -147,18 +147,18 @@ pub(crate) fn up_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> Ex
             ),
         };
         if let Err(e) = runstate::write(&state_home, &record) {
-            eprintln!("prova up: could not record run-state: {e}");
+            prova_core::errln!("prova up: could not record run-state: {e}");
         }
     });
     // Clean teardown completed (or provisioning failed) — drop our record.
     runstate::remove(&home, &name);
     match result {
         Ok(()) => {
-            println!("\n  torn down.");
+            prova_core::outln!("\n  torn down.");
             ExitCode::SUCCESS
         }
         Err(err) => {
-            eprintln!("prova up: {err}");
+            prova_core::errln!("prova up: {err}");
             crate::exit::host()
         }
     }
@@ -199,14 +199,14 @@ fn claim_the_name(verb: &str, home: &Home, name: &str) -> Result<(), ExitCode> {
         // This is the window that used to be a whole provisioning; now it is two syscalls, and it
         // ends in a refusal instead of a second `kind create`.
         Ok(false) => {
-            eprintln!(
+            prova_core::errln!(
                 "prova {verb}: topology {name:?} was claimed by another process while this one was \
                  starting — it is coming up there. `prova ps` to watch it, `prova down {name}` to stop it."
             );
             Err(crate::exit::host())
         }
         Err(e) => {
-            eprintln!("prova {verb}: could not record run-state: {e}");
+            prova_core::errln!("prova {verb}: could not record run-state: {e}");
             // Not fatal: the holder can still do its job, it just will not be supervisable. Saying
             // so is the point — silently unsupervisable is how a topology gets orphaned.
             Ok(())
@@ -242,7 +242,7 @@ fn guard_double_provision(verb: &str, home: &Home, name: &str) -> Result<(), Exi
         // command; guessing wrong costs a cluster. The message names the file, because the only way
         // out is to look at it.
         runstate::Held::Unreadable(why) => {
-            eprintln!(
+            prova_core::errln!(
                 "prova {verb}: refusing to stand up {name:?} — its run-state record exists but \
                  cannot be read, so whether something is already holding this name is unknown.\n  \
                  {why}\n  Inspect it, or delete it if you are sure nothing is held: rm {}",
@@ -255,9 +255,9 @@ fn guard_double_provision(verb: &str, home: &Home, name: &str) -> Result<(), Exi
         let held = runstate::now_secs().saturating_sub(rec.started_at);
         match rec.status {
             runstate::Status::Ready => {
-                eprintln!("prova {verb}: topology {name:?} is already up (pid {}, up {held}s)", rec.pid)
+                prova_core::errln!("prova {verb}: topology {name:?} is already up (pid {}, up {held}s)", rec.pid)
             }
-            runstate::Status::Starting => eprintln!(
+            runstate::Status::Starting => prova_core::errln!(
                 "prova {verb}: topology {name:?} is already starting (pid {}, {held}s in) — wait for \
                  it, watch {}, or `prova down {name}` to stop it",
                 rec.pid,
@@ -267,7 +267,7 @@ fn guard_double_provision(verb: &str, home: &Home, name: &str) -> Result<(), Exi
         return Err(crate::exit::host());
     }
     if rec.status == runstate::Status::Starting {
-        eprintln!(
+        prova_core::errln!(
             "prova {verb}: clearing a stale STARTING record for {name:?} (pid {} is gone) — that \
              holder died with its factory half-run, so whatever it had already created is still \
              out there and unowned. If this attempt fails on a name or port that is already taken, \
@@ -290,19 +290,19 @@ pub(crate) fn up_list(profile: Option<String>, manifest_path: Option<String>, cl
     let names = match prova_core::list_topologies(&prep.files, &prep.config) {
         Ok(names) => names,
         Err(err) => {
-            eprintln!("prova up: {err}");
+            prova_core::errln!("prova up: {err}");
             return crate::exit::red();
         }
     };
     if names.is_empty() {
-        eprintln!("prova up: no topologies defined — declare one with prova.topology(name, fn) in a suite");
+        prova_core::errln!("prova up: no topologies defined — declare one with prova.topology(name, fn) in a suite");
         return crate::exit::config();
     }
-    println!("topologies ({}):", names.len());
+    prova_core::outln!("topologies ({}):", names.len());
     for name in &names {
-        println!("  {name}");
+        prova_core::outln!("  {name}");
     }
-    println!("\nstand one up with `prova up <topology>`.");
+    prova_core::outln!("\nstand one up with `prova up <topology>`.");
     ExitCode::SUCCESS
 }
 
@@ -314,16 +314,16 @@ pub(crate) fn up_from_git(name: Option<&str>, url: &str, fixed: bool, clock: &pr
     let layout = match XdgSystemLayout::new() {
         Ok(l) => l,
         Err(err) => {
-            eprintln!("prova up: cannot determine home directories: {err}");
+            prova_core::errln!("prova up: cannot determine home directories: {err}");
             return crate::exit::host();
         }
     };
-    eprintln!("prova: fetching {url}…");
+    prova_core::errln!("prova: fetching {url}…");
     let src = match packages::fetch_topology_source(url, &layout, PROVA_VERSION, &packages::GitFetchOptions::default())
     {
         Ok(s) => s,
         Err(err) => {
-            eprintln!("prova up: {err}");
+            prova_core::errln!("prova up: {err}");
             return crate::exit::host();
         }
     };
@@ -331,21 +331,23 @@ pub(crate) fn up_from_git(name: Option<&str>, url: &str, fixed: bool, clock: &pr
     // No topology → list what the repo advertises.
     let Some(name) = name else {
         if src.advertised.is_empty() {
-            eprintln!("prova up: {url} advertises no topologies (no [[package.topologies]] in its prova.toml)");
+            prova_core::errln!(
+                "prova up: {url} advertises no topologies (no [[package.topologies]] in its prova.toml)"
+            );
             return crate::exit::config();
         }
-        println!("topologies advertised by {url} ({}):", src.advertised.len());
+        prova_core::outln!("topologies advertised by {url} ({}):", src.advertised.len());
         for t in &src.advertised {
-            println!("  {}", t.name);
+            prova_core::outln!("  {}", t.name);
         }
-        println!("\nstand one up with `prova up <topology> {url}`.");
+        prova_core::outln!("\nstand one up with `prova up <topology> {url}`.");
         return ExitCode::SUCCESS;
     };
 
     // Named → find the advertised topology, gate on its requires, stand it up.
     let Some(adv) = src.advertised.iter().find(|a| a.name == name) else {
         let names: Vec<&str> = src.advertised.iter().map(|a| a.name.as_str()).collect();
-        eprintln!("prova up: {url} advertises no topology {name:?} (has: {})", names.join(", "));
+        prova_core::errln!("prova up: {url} advertises no topology {name:?} (has: {})", names.join(", "));
         return crate::exit::config();
     };
 
@@ -356,11 +358,11 @@ pub(crate) fn up_from_git(name: Option<&str>, url: &str, fixed: bool, clock: &pr
         match caps.expr_status(req) {
             Ok(None) => {}
             Ok(Some(reason)) => {
-                eprintln!("prova up: cannot stand up topology {name:?}: it requires {reason}");
+                prova_core::errln!("prova up: cannot stand up topology {name:?}: it requires {reason}");
                 return crate::exit::host();
             }
             Err(err) => {
-                eprintln!("prova up: topology {name:?}: invalid requires {req:?}: {err}");
+                prova_core::errln!("prova up: topology {name:?}: invalid requires {req:?}: {err}");
                 return crate::exit::config();
             }
         }
@@ -370,18 +372,18 @@ pub(crate) fn up_from_git(name: Option<&str>, url: &str, fixed: bool, clock: &pr
         .with_ports(if fixed { PortMode::Fixed } else { PortMode::Auto })
         .with_topology_registration(name, &src.require_name, &adv.factory, None);
 
-    eprintln!("prova: standing up topology {name:?} from {url}…");
+    prova_core::errln!("prova: standing up topology {name:?} from {url}…");
     let result = prova_core::up(&[], name, &config, |endpoints, _snapshot| {
         print_endpoints(name, endpoints);
-        println!("\n  holding — Ctrl-C to tear down");
+        prova_core::outln!("\n  holding — Ctrl-C to tear down");
     });
     match result {
         Ok(()) => {
-            println!("\n  torn down.");
+            prova_core::outln!("\n  torn down.");
             ExitCode::SUCCESS
         }
         Err(err) => {
-            eprintln!("prova up: {err}");
+            prova_core::errln!("prova up: {err}");
             crate::exit::host()
         }
     }
@@ -460,7 +462,7 @@ pub(crate) fn build_topology_run(
     clock: &prova_clock::Clock,
 ) -> Result<TopologyRun, ExitCode> {
     let layout = XdgSystemLayout::new().map_err(|err| {
-        eprintln!("prova: cannot determine home directories: {err}");
+        prova_core::errln!("prova: cannot determine home directories: {err}");
         crate::exit::host()
     })?;
 
@@ -488,18 +490,20 @@ pub(crate) fn build_topology_run(
     let files: Vec<PathBuf> = Vec::new();
     if run.topologies.is_empty() {
         match name {
-            Some(n) => eprintln!(
+            Some(n) => prova_core::errln!(
                 "prova {verb}: no topology {n:?} — register it in [topologies], e.g.\n  \
                  [topologies]\n  {n} = {{ package = \"<package>\", topology = \"<advertised>\" }}"
             ),
-            None => eprintln!("prova {verb}: no topologies registered — add a [topologies] entry to prova.toml"),
+            None => {
+                prova_core::errln!("prova {verb}: no topologies registered — add a [topologies] entry to prova.toml")
+            }
         }
         return Err(crate::exit::config());
     }
     if let Some(n) = name {
         if !run.topologies.contains_key(n) {
             let known: Vec<&str> = run.topologies.keys().map(String::as_str).collect();
-            eprintln!("prova {verb}: no topology {n:?} in [topologies] (registered: {})", known.join(", "));
+            prova_core::errln!("prova {verb}: no topology {n:?} in [topologies] (registered: {})", known.join(", "));
             return Err(crate::exit::config());
         }
     }
@@ -518,7 +522,7 @@ pub(crate) fn build_topology_run(
         let resolved = match packages::resolve_topology(alias, decl, &run.dependencies) {
             Ok(r) => r,
             Err(e) => {
-                eprintln!("prova {verb}: {e}");
+                prova_core::errln!("prova {verb}: {e}");
                 return Err(crate::exit::config());
             }
         };
@@ -544,11 +548,11 @@ pub(crate) fn check_topology_requires(prep: &TopologyRun, name: &str) -> Result<
         match prep.capabilities.expr_status(req) {
             Ok(None) => {}
             Ok(Some(reason)) => {
-                eprintln!("prova up: cannot stand up topology {name:?}: it requires {reason}");
+                prova_core::errln!("prova up: cannot stand up topology {name:?}: it requires {reason}");
                 return Err(crate::exit::host());
             }
             Err(e) => {
-                eprintln!("prova up: topology {name:?}: invalid requires {req:?}: {e}");
+                prova_core::errln!("prova up: topology {name:?}: invalid requires {req:?}: {e}");
                 return Err(crate::exit::config());
             }
         }
@@ -563,11 +567,11 @@ pub(crate) fn resolve_home(manifest_path: Option<&str>) -> Result<Home, ExitCode
         None => match home::find(Path::new(".")) {
             Ok(Some(h)) => Ok(h),
             Ok(None) => {
-                eprintln!("prova: no prova.toml found in this directory or any parent");
+                prova_core::errln!("prova: no prova.toml found in this directory or any parent");
                 Err(crate::exit::config())
             }
             Err(e) => {
-                eprintln!("prova: {e}");
+                prova_core::errln!("prova: {e}");
                 Err(crate::exit::config())
             }
         },
@@ -587,13 +591,13 @@ fn planted_ready_gap() {
 
 /// Print a topology's endpoints as an aligned `name → url` block.
 pub(crate) fn print_endpoints(name: &str, endpoints: &[prova_core::Endpoint]) {
-    println!("\n  {name} — up:");
+    prova_core::outln!("\n  {name} — up:");
     if endpoints.is_empty() {
-        println!("    (no endpoints — a resource exposes a `url` field to appear here)");
+        prova_core::outln!("    (no endpoints — a resource exposes a `url` field to appear here)");
     } else {
         let w = endpoints.iter().map(|e| e.name.len()).max().unwrap_or(0);
         for e in endpoints {
-            println!("    {:<w$}  {}", e.name, e.url);
+            prova_core::outln!("    {:<w$}  {}", e.name, e.url);
         }
     }
 }
@@ -608,7 +612,7 @@ fn extract_timeout(args: Vec<String>) -> Result<(Vec<String>, Option<Duration>),
             Some(v) => match prova_core::model::parse_duration(&v) {
                 Some(d) => timeout = Some(d),
                 None => {
-                    eprintln!("prova start: --timeout wants a duration like \"15m\", got {v:?}");
+                    prova_core::errln!("prova start: --timeout wants a duration like \"15m\", got {v:?}");
                     return Err(crate::exit::config());
                 }
             },
@@ -658,14 +662,14 @@ fn stop_holder(child: &mut std::process::Child, name: &str, relay: &mut LogRelay
         relay.pump_remaining();
         if matches!(child.try_wait(), Ok(Some(_))) {
             relay.pump_remaining();
-            eprintln!("prova start: {name:?} stopped — what it created was released.");
+            prova_core::errln!("prova start: {name:?} stopped — what it created was released.");
             return;
         }
         if interrupt::count() > asked_once {
             // Deliberately NOT `prova ps` / `prova down` here: we only reach this wait before the
             // holder registered, so there is no record for either verb to find. The pid and the log
             // are what actually exist, so they are what the line names.
-            eprintln!(
+            prova_core::errln!(
                 "prova start: {name:?} is still releasing what it created — leaving it to finish in \
                  the background (pid {}); watch {} if it lingers",
                 child.id(),
@@ -675,7 +679,7 @@ fn stop_holder(child: &mut std::process::Child, name: &str, relay: &mut LogRelay
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    eprintln!(
+    prova_core::errln!(
         "prova start: {name:?} did not release within 60s of the stop signal; killing the holder \
          (resources it created may survive — check `docker ps`)"
     );
@@ -800,7 +804,7 @@ impl LogRelay {
         if bytes.is_empty() {
             return;
         }
-        let mut err = std::io::stderr();
+        let mut err = prova_core::console::stderr();
         let _ = err.write_all(bytes);
         let _ = err.flush();
     }
@@ -854,14 +858,14 @@ pub(crate) fn start_subcommand(args: Vec<String>) -> ExitCode {
         return code;
     }
     if let Err(e) = runstate::dir(&home) {
-        eprintln!("prova start: cannot create run-state dir: {e}");
+        prova_core::errln!("prova start: cannot create run-state dir: {e}");
         return crate::exit::host();
     }
 
     let exe = match prova_core::current_exe() {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("prova start: cannot find the prova executable: {e}");
+            prova_core::errln!("prova start: cannot find the prova executable: {e}");
             return crate::exit::host();
         }
     };
@@ -884,13 +888,13 @@ pub(crate) fn start_subcommand(args: Vec<String>) -> ExitCode {
         cmd.arg("--profile").arg(p);
     }
     if let Err(e) = runstate::detach(&mut cmd, &log) {
-        eprintln!("prova start: cannot open log {}: {e}", log.display());
+        prova_core::errln!("prova start: cannot open log {}: {e}", log.display());
         return crate::exit::host();
     }
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("prova start: cannot spawn `prova up`: {e}");
+            prova_core::errln!("prova start: cannot spawn `prova up`: {e}");
             return crate::exit::host();
         }
     };
@@ -899,7 +903,7 @@ pub(crate) fn start_subcommand(args: Vec<String>) -> ExitCode {
     // resolution, a git package fetch), and dead air before it is the same silence this verb is
     // being taught not to produce. Naming the log makes the stream that follows attributable, and
     // leaves the reader something to `tail -f` after we exit.
-    eprintln!("prova: starting topology {name:?} detached — following {}", log.display());
+    prova_core::errln!("prova: starting topology {name:?} detached — following {}", log.display());
     // How long the holder may take to register is the TOPOLOGY's fact, not prova's: a kind cluster
     // with eight rollouts is honestly minutes, and a fixed window made the inhabited half of the
     // inhabited/fixture pair unavailable to it
@@ -948,7 +952,7 @@ fn await_registration(child: &mut std::process::Child, home: &home::Home, name: 
                 .map(|e| prova_core::Endpoint { name: e.name.clone(), url: e.url.clone() })
                 .collect();
             print_endpoints(name, &eps);
-            println!("\n  started (pid {}) — `prova down {name}` to stop, `prova ps` to list", rec.pid);
+            prova_core::outln!("\n  started (pid {}) — `prova down {name}` to stop, `prova ps` to list", rec.pid);
             return ExitCode::SUCCESS;
         }
 
@@ -957,7 +961,7 @@ fn await_registration(child: &mut std::process::Child, home: &home::Home, name: 
         // teardown Ctrl-C gets under an attached `up` — the difference was only ever that our child
         // lives in its own process group and never hears the terminal.
         if interrupt::raised() {
-            eprintln!("\nprova start: interrupted — stopping topology {name:?}…");
+            prova_core::errln!("\nprova start: interrupted — stopping topology {name:?}…");
             stop_holder(child, name, &mut relay);
             forget_if_gone(child, home, name);
             return ExitCode::from(130);
@@ -966,14 +970,14 @@ fn await_registration(child: &mut std::process::Child, home: &home::Home, name: 
         match child.try_wait() {
             Ok(Some(status)) => {
                 relay.pump_remaining();
-                eprintln!("prova start: topology {name:?} failed to come up (child exited: {status})");
+                prova_core::errln!("prova start: topology {name:?} failed to come up (child exited: {status})");
                 // The relay has normally already shown the holder's last words in order. The tail
                 // is the fallback for when it could not read the log at all — a failure whose
                 // diagnosis is on disk and not on screen is the one thing worse than the failure.
                 if !relay.relayed_anything() {
                     let tail = runstate::log_tail(home, name, 20);
                     if !tail.trim().is_empty() {
-                        eprintln!("--- {name} log (tail) ---\n{tail}");
+                        prova_core::errln!("--- {name} log (tail) ---\n{tail}");
                     }
                 }
                 runstate::remove(home, name);
@@ -981,13 +985,13 @@ fn await_registration(child: &mut std::process::Child, home: &home::Home, name: 
             }
             Ok(None) => {}
             Err(e) => {
-                eprintln!("prova start: lost track of the child process: {e}");
+                prova_core::errln!("prova start: lost track of the child process: {e}");
                 return crate::exit::host();
             }
         }
         if Instant::now() >= deadline {
             relay.pump_remaining();
-            eprintln!(
+            prova_core::errln!(
                 "prova start: topology {name:?} did not come up within {budget:?} — stopping it. \
                  Declare what it needs (`startup = \"15m\"` on the [topologies] entry — the \
                  definition knows its own cost), or override this invocation with --timeout."
@@ -1015,14 +1019,14 @@ pub(crate) fn down_subcommand(args: Vec<String>) -> ExitCode {
 
     let rec = match runstate::read(&home, &name) {
         runstate::Held::Absent => {
-            println!("topology {name:?} is not running");
+            prova_core::outln!("topology {name:?} is not running");
             return ExitCode::SUCCESS;
         }
         runstate::Held::Record(rec) => *rec,
         // "not running" would be a guess here too, and the wrong one to volunteer to someone
         // trying to STOP something: it reads as "already handled".
         runstate::Held::Unreadable(why) => {
-            eprintln!(
+            prova_core::errln!(
                 "prova down: {name:?} has a run-state record that cannot be read, so its holder \
                  cannot be identified or signalled.\n  {why}\n  Find the holder yourself (`ps aux \
                  | grep 'prova up {name}'`), then delete the record: rm {}",
@@ -1034,11 +1038,11 @@ pub(crate) fn down_subcommand(args: Vec<String>) -> ExitCode {
 
     if !runstate::is_alive(rec.pid) {
         runstate::remove(&home, &name);
-        println!("topology {name:?} was not running (stale record cleaned)");
+        prova_core::outln!("topology {name:?} was not running (stale record cleaned)");
         return ExitCode::SUCCESS;
     }
 
-    eprintln!("prova: tearing down topology {name:?} (pid {})…", rec.pid);
+    prova_core::errln!("prova: tearing down topology {name:?} (pid {})…", rec.pid);
     runstate::terminate(rec.pid);
     // The holder runs its teardown, then removes its own record and exits — wait for it to be gone.
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -1046,12 +1050,12 @@ pub(crate) fn down_subcommand(args: Vec<String>) -> ExitCode {
         std::thread::sleep(Duration::from_millis(200));
     }
     if runstate::is_alive(rec.pid) {
-        eprintln!("prova down: {name:?} (pid {}) did not exit within 120s", rec.pid);
+        prova_core::errln!("prova down: {name:?} (pid {}) did not exit within 120s", rec.pid);
         runstate::remove(&home, &name);
         return crate::exit::host();
     }
     runstate::remove(&home, &name);
-    println!("torn down {name}.");
+    prova_core::outln!("torn down {name}.");
     ExitCode::SUCCESS
 }
 
@@ -1067,7 +1071,7 @@ pub(crate) fn parse_topology_args(
     match positionals.pop() {
         Some(n) => Ok((n, manifest_path, profile, fixed)),
         None => {
-            eprintln!("usage: prova {verb} <topology>");
+            prova_core::errln!("usage: prova {verb} <topology>");
             Err(crate::exit::config())
         }
     }
@@ -1095,12 +1099,14 @@ pub(crate) fn warn_fresh_over_a_holder(home: &Option<Home>) {
             runstate::Status::Starting => "still STARTING",
             runstate::Status::Ready => "held",
         };
-        eprintln!(
+        prova_core::errln!(
             "prova: --fresh with topology {:?} {state} (pid {}): this run provisions its OWN instance \
              — if the definition uses fixed names or fixed host ports, the two collide and THIS \
              run's teardown reaps the holder's resources. `prova down {}` first, or drop --fresh to \
              attach.",
-            rec.name, rec.pid, rec.name
+            rec.name,
+            rec.pid,
+            rec.name
         );
     }
 }
@@ -1130,14 +1136,14 @@ pub(crate) fn intern_run_wide_topologies(
             Ok(manifest::TopologyScope::File) => continue,
             Ok(manifest::TopologyScope::Run) => {}
             Err(e) => {
-                eprintln!("prova: {e}");
+                prova_core::errln!("prova: {e}");
                 return Err(crate::exit::config());
             }
         }
         let resolved = match packages::resolve_topology(alias, decl, &env.env.dependencies) {
             Ok(r) => r,
             Err(e) => {
-                eprintln!("prova: {e}");
+                prova_core::errln!("prova: {e}");
                 return Err(crate::exit::config());
             }
         };
@@ -1164,7 +1170,7 @@ pub(crate) fn reap_run_wide_topologies(pool: Option<prova_core::TopologyPool>) {
     let Some(mut pool) = pool else { return };
     let held = pool.provisioned();
     if !held.is_empty() {
-        eprintln!(
+        prova_core::errln!(
             "prova: tearing down run-wide topolog{} {}",
             if held.len() == 1 { "y" } else { "ies" },
             held.join(", ")

@@ -180,7 +180,7 @@ impl Cli {
         // `-P name=source` (repeatable): an ad-hoc package, layered over the manifest (CLI wins).
         } else if let Some(v) = value_flag(arg, args, &["--package", "-P", "--plugin"]) {
             if arg.starts_with("--plugin") {
-                eprintln!("prova: `--plugin` is deprecated — use `--package` (retires at 1.0)");
+                prova_core::errln!("prova: `--plugin` is deprecated — use `--package` (retires at 1.0)");
             }
             self.packages.push(v);
         // `-k pattern` (repeatable): case-insensitive substring of the node path; `!pat` excludes.
@@ -220,7 +220,7 @@ impl Cli {
             match prova_core::model::require_duration("prova", "--timeout", &v) {
                 Ok(d) => self.timeout_cap = Some(d),
                 Err(e) => {
-                    eprintln!("prova: {e}");
+                    prova_core::errln!("prova: {e}");
                     return Err(crate::exit::config());
                 }
             }
@@ -229,7 +229,7 @@ impl Cli {
                 "fail" => self.flakes_warn = Some(false),
                 "warn" => self.flakes_warn = Some(true),
                 other => {
-                    eprintln!("prova: unknown --flakes {other:?} (expected fail|warn)");
+                    prova_core::errln!("prova: unknown --flakes {other:?} (expected fail|warn)");
                     return Err(crate::exit::config());
                 }
             }
@@ -237,7 +237,7 @@ impl Cli {
             match prova_core::RequiresMode::parse(&v) {
                 Ok(mode) => self.requires = Some(mode),
                 Err(e) => {
-                    eprintln!("prova: --requires: {e}");
+                    prova_core::errln!("prova: --requires: {e}");
                     return Err(crate::exit::config());
                 }
             }
@@ -245,7 +245,7 @@ impl Cli {
             match v.parse::<usize>() {
                 Ok(n) if n >= 1 => self.jobs = Some(n),
                 _ => {
-                    eprintln!("prova: --jobs expects a positive integer, got {v:?}");
+                    prova_core::errln!("prova: --jobs expects a positive integer, got {v:?}");
                     return Err(crate::exit::config());
                 }
             }
@@ -270,7 +270,7 @@ impl Cli {
             let names: Vec<String> =
                 sels.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
             if names.is_empty() {
-                eprintln!(
+                prova_core::errln!(
                     "prova: --update-baseline= expects metric name(s), e.g. --update-baseline=rust.coverage.unit"
                 );
                 return Err(crate::exit::config());
@@ -296,7 +296,7 @@ impl Cli {
                 "console" => self.format = Some(Format::Console),
                 "tap" => self.format = Some(Format::Tap),
                 other => {
-                    eprintln!("prova: unknown format {other:?} (expected console|json|tap)");
+                    prova_core::errln!("prova: unknown format {other:?} (expected console|json|tap)");
                     return Err(crate::exit::config());
                 }
             }
@@ -307,7 +307,7 @@ impl Cli {
             match progress::Mode::parse(&v) {
                 Ok(mode) => self.progress = Some(mode),
                 Err(e) => {
-                    eprintln!("prova: {e}");
+                    prova_core::errln!("prova: {e}");
                     return Err(crate::exit::config());
                 }
             }
@@ -316,7 +316,7 @@ impl Cli {
             match report::ColorMode::parse(&v) {
                 Some(mode) => self.color = Some(mode),
                 None => {
-                    eprintln!("prova: unknown --color {v:?} (expected auto|always|never)");
+                    prova_core::errln!("prova: unknown --color {v:?} (expected auto|always|never)");
                     return Err(crate::exit::config());
                 }
             }
@@ -328,7 +328,7 @@ impl Cli {
             match report::GhaMode::parse(&v) {
                 Some(mode) => self.gha = Some(mode),
                 None => {
-                    eprintln!("prova: unknown --gha {v:?} (expected auto|on|off)");
+                    prova_core::errln!("prova: unknown --gha {v:?} (expected auto|on|off)");
                     return Err(crate::exit::config());
                 }
             }
@@ -337,7 +337,7 @@ impl Cli {
             match v.as_str() {
                 "ignore" | "warn" | "delete" => self.unreferenced = v,
                 other => {
-                    eprintln!("prova: unknown --unreferenced {other:?} (expected ignore|warn|delete)");
+                    prova_core::errln!("prova: unknown --unreferenced {other:?} (expected ignore|warn|delete)");
                     return Err(crate::exit::config());
                 }
             }
@@ -396,15 +396,15 @@ impl Cli {
             "--offline" => self.offline = true,
             "--json" => self.format = Some(Format::Json),
             "--version" | "-V" => {
-                println!("prova {}", prova_core::VERSION);
+                prova_core::outln!("prova {}", prova_core::VERSION);
                 return Err(ExitCode::SUCCESS);
             }
             "--help" | "-h" => {
-                println!("{}", help_text());
+                prova_core::outln!("{}", help_text());
                 return Err(ExitCode::SUCCESS);
             }
             other if other.starts_with('-') => {
-                eprintln!("prova: unknown flag {other}");
+                prova_core::errln!("prova: unknown flag {other}");
                 return Err(crate::exit::config());
             }
             other => self.explicit_paths.push(other.to_string()),
@@ -428,7 +428,7 @@ fn resolve_run_home(cli: &Cli) -> Result<Option<Home>, ExitCode> {
         home::find(Path::new(".")).map_err(|e| e.to_string())
     };
     found.map_err(|e| {
-        eprintln!("prova: {e}");
+        prova_core::errln!("prova: {e}");
         crate::exit::config()
     })
 }
@@ -452,7 +452,7 @@ fn resolve_env(cli: &mut Cli, home: &Option<Home>, layout: &XdgSystemLayout) -> 
     let explicit = !cli.explicit_paths.is_empty();
     if !explicit {
         let Some(home) = &home else {
-            eprintln!("usage: prova <file-or-dir>...   or   prova [--profile NAME]  (reads prova.toml)");
+            prova_core::errln!("usage: prova <file-or-dir>...   or   prova [--profile NAME]  (reads prova.toml)");
             return Err(crate::exit::config());
         };
         let env = resolve_from_manifest(
@@ -555,7 +555,7 @@ fn resolve_requires(cli: &Cli) -> Result<prova_core::RequiresMode, ExitCode> {
     }
     match std::env::var(prova_core::REQUIRES_ENV) {
         Ok(v) if !v.trim().is_empty() => prova_core::RequiresMode::parse(v.trim()).map_err(|e| {
-            eprintln!("prova: {e} (from PROVA_REQUIRES)");
+            prova_core::errln!("prova: {e} (from PROVA_REQUIRES)");
             crate::exit::config()
         }),
         _ => Ok(prova_core::RequiresMode::Skip),
@@ -572,7 +572,7 @@ fn resolve_progress(cli: &Cli, manifest: &ManifestRun) -> Result<progress::Mode,
             Ok(v) if !v.trim().is_empty() => match progress::Mode::parse(&v) {
                 Ok(m) => m,
                 Err(e) => {
-                    eprintln!("prova: {e} (from PROVA_PROGRESS)");
+                    prova_core::errln!("prova: {e} (from PROVA_PROGRESS)");
                     return Err(crate::exit::config());
                 }
             },
@@ -613,7 +613,7 @@ fn build_config(
     reports: &prova_core::ReportRegistry,
 ) -> Result<prova_core::RunConfig, ExitCode> {
     if cli.promises_only && cli.proofs_only {
-        eprintln!(
+        prova_core::errln!(
             "prova: --promises and --proofs are mutually exclusive — a test is a promise or a proof, \
              not both"
         );
@@ -625,7 +625,7 @@ fn build_config(
     prova_core::isolation::set(isolation(&env.env, &cli.switches));
     let leaves =
         env.env.isolation.as_ref().map_or(Ok(None), prova_core::isolation::Isolation::leaves).map_err(|why| {
-            eprintln!("prova: {why}");
+            prova_core::errln!("prova: {why}");
             crate::exit::config()
         })?;
     let mut config = engine_config(
@@ -669,7 +669,9 @@ fn build_config(
     if cli.last_failed {
         match load_last_failed(home) {
             Some(paths) if !paths.is_empty() => cli.selection.nodes.extend(paths),
-            _ => eprintln!("prova: --last-failed: no failure state from a previous run here; running everything"),
+            _ => prova_core::errln!(
+                "prova: --last-failed: no failure state from a previous run here; running everything"
+            ),
         }
     }
     // The lane's baked tags join the selection as their own gate (`!` splits into excludes,
@@ -697,7 +699,7 @@ fn attach_held(
     let attached: prova_core::AttachedRegistry = std::sync::Arc::default();
     if cli.fresh {
         if cli.require_topology.is_some() {
-            eprintln!("prova: --topology and --fresh contradict each other — pick one");
+            prova_core::errln!("prova: --topology and --fresh contradict each other — pick one");
             return Err(crate::exit::config());
         }
         warn_fresh_over_a_holder(home);
@@ -710,7 +712,7 @@ fn attach_held(
                 runstate::Held::Unreadable(why) => {
                     // Not attaching is right; being quiet about it is not. Without this line the
                     // run looks like one that simply had no holder to attach to.
-                    eprintln!(
+                    prova_core::errln!(
                         "prova: run-state for {:?} cannot be read, so this run will NOT attach to it \
                          — a holder may still be live.\n  {why}",
                         entry.name
@@ -727,7 +729,7 @@ fn attach_held(
                     continue;
                 }
             }
-            eprintln!(
+            prova_core::errln!(
                 "prova: held topology {:?} is running (pid {}) — runs that declare it attach to its LIVE state (--fresh to opt out)",
                 rec.name, rec.pid
             );
@@ -740,7 +742,7 @@ fn attach_held(
             .map(|h| runstate::records(h).iter().any(|r| &r.name == want && attachable(r)))
             .unwrap_or(false);
         if !offered {
-            eprintln!(
+            prova_core::errln!(
                 "prova: --topology {want:?}: no held topology by that name is running (see `prova ps`; hold one with `prova start {want}`)"
             );
             return Err(crate::exit::host());
@@ -780,7 +782,7 @@ fn sync_ide_annotations(cli: &Cli, home: &Option<Home>, env: &RunEnv, layout: &X
     let Some(home) = home else { return };
     match annotations::setup(home, &env.env.dependencies.roots, env.env.manage, layout, PROVA_VERSION) {
         Ok(outcome) => report_annotations(&outcome),
-        Err(err) => eprintln!("prova: IDE annotations: {err}"),
+        Err(err) => prova_core::errln!("prova: IDE annotations: {err}"),
     }
 }
 
@@ -790,7 +792,7 @@ fn sync_ide_annotations(cli: &Cli, home: &Option<Home>, env: &RunEnv, layout: &X
 fn switches_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig, home: &Option<Home>) -> ExitCode {
     let census = prova_core::collect_switch_census(suites, config);
     if census.is_empty() {
-        println!(
+        prova_core::outln!(
             "prova: no switches declared — mark an opt-in class with `switch = \"<class>\"` \
              on a test, group, or suite.config (`prova learn running`)"
         );
@@ -816,16 +818,22 @@ fn switches_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig
             Some(list) => list.join(", "),
             None => format!("nobody — ad-hoc only (`-s {class}`)"),
         };
-        println!("  {class:<12} {gated} gated · thrown by: {who}");
+        prova_core::outln!("  {class:<12} {gated} gated · thrown by: {who}");
     }
     // The reverse direction: a config throw naming a class nobody declares is a stale row.
     for (class, who) in &throwers {
         if !census.contains_key(*class) {
-            println!("  {class:<12} 0 gated · thrown by: {} — no test declares this class (stale?)", who.join(", "));
+            prova_core::outln!(
+                "  {class:<12} 0 gated · thrown by: {} — no test declares this class (stale?)",
+                who.join(", ")
+            );
         }
     }
-    println!();
-    println!("  {} class(es) · throw ad hoc with -s <switch>, or `prova run <profile>` where listed", census.len());
+    prova_core::outln!();
+    prova_core::outln!(
+        "  {} class(es) · throw ad hoc with -s <switch>, or `prova run <profile>` where listed",
+        census.len()
+    );
     ExitCode::SUCCESS
 }
 
@@ -851,7 +859,7 @@ fn backfill_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig
                 }
             }
             Err(err) => {
-                eprintln!("prova: {}: {err}", suite.name);
+                prova_core::errln!("prova: {}: {err}", suite.name);
                 return crate::exit::red();
             }
         }
@@ -862,19 +870,19 @@ fn backfill_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig
         }
     };
     if unbacked.is_empty() {
-        println!("prova: every proof is backed by a claim — nothing to backfill");
-        left_out(&mut |l| println!("{l}"));
+        prova_core::outln!("prova: every proof is backed by a claim — nothing to backfill");
+        left_out(&mut |l| prova_core::outln!("{l}"));
         return ExitCode::SUCCESS;
     }
-    println!("proofs no claim backs — write a `<!-- claim: id -->` in a [specs] doc, then add");
-    println!("`covers = \"doc.md#id\"` to the proof (`prova learn claims`):");
-    println!();
+    prova_core::outln!("proofs no claim backs — write a `<!-- claim: id -->` in a [specs] doc, then add");
+    prova_core::outln!("`covers = \"doc.md#id\"` to the proof (`prova learn claims`):");
+    prova_core::outln!();
     for path in &unbacked {
-        println!("  UNBACKED  {path}");
+        prova_core::outln!("  UNBACKED  {path}");
     }
-    println!();
-    println!("  {} unbacked", unbacked.len());
-    left_out(&mut |l| println!("{l}"));
+    prova_core::outln!();
+    prova_core::outln!("  {} unbacked", unbacked.len());
+    left_out(&mut |l| prova_core::outln!("{l}"));
     ExitCode::from(1)
 }
 
@@ -887,11 +895,11 @@ fn nodes_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig, t
         match discover_suite(suite, config) {
             Ok(nodes) if tagged => nodes.iter().for_each(|n| {
                 let tag = if n.promised { "PROMISE" } else { "PROOF" };
-                println!("  {tag:<8} {}", n.path);
+                prova_core::outln!("  {tag:<8} {}", n.path);
             }),
-            Ok(nodes) => nodes.iter().for_each(|n| println!("{}", n.path)),
+            Ok(nodes) => nodes.iter().for_each(|n| prova_core::outln!("{}", n.path)),
             Err(err) => {
-                eprintln!("prova: {}: {err}", suite.name);
+                prova_core::errln!("prova: {}: {err}", suite.name);
                 return crate::exit::red();
             }
         }
@@ -912,20 +920,22 @@ fn placement_handshake(manifest_broker: Option<&str>) -> Result<(), ExitCode> {
         match placement::hello(&addr) {
             Ok(info) => {
                 let plural = if info.nodes == 1 { "" } else { "s" };
-                eprintln!(
+                prova_core::errln!(
                     "prova: placement broker {} at {addr} ({} node{plural}, protocol {})",
-                    info.broker, info.nodes, info.protocol
+                    info.broker,
+                    info.nodes,
+                    info.protocol
                 );
             }
             Err(e) => {
-                eprintln!("prova: {e} (configured via {source}; fix the address or start the broker — prova never silently falls back to local)");
+                prova_core::errln!("prova: {e} (configured via {source}; fix the address or start the broker — prova never silently falls back to local)");
                 return Err(crate::exit::host());
             }
         }
     }
     #[cfg(not(unix))]
     if manifest_broker.is_some() || std::env::var("PROVA_PLACEMENT_BROKER").is_ok_and(|v| !v.trim().is_empty()) {
-        eprintln!("prova: a placement broker is configured, but the placement transport is a unix socket — unavailable on this platform");
+        prova_core::errln!("prova: a placement broker is configured, but the placement transport is a unix socket — unavailable on this platform");
         return Err(crate::exit::host());
     }
     Ok(())
@@ -954,8 +964,8 @@ fn build_reporter(cli: &Cli, env: &RunEnv, home: &Option<Home>) -> Result<Failur
 
     let mut sinks: Vec<Box<dyn Reporter>> = vec![match env.env.format {
         Format::Console => Box::new(report::HumanReporter::new(color, quiet, rel_root)),
-        Format::Json => Box::new(JsonReporter::new(std::io::stdout())),
-        Format::Tap => Box::new(TapReporter::new(std::io::stdout())),
+        Format::Json => Box::new(JsonReporter::new(prova_core::console::stdout())),
+        Format::Tap => Box::new(TapReporter::new(prova_core::console::stdout())),
     }];
     // `--junit PATH` wins over the manifest's `junit` key (a home-relative path, so a CI profile
     // needs no extra flag). The suite is named after the package (the home directory's basename),
@@ -974,7 +984,7 @@ fn build_reporter(cli: &Cli, env: &RunEnv, home: &Option<Home>) -> Result<Failur
         match std::fs::File::create(path) {
             Ok(file) => sinks.push(Box::new(JUnitReporter::new(file, suite_name).with_properties(properties))),
             Err(e) => {
-                eprintln!("prova: cannot open junit report file {path:?}: {e}");
+                prova_core::errln!("prova: cannot open junit report file {path:?}: {e}");
                 return Err(crate::exit::host());
             }
         }
@@ -1171,8 +1181,8 @@ fn report_empty_selection(selection: &prova_core::Selection, deselected: usize) 
                 .collect::<Vec<_>>()
         ));
     }
-    eprintln!("prova: selection matched no tests ({}) — {} deselected", asked.join(", "), deselected);
-    eprintln!(
+    prova_core::errln!("prova: selection matched no tests ({}) — {} deselected", asked.join(", "), deselected);
+    prova_core::errln!(
         "prova: a selection that matches nothing is usually a typo; pass --allow-empty if \
          selecting nothing is intended here."
     );
@@ -1183,16 +1193,16 @@ fn collect_run_suites(env: &RunEnv, from_manifest: bool) -> Result<Vec<prova_cor
     let suites = match collect_suites(&env.base_dir, &env.env.suites, &env.paths, from_manifest) {
         Ok(suites) => suites,
         Err(msg) => {
-            eprintln!("prova: {msg}");
+            prova_core::errln!("prova: {msg}");
             return Err(crate::exit::config());
         }
     };
     if suites.is_empty() {
-        eprintln!(
+        prova_core::errln!(
             "prova: no declaration files found (looked for *.prova.lua, plus the accepted *_test.lua / *.test.lua)"
         );
         if let Some(hint) = stray_proof_hint(&env.base_dir, &env.paths) {
-            eprintln!("prova: {hint}");
+            prova_core::errln!("prova: {hint}");
         }
         return Err(crate::exit::config());
     }
@@ -1209,11 +1219,11 @@ fn track_snapshots(cli: &Cli, config: &mut prova_core::RunConfig) -> Option<prov
     // A resumed run executes only part of the suite, so every reused test's snapshot would read
     // as orphaned — and `delete` would act on that.
     if !config.reuse.is_empty() || config.input_reuse.as_ref().is_some_and(|r| r.carry) {
-        eprintln!("prova: --unreferenced is skipped on a resumed run (it needs every test to execute)");
+        prova_core::errln!("prova: --unreferenced is skipped on a resumed run (it needs every test to execute)");
         return None;
     }
     if !config.selection.is_empty() {
-        eprintln!("prova: --unreferenced is skipped on a filtered run (it needs the full suite to be sound)");
+        prova_core::errln!("prova: --unreferenced is skipped on a filtered run (it needs the full suite to be sound)");
         return None;
     }
     let reg: prova_core::SnapshotRegistry =
@@ -1235,7 +1245,7 @@ fn reminders_listing(
     // A selection that matched nothing gets its own honest line — the courtesy message below
     // ("no reminders declared") would misread a narrow filter as an undeclared lane.
     if declared.is_empty() && !config.selection.is_empty() {
-        println!("prova: no reminder matches the selection");
+        prova_core::outln!("prova: no reminder matches the selection");
         return ExitCode::SUCCESS;
     }
     let recorded = home.as_ref().and_then(record::load).map(|r| r.reminders).unwrap_or_default();
@@ -1249,7 +1259,7 @@ fn resolve_run(cli: &mut Cli) -> Result<(XdgSystemLayout, Option<Home>, RunEnv),
     let layout = match XdgSystemLayout::new() {
         Ok(layout) => layout,
         Err(err) => {
-            eprintln!("prova: cannot determine home directories: {err}");
+            prova_core::errln!("prova: cannot determine home directories: {err}");
             return Err(crate::exit::host());
         }
     };
@@ -1456,7 +1466,7 @@ fn run_with(cli_args: Vec<String>, plant: Option<crate::plant::PlantRun>, clock:
             journal_plan.as_ref(),
         ),
         Err(err) => {
-            eprintln!("prova: {err}");
+            prova_core::errln!("prova: {err}");
             crate::exit::host()
         }
     }

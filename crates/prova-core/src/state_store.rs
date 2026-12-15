@@ -252,7 +252,7 @@ pub fn open(files: FileStore, service: Option<&str>, clock: &prova_clock::Clock)
 fn say_once(line: &str) {
     static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !SAID.swap(true, Ordering::Relaxed) {
-        eprintln!("{line}");
+        crate::errln!("{line}");
     }
 }
 

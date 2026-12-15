@@ -57,7 +57,7 @@ pub(crate) fn run(args: Vec<String>) -> ExitCode {
     let cli = match parse(args) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("prova relay: {e}\nusage: prova relay --to unix:///path/to.sock");
+            prova_core::errln!("prova relay: {e}\nusage: prova relay --to unix:///path/to.sock");
             return crate::exit::config();
         }
     };
@@ -65,16 +65,16 @@ pub(crate) fn run(args: Vec<String>) -> ExitCode {
         let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
             Ok(rt) => rt,
             Err(e) => {
-                eprintln!("prova relay: runtime: {e}");
+                prova_core::errln!("prova relay: runtime: {e}");
                 return ExitCode::FAILURE;
             }
         };
-        match rt.block_on(pump(&cli.addr, tokio::io::stdin(), tokio::io::stdout())) {
+        match rt.block_on(pump(&cli.addr, tokio::io::stdin(), protocol_stdout())) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 // stderr, never stdout: stdout IS the protocol channel here, and a diagnostic
                 // written there would arrive at the peer as a turn it cannot parse.
-                eprintln!("prova relay --to {}: {e}", cli.addr);
+                prova_core::errln!("prova relay --to {}: {e}", cli.addr);
                 ExitCode::FAILURE
             }
         }
@@ -158,6 +158,13 @@ where
             }
         }
     }
+}
+
+/// stdout as the relay's protocol channel: bytes pass both ways as they are, since masking a frame would
+/// corrupt it, and the peer on the far end is the one that sent them.
+#[allow(clippy::disallowed_methods, reason = "a byte transport: the protocol channel, not output")]
+fn protocol_stdout() -> tokio::io::Stdout {
+    tokio::io::stdout()
 }
 
 #[cfg(test)]

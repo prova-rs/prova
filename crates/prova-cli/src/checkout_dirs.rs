@@ -194,7 +194,7 @@ fn claim(dir: &Path, checkout: &Path) {
     });
     if let Err(e) = written {
         if e.kind() != std::io::ErrorKind::AlreadyExists {
-            eprintln!("prova: {} could not be claimed for {}: {e}", dir.display(), checkout.display());
+            prova_core::errln!("prova: {} could not be claimed for {}: {e}", dir.display(), checkout.display());
         }
     }
 }
@@ -244,7 +244,7 @@ pub(crate) fn settle_both(here: &Path, target: PathBuf, build: PathBuf) -> (Path
                     named_by(&dir, &BUILD_VARS, "cargo's build.build-dir")
                 };
                 let used = if dir == target { &own.target } else { &own.build };
-                eprintln!(
+                prova_core::errln!(
                     "prova: {var} named {}, another checkout's space ({}); using {} for {}",
                     dir.display(),
                     whose.display(),
@@ -259,7 +259,7 @@ pub(crate) fn settle_both(here: &Path, target: PathBuf, build: PathBuf) -> (Path
                         claim(dir, &checkout);
                     }
                 }
-                None => eprintln!(
+                None => prova_core::errln!(
                     "prova: no space root (an ancestor holding {UNREGISTERED}/) above the displaced dir to put {}'s \
                      own in; using {} (the checkout's own drive, off the build volume)",
                     checkout.display(),

@@ -20,7 +20,7 @@ pub(crate) fn spec_scan_roots(manifest: &Manifest) -> Vec<String> {
         return Vec::new();
     };
     if specs.uses_deprecated_docs() {
-        eprintln!(
+        prova_core::errln!(
             "prova: `[specs] docs = [...]` is deprecated — use `[[specs.source]]` with \
              `type = \"directory\"` (see `prova learn spec`)"
         );
@@ -59,7 +59,7 @@ pub(crate) fn owed_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> 
     let (claims, malformed) = match crate::spec_sources::scan_reporting(&home, &manifest, &packages_resolved) {
         Ok(scanned) => scanned,
         Err(e) => {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             return e.code();
         }
     };
@@ -67,7 +67,7 @@ pub(crate) fn owed_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> 
     let proofs = match collect_obligations(&home, &manifest, &packages_resolved, clock) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -76,20 +76,20 @@ pub(crate) fn owed_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> 
         let files = match proof_files(&home, &manifest) {
             Ok(f) => f,
             Err(e) => {
-                eprintln!("prova: {e}");
+                prova_core::errln!("prova: {e}");
                 return ExitCode::FAILURE;
             }
         };
         // Pinning writes digests into proof files: refuse it while any anchor is unreadable, so a
         // pin is never taken against a ledger with a hole in it.
         if let Some(first) = malformed.first() {
-            eprintln!("prova: malformed anchor at {} — {}", first.subject, first.detail);
+            prova_core::errln!("prova: malformed anchor at {} — {}", first.subject, first.detail);
             return ExitCode::FAILURE;
         }
         match claims::pin(&files, &claims) {
-            Ok(n) => println!("prova: pinned claim text in {n} file(s)"),
+            Ok(n) => prova_core::outln!("prova: pinned claim text in {n} file(s)"),
             Err(e) => {
-                eprintln!("prova: {e}");
+                prova_core::errln!("prova: {e}");
                 return ExitCode::FAILURE;
             }
         }
@@ -114,7 +114,7 @@ pub(crate) fn owed_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> 
     let window = match manifest.cliffs.skipped_after() {
         Ok(w) => w,
         Err(e) => {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             return crate::exit::config();
         }
     };
@@ -125,37 +125,37 @@ pub(crate) fn owed_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> 
         Err(why) => (Vec::new(), Some(why)),
     };
     if let Some(why) = &unread {
-        println!("  {}", crate::cliffs::unread_line(why));
+        prova_core::outln!("  {}", crate::cliffs::unread_line(why));
     }
 
     if owed.is_empty() && due.is_empty() && cliffs.is_empty() && unread.is_none() {
-        println!("prova: nothing owed — no open promises, every claim is covered, and no reminder is due");
+        prova_core::outln!("prova: nothing owed — no open promises, every claim is covered, and no reminder is due");
         // The one moment the cold shelf may speak in this ledger: it stays out of `owed` proper,
         // but a clear ledger is exactly when the next burndown gets chosen — a count and a
         // pointer, never the items.
         let shelved = claims.iter().filter(|c| c.kind == claims::Kind::Backlog).count();
         if shelved > 0 {
             let noun = if shelved == 1 { "item" } else { "items" };
-            println!("  ({shelved} backlog {noun} on the cold shelf — `prova specs --backlog`)");
+            prova_core::outln!("  ({shelved} backlog {noun} on the cold shelf — `prova specs --backlog`)");
         }
         return ExitCode::SUCCESS;
     }
     for row in &owed {
-        println!("  {:<9} {}", row.status.tag(), row.subject);
-        println!("            {}", row.detail);
+        prova_core::outln!("  {:<9} {}", row.status.tag(), row.subject);
+        prova_core::outln!("            {}", row.detail);
     }
     for e in &due {
-        println!("  {:<9} {}", "DUE", e.name);
+        prova_core::outln!("  {:<9} {}", "DUE", e.name);
         match &e.why {
-            Some(w) => println!("            {w} — {}", e.message),
-            None => println!("            {}", e.message),
+            Some(w) => prova_core::outln!("            {w} — {}", e.message),
+            None => prova_core::outln!("            {}", e.message),
         }
     }
     for c in &cliffs {
-        println!("  {:<9} {}", "CLIFF", crate::cliffs::line(c));
+        prova_core::outln!("  {:<9} {}", "CLIFF", crate::cliffs::line(c));
     }
-    println!();
-    println!("  {} owed", owed.len() + due.len() + cliffs.len());
+    prova_core::outln!();
+    prova_core::outln!("  {} owed", owed.len() + due.len() + cliffs.len());
     // Every debt is answered above; an unreadable anchor still exits non-zero, because it is a
     // defect in the docs rather than unfinished work (as a duplicate id always was).
     if owed.iter().any(|o| o.status == claims::Status::Malformed) {
@@ -280,7 +280,7 @@ pub(crate) fn capture_subcommand(args: Vec<String>) -> ExitCode {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "-h" | "--help" => {
-                println!("{USAGE}");
+                prova_core::outln!("{USAGE}");
                 return ExitCode::SUCCESS;
             }
             "--claim" => state = "claim",
@@ -288,19 +288,19 @@ pub(crate) fn capture_subcommand(args: Vec<String>) -> ExitCode {
             "--file" => match it.next() {
                 Some(v) => file = Some(v),
                 None => {
-                    eprintln!("prova: specs capture: --file needs a value\n{USAGE}");
+                    prova_core::errln!("prova: specs capture: --file needs a value\n{USAGE}");
                     return crate::exit::config();
                 }
             },
             other if other.starts_with('-') => {
-                eprintln!("prova: specs capture: unexpected flag {other:?}\n{USAGE}");
+                prova_core::errln!("prova: specs capture: unexpected flag {other:?}\n{USAGE}");
                 return crate::exit::config();
             }
             _ => positional.push(arg),
         }
     }
     let (Some(file), [id, prose]) = (file, positional.as_slice()) else {
-        eprintln!("prova: specs capture: expected <id>, \"<prose>\" and --file <doc>\n{USAGE}");
+        prova_core::errln!("prova: specs capture: expected <id>, \"<prose>\" and --file <doc>\n{USAGE}");
         return crate::exit::config();
     };
 
@@ -314,7 +314,7 @@ pub(crate) fn capture_subcommand(args: Vec<String>) -> ExitCode {
     };
     match capture_anchor(&home.dir, &manifest, state, id, prose, &file) {
         Ok(landed) => {
-            println!(
+            prova_core::outln!(
                 "prova: captured {} — {} anchor at {}:{}",
                 landed.address,
                 landed.kind.keyword(),
@@ -323,16 +323,19 @@ pub(crate) fn capture_subcommand(args: Vec<String>) -> ExitCode {
             );
             match landed.kind {
                 claims::Kind::Claim => {
-                    println!("  it is now owed; write a proof that `covers = \"{}\"` to discharge it", landed.address)
+                    prova_core::outln!(
+                        "  it is now owed; write a proof that `covers = \"{}\"` to discharge it",
+                        landed.address
+                    )
                 }
                 claims::Kind::Backlog => {
-                    println!("  on the cold shelf — `prova specs promote {id}` thaws it when its time comes")
+                    prova_core::outln!("  on the cold shelf — `prova specs promote {id}` thaws it when its time comes")
                 }
             }
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("prova: specs capture: {e}");
+            prova_core::errln!("prova: specs capture: {e}");
             ExitCode::FAILURE
         }
     }
@@ -345,7 +348,7 @@ pub(crate) fn capture_subcommand(args: Vec<String>) -> ExitCode {
 /// needs the proofs in hand.
 pub(crate) fn promote_claim(id: Option<String>) -> ExitCode {
     let Some(id) = id else {
-        eprintln!("prova: promote <id> — which backlog item?\nusage: prova specs promote <doc.md#id | id>");
+        prova_core::errln!("prova: promote <id> — which backlog item?\nusage: prova specs promote <doc.md#id | id>");
         return crate::exit::config();
     };
     let home = match resolve_home(None) {
@@ -359,7 +362,7 @@ pub(crate) fn promote_claim(id: Option<String>) -> ExitCode {
     // A package's claim (`<package>:<path>#<id>`) is that package's prose: changed in its own
     // repository, never rewritten from a consumer (docs/plans/package-spec-sources.md).
     if let Some((package, _)) = id.split_once('#').and_then(|(path, _)| path.split_once(':')) {
-        eprintln!(
+        prova_core::errln!(
             "prova: promote {id} — that item is package `{package}`'s, read from a read-only package source: \
              promote it in `{package}`'s own repository"
         );
@@ -368,7 +371,7 @@ pub(crate) fn promote_claim(id: Option<String>) -> ExitCode {
     let scanned = match crate::spec_sources::scan_own(&home, &manifest) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             return e.code();
         }
     };
@@ -382,15 +385,15 @@ pub(crate) fn promote_claim(id: Option<String>) -> ExitCode {
     let target = match candidates.as_slice() {
         [one] => *one,
         [] => {
-            eprintln!("prova: no backlog item or claim with id {id:?}");
+            prova_core::errln!("prova: no backlog item or claim with id {id:?}");
             return ExitCode::FAILURE;
         }
         many => {
-            eprintln!("prova: ambiguous — {} anchors carry {id:?}:", many.len());
+            prova_core::errln!("prova: ambiguous — {} anchors carry {id:?}:", many.len());
             for m in many {
-                eprintln!("    {}", m.address);
+                prova_core::errln!("    {}", m.address);
             }
-            eprintln!("  name the full address to disambiguate");
+            prova_core::errln!("  name the full address to disambiguate");
             return crate::exit::config();
         }
     };
@@ -398,29 +401,32 @@ pub(crate) fn promote_claim(id: Option<String>) -> ExitCode {
     let pinned = match crate::pinned::pinned(&home.dir, &manifest) {
         Ok(pinned) => pinned,
         Err(e) => {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             return e.code();
         }
     };
     if let Some((pin, _)) = pinned.iter().find(|(p, _)| target.file == std::path::Path::new(&p.address)) {
-        eprintln!(
+        prova_core::errln!(
             "prova: promote {}: {pin} is a pinned page: promote it where the page is kept, then move its pin",
             target.address
         );
         return crate::exit::config();
     }
     if target.kind == claims::Kind::Claim {
-        println!("prova: {} is already a claim — nothing to promote", target.address);
+        prova_core::outln!("prova: {} is already a claim — nothing to promote", target.address);
         return ExitCode::SUCCESS;
     }
     match claims::promote(target, &home.dir) {
         Ok(()) => {
-            println!("prova: promoted {} — backlog → claim", target.address);
-            println!("  it is now owed; write a proof that `covers = \"{}\"` to discharge it", target.address);
+            prova_core::outln!("prova: promoted {} — backlog → claim", target.address);
+            prova_core::outln!(
+                "  it is now owed; write a proof that `covers = \"{}\"` to discharge it",
+                target.address
+            );
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             ExitCode::FAILURE
         }
     }
@@ -465,13 +471,13 @@ fn parse_specs_args(args: &[String]) -> Result<(Option<claims::Kind>, bool), Exi
             Ok(true) => continue,
             Ok(false) => {}
             Err(e) => {
-                eprintln!("prova: specs: {e}");
+                prova_core::errln!("prova: specs: {e}");
                 return Err(crate::exit::config());
             }
         }
         match arg.as_str() {
             "-h" | "--help" => {
-                println!(
+                prova_core::outln!(
                     "usage: prova specs                 list the specs lane: every claim and backlog item\n\
                      \x20      prova specs --claims        only the claims (owed obligations)\n\
                      \x20      prova specs --backlog       only the backlog (captured, not yet owed)\n\
@@ -490,7 +496,7 @@ fn parse_specs_args(args: &[String]) -> Result<(Option<claims::Kind>, bool), Exi
             }
             "--undated" => undated_only = true,
             other => {
-                eprintln!("prova: specs: unexpected argument {other:?}\nusage: prova specs [--claims | --backlog] [--undated]");
+                prova_core::errln!("prova: specs: unexpected argument {other:?}\nusage: prova specs [--claims | --backlog] [--undated]");
                 return Err(crate::exit::config());
             }
         }
@@ -543,21 +549,23 @@ pub(crate) fn specs_subcommand(args: Vec<String>, clock: &prova_clock::Clock) ->
     // No spec source at all: invoking `prova specs` IS the signal you want the feature, so a pointer
     // to how to declare one is help, not a lecture (the same courtesy `prova backlog` extends).
     if docs.is_empty() && !has_package_source {
-        println!("prova: no spec source configured — prova does not know where your claims and backlog items live.");
-        println!("  Declare one in prova.toml:");
-        println!();
-        println!("      [[specs.source]]");
-        println!("      type = \"directory\"");
-        println!("      path = \"docs\"");
-        println!();
-        println!("  then `prova specs` lists them. See `prova learn spec`.");
+        prova_core::outln!(
+            "prova: no spec source configured — prova does not know where your claims and backlog items live."
+        );
+        prova_core::outln!("  Declare one in prova.toml:");
+        prova_core::outln!();
+        prova_core::outln!("      [[specs.source]]");
+        prova_core::outln!("      type = \"directory\"");
+        prova_core::outln!("      path = \"docs\"");
+        prova_core::outln!();
+        prova_core::outln!("  then `prova specs` lists them. See `prova learn spec`.");
         return ExitCode::SUCCESS;
     }
 
     let scanned = match crate::spec_sources::scan(&home, &manifest, &packages_resolved) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             return e.code();
         }
     };
@@ -573,16 +581,18 @@ pub(crate) fn specs_subcommand(args: Vec<String>, clock: &prova_clock::Clock) ->
     if items.is_empty() {
         match (want, undated_only) {
             (_, true) => {
-                println!("prova: nothing undated — every matching item carries a recorded= stamp")
+                prova_core::outln!("prova: nothing undated — every matching item carries a recorded= stamp")
             }
             (Some(claims::Kind::Claim), _) => {
-                println!("prova: no claims — no `<!-- claim: id -->` anchors in the spec sources")
+                prova_core::outln!("prova: no claims — no `<!-- claim: id -->` anchors in the spec sources")
             }
             (Some(claims::Kind::Backlog), _) => {
-                println!("prova: nothing in the backlog — no `<!-- backlog: id -->` anchors in the spec sources")
+                prova_core::outln!(
+                    "prova: nothing in the backlog — no `<!-- backlog: id -->` anchors in the spec sources"
+                )
             }
             (None, _) => {
-                println!("prova: the specs lane is empty — no claim or backlog anchors in the spec sources")
+                prova_core::outln!("prova: the specs lane is empty — no claim or backlog anchors in the spec sources")
             }
         }
         return ExitCode::SUCCESS;
@@ -595,16 +605,16 @@ pub(crate) fn specs_subcommand(args: Vec<String>, clock: &prova_clock::Clock) ->
         };
         let loc = format!("{}:{}", c.file.display(), c.line);
         if c.props.is_empty() {
-            println!("  {tag:<8} {:<40} {loc}", c.address);
+            prova_core::outln!("  {tag:<8} {:<40} {loc}", c.address);
         } else {
             let props: Vec<String> = c.props.iter().map(|(k, v)| format!("{k}={v}")).collect();
-            println!("  {tag:<8} {:<40} {loc}  ({})", c.address, props.join(" "));
+            prova_core::outln!("  {tag:<8} {:<40} {loc}  ({})", c.address, props.join(" "));
         }
     }
     let claim_n = items.iter().filter(|c| c.kind == claims::Kind::Claim).count();
     let backlog_n = items.len() - claim_n;
     let undated_n = items.iter().filter(|c| c.recorded().is_none()).count();
-    println!();
+    prova_core::outln!();
     let head = match want {
         Some(claims::Kind::Claim) => format!("{claim_n} claim(s)"),
         Some(claims::Kind::Backlog) => format!("{backlog_n} in backlog"),
@@ -613,9 +623,9 @@ pub(crate) fn specs_subcommand(args: Vec<String>, clock: &prova_clock::Clock) ->
     // Nudge toward dating — a date is what lets a reminder draw an item down by its deadline. Skip
     // the nudge when already filtered to the undated ones (there the count IS the list).
     if !undated_only && undated_n > 0 {
-        println!("  {head} · {undated_n} undated (`prova specs --undated`)");
+        prova_core::outln!("  {head} · {undated_n} undated (`prova specs --undated`)");
     } else {
-        println!("  {head}");
+        prova_core::outln!("  {head}");
     }
     ExitCode::SUCCESS
 }

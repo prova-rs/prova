@@ -418,34 +418,34 @@ fn print_rows(entries: &[Entry], multi: bool) {
     let rwidth = entries.iter().map(|e| e.registry.len()).max().unwrap_or(0);
     for e in entries {
         if multi {
-            println!("  {:<width$}  {:<rwidth$}  {}", e.name, e.registry, e.description);
+            prova_core::outln!("  {:<width$}  {:<rwidth$}  {}", e.name, e.registry, e.description);
         } else {
-            println!("  {:<width$}  {}", e.name, e.description);
+            prova_core::outln!("  {:<width$}  {}", e.name, e.description);
         }
     }
 }
 
 fn print_info(e: &Entry) {
-    println!("{}  ({})", e.name, e.registry);
-    println!("  repo:          {}", e.repo);
-    println!("  description:   {}", e.description);
+    prova_core::outln!("{}  ({})", e.name, e.registry);
+    prova_core::outln!("  repo:          {}", e.repo);
+    prova_core::outln!("  description:   {}", e.description);
     if !e.keywords.is_empty() {
-        println!("  keywords:      {}", e.keywords.join(", "));
+        prova_core::outln!("  keywords:      {}", e.keywords.join(", "));
     }
     if let Some(latest) = &e.latest {
-        println!("  latest:        {latest}");
+        prova_core::outln!("  latest:        {latest}");
     }
     if !e.namespaces.is_empty() {
-        println!("  namespaces:    {}", e.namespaces.join(", "));
+        prova_core::outln!("  namespaces:    {}", e.namespaces.join(", "));
     }
     if !e.topologies.is_empty() {
-        println!("  topologies:    {}", e.topologies.join(", "));
+        prova_core::outln!("  topologies:    {}", e.topologies.join(", "));
     }
     if !e.shapes.is_empty() {
-        println!("  shapes:        {}", e.shapes.join(", "));
+        prova_core::outln!("  shapes:        {}", e.shapes.join(", "));
     }
     if !e.requires.is_empty() {
-        println!("  requires:      {}", e.requires.join(", "));
+        prova_core::outln!("  requires:      {}", e.requires.join(", "));
     }
 }
 
@@ -585,13 +585,13 @@ fn dispatch_words(words: &[String], entries: &[Entry], multi: bool) -> ExitCode 
         }
         Some("info") => match words.get(1) {
             None => {
-                eprintln!("prova: packages: info needs a name\n{USAGE}");
+                prova_core::errln!("prova: packages: info needs a name\n{USAGE}");
                 crate::exit::config()
             }
             Some(name) => {
                 let hits: Vec<&Entry> = entries.iter().filter(|e| &e.name == name).collect();
                 if hits.is_empty() {
-                    eprintln!(
+                    prova_core::errln!(
                         "prova: packages: no package \"{name}\" in any configured registry — \
                          search first: `prova plugins {name}`"
                     );
@@ -606,16 +606,16 @@ fn dispatch_words(words: &[String], entries: &[Entry], multi: bool) -> ExitCode 
         },
         Some("add") => match words.get(1) {
             None => {
-                eprintln!("prova: packages: add needs a name\n{USAGE}");
+                prova_core::errln!("prova: packages: add needs a name\n{USAGE}");
                 crate::exit::config()
             }
             Some(spec) => match add(spec, entries) {
                 Ok(msg) => {
-                    println!("{msg}");
+                    prova_core::outln!("{msg}");
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("prova: packages: {e}");
+                    prova_core::errln!("prova: packages: {e}");
                     ExitCode::FAILURE
                 }
             },
@@ -624,7 +624,7 @@ fn dispatch_words(words: &[String], entries: &[Entry], multi: bool) -> ExitCode 
             let query = words.join(" ");
             let hits: Vec<Entry> = entries.iter().filter(|e| matches(e, &query)).cloned().collect();
             if hits.is_empty() {
-                println!("no packages matching \"{query}\" — `prova packages` lists everything");
+                prova_core::outln!("no packages matching \"{query}\" — `prova packages` lists everything");
             } else {
                 print_rows(&hits, multi);
             }
@@ -642,11 +642,11 @@ pub fn run(args: Vec<String>) -> ExitCode {
             "--offline" => offline = true,
             "-U" | "--update" => force = true,
             "-h" | "--help" => {
-                println!("{USAGE}");
+                prova_core::outln!("{USAGE}");
                 return ExitCode::SUCCESS;
             }
             _ if a.starts_with('-') => {
-                eprintln!("prova: packages: unknown flag {a}\n{USAGE}");
+                prova_core::errln!("prova: packages: unknown flag {a}\n{USAGE}");
                 return crate::exit::config();
             }
             _ => words.push(a),
@@ -656,7 +656,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
     let layout = match XdgSystemLayout::new() {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("prova: packages: {e}");
+            prova_core::errln!("prova: packages: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -664,13 +664,13 @@ pub fn run(args: Vec<String>) -> ExitCode {
     let loaded = match load_all(&layout, &git_opts) {
         Ok(loaded) => loaded,
         Err(e) => {
-            eprintln!("prova: packages: {e}");
+            prova_core::errln!("prova: packages: {e}");
             return ExitCode::FAILURE;
         }
     };
     let Loaded { entries, warnings, errors, registry_count } = loaded;
     for w in &warnings {
-        eprintln!("prova: packages: {w}");
+        prova_core::errln!("prova: packages: {w}");
     }
     let multi = registry_count > 1;
 
@@ -680,7 +680,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
     // load, so a partial outage never silently narrows discovery.
     if !errors.is_empty() {
         for e in &errors {
-            eprintln!("prova: packages: {e}");
+            prova_core::errln!("prova: packages: {e}");
         }
         return ExitCode::FAILURE;
     }

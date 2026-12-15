@@ -209,11 +209,11 @@ impl Catalog {
             } else {
                 &entry.description
             };
-            println!("  {key:<width$}  {description}");
+            prova_core::outln!("  {key:<width$}  {description}");
         }
-        println!();
-        println!("  Any archetype a configured registry serves can also be named directly");
-        println!("  (`prova init <name>`), whether or not it is listed above.");
+        prova_core::outln!();
+        prova_core::outln!("  Any archetype a configured registry serves can also be named directly");
+        prova_core::outln!("  (`prova init <name>`), whether or not it is listed above.");
     }
 }
 
@@ -266,7 +266,7 @@ pub fn resolve(
     let key = if catalog.entries.contains_key(key) {
         key
     } else if let Some((_, new)) = Catalog::DEPRECATED_ENTRIES.iter().find(|(old, _)| *old == key) {
-        eprintln!("prova: `prova init {key}` is deprecated — use `prova init {new}` (retires at 1.0)");
+        prova_core::errln!("prova: `prova init {key}` is deprecated — use `prova init {new}` (retires at 1.0)");
         new
     } else {
         key

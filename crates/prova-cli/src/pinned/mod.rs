@@ -67,7 +67,8 @@ fn pins(root: &Path, rel: &str) -> Result<Vec<Pin>, Unread> {
         Some(other) => return Err(refuse(format!("schema {other}; this prova reads schema {SCHEMA}"))),
         None => return Err(refuse(format!("it says no schema: start it with `schema = {SCHEMA}`"))),
     }
-    let skipped = |of: &str, key: &str| eprintln!("prova: {rel}: {of}`{key}` is not a key this prova reads; skipped");
+    let skipped =
+        |of: &str, key: &str| prova_core::errln!("prova: {rel}: {of}`{key}` is not a key this prova reads; skipped");
     doc.keys().filter(|k| !["schema", "pages"].contains(&k.as_str())).for_each(|k| skipped("", k));
     let Some(pages) = doc.get("pages") else { return Ok(Vec::new()) };
     let pages = pages.as_table().ok_or_else(|| refuse("`pages` is not a table".into()))?;
@@ -172,7 +173,7 @@ pub(crate) fn pages(home: &Home, manifest: &Manifest) -> Result<Vec<Page>, Unrea
         out.push(Page { address: pin.address.clone(), text });
     }
     if let Err(why) = copies(home, &out) {
-        eprintln!("prova: the readable copies of the pinned pages weren't written: {why}");
+        prova_core::errln!("prova: the readable copies of the pinned pages weren't written: {why}");
     }
     Ok(out)
 }
@@ -224,10 +225,10 @@ fn read(cache: &Cache, pin: &Pin, fetch: &[Vec<String>], root: &Path, checks: &m
             }
             Step::Use { checked } => {
                 for line in said(&asked, reading.misses()) {
-                    eprintln!("prova: {pin}: {line}");
+                    prova_core::errln!("prova: {pin}: {line}");
                 }
                 if !checked && asked.iter().any(|(_, how)| *how == Asked::Version) {
-                    eprintln!(
+                    prova_core::errln!(
                         "prova: {pin}: its bytes are the pinned ones; that they are this version's wasn't checked"
                     );
                 }
@@ -236,12 +237,12 @@ fn read(cache: &Cache, pin: &Pin, fetch: &[Vec<String>], root: &Path, checks: &m
                 };
                 if held == Held::Nothing {
                     if let Err(why) = cache.put(&pin.sha256, &page) {
-                        eprintln!("prova: {pin} was read, and not kept in {}: {why}", cache.dir.display());
+                        prova_core::errln!("prova: {pin} was read, and not kept in {}: {why}", cache.dir.display());
                     }
                 }
                 if checked && held != Held::Checked {
                     if let Err(why) = cache.put_checked(pin) {
-                        eprintln!("prova: {pin}: its version was checked, and that isn't kept: {why}");
+                        prova_core::errln!("prova: {pin}: its version was checked, and that isn't kept: {why}");
                     }
                 }
                 return Ok(page);
@@ -381,7 +382,7 @@ fn prune(dir: &Path, kept: &BTreeSet<PathBuf>) -> std::io::Result<()> {
 pub(crate) fn fetch_subcommand(args: &[String]) -> std::process::ExitCode {
     const USAGE: &str = "usage: prova specs fetch <sha256> [--page <id> --version <name> | --kept]";
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!(
+        prova_core::outln!(
             "{USAGE}\n\nPrints the path of this machine's checked copy of a pinned page's bytes, fetching them with the\n\
              `fetch` commands of the manifest's `pinned` sources when it has none. Exit 0: the path. 1: that version\n\
              has other bytes, so the digest is wrong. 2: no place gave the bytes, which says nothing of the digest.\n\n\
@@ -441,13 +442,13 @@ pub(crate) fn fetch_subcommand(args: &[String]) -> std::process::ExitCode {
     })();
     match done {
         Ok(Some(said)) => {
-            println!("{said}");
+            prova_core::outln!("{said}");
             std::process::ExitCode::SUCCESS
         }
         // Resolving the package said why.
         Ok(None) => crate::exit::config(),
         Err(e) => {
-            eprintln!("prova: {e}");
+            prova_core::errln!("prova: {e}");
             e.code()
         }
     }

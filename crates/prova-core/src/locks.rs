@@ -127,7 +127,7 @@ fn narrate_every_from_env() -> Option<Duration> {
             Err(why) => {
                 static WARNED: AtomicBool = AtomicBool::new(false);
                 if !WARNED.swap(true, Ordering::Relaxed) {
-                    eprintln!("prova: PROVA_LOCK_NARRATE_EVERY: {why} — narrating every 60s");
+                    crate::errln!("prova: PROVA_LOCK_NARRATE_EVERY: {why} — narrating every 60s");
                 }
                 Some(Duration::from_secs(60))
             }
@@ -158,7 +158,7 @@ fn bound_from_env() -> Option<Duration> {
         Err(why) => {
             static WARNED: AtomicBool = AtomicBool::new(false);
             if !WARNED.swap(true, Ordering::Relaxed) {
-                eprintln!(
+                crate::errln!(
                     "prova: PROVA_LOCK_WAIT_TIMEOUT: {why} — waiting at most {}",
                     humantime::format_duration(DEFAULT_BOUND)
                 );
@@ -397,7 +397,7 @@ fn announce_inheritance(path: &Path) {
     let said = SAID.get_or_init(Default::default);
     let Ok(mut set) = said.lock() else { return };
     if set.insert(path.to_path_buf()) {
-        eprintln!(
+        crate::errln!(
             "prova: lock {:?} inherited from an ancestor holder — no second hold taken",
             path.file_stem().unwrap_or_default()
         );
@@ -456,7 +456,7 @@ fn wait_for_flock(
         let waited = started.elapsed();
         if let Some((due, every)) = next_line {
             if waited >= due {
-                eprintln!(
+                crate::errln!(
                     "prova: still waiting {} for lock {token:?} — {}",
                     holder::age(waited),
                     holder::describe_holders(path)
