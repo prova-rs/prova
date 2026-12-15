@@ -121,7 +121,12 @@ fn invert_for_falsify(
 /// Whether this run's falsification is about `item`: a leaf that is here only as a dependency runs as on any run, so
 /// it gates its dependents and is never itself the thing inverted (docs/design/lifecycle.md#falsify-judges-the-selected).
 fn falsify_judges(item: &PlanItem, state: &RunState) -> bool {
-    state.falsify && !item.dependency_only
+    judges(state.falsify, item.dependency_only)
+}
+
+/// [`falsify_judges`], over the two facts it reads. Pure.
+fn judges(falsify: bool, dependency_only: bool) -> bool {
+    falsify && !dependency_only
 }
 
 /// The falsification pass: break the system FIRST, then run the body against the wreckage. A
@@ -1104,7 +1109,7 @@ mod tests {
 
 #[cfg(test)]
 mod bounds_tests {
-    use super::{bounds, FALSIFY_IDLE_DEFAULT, PLANT_WALL_DEFAULT};
+    use super::{bounds, judges, FALSIFY_IDLE_DEFAULT, PLANT_WALL_DEFAULT};
     use std::time::Duration;
 
     /// House rule 4: a planted run is never unbounded. With nothing declared it takes the plant's wall, never
@@ -1125,5 +1130,19 @@ mod bounds_tests {
     fn falsify_without_a_plant_keeps_its_idle_default_and_no_wall() {
         assert_eq!(bounds((None, None, None), (true, false)), (None, Some(FALSIFY_IDLE_DEFAULT)));
         assert_eq!(bounds((None, None, None), (false, false)), (None, None), "an ordinary run is as before");
+    }
+
+    /// prova-rs/prova#9: only a selected row is judged. A row pulled in only as a dependency is not, so falsify's
+    /// idle default never bounds it, planted or not.
+    #[test]
+    fn a_dependency_is_never_judged_and_takes_no_falsify_idle_default() {
+        assert!(!judges(true, true), "a dependency is not judged");
+        assert!(judges(true, false), "a selected row is");
+        assert!(!judges(false, false), "nothing is judged outside falsify");
+        for planted in [false, true] {
+            let (_, idle) = bounds((None, None, None), (judges(true, true), planted));
+            assert_eq!(idle, None, "no idle default for a dependency (planted: {planted})");
+        }
+        assert_eq!(bounds((None, None, None), (judges(true, false), false)), (None, Some(FALSIFY_IDLE_DEFAULT)));
     }
 }
