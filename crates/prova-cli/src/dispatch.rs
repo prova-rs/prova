@@ -14,6 +14,8 @@ use planting::{drive_plant, hold_then_provision};
 
 /// Everything the flag loop can set — one struct instead of thirty locals.
 struct Cli {
+    /// The one clock `main` made, handed to this run ([`run`]); a default Cli's is a manual clock that never moves.
+    clock: prova_clock::Clock,
     format: Option<Format>,
     color: Option<report::ColorMode>,
     progress: Option<progress::Mode>,
@@ -104,6 +106,7 @@ struct Cli {
 impl Default for Cli {
     fn default() -> Self {
         Cli {
+            clock: prova_clock::ManualClock::new().clock(),
             format: None,
             color: None,
             progress: None,
@@ -1059,7 +1062,7 @@ fn store_run_record(
     // run B on the same tree" that outlives both runs' records.
     // A not-now run has no flakes: what failed was the environment, never the proof.
     let flakes = if prova_core::admission_refused() { Vec::new() } else { reporter.flakes.events.clone() };
-    crate::flakes::append_ledger(home.as_ref(), &flakes);
+    crate::flakes::append_ledger(home.as_ref(), &flakes, &cli.clock);
     // The record's output is bounded as a whole, not only per case (D m/21985).
     let mut deputed = record::deputed_rows(&drain(&accounts.deputed));
     let mut local_renders = drain(&accounts.local_renders);
@@ -1125,7 +1128,7 @@ fn store_run_record(
         dependency_overrides: accounts.dependency_overrides.clone(),
         local_renders,
     };
-    record::store(home, &rec, cli.record_to.as_deref());
+    record::store(home, &rec, cli.record_to.as_deref(), &cli.clock);
     // The skip-cliff fold (crate::cliffs): a plant's or a falsify's rows are not the tree's own, and a
     // not-now run judged nothing.
     // Why this run's cliffs go unsaid, handed to the run's end by value (never a process static, which a
@@ -1286,32 +1289,41 @@ fn answer_query(
     None
 }
 
-pub(crate) fn run(cli_args: Vec<String>) -> ExitCode {
-    run_with(cli_args, None)
+pub(crate) fn run(cli_args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
+    run_with(cli_args, None, clock)
 }
 
 /// One run under a live plant (crate::plant's driver): its record carries the planted tree.
-pub(crate) fn run_planted(cli_args: Vec<String>, plant: crate::plant::PlantRun) -> ExitCode {
-    run_with(cli_args, Some(plant))
+pub(crate) fn run_planted(
+    cli_args: Vec<String>,
+    plant: crate::plant::PlantRun,
+    clock: &prova_clock::Clock,
+) -> ExitCode {
+    run_with(cli_args, Some(plant), clock)
 }
 
 /// The invocation parsed, with the live plant this run executes under, if any. `--patch` is handed to the plant's
 /// driver here, whose own exit ends the command (`Err`), as does a parse or plant-flag refusal.
-fn planted_or_parsed(cli_args: Vec<String>, plant: Option<crate::plant::PlantRun>) -> Result<Cli, ExitCode> {
+fn planted_or_parsed(
+    cli_args: Vec<String>,
+    plant: Option<crate::plant::PlantRun>,
+    clock: &prova_clock::Clock,
+) -> Result<Cli, ExitCode> {
     let raw = cli_args.clone();
     let mut cli = parse_cli(cli_args)?;
     cli.plant = plant;
+    cli.clock = clock.clone();
     match cli.plant_ask()? {
         Some(ask) => Err(drive_plant(raw, cli, ask)),
         None => Ok(cli),
     }
 }
 
-fn run_with(cli_args: Vec<String>, plant: Option<crate::plant::PlantRun>) -> ExitCode {
+fn run_with(cli_args: Vec<String>, plant: Option<crate::plant::PlantRun>, clock: &prova_clock::Clock) -> ExitCode {
     // The run holds its build dir's lease from the volume's sweep for its whole life, and names it in its record and
     // its run_finished (D m/34505): the lease is this run's, never a process-wide value.
     let lease = crate::build_lease::hold();
-    let mut cli = match planted_or_parsed(cli_args, plant) {
+    let mut cli = match planted_or_parsed(cli_args, plant, clock) {
         Ok(cli) => cli,
         Err(code) => return code,
     };

@@ -213,13 +213,13 @@ impl Watch {
 
 /// Append this run's flake events to `var/flakes.jsonl` — append-only, never truncated: the one
 /// account of "red in run A, green in run B on the same tree" that outlives both runs' records.
-pub(crate) fn append_ledger(home: Option<&crate::home::Home>, events: &[FlakeEvent]) {
+pub(crate) fn append_ledger(home: Option<&crate::home::Home>, events: &[FlakeEvent], clock: &prova_clock::Clock) {
     let Some(h) = home else { return };
     if events.is_empty() {
         return;
     }
     if crate::var::dir(h).is_ok() {
-        let store = crate::var::state(h);
+        let store = crate::var::state(h, clock);
         if let Err(e) = prova_core::ledger::append_flakes(store.as_ref(), events) {
             let ledger = store.location(prova_core::StateKind::Flakes);
             eprintln!("prova: the flake ledger {ledger} could not be written ({e})");

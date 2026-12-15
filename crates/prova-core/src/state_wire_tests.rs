@@ -282,7 +282,7 @@ fn the_wire_round_trips_through_a_fake_server() {
 fn a_configured_store_writes_its_files_and_sends_flakes_and_runs() {
     let (fake, address) = serve();
     let dir = temp("sends");
-    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST, &prova_clock::Clock::system());
     store.append(Kind::Flakes, b"{\"n\":1}\n").unwrap();
     store.put(Kind::Runs, "run-1-1", b"{\"run\":1}").unwrap();
     store.put(Kind::Last, "run", b"{\"last\":1}").unwrap();
@@ -305,7 +305,7 @@ fn a_landed_append_whose_answer_was_lost_reads_back_as_landed() {
     let (fake, address) = serve();
     fake.with(|d| d.lose_replies = true);
     let dir = temp("lost-reply");
-    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST, &prova_clock::Clock::system());
     store.append(Kind::Flakes, b"{\"n\":1}\n").unwrap();
     store.flush(Duration::from_secs(10)).unwrap();
     assert!(outbox(&dir).is_empty());
@@ -325,7 +325,7 @@ fn appends_during_an_outage_are_kept_unsent_then_sent_and_read_back() {
     let (fake, address) = serve();
     fake.with(|d| d.down = true);
     let dir = temp("outage");
-    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST, &prova_clock::Clock::system());
     store.append(Kind::Flakes, b"{\"n\":1}\n").unwrap();
     store.append(Kind::Flakes, b"{\"n\":2}\n").unwrap();
     assert!(matches!(store.flush(Duration::from_millis(300)), Err(StateError::Unclear(_))), "owed while down");
@@ -359,7 +359,7 @@ fn a_put_of_a_record_already_there_with_the_same_bytes_settles() {
     let (fake, address) = serve();
     fake.with(|d| d.keyed.insert((proto::Kind::Runs as i32, "run-1-1".into()), b"{\"run\":1}".to_vec()));
     let dir = temp("put-same");
-    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST, &prova_clock::Clock::system());
     store.put(Kind::Runs, "run-1-1", b"{\"run\":1}").unwrap();
     store.flush(Duration::from_secs(10)).unwrap();
     assert!(outbox(&dir).is_empty());
@@ -375,7 +375,7 @@ fn a_put_under_a_key_holding_other_bytes_is_a_named_conflict_never_resent() {
     let (fake, address) = serve();
     fake.with(|d| d.keyed.insert((proto::Kind::Runs as i32, "run-1-1".into()), b"{\"theirs\":1}".to_vec()));
     let dir = temp("put-conflict");
-    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST, &prova_clock::Clock::system());
     store.put(Kind::Runs, "run-1-1", b"{\"mine\":1}").unwrap();
     store.flush(Duration::from_secs(10)).unwrap();
     assert!(outbox(&dir).is_empty(), "settled, not owed");
@@ -415,7 +415,7 @@ fn a_recovered_write_past_retention_is_settled_said_once_never_sent() {
     fake.with(|d| d.down = true);
     let dir = temp("past-retention");
     {
-        let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+        let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST, &prova_clock::Clock::system());
         store.append(Kind::Flakes, b"{\"n\":1}\n").unwrap();
         let _ = store.flush(Duration::from_millis(100));
     }
@@ -426,7 +426,7 @@ fn a_recovered_write_past_retention_is_settled_said_once_never_sent() {
         d.past.insert(owed[0].key.clone());
         d.calls.clear();
     });
-    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST, &prova_clock::Clock::system());
     store.flush(Duration::from_secs(10)).unwrap();
     assert!(outbox(&dir).is_empty(), "settled");
     let said = store.said();
@@ -495,7 +495,7 @@ fn owed_flake_keys_in_either_shape_are_sent_under_their_own_key() {
         let env = Envelope { kind: "flakes".into(), key, unsent: true, bytes };
         files.put(Kind::Outbox, id, &serde_json::to_vec(&env).unwrap()).unwrap();
     }
-    let store = ServiceStore::with_bounds(files, &address, FAST);
+    let store = ServiceStore::with_bounds(files, &address, FAST, &prova_clock::Clock::system());
     store.flush(Duration::from_secs(10)).unwrap();
     assert!(outbox(&dir).is_empty());
     fake.with(|d| {
@@ -518,7 +518,7 @@ fn a_named_service_is_dialled_on_its_socket_and_a_missing_one_is_local_said_once
         crate::state_store::ServiceTarget::Named { socket: Some(socket), .. } => socket,
         other => panic!("{other:?}"),
     };
-    let store = ServiceStore::named(files_in(&dir), "prova-state", &socket);
+    let store = ServiceStore::named(files_in(&dir), "prova-state", &socket, &prova_clock::Clock::system());
     store.append(Kind::Flakes, b"{\"n\":1}\n").unwrap();
     assert!(matches!(store.flush(Duration::from_millis(200)), Err(StateError::Unclear(_))), "no socket: owed");
     let _ = store.flush(Duration::from_millis(200));
@@ -543,7 +543,7 @@ fn an_explicit_unix_socket_address_is_dialled() {
     let socket = dir.join("s.sock");
     let fake = serve_unix(&socket);
     for address in [format!("unix:{}", socket.display()), socket.display().to_string()] {
-        let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+        let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST, &prova_clock::Clock::system());
         store.put(Kind::Runs, &format!("run-1-{}", address.len()), b"{}").unwrap();
         store.flush(Duration::from_secs(10)).unwrap();
     }
@@ -560,7 +560,7 @@ fn a_record_over_the_cap_stays_local_said_once_with_its_size_never_resent() {
     let (fake, address) = serve();
     fake.with(|d| d.cap = 64);
     let dir = temp("over-cap");
-    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST, &prova_clock::Clock::system());
     let big = vec![b'x'; 100];
     store.put(Kind::Runs, "run-1-big-1", &big).unwrap();
     store.put(Kind::Runs, "run-2-small-1", b"{}").unwrap();
@@ -594,7 +594,7 @@ fn reuse_is_never_read_from_or_sent_to_the_service() {
     let (fake, address) = serve();
     fake.with(|d| d.keyed.insert((proto::Kind::Reuse as i32, "k".into()), b"{\"carried\":true}".to_vec()));
     let dir = temp("reuse-off");
-    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST);
+    let store = ServiceStore::with_bounds(files_in(&dir), &address, FAST, &prova_clock::Clock::system());
     assert_eq!(store.get(Kind::Reuse, "k").unwrap(), None);
     store.put(Kind::Reuse, "mine", b"{}").unwrap();
     store.put(Kind::Runs, "run-1-1", b"{}").unwrap(); // something to flush, so the worker ran
@@ -644,7 +644,7 @@ fn no_state_service_is_the_file_store_byte_for_byte() {
 
     let (_fake, address) = serve();
     {
-        let store = ServiceStore::with_bounds(files_in(&configured), &address, FAST);
+        let store = ServiceStore::with_bounds(files_in(&configured), &address, FAST, &prova_clock::Clock::system());
         exercise(&store);
         store.flush(Duration::from_secs(10)).unwrap();
     }
@@ -657,7 +657,7 @@ fn no_state_service_is_the_file_store_byte_for_byte() {
 }
 
 fn open_store(dir: &Path, service: Option<&str>) -> Box<dyn StateStore> {
-    crate::state_store::open(files_in(dir), service)
+    crate::state_store::open(files_in(dir), service, &prova_clock::Clock::system())
 }
 
 /// A store at `address` on manual time: waits advance the clock, nothing sleeps.

@@ -7,7 +7,7 @@ use super::*;
 /// compose with: `prova list -p ut`), never a second code path. `prova run --list` shows the
 /// package's lanes offline, from the manifest alone — the "what can I run right now" answer,
 /// mirroring `init --list`.
-pub(crate) fn run_subcommand(args: Vec<String>) -> ExitCode {
+pub(crate) fn run_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     let mut args = args.into_iter().peekable();
     match args.peek().map(String::as_str) {
         Some("-h") | Some("--help") => {
@@ -98,10 +98,10 @@ pub(crate) fn run_subcommand(args: Vec<String>) -> ExitCode {
             args.next();
             let mut rest: Vec<String> = vec!["--profile".to_string(), lane];
             rest.extend(args);
-            run(rest)
+            run(rest, clock)
         }
         // No lane: same as bare `prova`, with whatever flags followed.
-        _ => run(args.collect()),
+        _ => run(args.collect(), clock),
     }
 }
 
@@ -413,7 +413,7 @@ pub(crate) fn subject_bin(home: Option<&Home>) -> Option<std::path::PathBuf> {
     prova_core::current_exe().ok()
 }
 
-pub(crate) fn switches_subcommand(args: Vec<String>) -> ExitCode {
+pub(crate) fn switches_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     for arg in &args {
         if arg == "-h" || arg == "--help" {
             println!(
@@ -429,7 +429,7 @@ pub(crate) fn switches_subcommand(args: Vec<String>) -> ExitCode {
     }
     let mut full = vec!["--switches-list".to_string()];
     full.extend(args);
-    run(full)
+    run(full, clock)
 }
 
 /// `--wait-timeout`'s argument, in the one grammar `PROVA_LOCK_WAIT_TIMEOUT` also speaks.

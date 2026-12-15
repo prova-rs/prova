@@ -9,14 +9,14 @@ use super::*;
 /// `--allow-empty` because a suite where nothing declares a mutation is not an error — most proofs
 /// never will. It is, however, worth noticing, which is what the empty tally says. (The tests-lane
 /// driver; the retired top-level `prova falsify` is gone.)
-pub(crate) fn falsify_subcommand(args: Vec<String>) -> ExitCode {
+pub(crate) fn falsify_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!("{FALSIFY_HELP}");
         return ExitCode::SUCCESS;
     }
     let mut full = vec!["--falsify".to_string(), "--allow-empty".to_string()];
     full.extend(args);
-    run(full)
+    run(full, clock)
 }
 
 /// `prova tests falsify --help`.

@@ -146,10 +146,10 @@ pub fn store(home: &Home) -> prova_core::FileStore {
 /// this host's socket for it, or an address), the same files written first and the flake ledger and
 /// run records also sent to that service (docs/plans/INIT-DISTRIBUTED.md steps 3 and 4,
 /// [`prova_core::state_store::open`]).
-pub fn state(home: &Home) -> Box<dyn prova_core::StateStore> {
+pub fn state(home: &Home, clock: &prova_clock::Clock) -> Box<dyn prova_core::StateStore> {
     let text = std::fs::read_to_string(&home.manifest).unwrap_or_default();
     let section = crate::manifest::StateSection::of_manifest_text(&text);
-    prova_core::state_store::open(store(home), section.service.as_deref())
+    prova_core::state_store::open(store(home), section.service.as_deref(), clock)
 }
 
 /// This package's state directory, created on demand with its self-ignoring `.gitignore`.

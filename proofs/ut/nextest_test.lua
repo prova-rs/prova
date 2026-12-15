@@ -92,3 +92,13 @@ by simply doing what [runner] provisioning always does.",
   expect_passed(t, report, "exe_path_tests::the_marker_is_a_suffix_not_a_substring")
   expect_passed(t, report, "exe_path_tests::current_exe_resolves_to_something_that_exists_here")
 end)
+
+prova.test("a wait on the clock is woken by the hand, spoken for by the account", {
+  locks = { prova.writes("cargo") },
+  requires = { "cargo-nextest" },
+  covers = "docs/design/clock.md#a-wait-the-hand-wakes",
+  proves = "a sleeper on a manual clock returns only once the hand reaches its deadline, and the hand settles each move before the next",
+}, function(t)
+  local report = junit.load(t:use(deputy))
+  expect_passed(t, report, "tests::a_sleeper_on_a_manual_clock_wakes_when_the_hand_reaches_its_deadline")
+end)

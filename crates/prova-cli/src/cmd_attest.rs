@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(crate) fn reminders_subcommand(args: Vec<String>) -> ExitCode {
+pub(crate) fn reminders_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     for arg in &args {
         if arg == "-h" || arg == "--help" {
             println!(
@@ -29,7 +29,7 @@ pub(crate) fn reminders_subcommand(args: Vec<String>) -> ExitCode {
         if first == "burndown" {
             let mut full = vec!["--heed".to_string()];
             full.extend(rest.iter().cloned());
-            return run(full);
+            return run(full, clock);
         }
     }
     // States are adjectives on the lane (docs/design/reminders.md#reminders-state-filters). The
@@ -55,7 +55,7 @@ pub(crate) fn reminders_subcommand(args: Vec<String>) -> ExitCode {
         full.push(format!("--reminders-{want}"));
     }
     full.extend(rest);
-    run(full)
+    run(full, clock)
 }
 
 /// Render the attention account as a listing: every declared reminder, with the last run's recorded
@@ -1080,7 +1080,7 @@ end)
             } else {
                 record.executed.insert(path, executed);
             }
-            record::store(&Some(home.clone()), &record, None);
+            record::store(&Some(home.clone()), &record, None, &prova_clock::ManualClock::new().clock());
         };
 
         // A passing run attests, through the bare id and the full address alike.

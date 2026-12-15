@@ -91,5 +91,5 @@ pub(super) fn drive_plant(cli_args: Vec<String>, mut cli: Cli, ask: crate::plant
         return crate::exit::config();
     };
     let roots: Vec<PathBuf> = env.env.resume_roots.iter().map(|r| home.dir.join(r)).collect();
-    crate::plant::drive(cli_args, ask, &home, &roots)
+    crate::plant::drive(cli_args, ask, &home, &roots, &cli.clock)
 }

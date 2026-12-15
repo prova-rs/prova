@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
 
 /// Milliseconds.
 pub type Millis = u64;
@@ -19,40 +19,33 @@ pub trait StateTime: std::fmt::Debug + Send + Sync {
     fn wait_until(&self, mono: Millis);
 }
 
-/// The real clocks: [`Instant`] since construction, [`SystemTime`], and a real sleep to wait.
-#[derive(Debug, Clone, Copy)]
-pub struct RealTime {
-    start: Instant,
+/// Time from a handed-in [`prova_clock::Clock`]: its monotonic now since this source began, its wall now, and its
+/// sleep to wait (a sleep on the system's clock, a wait the hand wakes on a manual one). The binary hands the clock
+/// it made once in `main` (docs/design/clock.md), never one of its own.
+#[derive(Debug, Clone)]
+pub struct ClockTime {
+    clock: prova_clock::Clock,
+    start: prova_clock::Mono,
 }
 
-impl RealTime {
-    /// Real time, starting now.
-    pub fn new() -> RealTime {
-        RealTime { start: Instant::now() }
+impl ClockTime {
+    /// Time on `clock`, starting at its now.
+    pub fn new(clock: &prova_clock::Clock) -> ClockTime {
+        ClockTime { clock: clock.clone(), start: clock.now_mono() }
     }
 }
 
-impl Default for RealTime {
-    fn default() -> RealTime {
-        RealTime::new()
-    }
-}
-
-impl StateTime for RealTime {
+impl StateTime for ClockTime {
     fn mono_ms(&self) -> Millis {
-        u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX)
+        u64::try_from(self.clock.now_mono().saturating_since(self.start).as_millis()).unwrap_or(u64::MAX)
     }
 
     fn wall_ms(&self) -> Millis {
-        let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
-        u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        u64::try_from(self.clock.now_wall().unix_millis()).unwrap_or(0)
     }
 
     fn wait_until(&self, mono: Millis) {
-        let left = mono.saturating_sub(self.mono_ms());
-        if left > 0 {
-            std::thread::sleep(Duration::from_millis(left));
-        }
+        self.clock.sleep_until(self.start + Duration::from_millis(mono));
     }
 }
 

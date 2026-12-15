@@ -15,3 +15,20 @@ direct read is red.
 A `Clock` answers the monotonic now (`now_mono`, a `Mono`: what bounds and elapsed times are measured
 on) and the wall now (`now_wall`, a `Wall`: what a record is stamped with), and nothing more: no backoff,
 no host time, no lease bounds. prova times runs and stamps evidence; anything more belongs elsewhere.
+
+## A wait the hand wakes
+
+<!-- claim: a-wait-the-hand-wakes -->
+A bounded wait moves onto the clock with its wait: `Clock::sleep_until(at)` (and `sleep(d)`) sleeps on the
+system's clock and, on a manual one, waits until the hand moves it to `at`, woken by each
+`ManualClock::advance`, never by polling. A test moves the hand only once the code under test waits
+(`ManualClock::wait_for_sleepers`), and between two moves it lets every sleeper look at the first
+(`ManualClock::settle`), so what the code saw is decided by the test, never by a race.
+
+## Handed down from `main`
+
+`main` makes `Clock::system()` once and hands it to every verb that reads time (`Run::Timed` in the verb
+table); a verb moves from `Run::Args` to `Run::Timed` as its reads move onto the clock. The run path keeps it
+on its parsed invocation, and the state store (`var::state`, `state_store::open`, `ServiceStore`) reads
+its time through it (`state_time::ClockTime`). A row that never waits hands a `ManualClock`'s clock; one
+that writes through a live state service hands the system's, made in the row.

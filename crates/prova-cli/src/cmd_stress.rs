@@ -197,7 +197,7 @@ fn first_failure(log: &str) -> Option<String> {
     lines.iter().rev().find(|l| !l.trim().is_empty() && !l.starts_with('#')).map(|l| l.trim().to_string())
 }
 
-pub(crate) fn run(argv: Vec<String>) -> ExitCode {
+pub(crate) fn run(argv: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     let a = match parse(argv) {
         Ok(a) => a,
         Err(code) => return code,
@@ -212,7 +212,7 @@ pub(crate) fn run(argv: Vec<String>) -> ExitCode {
     };
     #[cfg(unix)]
     {
-        unix::stress(a)
+        unix::stress(a, clock)
     }
     #[cfg(not(unix))]
     {
@@ -557,7 +557,7 @@ mod unix {
         tallies
     }
 
-    pub(super) fn stress(a: Args) -> ExitCode {
+    pub(super) fn stress(a: Args, clock: &prova_clock::Clock) -> ExitCode {
         let (home, manifest, cases) = match prepare(&a) {
             Ok(p) => p,
             Err(code) => return code,
@@ -596,7 +596,7 @@ mod unix {
         stop_burners(&mut burners);
         let _ = std::fs::remove_dir_all(&tmp_root);
         let cases = selected;
-        account(&a, &home, &out_dir, &run_id, tree, binary, &cases, tallies)
+        account(&a, &home, &out_dir, &run_id, tree, binary, &cases, tallies, clock)
     }
 
     /// Write the summary and the flake ledger lines, print the tally, and choose the exit.
@@ -610,6 +610,7 @@ mod unix {
         binary: String,
         cases: &[Case],
         tallies: BTreeMap<String, Tally>,
+        clock: &prova_clock::Clock,
     ) -> ExitCode {
         let mut summary_cases = serde_json::Map::new();
         let mut flakes = Vec::new();
@@ -652,7 +653,7 @@ mod unix {
             let _ = std::fs::write(&summary_path, text);
         }
         if crate::var::dir(home).is_ok() {
-            let store = crate::var::state(home);
+            let store = crate::var::state(home, clock);
             if let Err(e) = prova_core::ledger::append_flakes(store.as_ref(), &flakes) {
                 let ledger = store.location(prova_core::StateKind::Flakes);
                 eprintln!("prova stress: the flake ledger {ledger} could not be written ({e})");
