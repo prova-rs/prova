@@ -170,7 +170,15 @@ fn take(dir: &Path, wait: std::time::Duration, opened_after: Option<std::time::D
     loop {
         std::fs::create_dir_all(dir)?;
         let path = dir.join(LEASE);
-        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
+        #[cfg(test)]
+        tests::before_open(dir);
+        let file = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path) {
+            Ok(file) => file,
+            // The sweep moved the dir away between its making and this open: the next round makes it again, within
+            // the same bound, never an error the run stops on.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && started.elapsed() < wait => continue,
+            Err(e) => return Err(e),
+        };
         match file.try_lock_shared() {
             Ok(()) if is_the_path(&file, &path) => return Ok(Take::Held(file)),
             Ok(()) => eprintln!(
@@ -470,6 +478,39 @@ mod tests {
     /// run is in its wait, never after a sleep that hopes it is. Keyed by the dir waited on: rows run in parallel, and
     /// one global sender let a second row replace the first's, which then read "the run never waited".
     static WAITING: std::sync::Mutex<Vec<(PathBuf, std::sync::mpsc::Sender<()>)>> = std::sync::Mutex::new(Vec::new());
+
+    /// Dirs a row moves into its trash once, just before `take` opens their lease: `(dir, trash)`.
+    static MOVE_BEFORE_OPEN: std::sync::Mutex<Vec<(PathBuf, PathBuf)>> = std::sync::Mutex::new(Vec::new());
+
+    pub(super) fn before_open(dir: &Path) {
+        let mut moves = MOVE_BEFORE_OPEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(at) = moves.iter().position(|(d, _)| d == dir) {
+            let (dir, trash) = moves.remove(at);
+            std::fs::rename(&dir, &trash).unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
+
+    /// The sweep's rename landing between `take` making the dir and opening its lease (the narrowest window, seen once
+    /// in a full workspace run as "No such file or directory"): the run makes the dir again and holds the lease at the
+    /// path, never stops on the vanished one. Red with the open's error returned as it was.
+    #[test]
+    fn a_dir_moved_between_its_making_and_the_open_is_made_again() {
+        let root = std::env::temp_dir().join(format!("prova-build-lease-moved-before-open-{}", std::process::id()));
+        let (dir, trash) = (root.join("unit"), root.join("trash"));
+        drop(std::fs::remove_dir_all(&root));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        MOVE_BEFORE_OPEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((dir.clone(), trash.clone()));
+        let took = take(&dir, std::time::Duration::from_secs(5), None);
+        let moved = trash.exists();
+        let on_path = match took {
+            Ok(Take::Held(file)) => is_the_path(&file, &dir.join(LEASE)),
+            Ok(Take::Opened) => false,
+            Err(e) => panic!("the run stopped on the moved dir: {e}"),
+        };
+        drop(std::fs::remove_dir_all(&root));
+        assert!(moved, "the row moved the dir");
+        assert!(on_path, "the run holds the lease at the path the dir was made again at");
+    }
 
     pub(super) fn waiting_now(dir: &Path) {
         let waiting = WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
