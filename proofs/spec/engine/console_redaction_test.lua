@@ -17,7 +17,18 @@ prova.test("leaks", function(t)
   io.write("write ", %q, "\n")
   io.stdout:write("stdout ", tok, "\n")
   io.stderr:write("stderr ", tok, "\n")
+  io.output():write("output ", tok, "\n")
+  -- A secret in pieces: across one write's arguments, and across calls, on one line.
+  local jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.c2lnbmF0dXJlX3ZhbHVl"
+  io.write("args ", jwt:sub(1, 10), jwt:sub(11, 30), jwt:sub(31), "\n")
+  io.write("halves ", jwt:sub(1, 10))
+  io.write(jwt:sub(11), "\n")
+  io.stderr:write("errhalves ", jwt:sub(1, 10))
+  io.stderr:write(jwt:sub(11), "\n")
+  io.write("byname ", tok:sub(1, 6))
+  io.write(tok:sub(7), "\n")
   t:log("log " .. tok)
+  io.write("tail ", tok)
   t:expect("message " .. tok):equals("x")
 end)
 ]], GH))
@@ -43,10 +54,17 @@ prova.test("what a run prints is masked, whichever way a proof printed it, and :
   t:expect(registered, "the ::add-mask:: line reaches the runner whole, once"):equals(1)
   t:expect(rest, "no secret by name"):never():contains(SECRET)
   t:expect(rest, "no secret by shape"):never():contains(GH)
+  t:expect(rest, "no JWT claims, whole or in pieces"):never():contains("eyJzdWIiOiIxMjM0NSJ9")
   for _, said in ipairs({ "print\t[redacted:DEPLOY_TOKEN]", "write [redacted:github-token]",
-    "stdout [redacted:DEPLOY_TOKEN]", "stderr [redacted:DEPLOY_TOKEN]", "[redacted:DEPLOY_TOKEN]\"" }) do
+    "stdout [redacted:DEPLOY_TOKEN]", "stderr [redacted:DEPLOY_TOKEN]", "[redacted:DEPLOY_TOKEN]\"",
+    "output [redacted:DEPLOY_TOKEN]", "args [redacted:jwt]", "halves [redacted:jwt]",
+    "errhalves [redacted:jwt]", "byname [redacted:DEPLOY_TOKEN]" }) do
     t:expect(rest, said):contains(said)
   end
+  -- A line left without its newline is written at its row's end, with its row, before the row's verdict.
+  local tail, verdict = r.stdout:find("tail [redacted:DEPLOY_TOKEN]", 1, true), r.stdout:find("FAIL  leaks", 1, true)
+  t:expect(tail ~= nil and verdict ~= nil and tail < verdict, "the held tail precedes its row's verdict:\n" .. r.stdout)
+    :is_true()
 end)
 
 prova.test("under --format json the stream is masked, and every line still parses", {
@@ -66,6 +84,8 @@ prova.test("under --format json the stream is masked, and every line still parse
   local rest = shown(r.stderr)
   t:expect(rest, "a suite's print, moved to stderr"):never():contains(SECRET)
   t:expect(rest, "a suite's print, moved to stderr"):contains("print\t[redacted:DEPLOY_TOKEN]")
+  t:expect(r.stdout .. rest, "no JWT claims"):never():contains("eyJzdWIiOiIxMjM0NSJ9")
+  t:expect(rest, "io.output(), moved to stderr"):contains("output [redacted:DEPLOY_TOKEN]")
 end)
 
 prova.test("clippy refuses each raw way to the terminal, so a new one can't creep back", {
