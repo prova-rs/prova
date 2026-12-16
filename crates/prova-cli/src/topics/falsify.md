@@ -78,13 +78,13 @@ ordinary path** — the mutation runs only under the verb that asks for it, beca
 Falsifiers earn their keep where a proof asserts an *absence* — no anonymous control, no leaked
 handle, no missing header — because absence is exactly what a broken or vacuous check reports just
 as confidently as a working one. Reach for one when a proof has never been seen red, and
-especially when the thing under proof was implemented after the proof was written: a stub that
-refuses everything satisfies a great many carelessly-written assertions.
+especially when the thing under proof was implemented after the proof was written. The usual
+shapes of a proof that passes on a broken system, and their fixes: `prova learn effect`.
 
 A falsifier that raises is reported as a failure of the *mutation*, not of the proof — otherwise a
 broken falsifier would masquerade as a body that correctly went red.
 
 `falsified_by` is test-level, like `spec` and `proves`: a group or flow has no assertion to invalidate.
 
-See also: `prova learn promises` (the proofs most needing it) · `prova learn authoring` (where
-falsified_by lives) · `prova learn pdd` (why green is not evidence)
+See also: `prova learn effect` (the shallow shapes) · `prova learn promises` (the proofs most needing
+it) · `prova learn authoring` (where falsified_by lives) · `prova learn pdd` (why green is not evidence)

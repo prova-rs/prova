@@ -2019,3 +2019,14 @@ versions live in `library/since.toml`, keyed as introspect names each entry; a u
 the stubs both ways. A new API's row reads `next`: prepare-release writes the version it tags in the
 release commit, and a release build refuses a `next` row, naming it. `learn package-authoring` says
 how to choose the floor from these.
+
+## 21. A proof asserts the effect, not that the step ran
+
+<!-- claim: effect-not-exit recorded=2026-12-16 -->
+An agent asked to prove a step tends to assert that it ran: it exited 0, a value is present, a value
+has the right shape, the config names it. Each passes on a system where the step did nothing. `learn
+effect` names those shapes in a table, giving for each what broken system it passes on and what to
+assert instead (the effect, by value, against its source), with a before-and-after example and the
+way to see the proof fail: a `falsified_by` that stubs the step to a no-op. `learn authoring` says the
+same in one paragraph where proofs are written and `learn falsify` where they are hardened, and both
+point there.

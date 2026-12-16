@@ -75,7 +75,10 @@ http.wait_for("http://127.0.0.1:" .. port .. "/health", { timeout = "60s" })
 -- readiness failed? proc:output() holds the app's last 64KB of combined output
 ```
 
-Assert effects where they land: probe the API AND cross-check the database.
+Assert effects where they land: probe the API AND cross-check the database. A step that exited 0, a
+value that is merely present, or one of the right shape all pass on a broken system: assert what
+the step leaves behind, by value, and prove it red once with a falsifier that makes the step a no-op
+(`prova learn effect`).
 
 See also: `prova learn fixtures` (setup+teardown as one) · `prova learn drivers` (originating
 traffic) · `prova learn falsify` (non-vacuous proofs) · `prova learn running` (how units get
