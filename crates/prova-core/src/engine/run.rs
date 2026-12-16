@@ -14,6 +14,10 @@ pub(super) struct NodeResult {
     pub(super) outcome: Outcome,
     pub(super) duration: Duration,
     pub(super) assertions: usize,
+    /// One of the body's own assertions failed (docs/design/agent-ergonomics.md#never-seen-red): the leaf was seen
+    /// red. Read before a falsify inversion, so a body that went red under its falsifier counts; never for a
+    /// failure the body did not assert (a load or runtime error, a hang, an infra cause, a falsifier that raised).
+    pub(super) asserted_red: bool,
     pub(super) message: Option<String>,
     /// Source location of the declaration (file path + 1-based line), when the leaf has file
     /// backing — threaded into `Event::NodeFinished` for reporters.
@@ -342,6 +346,7 @@ fn failed_early(
         outcome: Outcome::Failed,
         duration,
         assertions: r.assertions,
+        asserted_red: false,
         message: Some(message),
         file,
         line: item.line,
@@ -419,7 +424,7 @@ pub(super) async fn run_one(
     };
     let duration = state.clock.now_mono().saturating_since(start);
 
-    let (outcome, message, assertions, advice) = {
+    let (outcome, message, assertions, advice, own_assertion_failed) = {
         let r = lock(&run);
         let (outcome, message) = if r.skip.is_some() {
             (Outcome::Skipped, r.skip.clone())
@@ -428,7 +433,9 @@ pub(super) async fn run_one(
         } else {
             (Outcome::Passed, None)
         };
-        (outcome, message, r.assertions, r.advice.clone())
+        // `failure` is set only by a failed assertion (a matcher, or `expect_all`'s collected ones).
+        let own = outcome == Outcome::Failed && r.failure.is_some();
+        (outcome, message, r.assertions, r.advice.clone(), own)
     };
 
     let falsifying = falsify_judges(item, state) && (state.planted || item.falsifier.is_some());
@@ -447,6 +454,8 @@ pub(super) async fn run_one(
     // that went down beside it, turned nothing red: the row failed for a cause that isn't its assertion, so it is
     // never inverted, and its cause stands (E m/55865).
     let unjudged = state.planted && infra.is_some() && outcome == Outcome::Failed;
+    // Seen red: the body's own assertion failed, for no cause outside it, with a falsifier that applied cleanly.
+    let asserted_red = own_assertion_failed && infra.is_none() && falsifier_error.is_none();
     let inverts = falsifying && !unjudged;
     let (outcome, message) =
         if inverts { invert_for_falsify(outcome, message, falsifier_error) } else { (outcome, message) };
@@ -470,6 +479,7 @@ pub(super) async fn run_one(
         outcome,
         duration,
         assertions,
+        asserted_red,
         message,
         file: file.clone(),
         line: item.line,
@@ -507,6 +517,7 @@ pub(super) async fn run_flow(lua: &Lua, steps: &[PlanItem], state: &Rc<RunState>
                 outcome: Outcome::Skipped,
                 duration: Duration::ZERO,
                 assertions: 0,
+                asserted_red: false,
                 message: Some(reason.clone()),
                 file: state.file_path_str(step.file),
                 line: step.line,
@@ -589,6 +600,7 @@ pub(super) fn skip_leaf(unit: &PlanUnit, reason: &str, state: &RunState) -> Vec<
             outcome: Outcome::Skipped,
             duration: Duration::ZERO,
             assertions: 0,
+            asserted_red: false,
             message: Some(reason.to_string()),
             file: state.file_path_str(item.file),
             line: item.line,
@@ -625,6 +637,7 @@ fn infra_leaf(unit: &PlanUnit, state: &RunState, kind: &str, line: impl Fn(&str)
                 outcome: Outcome::Failed,
                 duration: Duration::ZERO,
                 assertions: 0,
+                asserted_red: false,
                 message: Some(format!("infra: {line}")),
                 file: state.file_path_str(item.file),
                 line: item.line,
@@ -653,6 +666,7 @@ pub(super) fn emit_finished(reporter: &mut dyn Reporter, summary: &mut Summary, 
             outcome: result.outcome,
             duration: result.duration,
             assertions: result.assertions,
+            asserted_red: result.asserted_red,
             message: result.message.as_deref(),
             file: result.file.as_deref(),
             line: result.line,
@@ -1068,6 +1082,7 @@ mod tests {
             outcome,
             duration: std::time::Duration::ZERO,
             assertions: 0,
+            asserted_red: false,
             message: None,
             file: None,
             line: None,

@@ -14,6 +14,11 @@ local function learn(t, topic)
   return r.stdout
 end
 
+--- A page's prose with its line wraps collapsed, so a re-wrap never reads as a change in what it says.
+local function flat(text)
+  return (text:gsub("%s+", " "))
+end
+
 prova.test("learn effect names each shallow proof, what it passes on, and what to assert instead", {
   covers = COVERS,
 }, function(t)
@@ -44,14 +49,16 @@ end)
 prova.test("learn authoring and learn falsify say it where proofs are written and hardened, and point there", {
   covers = COVERS,
 }, function(t)
-  local page = learn(t, "authoring")
-  local falsify = learn(t, "falsify")
+  local page = flat(learn(t, "authoring"))
+  local falsify = flat(learn(t, "falsify"))
   local shallow = learn(t, "shallow")
+  local exit_code = learn(t, "exit-code")
   t:expect_all(function()
-    t:expect(falsify, "falsify points to it"):contains("The usual\nshapes of a proof that passes on a broken system, and their fixes: `prova learn effect`.")
+    t:expect(falsify, "falsify points to it"):contains("The usual shapes of a proof that passes on a broken system, and their fixes: `prova learn effect`.")
     t:expect(shallow, "an agent's own word reaches it"):contains("# effect — ")
-    t:expect(page, "the three shallow shapes"):contains("A step that exited 0, a\nvalue that is merely present, or one of the right shape all pass on a broken system")
-    t:expect(page, "the fix"):contains("assert what\nthe step leaves behind, by value")
+    t:expect(exit_code, "and so does the other"):contains("# effect — ")
+    t:expect(page, "the four shallow shapes"):contains("A step that exited 0, a value merely present or of the right shape, a config that only names it: all four pass on a broken system.")
+    t:expect(page, "the fix"):contains("Assert what the step leaves behind, by value")
     t:expect(page, "the pointer"):contains("(`prova learn effect`)")
   end)
 end)

@@ -476,6 +476,10 @@ pub enum Event<'a> {
         duration: Duration,
         /// Assertions executed in the body (0 → the test asserted nothing).
         assertions: usize,
+        /// One of the body's own assertions failed: the leaf was seen red (docs/design/agent-ergonomics.md#never-seen-red).
+        /// Before a falsify inversion, so a body red under its falsifier counts; false for a load or runtime error,
+        /// a hang, an infra cause, and every synthetic node.
+        asserted_red: bool,
         message: Option<&'a str>,
         /// Source file the leaf was declared in (absolute; reporters relativize for display).
         /// `None` when the run has no file backing (an `eval`, a topology snippet).
@@ -659,6 +663,7 @@ pub fn event_to_json(event: &Event) -> serde_json::Value {
             outcome,
             duration,
             assertions,
+            asserted_red,
             message,
             file,
             line,
@@ -674,6 +679,7 @@ pub fn event_to_json(event: &Event) -> serde_json::Value {
                 "outcome": outcome.as_str(),
                 "durationMs": duration.as_secs_f64() * 1000.0,
                 "assertions": assertions,
+                "assertedRed": asserted_red,
                 "message": message,
                 "file": file,
                 "line": line,
@@ -1142,6 +1148,7 @@ mod tests {
             outcome: Outcome::Passed,
             duration: d,
             assertions: 1,
+            asserted_red: false,
             message: None,
             file: Some("/proj/proofs/orders_test.lua"),
             line: Some(12),
@@ -1154,6 +1161,7 @@ mod tests {
             outcome: Outcome::Failed,
             duration: d,
             assertions: 1,
+            asserted_red: false,
             message: Some("expected 200 got 500 <tag> & \"q\""),
             file: Some("/proj/proofs/orders_test.lua"),
             line: Some(31),
@@ -1166,6 +1174,7 @@ mod tests {
             outcome: Outcome::Skipped,
             duration: Duration::ZERO,
             assertions: 0,
+            asserted_red: false,
             message: Some("docker unavailable"),
             file: None,
             line: None,
@@ -1178,6 +1187,7 @@ mod tests {
             outcome: Outcome::Promised,
             duration: d,
             assertions: 1,
+            asserted_red: false,
             message: Some("expected 2, got 1"),
             file: Some("/proj/proofs/formats_test.lua"),
             line: Some(7),
@@ -1239,6 +1249,7 @@ mod tests {
                     outcome: Outcome::Failed,
                     duration: Duration::from_millis(1),
                     assertions: 1,
+                    asserted_red: false,
                     message: Some(message),
                     file: None,
                     line: None,

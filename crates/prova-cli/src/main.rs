@@ -55,6 +55,7 @@ mod registry;
 mod relay;
 mod report;
 mod runstate;
+mod seen;
 mod spec_sources;
 mod tree;
 mod var;
@@ -880,6 +881,8 @@ struct FailureRecorder {
     claims: std::collections::BTreeMap<String, Vec<String>>,
     /// `t:attach` copies by leaf path, held until that leaf's `NodeFinished`; a failure's record names them.
     attached: std::collections::HashMap<String, Vec<prova_core::ledger::Attachment>>,
+    /// Every leaf that settled, as the seen account reads it (crate::seen).
+    seen: Vec<prova_core::seen::Ran>,
 }
 
 impl FailureRecorder {
@@ -912,10 +915,21 @@ impl Reporter for FailureRecorder {
             let attachment = prova_core::ledger::Attachment { name: (*name).to_string(), file: (*file).to_string() };
             self.attached.entry((*path).to_string()).or_default().push(attachment);
         }
-        if let prova_core::Event::NodeFinished { path, outcome, message, file, line, infra, tags, .. } = event {
+        if let prova_core::Event::NodeFinished {
+            path, outcome, message, file, line, infra, tags, asserted_red, ..
+        } = event
+        {
             // `--last-failed` re-selects with `--node`, which matches the raw path; the record is
             // keyed on the file-qualified one, so two files' same-named tests stay distinct.
             let key = record::qualified(path, *file);
+            // The run's own leaf is no test: it has no assertion to have seen red.
+            if *path != prova_core::leaves::ROW {
+                self.seen.push(prova_core::seen::Ran {
+                    test: key.clone(),
+                    passed: *outcome == prova_core::Outcome::Passed,
+                    asserted_red: *asserted_red,
+                });
+            }
             self.speaks_for(&key, tags);
             let mut row = journal::Row {
                 path: key.clone(),

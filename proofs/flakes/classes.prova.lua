@@ -29,10 +29,14 @@ local function prova_in(pkg, args)
   return shell.run(cmd, { cwd = pkg, env = { PROVA_VAR_DIR = "" }, merge_stderr = true })
 end
 
+--- The ledger's flake and classed rows, read by kind: it carries seen rows too (seen_red.prova.lua).
 local function rows(pkg)
   local out = {}
   for line in fs.read(pkg .. "/.prova/var/flakes.jsonl"):gmatch("[^\n]+") do
-    out[#out + 1] = json.decode(line)
+    local row = json.decode(line)
+    if row.kind ~= "seen" then
+      out[#out + 1] = row
+    end
   end
   return out
 end

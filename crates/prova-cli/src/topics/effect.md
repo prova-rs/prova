@@ -11,6 +11,7 @@ system also produces:
 | the config **names** it | a config nothing reads | the behaviour the config produces |
 
 ```lua
+-- jq, unit_show and interface_address are this proof's own helpers, not prova's.
 -- Shallow: a post-start hook replaced by `exit 0` passes this.
 t:expect(unit_show("ExecStartPost"):match("status=(%d+)")):equals("0")
 
@@ -23,6 +24,11 @@ Then prove it can fail: declare a `falsified_by` that stubs the step to a no-op 
 it was asserting the exit, not the effect. Two sources that must agree (the config and the interface,
 the rootfs and the host, the pinned version and the running one) make the strongest assertions,
 because neither side can drift alone.
+
+A run keeps which tests have ever failed by their own assertion. One that never has is named after
+the summary as `never seen red`, and in `last-run.json` as `never_seen_red`: a note, never a verdict.
+A raised error or a file that fails to load is no assertion, so it never counts. On a fresh ledger
+(a new home, a CI checkout) the first run adopts the tests it finds and says how many.
 
 See also: `prova learn falsify` (declaring and running the no-op mutation) · `prova learn authoring`
 (where proofs are written) · `prova learn pdd` (why green is not evidence)

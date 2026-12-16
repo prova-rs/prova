@@ -362,6 +362,8 @@ pub struct FlakeClassed {
 pub struct FlakeLedger {
     pub events: Vec<FlakeEvent>,
     pub classes: std::collections::BTreeMap<(String, String), FlakeClassed>,
+    /// Each leaf's seen state ([`crate::seen`]): the greatest its rows name.
+    pub seen: std::collections::BTreeMap<String, crate::seen::Seen>,
 }
 
 impl FlakeLedger {
@@ -378,6 +380,11 @@ impl FlakeLedger {
                 Some(CLASSED_KIND) => {
                     if let Ok(classed) = serde_json::from_value::<FlakeClassed>(row) {
                         ledger.classes.insert((classed.test.clone(), classed.failed_run.clone()), classed);
+                    }
+                }
+                Some(crate::seen::SEEN_KIND) => {
+                    if let Ok(row) = serde_json::from_value::<crate::seen::SeenRow>(row) {
+                        crate::seen::fold(&mut ledger.seen, &row);
                     }
                 }
                 _ => {}
@@ -457,6 +464,23 @@ pub fn append_flakes(
             .chain(e.tree.as_deref())
             .chain(e.deputed.iter().flat_map(|d| [d.verifier.as_str(), d.suite.as_str(), d.name.as_str()]))
     });
+    store.append(crate::state_store::Kind::Flakes, crate::redact::artifact(&text, identity).as_bytes())
+}
+
+/// Append seen rows ([`crate::seen`]) to the store's flake ledger, all in one append, as [`append_flakes`] does.
+pub fn append_seen(
+    store: &dyn crate::state_store::StateStore,
+    rows: &[crate::seen::SeenRow],
+) -> crate::state_store::StateResult<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut text = String::new();
+    for r in rows {
+        text.push_str(&serde_json::to_string(r).map_err(std::io::Error::other)?);
+        text.push('\n');
+    }
+    let identity = rows.iter().flat_map(|r| [r.test.as_str(), r.run.as_str()]);
     store.append(crate::state_store::Kind::Flakes, crate::redact::artifact(&text, identity).as_bytes())
 }
 
@@ -571,6 +595,14 @@ pub struct Record {
     /// refuses it as evidence, naming these. Defaulted so records from before it existed parse.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_renders: Vec<String>,
+    /// The leaves this run ran that have never failed by their own assertion ([`crate::seen`]): a note, never a
+    /// verdict. Defaulted and skipped when empty, so an older record loads and an older reader skips it (no schema
+    /// bump: it restricts nothing).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub never_seen_red: Vec<String>,
+    /// On a fresh seen ledger, how many leaves this run adopted as proven ([`crate::seen`]). Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_adopted: Option<usize>,
     /// The report account: every artifact a conduct published this run, in custody. Defaulted so
     /// records written before reports existed still parse.
     #[serde(default)]
@@ -1030,6 +1062,8 @@ mod tests {
             attached: Vec::new(),
             dependency_overrides: Vec::new(),
             local_renders: Vec::new(),
+            never_seen_red: Vec::new(),
+            seen_adopted: None,
             reports: Vec::new(),
         }
     }

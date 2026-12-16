@@ -39,6 +39,7 @@ pub mod progress;
 pub mod reuse;
 pub mod run_id;
 pub mod scratch;
+pub mod seen;
 pub mod state;
 pub mod state_client;
 pub mod state_store;

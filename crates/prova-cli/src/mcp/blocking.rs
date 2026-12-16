@@ -107,6 +107,14 @@ pub(super) fn run_blocking(env: &McpEnv, req: RunRequest) -> Result<(serde_json:
         "duration_ms": summary.duration.as_millis() as u64,
         "failures": failures,
     });
+    // The seen account, as the CLI keeps it: a note, never a verdict, so it marks nothing an error.
+    let seen = crate::seen::settle(lf_home.as_ref(), &reporter.seen, &crate::journal::new_run_id(), &env.clock);
+    if !seen.never_seen_red.is_empty() {
+        result["never_seen_red"] = json!(seen.never_seen_red);
+    }
+    if let Some(n) = seen.adopted_fresh {
+        result["seen_adopted"] = json!(n);
+    }
     if let Some(n) = note {
         result["note"] = json!(n);
     }

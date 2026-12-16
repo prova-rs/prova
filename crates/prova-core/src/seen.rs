@@ -1,0 +1,202 @@
+//! Never seen red (docs/design/agent-ergonomics.md#never-seen-red): which leaves have ever failed by their own
+//! assertion. A proof that has never been red has never shown it can tell a broken system from a working one, so a
+//! run names the leaves it ran that never have, as a note: the exit is unchanged.
+//!
+//! THE FACT lives in the flake ledger (`var/flakes.jsonl`) as rows of kind [`SEEN_KIND`], beside the flake and
+//! classed rows, read by the same reader ([`crate::ledger::FlakeLedger::read`]) and appended by the same one-write
+//! append. A row is appended only when a leaf's state changes: first sight, or first red. Folding takes the greatest
+//! state per test ([`Seen`]'s order), so the fold is the same in any order and concurrent runs' appends lose nothing:
+//! red is final.
+//!
+//! WHAT COUNTS AS RED: only a leaf whose own assertion failed (`asserted_red` on its `NodeFinished`): a matcher or
+//! `expect_all`, including a promise's body and a body red under its falsifier. A load, setup or runtime error, a
+//! hang, an infra cause or a falsifier that raised says nothing about the assertion, so it counts for nothing, and
+//! a leaf that only failed that way gets no row.
+//!
+//! ADOPTION: a ledger with no seen rows is fresh (a new home, a CI checkout). Its first run marks every leaf that
+//! ran and was not red `adopted`, never `new`, and says how many: a suite that predates the ledger is not a suite
+//! of unproven tests. An adopted leaf is not reported; a falsify run that turns it red upgrades it.
+//!
+//! The ledger is never aged (state_store: "a log is never aged"). A compaction, if one ever comes, keeps the
+//! greatest seen row per test, or a red test reads as never seen again and a trimmed ledger adopts from empty.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// The record kind of a [`SeenRow`] in the flake ledger.
+pub const SEEN_KIND: &str = "seen";
+
+/// What the ledger knows of one leaf, in the order a fold takes the greatest: red is final.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Seen {
+    /// Seen, never red by its own assertion: reported until it is.
+    New,
+    /// Seen first on a fresh ledger and not red then: grandfathered, not reported.
+    Adopted,
+    /// Failed by its own assertion at least once.
+    Red,
+}
+
+/// One change of a leaf's [`Seen`] state, as the flake ledger carries it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenRow {
+    pub schema: u32,
+    /// Always [`SEEN_KIND`].
+    pub kind: String,
+    /// The leaf's record key: its file-qualified path.
+    pub test: String,
+    pub state: Seen,
+    /// RFC 3339, when the run that saw it ended.
+    pub at: String,
+    /// The run that saw it.
+    pub run: String,
+}
+
+/// A leaf this run settled, as the seen account reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ran {
+    /// The leaf's record key.
+    pub test: String,
+    /// It passed (or, under falsify, inverted to a pass).
+    pub passed: bool,
+    /// Its own assertion failed.
+    pub asserted_red: bool,
+}
+
+/// What a run adds to the seen account, and what it says.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Plan {
+    /// The rows to append: each a change of state.
+    pub rows: Vec<SeenRow>,
+    /// The leaves this run ran whose state is still [`Seen::New`], sorted.
+    pub never_seen_red: Vec<String>,
+    /// On a fresh ledger, how many leaves this run adopted.
+    pub adopted_fresh: Option<usize>,
+}
+
+/// Fold `seen` rows into `into`: the greatest state per test.
+pub fn fold(into: &mut BTreeMap<String, Seen>, row: &SeenRow) {
+    let state = into.entry(row.test.clone()).or_insert(row.state);
+    *state = (*state).max(row.state);
+}
+
+/// The seen account's change for one run: `prior` is the ledger's folded state, `ran` the leaves this run settled.
+/// Pure: the host reads the ledger and the clock, and appends the rows.
+pub fn plan(prior: &BTreeMap<String, Seen>, ran: &[Ran], schema: u32, run: &str, at: &str) -> Plan {
+    let fresh = prior.is_empty();
+    // A leaf that ran twice (a re-run step) is judged once: red if either went red.
+    let mut judged: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
+    for r in ran {
+        let j = judged.entry(r.test.as_str()).or_insert((false, false));
+        j.0 |= r.passed;
+        j.1 |= r.asserted_red;
+    }
+    let mut out = Plan::default();
+    let mut adopted = 0;
+    for (test, (passed, red)) in judged {
+        let was = prior.get(test).copied();
+        let now = match (was, red) {
+            (_, true) => Seen::Red,
+            (Some(state), false) => state,
+            // Failed, but not by its own assertion: nothing learnt, no row.
+            (None, false) if !passed => continue,
+            (None, false) if fresh => Seen::Adopted,
+            (None, false) => Seen::New,
+        };
+        if was != Some(now) {
+            adopted += usize::from(now == Seen::Adopted);
+            out.rows.push(SeenRow {
+                schema,
+                kind: SEEN_KIND.to_owned(),
+                test: test.to_owned(),
+                state: now,
+                at: at.to_owned(),
+                run: run.to_owned(),
+            });
+        }
+        if now == Seen::New {
+            out.never_seen_red.push(test.to_owned());
+        }
+    }
+    if fresh && adopted > 0 {
+        out.adopted_fresh = Some(adopted);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ran(test: &str, passed: bool, asserted_red: bool) -> Ran {
+        Ran { test: test.into(), passed, asserted_red }
+    }
+
+    fn states(p: &Plan) -> Vec<(String, Seen)> {
+        p.rows.iter().map(|r| (r.test.clone(), r.state)).collect()
+    }
+
+    #[test]
+    fn a_fresh_ledger_adopts_what_was_not_red_and_says_how_many() {
+        let p = plan(
+            &BTreeMap::new(),
+            &[ran("a", true, false), ran("b", false, true), ran("c", false, false)],
+            1,
+            "r1",
+            "t",
+        );
+        assert_eq!(states(&p), vec![("a".into(), Seen::Adopted), ("b".into(), Seen::Red)]);
+        assert_eq!(p.adopted_fresh, Some(1));
+        assert!(p.never_seen_red.is_empty(), "an adopted leaf is not reported");
+    }
+
+    #[test]
+    fn a_new_leaf_on_a_kept_ledger_is_reported_until_it_goes_red() {
+        let mut prior = BTreeMap::from([("old".to_string(), Seen::Adopted)]);
+        let p = plan(&prior, &[ran("old", true, false), ran("fresh", true, false)], 1, "r2", "t");
+        assert_eq!(states(&p), vec![("fresh".into(), Seen::New)], "only a change is a row");
+        assert_eq!(p.never_seen_red, vec!["fresh".to_string()]);
+        assert_eq!(p.adopted_fresh, None);
+        for row in &p.rows {
+            fold(&mut prior, row);
+        }
+        let p = plan(&prior, &[ran("fresh", true, false)], 1, "r3", "t");
+        assert!(p.rows.is_empty(), "a still-new leaf writes nothing");
+        assert_eq!(p.never_seen_red, vec!["fresh".to_string()]);
+        let p = plan(&prior, &[ran("fresh", false, true)], 1, "r4", "t");
+        assert_eq!(states(&p), vec![("fresh".into(), Seen::Red)]);
+        assert!(p.never_seen_red.is_empty());
+    }
+
+    #[test]
+    fn a_failure_that_is_not_the_leafs_own_assertion_counts_for_nothing() {
+        let prior = BTreeMap::from([("x".to_string(), Seen::New)]);
+        let p = plan(&prior, &[ran("x", false, false), ran("y", false, false)], 1, "r", "t");
+        assert!(p.rows.is_empty());
+        assert_eq!(p.never_seen_red, vec!["x".to_string()]);
+    }
+
+    #[test]
+    fn red_is_final_in_any_fold_order() {
+        let row = |state| SeenRow {
+            schema: 1,
+            kind: SEEN_KIND.into(),
+            test: "t".into(),
+            state,
+            at: "t".into(),
+            run: "r".into(),
+        };
+        for order in [[Seen::Red, Seen::New, Seen::Adopted], [Seen::New, Seen::Adopted, Seen::Red]] {
+            let mut m = BTreeMap::new();
+            for s in order {
+                fold(&mut m, &row(s));
+            }
+            assert_eq!(m["t"], Seen::Red);
+        }
+        let prior = BTreeMap::from([("t".to_string(), Seen::Red)]);
+        let p = plan(&prior, &[ran("t", true, false)], 1, "r", "t");
+        assert!(p.rows.is_empty() && p.never_seen_red.is_empty(), "a red leaf passing again stays red");
+    }
+}

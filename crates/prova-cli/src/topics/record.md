@@ -22,10 +22,10 @@ mean *no evidence was produced*:
 
 And a **verdict** — `"green"`, `"flaky"` or `"red"` — with the run's `flakes`: a test that failed and
 passed on the same tree and prova is `"flaky"` in `executed`, never `"passed"`, and attests nothing.
-Every flake event is also appended to `.prova/var/flakes.jsonl`, which no run ever truncates
-(docs/design/flakes.md). `prova flakes` reads it: each flake by its test and failed run, and its class once one is
-named (`prova flakes class <test> <failed-run> <class> --why "…"`, appended beside it; `prova flakes classes` lists
-them). A reader counting flakes reads `kind = "flake"` rows alone; a class is a `kind = "classed"` row.
+Every flake event is also appended to `.prova/var/flakes.jsonl`, which no run ever truncates (docs/design/flakes.md).
+`prova flakes` reads it by test and failed run, with its class once named (`prova flakes class <test> <failed-run>
+<class> --why "…"`; `prova flakes classes` lists them). Readers go by `kind`: `flake`, `classed`, and `seen` (which
+tests were ever red by their own assertion: `never_seen_red`, `prova learn effect`).
 
 And each red leaf's own words, in **failures**, keyed as `executed` is, so a red can be read once
 the console is gone:

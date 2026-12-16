@@ -2030,3 +2030,31 @@ assert instead (the effect, by value, against its source), with a before-and-aft
 way to see the proof fail: a `falsified_by` that stubs the step to a no-op. `learn authoring` says the
 same in one paragraph where proofs are written and `learn falsify` where they are hardened, and both
 point there.
+
+## 22. A proof that was never red is named
+
+<a id="never-seen-red"></a>
+<!-- claim: never-seen-red recorded=2026-12-16 -->
+A test that has never failed has never shown it can tell a broken system from a working one. A run
+keeps which leaves have ever failed by their own assertion, and names the ones it ran that never
+have: after the summary (`seen-red: N tests never seen red`), in `last-run.json` as
+`never_seen_red`, and in the MCP `run` answer. It is a note, never a verdict: the exit is the run's
+own.
+
+Only a leaf's own assertion counts as red: a matcher or `expect_all`, a promise's body, or a body
+red under its falsifier (read before the falsify inversion). A raised error, a hang, an infra cause,
+a falsifier that raised, and a file or suite that fails to load count for nothing, and a leaf that
+only failed that way gets no row: none of them says anything about what the test asserts.
+
+The fact lives in the flake ledger (`var/flakes.jsonl`) as `kind = "seen"` rows, read by the
+ledger's one reader and appended by its one-write append, so concurrent runs lose nothing and no
+store kind or wire value is added. A row is appended only when a leaf's state changes (first sight,
+first red), and the fold takes the greatest state per test (`new` < `adopted` < `red`), so red is
+final in any order. A narrowed run updates only the leaves it ran.
+
+A ledger with no seen rows is fresh (a new home, a CI checkout): its first run marks the leaves it
+finds `adopted`, not `new`, and says how many, so a suite that predates the ledger is not reported
+whole. A falsify run that turns an adopted leaf red upgrades it.
+
+The ledger is never aged. A compaction, if one comes, keeps the greatest seen row per test:
+otherwise a red test reads as never seen again, and a trimmed ledger adopts from empty.

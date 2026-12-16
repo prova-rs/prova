@@ -48,7 +48,8 @@ local function record(pkg)
   return json.decode(fs.read(pkg .. "/.prova/var/last-run.json"))
 end
 
---- The ledger's lines, decoded — `{}` when there is none.
+--- The ledger's flake rows, decoded — `{}` when there is none. Read by kind, as every reader of the ledger does: it
+--- carries seen rows too (seen_red.prova.lua).
 local function ledger(pkg)
   local path = pkg .. "/.prova/var/flakes.jsonl"
   local out = {}
@@ -56,7 +57,10 @@ local function ledger(pkg)
     return out
   end
   for line in fs.read(path):gmatch("[^\n]+") do
-    out[#out + 1] = json.decode(line)
+    local row = json.decode(line)
+    if row.kind == "flake" then
+      out[#out + 1] = row
+    end
   end
   return out
 end

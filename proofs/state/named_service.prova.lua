@@ -24,11 +24,17 @@ prova.test("a named state service with no socket leaves the verdict to the files
   t:expect(r.code, r.stderr):equals(1)
   local kept = fs.glob(sb.pkg .. "/.prova/var", "runs/run-*.json")
   t:expect(#kept, "the red run is kept in its files"):equals(1)
-  local owed = fs.glob(sb.pkg .. "/.prova/var", "state-outbox/*.json")
-  t:expect(#owed, "its record waits in the outbox for the service"):equals(1)
-  local env = json.decode(fs.read(owed[1]))
-  t:expect(env.kind):equals("runs")
-  t:expect(kept[1]):contains(env.key .. ".json")
+  local by_kind = {}
+  for _, path in ipairs(fs.glob(sb.pkg .. "/.prova/var", "state-outbox/*.json")) do
+    local env = json.decode(fs.read(path))
+    by_kind[env.kind] = by_kind[env.kind] or {}
+    table.insert(by_kind[env.kind], env)
+  end
+  local runs = by_kind.runs or {}
+  t:expect(#runs, "its record waits in the outbox for the service"):equals(1)
+  t:expect(kept[1]):contains(runs[1].key .. ".json")
+  -- The widget's own assertion failed, so the ledger's seen row is owed too (seen_red.prova.lua).
+  t:expect(#(by_kind.flakes or {}), "and the ledger's append beside it"):equals(1)
 end)
 
 prova.test("a named state service with no ANEMNEZ_RUN_DIR says the fix once and keeps the run in its files", {

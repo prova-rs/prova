@@ -1086,6 +1086,8 @@ end)
                 attached: vec![],
                 dependency_overrides: Vec::new(),
                 local_renders: Vec::new(),
+                never_seen_red: Vec::new(),
+                seen_adopted: None,
                 reports: Vec::new(),
                 reminders: vec![],
                 deputed_narrowed: false,

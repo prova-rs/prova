@@ -313,6 +313,7 @@ pub(super) fn teardown_results(
             outcome: Outcome::Failed,
             duration: Duration::ZERO,
             assertions: 0,
+            asserted_red: false,
             message: Some(message),
             file: file.map(str::to_string),
             line,
