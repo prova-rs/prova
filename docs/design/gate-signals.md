@@ -51,7 +51,7 @@ written, every secret prova can name is replaced by `[redacted:<what>]`: the val
 environment variable whose name says it is secret (a TOKEN, SECRET, PASSWORD, KEY, CREDENTIAL, AUTH
 PAT, BEARER word, and the like), when it is 8 bytes or longer, and strings shaped like a well-known token
 (GitHub, AWS access key ids, Slack, Anthropic, `sk-` API keys, Google API keys, JWTs signed or
-unsigned, PEM private keys), whatever
+unsigned, padded, in standard base64 or without their signature, PEM private keys), whatever
 their source. A secret-named variable that holds a path (`SIGNING_KEY_PATH=/Users/…`) masks that path
 wherever it appears, in a failure message or a traceback. What an artifact is joined on (its run
 ids, tree, commit and node paths) is left whole where it appears, since masking it would break every
