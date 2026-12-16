@@ -327,6 +327,30 @@ pub(super) async fn on_failure(ctx_ud: &mlua::AnyUserData, run: &RunHandle, budg
     }
 }
 
+/// What a body that ran to its end came to, read from its run record.
+struct Settled {
+    outcome: Outcome,
+    message: Option<String>,
+    assertions: usize,
+    advice: Vec<prova_expect::Advice>,
+    /// One of its own assertions failed: `failure` is set only by a failed assertion (a matcher, or `expect_all`'s
+    /// collected ones), never by a raise.
+    own_assertion_failed: bool,
+}
+
+fn settled(run: &RunHandle, result: &mlua::Result<()>) -> Settled {
+    let r = lock(run);
+    let (outcome, message) = if r.skip.is_some() {
+        (Outcome::Skipped, r.skip.clone())
+    } else if let Err(err) = result {
+        (Outcome::Failed, Some(r.failure.clone().unwrap_or_else(|| err.to_string())))
+    } else {
+        (Outcome::Passed, None)
+    };
+    let own_assertion_failed = outcome == Outcome::Failed && r.failure.is_some();
+    Settled { outcome, message, assertions: r.assertions, advice: r.advice.clone(), own_assertion_failed }
+}
+
 /// A test that failed before its body could end (no context, or a bound fired): red with `message`, keeping what
 /// its record holds so far, its assertions and its `ctx:log` lines (a test that hung is when they matter most).
 fn failed_early(
@@ -424,19 +448,7 @@ pub(super) async fn run_one(
     };
     let duration = state.clock.now_mono().saturating_since(start);
 
-    let (outcome, message, assertions, advice, own_assertion_failed) = {
-        let r = lock(&run);
-        let (outcome, message) = if r.skip.is_some() {
-            (Outcome::Skipped, r.skip.clone())
-        } else if let Err(err) = &result {
-            (Outcome::Failed, Some(r.failure.clone().unwrap_or_else(|| err.to_string())))
-        } else {
-            (Outcome::Passed, None)
-        };
-        // `failure` is set only by a failed assertion (a matcher, or `expect_all`'s collected ones).
-        let own = outcome == Outcome::Failed && r.failure.is_some();
-        (outcome, message, r.assertions, r.advice.clone(), own)
-    };
+    let Settled { outcome, message, assertions, advice, own_assertion_failed } = settled(&run, &result);
 
     let falsifying = falsify_judges(item, state) && (state.planted || item.falsifier.is_some());
     let typed = result.as_ref().err().and_then(super::setup::infra_cause);

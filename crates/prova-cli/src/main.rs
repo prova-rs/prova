@@ -422,6 +422,9 @@ options:
       --flakes fail|warn    a test that failed and passed on the same tree is FLAKY (a defect):
                             `fail` (default) exits 1 on it, `warn` reports it without failing;
                             wins over the manifest's `flakes`
+      --never-seen-red fail|warn  a test this run ran that has never failed by its own assertion has
+                            never shown it can catch a broken system: `fail` (default) exits 1 on
+                            a run otherwise green, `warn` names it without failing
       --requires skip|strict  an unmet `requires`: `skip` (default) skips the test with its reason;
                             `strict` (a gate's mode) fails it as infra, kind `requires-unmet` —
                             a gate never reads a missing tool as a pass (env: PROVA_REQUIRES)
@@ -928,6 +931,8 @@ impl Reporter for FailureRecorder {
                     test: key.clone(),
                     passed: *outcome == prova_core::Outcome::Passed,
                     asserted_red: *asserted_red,
+                    changed: false,
+                    file: file.map(str::to_string),
                 });
             }
             self.speaks_for(&key, tags);

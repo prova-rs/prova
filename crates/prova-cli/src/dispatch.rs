@@ -84,6 +84,9 @@ struct Cli {
     // `--flakes=fail|warn` (default fail): whether a run whose only blemish is a flake exits
     // non-zero. A flake is a defect (crate::flakes); `warn` reports it without failing the run.
     flakes_warn: Option<bool>,
+    // `--never-seen-red=fail|warn` (default fail): whether a green run that ran a test never seen red exits non-zero
+    // (crate::seen). Per run, never a package setting: `warn` reports them without failing the run.
+    never_seen_red_warn: bool,
     // `--requires=skip|strict` (else `PROVA_REQUIRES`, else skip): what an unmet `requires` makes of
     // a test. `strict` is a gate's mode: an infra failure of kind `requires-unmet`, never a skip.
     requires: Option<prova_core::RequiresMode>,
@@ -148,6 +151,7 @@ impl Default for Cli {
             reuse: false,
             uncached: false,
             flakes_warn: None,
+            never_seen_red_warn: false,
             requires: None,
             record_to: None,
             allow_empty: false,
@@ -230,6 +234,15 @@ impl Cli {
                 "warn" => self.flakes_warn = Some(true),
                 other => {
                     prova_core::errln!("prova: unknown --flakes {other:?} (expected fail|warn)");
+                    return Err(crate::exit::config());
+                }
+            }
+        } else if let Some(v) = value_flag(arg, args, &["--never-seen-red"]) {
+            match v.as_str() {
+                "fail" => self.never_seen_red_warn = false,
+                "warn" => self.never_seen_red_warn = true,
+                other => {
+                    prova_core::errln!("prova: unknown --never-seen-red {other:?} (expected fail|warn)");
                     return Err(crate::exit::config());
                 }
             }
@@ -1056,7 +1069,7 @@ fn store_run_record(
     full_run: bool,
     measurements: &[prova_core::Measurement],
     journal_plan: Option<&JournalPlan>,
-) -> (Vec<record::ReminderEntry>, Option<String>) {
+) -> (Vec<record::ReminderEntry>, Option<String>, prova_core::seen::Plan) {
     // The attention account (docs/design/reminders.md): conditions evaluate HERE — during
     // the run, in a phase after the proofs — and only against a FULL manifest run, the same
     // soundness rule as --unreferenced (a selection, --promises, or --falsify produces a
@@ -1084,7 +1097,7 @@ fn store_run_record(
     crate::flakes::append_ledger(home.as_ref(), &flakes, &cli.clock);
     // The seen account (crate::seen): which leaves have ever failed by their own assertion. A note, never a verdict.
     let seen = crate::seen::settle(home.as_ref(), &reporter.seen, &settled.run_id, &cli.clock);
-    crate::seen::say(&seen);
+    crate::seen::say_adopted(&seen);
     // The record's output is bounded as a whole, not only per case (D m/21985).
     let mut deputed = record::deputed_rows(&drain(&accounts.deputed));
     let mut local_renders = drain(&accounts.local_renders);
@@ -1149,7 +1162,7 @@ fn store_run_record(
         attached: accounts.attached.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
         dependency_overrides: accounts.dependency_overrides.clone(),
         local_renders,
-        never_seen_red: seen.never_seen_red,
+        never_seen_red: seen.never_seen_red.clone(),
         seen_adopted: seen.adopted_fresh,
     };
     record::store(home, &rec, cli.record_to.as_deref(), &cli.clock);
@@ -1161,7 +1174,7 @@ fn store_run_record(
         .as_ref()
         .filter(|_| cli.plant.is_none() && !cli.falsify && !prova_core::admission_refused())
         .and_then(|h| crate::cliffs::observe(h, &rec));
-    (reminders, cliffs_unread)
+    (reminders, cliffs_unread, seen)
 }
 
 /// An explicit selection that matched NOTHING is an error, not a green run.

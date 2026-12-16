@@ -189,7 +189,8 @@ end)
 
   -- Another tree, so only the declared inputs carry: the same two facts, from the store.
   fs.write(marker, "")
-  fs.write(pkg .. "/proofs/more_test.lua", 'prova.test("more", function(t) t:expect(1):equals(1) end)\n')
+  -- Any byte outside the inputs makes another tree; not a new test, which would be owed a red of its own.
+  fs.write(pkg .. "/notes.txt", "another tree\n")
   shell.run({ "git", "add", "-A" }, { cwd = pkg, check = true })
   local r = go("--reuse")
   t:expect(r.code, r.stdout):equals(0)

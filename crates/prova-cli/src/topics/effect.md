@@ -25,10 +25,12 @@ it was asserting the exit, not the effect. Two sources that must agree (the conf
 the rootfs and the host, the pinned version and the running one) make the strongest assertions,
 because neither side can drift alone.
 
-A run keeps which tests have ever failed by their own assertion. One that never has is named after
-the summary as `never seen red`, and in `last-run.json` as `never_seen_red`: a note, never a verdict.
-A raised error or a file that fails to load is no assertion, so it never counts. On a fresh ledger
-(a new home, a CI checkout) the first run adopts the tests it finds and says how many.
+A run keeps which tests have ever failed by their own assertion. One that never has fails a run that
+is otherwise green, named after the summary and in `last-run.json` as `never_seen_red`: see it red
+once (its `falsified_by` under `prova tests falsify`, or red before the change). `--never-seen-red=warn`
+names without failing. A raised error or a file that fails to load is no assertion, so it never
+counts. Only a test being written is owed one (its file differs from the committed tree); committed
+tests, and the first run in a new home or CI checkout, are adopted.
 
 See also: `prova learn falsify` (declaring and running the no-op mutation) · `prova learn authoring`
 (where proofs are written) · `prova learn pdd` (why green is not evidence)

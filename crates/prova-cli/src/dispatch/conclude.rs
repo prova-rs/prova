@@ -80,7 +80,7 @@ pub(super) fn conclude_run(
         && cli.plant.is_none()
         && !cli.promises_only
         && config.reuse.is_empty();
-    let (reminders, cliffs_unread) = store_run_record(
+    let (reminders, cliffs_unread, seen) = store_run_record(
         cli,
         home,
         suites,
@@ -176,18 +176,24 @@ pub(super) fn conclude_run(
         }
     }
 
-    verdict_exit(cli, &summary, cli.unreferenced == "warn" && orphaned, infra)
+    verdict_exit(cli, &summary, cli.unreferenced == "warn" && orphaned, infra, &seen)
 }
 
 /// The run's own exit, once nothing earlier (an empty selection, a heeded reminder, the budget) ended
-/// it: green is 0 (a flake fails it by default), an infra-only run is 2, any other red is 1.
+/// it: green is 0 (a flake, or a test never seen red, fails it by default), an infra-only run is 2, any other red is 1.
 fn verdict_exit(
     cli: &Cli,
     summary: &prova_core::Summary,
     orphan_red: bool,
     infra: Option<Vec<(String, String)>>,
+    seen: &prova_core::seen::Plan,
 ) -> ExitCode {
-    if summary.is_success() && !orphan_red {
+    let green = summary.is_success() && !orphan_red;
+    // A test never seen red fails a run that is otherwise green (crate::seen::conclude), and is a note on a red one.
+    if crate::seen::conclude(seen, cli.falsify || cli.plant.is_some(), green, cli.never_seen_red_warn) {
+        return ExitCode::FAILURE;
+    }
+    if green {
         // A flake is a defect, never "load": by default it fails an otherwise green run.
         crate::flakes::exit_for(summary.flaky, cli.flakes_warn.unwrap_or(false))
     } else if let Some(causes) = infra.filter(|_| !orphan_red) {

@@ -118,7 +118,25 @@ pub(super) fn run_blocking(env: &McpEnv, req: RunRequest) -> Result<(serde_json:
     if let Some(n) = note {
         result["note"] = json!(n);
     }
-    Ok((result, summary.failed > 0))
+    // As the CLI's exit has it: a test never seen red fails an otherwise green run, unless asked to warn.
+    let warn = match req.never_seen_red.as_deref() {
+        None | Some("fail") => false,
+        Some("warn") => true,
+        Some(other) => return Err(format!("never_seen_red: unknown {other:?} (expected \"fail\" or \"warn\")")),
+    };
+    let falsify = req.selection.falsify.unwrap_or(false);
+    let fails = crate::seen::judge(&seen.never_seen_red, falsify, summary.failed == 0, warn) == Some(true);
+    if falsify {
+        // A falsify call judges mutants: its passes are no test's own, so it names none.
+        result.as_object_mut().map(|o| o.remove("never_seen_red"));
+    }
+    if fails {
+        result["never_seen_red_fails"] = json!(
+            "each test in never_seen_red was never seen red, so never shown to catch a broken system: give it a \
+             `falsified_by` and run with falsify = true, or pass never_seen_red = \"warn\" (learn { topic = \"effect\" })"
+        );
+    }
+    Ok((result, summary.failed > 0 || fails))
 }
 
 /// `attest` — reconcile one obligation against the last run's record.

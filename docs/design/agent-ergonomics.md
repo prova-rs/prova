@@ -2031,15 +2031,23 @@ way to see the proof fail: a `falsified_by` that stubs the step to a no-op. `lea
 same in one paragraph where proofs are written and `learn falsify` where they are hardened, and both
 point there.
 
-## 22. A proof that was never red is named
+## 22. A proof that was never red fails the run
 
 <a id="never-seen-red"></a>
 <!-- claim: never-seen-red recorded=2026-12-16 -->
 A test that has never failed has never shown it can tell a broken system from a working one. A run
 keeps which leaves have ever failed by their own assertion, and names the ones it ran that never
-have: after the summary (`seen-red: N tests never seen red`), in `last-run.json` as
-`never_seen_red`, and in the MCP `run` answer. It is a note, never a verdict: the exit is the run's
-own.
+have: after the summary, in `last-run.json` as `never_seen_red`, and in the MCP `run` answer.
+
+They fail a run that is otherwise green (exit 1; over MCP, `isError` with `never_seen_red_fails`),
+the way a flake does, naming each and how to see it red: a `falsified_by` under `prova tests
+falsify`, or a failure before the change that makes it pass. A proof written first, as prova
+teaches, was red before the code existed, so the rule costs nothing to the loop it teaches; it
+catches the proof written after the fact that never went red. This is how prova works, not a
+setting: prova is a correctness state machine, and a level knob would make the weaker level a
+legitimate choice. `--never-seen-red=warn` (MCP `never_seen_red = "warn"`) is the per-run escape,
+named for what it does, as `--flakes=warn` is. A run red for its own reasons names them as a note,
+and a falsify or plant run, which judges mutants, names none and is never failed by them.
 
 Only a leaf's own assertion counts as red: a matcher or `expect_all`, a promise's body, or a body
 red under its falsifier (read before the falsify inversion). A raised error, a hang, an infra cause,
@@ -2052,9 +2060,13 @@ store kind or wire value is added. A row is appended only when a leaf's state ch
 first red), and the fold takes the greatest state per test (`new` < `adopted` < `red`), so red is
 final in any order. A narrowed run updates only the leaves it ran.
 
-A ledger with no seen rows is fresh (a new home, a CI checkout): its first run marks the leaves it
-finds `adopted`, not `new`, and says how many, so a suite that predates the ledger is not reported
-whole. A falsify run that turns an adopted leaf red upgrades it.
+A test first seen passing is `new`, and owed a red, only while it is being written: the ledger
+already holds seen rows, and its file differs from the committed tree (changed or untracked, read by
+the same `dirty_paths` a plant reads). Every other first sight is `adopted`: a committed test a
+narrowed run had not reached, the first run in a home or a CI checkout (which says how many), or a
+home with no repository to tell. A suite that predates the ledger is not reported whole, and a
+narrowed first run does not leave the rest of a committed suite owing a red. A falsify run that
+turns an adopted leaf red upgrades it.
 
 The ledger is never aged. A compaction, if one comes, keeps the greatest seen row per test:
 otherwise a red test reads as never seen again, and a trimmed ledger adopts from empty.

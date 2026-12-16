@@ -13,9 +13,12 @@
 //! hang, an infra cause or a falsifier that raised says nothing about the assertion, so it counts for nothing, and
 //! a leaf that only failed that way gets no row.
 //!
-//! ADOPTION: a ledger with no seen rows is fresh (a new home, a CI checkout). Its first run marks every leaf that
-//! ran and was not red `adopted`, never `new`, and says how many: a suite that predates the ledger is not a suite
-//! of unproven tests. An adopted leaf is not reported; a falsify run that turns it red upgrades it.
+//! NEW OR ADOPTED: a leaf first seen passing is `new` (and owed a red) only when it is being written now: the
+//! ledger already holds seen rows, and its file differs from the committed tree (changed or untracked). Every
+//! other first sight is `adopted`: a committed test a narrowed run had not reached, the first run in a home or a
+//! CI checkout (and that run says how many), or a home with no repository to tell. A suite that predates the
+//! ledger is not a suite of unproven tests. An adopted leaf is not reported; a falsify run that turns it red
+//! upgrades it.
 //!
 //! The ledger is never aged (state_store: "a log is never aged"). A compaction, if one ever comes, keeps the
 //! greatest seen row per test, or a red test reads as never seen again and a trimmed ledger adopts from empty.
@@ -63,6 +66,10 @@ pub struct Ran {
     pub passed: bool,
     /// Its own assertion failed.
     pub asserted_red: bool,
+    /// Its file differs from the committed tree (changed or untracked): it is being written now. Set by the host.
+    pub changed: bool,
+    /// The file it is declared in (absolute), so the host can tell `changed`.
+    pub file: Option<String>,
 }
 
 /// What a run adds to the seen account, and what it says.
@@ -87,23 +94,25 @@ pub fn fold(into: &mut BTreeMap<String, Seen>, row: &SeenRow) {
 pub fn plan(prior: &BTreeMap<String, Seen>, ran: &[Ran], schema: u32, run: &str, at: &str) -> Plan {
     let fresh = prior.is_empty();
     // A leaf that ran twice (a re-run step) is judged once: red if either went red.
-    let mut judged: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
+    let mut judged: BTreeMap<&str, (bool, bool, bool)> = BTreeMap::new();
     for r in ran {
-        let j = judged.entry(r.test.as_str()).or_insert((false, false));
+        let j = judged.entry(r.test.as_str()).or_insert((false, false, false));
         j.0 |= r.passed;
         j.1 |= r.asserted_red;
+        j.2 |= r.changed;
     }
     let mut out = Plan::default();
     let mut adopted = 0;
-    for (test, (passed, red)) in judged {
+    for (test, (passed, red, changed)) in judged {
         let was = prior.get(test).copied();
         let now = match (was, red) {
             (_, true) => Seen::Red,
             (Some(state), false) => state,
-            // Failed, but not by its own assertion: nothing learnt, no row.
-            (None, false) if !passed => continue,
-            (None, false) if fresh => Seen::Adopted,
-            (None, false) => Seen::New,
+            // Failed, but not by its own assertion: nothing learnt of it. A fresh ledger adopts it all the same,
+            // since it was there before the ledger; a kept one waits until it passes or goes red.
+            (None, false) if !passed && !fresh => continue,
+            (None, false) if !fresh && changed => Seen::New,
+            (None, false) => Seen::Adopted,
         };
         if was != Some(now) {
             adopted += usize::from(now == Seen::Adopted);
@@ -131,7 +140,7 @@ mod tests {
     use super::*;
 
     fn ran(test: &str, passed: bool, asserted_red: bool) -> Ran {
-        Ran { test: test.into(), passed, asserted_red }
+        Ran { test: test.into(), passed, asserted_red, changed: true, file: None }
     }
 
     fn states(p: &Plan) -> Vec<(String, Seen)> {
@@ -147,8 +156,8 @@ mod tests {
             "r1",
             "t",
         );
-        assert_eq!(states(&p), vec![("a".into(), Seen::Adopted), ("b".into(), Seen::Red)]);
-        assert_eq!(p.adopted_fresh, Some(1));
+        assert_eq!(states(&p), vec![("a".into(), Seen::Adopted), ("b".into(), Seen::Red), ("c".into(), Seen::Adopted)]);
+        assert_eq!(p.adopted_fresh, Some(2));
         assert!(p.never_seen_red.is_empty(), "an adopted leaf is not reported");
     }
 
@@ -168,6 +177,22 @@ mod tests {
         let p = plan(&prior, &[ran("fresh", false, true)], 1, "r4", "t");
         assert_eq!(states(&p), vec![("fresh".into(), Seen::Red)]);
         assert!(p.never_seen_red.is_empty());
+    }
+
+    #[test]
+    fn a_committed_test_first_seen_on_a_kept_ledger_is_adopted_not_new() {
+        let prior = BTreeMap::from([("old".to_string(), Seen::Adopted)]);
+        let committed = Ran { changed: false, ..ran("reached-late", true, false) };
+        let p = plan(&prior, &[committed, ran("written-now", true, false)], 1, "r", "t");
+        assert_eq!(states(&p), vec![("reached-late".into(), Seen::Adopted), ("written-now".into(), Seen::New)]);
+        assert_eq!(p.never_seen_red, vec!["written-now".to_string()]);
+        assert_eq!(p.adopted_fresh, None, "only a fresh ledger says how many it adopted");
+    }
+
+    #[test]
+    fn a_fresh_ledger_adopts_a_test_that_failed_for_another_cause() {
+        let p = plan(&BTreeMap::new(), &[ran("host-busy", false, false)], 1, "r", "t");
+        assert_eq!(states(&p), vec![("host-busy".into(), Seen::Adopted)]);
     }
 
     #[test]

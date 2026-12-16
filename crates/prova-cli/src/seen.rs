@@ -22,11 +22,36 @@ pub(crate) fn settle(
             return Default::default();
         }
     };
-    let plan = prova_core::seen::plan(&prior, ran, prova_core::ledger::FLAKE_SCHEMA, run_id, &stamp(clock));
+    let ran = mark_changed(h, &prior, ran);
+    let plan = prova_core::seen::plan(&prior, &ran, prova_core::ledger::FLAKE_SCHEMA, run_id, &stamp(clock));
     if let Err(e) = prova_core::ledger::append_seen(store.as_ref(), &plan.rows) {
         prova_core::errln!("prova: the flake ledger {ledger} could not be written, so seen-red is not kept ({e})");
     }
     plan
+}
+
+/// `ran`, each leaf marked `changed` when its file differs from the committed tree (crate::tree::dirty_paths, the
+/// one reader of that). Asked only when it can matter: the ledger is kept and some leaf passed unseen. No
+/// repository, or one that can't be read, marks nothing: a home that can't tell what is being written adopts.
+fn mark_changed(
+    home: &crate::home::Home,
+    prior: &std::collections::BTreeMap<String, prova_core::seen::Seen>,
+    ran: &[prova_core::seen::Ran],
+) -> Vec<prova_core::seen::Ran> {
+    let mut ran = ran.to_vec();
+    let unseen = |r: &prova_core::seen::Ran| r.passed && !prior.contains_key(&r.test);
+    if prior.is_empty() || !ran.iter().any(unseen) {
+        return ran;
+    }
+    let (Some(root), Ok(dirty)) = (crate::tree::repo_root(&home.dir), crate::tree::dirty_paths(&home.dir)) else {
+        return ran;
+    };
+    let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let dirty: std::collections::BTreeSet<std::path::PathBuf> = dirty.iter().map(|p| canon(&root.join(p))).collect();
+    for r in &mut ran {
+        r.changed = r.file.as_deref().is_some_and(|f| dirty.contains(&canon(std::path::Path::new(f))));
+    }
+    ran
 }
 
 /// The run's end, as a seen row stamps it.
@@ -35,27 +60,53 @@ fn stamp(clock: &prova_clock::Clock) -> String {
     humantime::format_rfc3339_seconds(std::time::UNIX_EPOCH + std::time::Duration::from_nanos(nanos)).to_string()
 }
 
-/// The console note: never a verdict, so it goes to stderr beside the summary and changes no exit.
-pub(crate) fn say(plan: &prova_core::seen::Plan) {
+/// The adoption line: a fresh ledger (a new home, a CI checkout) adopted the tests this run found.
+pub(crate) fn say_adopted(plan: &prova_core::seen::Plan) {
     if let Some(n) = plan.adopted_fresh {
         let plural = if n == 1 { "" } else { "s" };
         prova_core::errln!("seen-red: adopted {n} test{plural} on a fresh ledger (a new home or checkout)");
     }
-    let never = &plan.never_seen_red;
-    if never.is_empty() {
-        return;
+}
+
+/// How a run ends on the tests it ran that were never seen red (docs/design/agent-ergonomics.md#never-seen-red):
+/// `None` when it says nothing of them, else whether they fail it.
+pub(crate) fn judge(never: &[String], judging_mutants: bool, green: bool, warn: bool) -> Option<bool> {
+    if never.is_empty() || judging_mutants {
+        return None;
     }
-    const SHOWN: usize = 5;
-    let plural = if never.len() == 1 { "" } else { "s" };
-    prova_core::errln!(
-        "seen-red: {} test{plural} never seen red, so never shown to catch a broken system \
-         (prova tests falsify; prova learn effect):",
-        never.len()
-    );
-    for path in never.iter().take(SHOWN) {
+    Some(green && !warn)
+}
+
+/// The run's end on its tests never seen red (docs/design/agent-ergonomics.md#never-seen-red): said, and whether
+/// they fail it. A falsify or plant run judges mutants, so its passes are no test's own and it says nothing of them.
+pub(crate) fn conclude(plan: &prova_core::seen::Plan, judging_mutants: bool, green: bool, warn: bool) -> bool {
+    match judge(&plan.never_seen_red, judging_mutants, green, warn) {
+        Some(fails) => {
+            tell(&plan.never_seen_red, fails);
+            fails
+        }
+        None => false,
+    }
+}
+
+/// Each test never seen red, and how to see it red: as the run's failure, or under `--never-seen-red=warn` (or a
+/// run red for its own reasons) as a note.
+pub(crate) fn tell(never: &[String], fails: bool) {
+    let n = never.len();
+    let plural = if n == 1 { "" } else { "s" };
+    if fails {
+        prova_core::errln!(
+            "prova: {n} test{plural} never seen red, so never shown to catch a broken system: this fails the run. \
+             Give each a `falsified_by` that breaks what it asserts and run `prova tests falsify`, or see it fail \
+             before the change that makes it pass (prova learn effect; --never-seen-red=warn reports without failing):"
+        );
+    } else {
+        prova_core::errln!(
+            "seen-red: {n} test{plural} never seen red, so never shown to catch a broken system \
+             (prova tests falsify; prova learn effect):"
+        );
+    }
+    for path in never {
         prova_core::errln!("  {path}");
-    }
-    if never.len() > SHOWN {
-        prova_core::errln!("  … and {} more in .prova/var/last-run.json (never_seen_red)", never.len() - SHOWN);
     }
 }
