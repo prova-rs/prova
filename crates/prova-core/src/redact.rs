@@ -74,9 +74,14 @@ fn shapes() -> &'static [(Regex, &'static str)] {
             (r"\bsk-ant-[A-Za-z0-9_-]{20,}", "anthropic-key"),
             (r"\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}", "api-key"),
             (r"\bAIza[A-Za-z0-9_-]{35}\b", "google-api-key"),
-            // Signed or not: an unsigned (`alg: none`) token ends at its second dot, and its claims are
-            // what a reader would take, so the signature is optional here.
-            (r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.(?:[A-Za-z0-9_-]{8,}\b)?", "jwt"),
+            // Header and claims are what a reader would take, so they alone make the match: the signature
+            // and the dot before it are optional (an unsigned `alg: none` token, a log that dropped the
+            // signature). Each part may carry `=` padding and standard base64's `+` and `/`, which
+            // non-compliant encoders emit, so such a token is masked whole rather than leaking past them.
+            (
+                r"\beyJ[A-Za-z0-9_+/-]{8,}={0,2}\.eyJ[A-Za-z0-9_+/-]{8,}={0,2}(?:\.(?:[A-Za-z0-9_+/-]{8,}={0,2})?)?",
+                "jwt",
+            ),
         ]
         .into_iter()
         // A fixed pattern always compiles (the unit tests exercise each); one that didn't would only
@@ -322,6 +327,22 @@ mod tests {
         assert_eq!(r.apply("eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl"), "[redacted:jwt]");
         assert_eq!(r.apply("t=eyJhbGciOiJub25lIn0.eyJzdWIiOiIx. ok"), "t=[redacted:jwt] ok", "unsigned, alg none");
         assert_eq!(r.apply("eyJhbGciOiJub25lIn0.eyJzdWIiOiIx."), "[redacted:jwt]", "unsigned, at the end");
+        // Shapes a non-compliant encoder or a truncated log emits: each is the whole token, header and claims.
+        assert_eq!(
+            r.apply("t=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9==.c2lnbmF0dXJl ok"),
+            "t=[redacted:jwt] ok",
+            "= padding"
+        );
+        assert_eq!(
+            r.apply("t=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9 ok"),
+            "t=[redacted:jwt] ok",
+            "no signature, no dot"
+        );
+        assert_eq!(
+            r.apply("t=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIx.ab+cd/efGHIJ+kl== ok"),
+            "t=[redacted:jwt] ok",
+            "standard base64"
+        );
         let pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----";
         assert_eq!(r.apply(pem), "[redacted:private-key]");
         assert_eq!(r.apply("ghp_short"), "ghp_short", "too short to be a token");
