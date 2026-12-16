@@ -867,9 +867,27 @@ fn install_injection(lua: &Lua, config: &RunConfig) -> mlua::Result<()> {
     Ok(())
 }
 
+/// The console a suite writes to, one masking writer per stream for the whole run. A partial line is
+/// held across write calls until its newline, so a secret written in pieces on one line is masked
+/// whole. Held text is flushed at each row's end ([`flush_console`]) and when the run's Lua drops.
+pub(crate) struct HeldConsole {
+    out: RefCell<crate::console::Masked<std::io::Stdout>>,
+    err: RefCell<crate::console::Masked<std::io::Stderr>>,
+}
+
+/// Write what a suite left held on a line without its newline: at a row's end, so a row's output
+/// stays with its row.
+pub(super) fn flush_console(lua: &Lua) {
+    use std::io::Write as _;
+    if let Some(held) = lua.app_data_ref::<Rc<HeldConsole>>() {
+        drop(held.out.borrow_mut().flush());
+        drop(held.err.borrow_mut().flush());
+    }
+}
+
 /// A suite's own output, masked (docs/design/gate-signals.md#console-is-redacted): `print`, `io.write`, and the
-/// `io.stdout` and `io.stderr` handles write through [`crate::console`], each call's text masked before it is
-/// written. `print` keeps Lua's shape: its arguments through `tostring`, joined by tabs, then a newline.
+/// `io.stdout` and `io.stderr` handles write through [`HeldConsole`]: each line masked whole, a partial line held
+/// across calls until its newline. `print` keeps Lua's shape: its arguments through `tostring`, joined by tabs, then a newline.
 ///
 /// Under a machine report (`to_stderr`, `RunConfig::print_to_stderr`), what would go to stdout goes to stderr
 /// instead (E, 2026-11-19): stdout is the report's alone. Under `--format json` it is one JSON event per line,
@@ -877,24 +895,31 @@ fn install_injection(lua: &Lua, config: &RunConfig) -> mlua::Result<()> {
 /// A child a suite spawns never inherits stdout (shell pipes it), and one that would is refused by name
 /// (D m/19762): os.execute, and io.popen in a write mode (its "r" mode pipes the child's stdout to the suite).
 ///
-/// The handles are stand-ins, not files: they `write`, `flush`, `setvbuf` and `close` (a no-op), and
-/// `io.output()` stays Lua's own, which only `io.write` reaches here.
+/// The handles are stand-ins, not files: they `write`, `flush`, `setvbuf` and `close` (a no-op). `io.output()`
+/// hands back the masked handle in use; a file it is given by name or handle is Lua's own.
 fn install_masked_output(lua: &Lua, to_stderr: bool) -> mlua::Result<()> {
+    let held = Rc::new(HeldConsole {
+        out: RefCell::new(crate::console::stdout()),
+        err: RefCell::new(crate::console::stderr()),
+    });
+    lua.set_app_data(held.clone());
     let write = lua.create_function(move |_, (to_err, text): (bool, mlua::String)| {
         use std::io::Write as _;
         let text = text.to_string_lossy();
-        // A fresh writer per call: each call's text is masked whole, and written before this returns.
+        // Whole lines are masked and written now; a partial line waits in the stream's writer. A write's
+        // error is dropped on purpose: a suite printing into a closed pipe is silent, and prova's own
+        // output, which writes next through `outln!`, panics for exit 141 as `println!` does.
         if to_err || to_stderr {
-            drop(crate::console::stderr().write_all(text.as_bytes()));
+            drop(held.err.borrow_mut().write_all(text.as_bytes()));
         } else {
-            drop(crate::console::stdout().write_all(text.as_bytes()));
+            drop(held.out.borrow_mut().write_all(text.as_bytes()));
         }
         Ok(())
     })?;
     let chunk: mlua::Function = lua
         .load(
             r##"local write, to_stderr = ...
-local real_stderr = io.stderr
+local real_output, real_close = io.output, io.close
 local function joined(sep, ...)
   local n, parts = select("#", ...), {}
   for i = 1, n do parts[i] = tostring((select(i, ...))) end
@@ -902,14 +927,17 @@ local function joined(sep, ...)
 end
 local function handle(to_err, name)
   local h = {}
+  -- One call is one write: its arguments are checked, then joined.
   function h:write(...)
+    local parts = {}
     for i = 1, select("#", ...) do
       local v = select(i, ...)
       if type(v) ~= "string" and type(v) ~= "number" then
         error("bad argument #" .. i .. " to 'write' (string expected, got " .. type(v) .. ")", 2)
       end
-      write(to_err, tostring(v))
+      parts[i] = tostring(v)
     end
+    write(to_err, table.concat(parts))
     return self
   end
   function h:flush() return self end
@@ -919,12 +947,24 @@ local function handle(to_err, name)
   function h:read() error(name .. " is write-only", 2) end
   return setmetatable(h, { __tostring = function() return "file (" .. name .. ")" end, __name = "FILE*" })
 end
+local stdout, stderr = handle(false, "stdout"), handle(true, "stderr")
 print = function(...) write(false, joined("\t", ...) .. "\n") end
-io.stdout = handle(false, "stdout")
-io.stderr = handle(true, "stderr")
-io.write = function(...) return io.stdout:write(...) end
+io.stdout, io.stderr = stdout, stderr
+-- The default output is a masked handle too: io.output() hands it back, and io.output(io.stdout) or
+-- io.output(io.stderr) choose between them. A file named or opened is not the console, so it is Lua's.
+local current = to_stderr and stderr or stdout
+io.output = function(f)
+  if f == nil then return current end
+  if f == stdout or f == stderr then current = f else current = real_output(f) end
+  return current
+end
+io.write = function(...) return current:write(...) end
+io.close = function(f)
+  f = f or current
+  if f == stdout or f == stderr then return true end
+  return real_close(f)
+end
 if to_stderr then
-  io.output(real_stderr)
   local refuse = "under --format json or tap a child would write into the report: use prova's shell module (shell.run)"
   os.execute = function() error("os.execute: " .. refuse, 2) end
   local popen = io.popen
