@@ -167,6 +167,34 @@ prova.fixture("store", Scope.Suite, function(ctx) print("XCUT-BUILT") return { r
   t:expect(count(r.stdout, "XCUT%-BUILT"), "one instance across both paths"):equals(1)
 end)
 
+prova.test("a file an explicit suite claims under a proofs directory runs once, in that suite",
+  { covers = "docs/design/suites.md#manifest-suites-explicit" }, function(t)
+  local root = t:use(scratch)()
+  fs.mkdir(root .. "/proofs/install")
+  fs.mkdir(root .. "/proofs/node")
+  fs.write(root .. "/prova.toml", [[
+[run]
+proofs = ["proofs"]
+
+[suites.instance]
+paths = ["proofs/install", "proofs/node"]
+setup = "proofs/instance.suite.lua"
+]])
+  fs.write(root .. "/proofs/instance.suite.lua", [[
+prova.fixture("instance", Scope.Suite, function(ctx) print("INSTANCE-BUILT") return { id = "i-1" } end)
+]])
+  fs.write(root .. "/proofs/install/a_test.lua",
+    'prova.test("install uses it", function(t) print("RAN-INSTALL") t:expect(t:use("instance").id):equals("i-1") end)\n')
+  fs.write(root .. "/proofs/node/b_test.lua",
+    'prova.test("node uses it", function(t) print("RAN-NODE") t:expect(t:use("instance").id):equals("i-1") end)\n')
+
+  local r = run(root)
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(count(r.stdout, "RAN%-INSTALL"), "install's test runs once"):equals(1)
+  t:expect(count(r.stdout, "RAN%-NODE"), "node's test runs once"):equals(1)
+  t:expect(count(r.stdout, "INSTANCE%-BUILT"), "one instance for both"):equals(1)
+end)
+
 -- ── an unmet suite requirement cascades ──────────────────────────────────────────────────────
 
 prova.test("a suite requiring an unmet capability skips every one of its files",

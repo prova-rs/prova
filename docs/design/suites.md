@@ -65,6 +65,9 @@ behaviour exactly — files parallelize, and within a one-file suite `Scope.Suit
    paths = ["services/grpc"]
    setup = "services/grpc/suite.lua"   # optional; where the suite's Scope.Suite fixtures + config live
    ```
+   A file an explicit suite claims runs there and only there. When its path also lies under a
+   `[run] proofs` directory, discovery leaves it out, rather than running it a second time as a
+   singleton or in its directory's `suite.lua`, without the suite's setup.
 
 3. **Implicit singletons.** Everything else — each ungrouped `*_test.lua` is a one-file suite.
 

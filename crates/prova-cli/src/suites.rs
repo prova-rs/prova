@@ -342,6 +342,11 @@ pub(crate) fn collect_suites(
             suites.push(Suite { name: name.clone(), setup: decl.setup.as_ref().map(|s| base_dir.join(s)), files });
         }
     }
+    // A file an explicit suite claims runs there and only there: discovery below would otherwise
+    // find it again, as a singleton or in its directory's `suite.lua`, without the suite's setup.
+    let claimed: std::collections::BTreeSet<PathBuf> =
+        suites.iter().flat_map(|s| s.files.iter()).map(|f| same_file_key(f)).collect();
+    let declared_count = suites.len();
     if patterns {
         // Manifest `[run] proofs`: each entry is a directory-NAME pattern found anywhere below the
         // package root.
@@ -380,7 +385,19 @@ pub(crate) fn collect_suites(
             });
         }
     }
+    let mut discovered = suites.split_off(declared_count);
+    discovered.retain_mut(|suite| {
+        suite.files.retain(|f| !claimed.contains(&same_file_key(f)));
+        !suite.files.is_empty()
+    });
+    suites.extend(discovered);
     Ok(suites)
+}
+
+/// One key per file however its path was spelled (`./`, `..`, a symlinked parent), so a file an
+/// explicit suite claims is recognized when discovery reaches it by another route.
+fn same_file_key(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// This binary's own path, for `RunConfig::with_prova_bin` — surfaced to authors as `prova.bin`.
@@ -933,6 +950,41 @@ mod tests {
         let hint = stray_proof_hint(&root, &["proofs".to_string()]).unwrap();
         assert!(hint.contains("src/checks/api_test.lua"), "the stray is named: {hint}");
         assert!(hint.contains("`proofs/`"), "the first pattern is offered as the fix");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A file an explicit suite claims runs once, in that suite: discovery under `[run] proofs`
+    /// leaves it out, and a directory left with no unclaimed files contributes no empty suite.
+    #[test]
+    fn a_file_an_explicit_suite_claims_is_not_discovered_again() {
+        let root = tempdir("claimed");
+        touch(&root.join("proofs/install/a_test.lua"));
+        touch(&root.join("proofs/node/b_test.lua"));
+        touch(&root.join("proofs/node/suite.lua"));
+        touch(&root.join("proofs/ec2/c_test.lua"));
+        let mut declared = BTreeMap::new();
+        declared.insert(
+            "instance".to_string(),
+            SuiteDecl { paths: vec!["proofs/install".into(), "./proofs/node".into()], setup: None },
+        );
+
+        let suites = collect_suites(&root, &declared, &["proofs".to_string()], true).unwrap();
+        let mut seen: Vec<(String, String)> = Vec::new();
+        for suite in &suites {
+            for f in &suite.files {
+                seen.push((suite.name.clone(), f.display().to_string()));
+            }
+        }
+        seen.sort();
+        assert_eq!(seen.len(), 3, "each file once: {seen:?}");
+        assert!(seen.iter().any(|(s, f)| s == "instance" && f.ends_with("install/a_test.lua")));
+        assert!(seen.iter().any(|(s, f)| s == "instance" && f.ends_with("node/b_test.lua")));
+        assert!(
+            seen.iter().any(|(s, f)| s != "instance" && f.ends_with("ec2/c_test.lua")),
+            "unclaimed files still discovered"
+        );
+        assert!(suites.iter().all(|s| !s.files.is_empty()), "no empty suite left behind");
 
         let _ = std::fs::remove_dir_all(&root);
     }
