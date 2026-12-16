@@ -33,10 +33,16 @@ still resumes. A token-shaped value is masked even there.
 | The console: every report format, prova's own narration, and a suite's `print`, `io.write`, `io.stdout` and `io.stderr` | after 0.30.32 |
 
 **The console** is masked line by line, since in CI it is the job log. One line passes whole: an
-`::add-mask::<value>` command, so the runner registers the secret, not its mask. Not masked: what
-goes through `io.output()`'s own file handle, a secret split across two separate writes, and the
-live output of a child prova runs for itself (the project's build, cargo); a proof's own commands
-run through `shell.run`, which pipes them.
+`::add-mask::<value>` command, so the runner registers the secret, not its mask.
+
+Masking is per write. One `print`, or one `io.write` or `:write` call with all its arguments, is
+masked whole, so `io.write(header, ".", payload, ".", sig)` is masked. A secret split across two
+calls is not: two `io.write` calls, or a loop writing it a chunk at a time, are masked one piece at
+a time, and neither piece looks like a secret. Write a secret in one call, or not at all.
+
+Also not masked: what goes through `io.output()`'s own file handle, and the live output of a child
+prova runs for itself (the project's build, cargo); a proof's own commands run through `shell.run`,
+which pipes them.
 
 ## What a package must still do itself
 

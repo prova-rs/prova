@@ -68,6 +68,33 @@ prova.test("under --format json the stream is masked, and every line still parse
   t:expect(rest, "a suite's print, moved to stderr"):contains("print\t[redacted:DEPLOY_TOKEN]")
 end)
 
+prova.test("a write is masked whole: a token split across one write's arguments is masked", {
+  covers = "docs/design/gate-signals.md#console-is-redacted",
+}, function(t)
+  local root = t:tempdir()
+  fs.mkdir(root .. "/proofs")
+  fs.write(root .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(root .. "/proofs/a_test.lua", [[
+local h, p, s = "eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NSJ9", "c2lnbmF0dXJlX3ZhbHVl"
+prova.test("splits", function(t)
+  io.write("io.write ", h, ".", p, ".", s, "\n")
+  io.stdout:write("stdout ", h, ".", p, ".", s, "\n")
+  io.stderr:write("stderr ", h, ".", p, ".", s, "\n")
+  local tok = os.getenv("DEPLOY_TOKEN")
+  io.write("byname ", tok:sub(1, 6), tok:sub(7), "\n")
+end)
+]])
+  local r = shell.run({ prova.bin }, { cwd = root, timeout = "120s", env = ENV })
+  t:expect(r.code, r.stdout .. r.stderr):equals(0)
+  local both = r.stdout .. r.stderr
+  t:expect(both, "no claims"):never():contains("eyJzdWIiOiIxMjM0NSJ9")
+  t:expect(both, "no secret by name"):never():contains(SECRET)
+  for _, said in ipairs({ "io.write [redacted:jwt]", "stdout [redacted:jwt]", "stderr [redacted:jwt]",
+    "byname [redacted:DEPLOY_TOKEN]" }) do
+    t:expect(both, said):contains(said)
+  end
+end)
+
 prova.test("clippy refuses each raw way to the terminal, so a new one can't creep back", {
   switch = "quality",
   locks = { prova.writes("cargo") },

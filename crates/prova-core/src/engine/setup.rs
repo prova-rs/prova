@@ -902,14 +902,18 @@ local function joined(sep, ...)
 end
 local function handle(to_err, name)
   local h = {}
+  -- One write call is masked whole: its arguments are joined first, so a token passed in pieces
+  -- (header, ".", payload) is matched as one string.
   function h:write(...)
+    local parts = {}
     for i = 1, select("#", ...) do
       local v = select(i, ...)
       if type(v) ~= "string" and type(v) ~= "number" then
         error("bad argument #" .. i .. " to 'write' (string expected, got " .. type(v) .. ")", 2)
       end
-      write(to_err, tostring(v))
+      parts[i] = tostring(v)
     end
+    write(to_err, table.concat(parts))
     return self
   end
   function h:flush() return self end

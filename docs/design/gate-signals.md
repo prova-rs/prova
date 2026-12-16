@@ -81,7 +81,9 @@ the terminal through `prova_core::console` (`outln!`, `errln!`, `Masked`). Each 
 the release tool, the relay's byte channel, and `console::passthrough()`, a child prova runs for
 itself (the project's build, cargo listing tests, a stdio double's own server) whose output goes to
 the terminal as it is. A proof's own command never does: `shell.run` pipes it. What stays outside the
-masking: `io.output()`'s own file handle, and a secret split across two separate writes of a suite.
+masking: `io.output()`'s own file handle, and a secret split across two separate writes. Masking is per
+write: one `print`, or one `:write` call with all its arguments joined, is masked whole; prova's own
+`out!` and `err!` are one write each.
 
 <!-- claim: masking-is-taught recorded=2026-12-15 -->
 `prova learn secrets` says what is masked, in which outputs, since which prova version, what is not
