@@ -1783,6 +1783,19 @@ not be seen. `start` now streams that log back to its own stderr as it arrives, 
 endpoints block so the block is still printed once, on **stdout**, where a caller piping
 `prova start` has always found it. The two verbs now differ in their last line and nothing else.
 
+<!-- claim: down-shows-what-teardown-says -->
+**`prova down` is `start`'s inverse, and just as audible.**
+- **Relays the teardown.** `down` signals the holder, names its log, and relays everything the
+  holder writes from that moment until it exits: the commands its teardown runs, their warnings,
+  its errors. A teardown that waits on a cloud is otherwise most of a minute of silence, and one
+  that warns or fails says nothing.
+- **Reports only a clean teardown as clean.** `down` says `torn down` and exits 0 only when the
+  holder reports a clean teardown. A teardown failure is the holder's outcome too: `prova up` no
+  longer prints `torn down.` after one, and exits non-zero.
+- **Never forgets a live holder.** `down` doesn't drop the run-state record of a holder that's
+  still alive. Past its budget, or on Ctrl-C, it stops following and says where the holder and its
+  log are, so the record keeps tracking a teardown that is still running.
+
 <!-- claim: interrupt-leaves-nothing-behind -->
 **An interrupted inhabited verb takes its environment with it.**
 Ctrl-C on `prova start` used to kill only the supervisor. Its child is deliberately in its own
