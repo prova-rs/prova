@@ -308,7 +308,7 @@ jobs:
           cd "$(mktemp -d)"
           "$bin" learn --llms > llms.txt
           "$bin" learn --llms-full > llms-full.txt
-          gh release upload "${VERSION}" llms.txt llms-full.txt --repo "${GITHUB_REPOSITORY}"
+          gh release upload "${VERSION}" llms.txt llms-full.txt --clobber --repo "${GITHUB_REPOSITORY}"
 
       # Windows specific steps
       - name: Create Windows Installer

@@ -4,15 +4,16 @@
 
 local COVERS = "docs/design/agent-ergonomics.md#llms-txt-is-the-shipped-surface"
 
---- `prova <args>` from a fresh, empty directory with a fresh config and cache: no project, no user
---- registries, nothing of this machine's.
+--- `prova <args>` from a fresh, empty directory with its own HOME, config and cache: no project, no
+--- user registries, nothing of this machine's. Two calls differ in all four, so a page that read any of
+--- them would differ too.
 local function from_nowhere(t, args)
   local dir = t:tempdir()
   local argv = { prova.bin }
   for _, a in ipairs(args) do argv[#argv + 1] = a end
   local r = shell.run(argv, {
     cwd = dir, timeout = "60s",
-    env = { XDG_CONFIG_HOME = dir .. "/.config", XDG_CACHE_HOME = dir .. "/.cache", NO_COLOR = "1" },
+    env = { HOME = dir, XDG_CONFIG_HOME = dir .. "/.config", XDG_CACHE_HOME = dir .. "/.cache", NO_COLOR = "1" },
   })
   t:expect(r.code, "prova " .. table.concat(args, " ") .. ":\n" .. r.stderr):equals(0)
   return r.stdout, dir
@@ -77,5 +78,5 @@ prova.test("each release attaches both files, made by the binary it ships", {
   local workflow = fs.read(prova.root .. "/.github/workflows/release.yml")
   t:expect(workflow, "the release build renders the full file"):contains("learn --llms-full > llms-full.txt")
   t:expect(workflow, "…and the index"):contains("learn --llms > llms.txt")
-  t:expect(workflow, "…and uploads them"):contains("llms.txt llms-full.txt")
+  t:expect(workflow, "…and uploads them, replacing a rerun's"):contains("llms.txt llms-full.txt --clobber")
 end)
