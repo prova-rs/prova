@@ -135,3 +135,25 @@ prova.test("init --offline renders from the cached index and never reaches for t
   t:expect(r.code, "offline over the cached index:\n" .. r.stdout):equals(0)
   t:expect(landed, "the cached entry, not the moved one"):equals("acme")
 end)
+
+prova.test("a render whose index check fails uses the cached index and says so; -U errs", {
+  covers = "docs/design/registry.md#update-flag-means-cached-assets",
+  proves = "init checks the index on every render, and an index is pinned to no tag or rev, so a failed check (off the network, or a gate refusing the transport) would fail every render that has the index cached: it falls back to the cache, said once, unless -U named the remote",
+  requires = { "git" },
+}, function(t)
+  local reg = git_registry(t)
+  reg.publish("acme")
+  local r, landed = reg.init()
+  t:expect(landed, "online, the index is cached:\n" .. r.stdout):equals("acme")
+
+  reg.publish("rival")
+  reg.unreachable()
+  r, landed = reg.init()
+  t:expect(r.code, "a failed check over a cached index:\n" .. r.stdout):equals(0)
+  t:expect(landed, "the cached entry, not the moved one"):equals("acme")
+  t:expect(r.stdout, "the fallback is said"):contains("freshness check failed")
+  t:expect(r.stdout, "…and said once"):never():matches("freshness check failed.*freshness check failed")
+
+  r, landed = reg.init("-U")
+  t:expect(r.code ~= 0 and landed == nil, "-U asked for the remote by name:\n" .. r.stdout):is_true()
+end)

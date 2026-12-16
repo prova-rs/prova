@@ -120,8 +120,28 @@ fn registry_dir(
             rev: None,
             entry: None,
         };
-        let (dir, lease) = crate::packages::fetch_git(&reg.source, &detail, layout, git_opts)
-            .map_err(|e| format!("registry {}: {e}", reg.name))?;
+        let (dir, lease) = match crate::packages::fetch_git(&reg.source, &detail, layout, git_opts) {
+            Ok(found) => found,
+            // Stale if the check errs: an index is pinned to no tag or rev, so fetch_git's own fallback never
+            // applies to it, and `prova init` checks it on every render. When that check fails (off the
+            // network, or a gate that refuses the transport), the cached index is used, said once: an index is
+            // data naming releases, so the cost is an older release, not code a gate would judge. Uncached
+            // stays the error, and so does -U, which asked for the remote by name.
+            Err(online) if !git_opts.offline && !git_opts.force => {
+                let cached = GitFetchOptions { offline: true, force: false, ..git_opts.clone() };
+                match crate::packages::fetch_git(&reg.source, &detail, layout, &cached) {
+                    Ok(found) => {
+                        eprintln!(
+                            "prova: warning: registry {}: its freshness check failed ({online}); using the cached index",
+                            reg.name
+                        );
+                        found
+                    }
+                    Err(_) => return Err(format!("registry {}: {online}", reg.name)),
+                }
+            }
+            Err(e) => return Err(format!("registry {}: {e}", reg.name)),
+        };
         return Ok((dir, Some(lease)));
     }
     let dir = PathBuf::from(&reg.source);

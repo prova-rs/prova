@@ -327,7 +327,9 @@ index and distrusts the archetype checkout, re-probing its source (archetect
 on every door: on `prova init` both the index and the archetype come from the cache, and nothing
 reaches the network. A render is rare and by hand, so `prova init` doesn't trust the index's
 `[updates] interval`: it checks the remote every time (one `ls-remote`), and a release registered
-since the last render renders now, with no flag. The [runner] provision force-rebuild moved OFF -U to its own spelling
+since the last render renders now, with no flag. When that check fails (off the network, or a
+gate refusing the transport) and the index is cached, the cached index is used and the failure said
+once; it stays an error with nothing cached, or under -U, which asked for the remote by name. The [runner] provision force-rebuild moved OFF -U to its own spelling
 (manifest.md#provision-refresh-respelling): a provision is a build product of the working tree,
 not a cached remote asset, and the flag that means "distrust your caches" never also means
 "rebuild my subject".
