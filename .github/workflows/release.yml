@@ -293,6 +293,22 @@ jobs:
         run: |
           gh release upload "${VERSION}" "${ARCHIVE}" "${ARCHIVE_SUM}"
 
+      # An agent without prova's MCP reads this release's surface from llms.txt
+      # (docs/design/agent-ergonomics.md#llms-txt-is-the-shipped-surface). The binary just built renders both
+      # files from an empty directory, so they are this release's own and name nothing of the runner.
+      - name: Upload llms.txt
+        if: matrix.platform == 'linux' && matrix.arch == 'x86_64'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$PWD/$BINARY_PATH"
+          cd "$(mktemp -d)"
+          "$bin" learn --llms > llms.txt
+          "$bin" learn --llms-full > llms-full.txt
+          gh release upload "${VERSION}" llms.txt llms-full.txt --repo "${GITHUB_REPOSITORY}"
+
       # Windows specific steps
       - name: Create Windows Installer
         if: matrix.platform == 'windows'

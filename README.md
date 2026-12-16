@@ -64,6 +64,12 @@ tool — one source, so what your editor shows, what your agent sees, and what r
 drift apart. This is the fastest path to success with prova: scaffold, ask the binary, write
 the first proof, and let your agent drive the red→green loop through MCP.
 
+An agent without prova installed (a chat assistant, a review bot) can read the same surface from
+[`llms.txt`](https://github.com/prova-rs/prova/releases/latest/download/llms.txt) and
+[`llms-full.txt`](https://github.com/prova-rs/prova/releases/latest/download/llms-full.txt): the skill,
+every topic and the Lua API in one file, attached to each release by the build that made it
+(`prova learn --llms-full` prints the same).
+
 ## Why it exists
 
 The existing language-agnostic testers are either **single-domain** (Hurl → HTTP, Bats →

@@ -450,6 +450,11 @@ pub struct RenderEnv {
 }
 
 impl RenderEnv {
+    /// Outside any project: what `learn` says to an agent with no package, wherever it runs.
+    pub fn nowhere() -> RenderEnv {
+        RenderEnv { package: None, problem: None }
+    }
+
     /// Resolve from a starting directory by walking up, exactly like a run would.
     pub fn at(start: &Path) -> RenderEnv {
         let found = match home::find(start) {
@@ -963,7 +968,7 @@ pub fn render(topic: Topic, env: &RenderEnv, transport: Transport) -> String {
 /// one place an MCP agent reads what its connection's one-paragraph `instructions` summarize
 /// (docs/design/mcp-mode.md#instructions-one-paragraph).
 pub const SKILL_KEY: &str = "skill";
-const SKILL_HOOK: &str = "the whole agent skill, the entry document these topics deepen";
+pub const SKILL_HOOK: &str = "the whole agent skill, the entry document these topics deepen";
 
 /// Whether `prova learn <name>` answers with a page (a topic, an alias, or the skill) — the
 /// question `every_verb_resolves_in_learn` asks of every verb.
@@ -1037,7 +1042,21 @@ pub fn run(args: Vec<String>) -> ExitCode {
         match arg.as_str() {
             "-h" | "--help" => {
                 let env = RenderEnv::at(Path::new("."));
-                prova_core::outln!("usage: prova learn [<topic>]\n\n{}", listing(&env, Transport::Cli));
+                prova_core::outln!(
+                    "usage: prova learn [<topic>]\n       prova learn --llms | --llms-full\n\n\
+                     --llms prints an llms.txt index, and --llms-full the whole surface in one file (the skill,\n\
+                     every topic outside a project, and the Lua API stubs), for an agent with no prova MCP.\n\
+                     Each release attaches both.\n\n{}",
+                    listing(&env, Transport::Cli)
+                );
+                return ExitCode::SUCCESS;
+            }
+            "--llms" => {
+                prova_core::outln!("{}", crate::llms::index(crate::PROVA_VERSION));
+                return ExitCode::SUCCESS;
+            }
+            "--llms-full" => {
+                prova_core::outln!("{}", crate::llms::full(crate::PROVA_VERSION));
                 return ExitCode::SUCCESS;
             }
             other if !other.starts_with('-') && topic_arg.is_none() => {

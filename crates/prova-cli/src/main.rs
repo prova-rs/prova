@@ -40,6 +40,7 @@ mod init;
 mod interrupt;
 mod journal;
 mod learn;
+mod llms;
 mod manifest;
 mod mcp;
 mod packages;
