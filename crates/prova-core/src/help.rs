@@ -33,6 +33,61 @@ pub const CORE_STUBS: &[(&str, &str)] = &[
     ("github.lua", include_str!("../../../library/github.lua")),
 ];
 
+/// The first release each API shipped in, keyed as introspect names it (`library/since.toml`).
+pub const SINCE_TABLE: &str = include_str!("../../../library/since.toml");
+
+/// When an API shipped. `exact` is the first release that had it; otherwise it is the first whose stubs
+/// carried it, an upper bound (before 0.30.13 nothing held the stubs to the runtime, and methods and
+/// classes never were). `version` is `next` for an API added since the last release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Since {
+    pub version: String,
+    pub exact: bool,
+}
+
+impl std::fmt::Display for Since {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let grade = if self.exact { "" } else { "stubbed " };
+        match self.version.as_str() {
+            "next" => write!(f, "{grade}since the next release"),
+            v => write!(f, "{grade}since {v}"),
+        }
+    }
+}
+
+fn since_table() -> &'static std::collections::BTreeMap<String, Since> {
+    static TABLE: std::sync::OnceLock<std::collections::BTreeMap<String, Since>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let parsed: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> =
+            toml::from_str(SINCE_TABLE).unwrap_or_default();
+        let mut out = std::collections::BTreeMap::new();
+        for (grade, exact) in [("stubbed", false), ("since", true)] {
+            for (name, version) in parsed.get(grade).into_iter().flatten() {
+                out.insert(name.clone(), Since { version: version.clone(), exact });
+            }
+        }
+        out
+    })
+}
+
+/// When `name` (an entry's name, or `<Class>.<field>`) shipped, if the core surface has it.
+pub fn since(name: &str) -> Option<Since> {
+    since_table().get(name.trim_end_matches('?')).cloned()
+}
+
+/// The names the since table must cover: every core entry but an alias (`pkg`, which is its class),
+/// and every field as `<Class>.<field>`.
+pub fn since_keys(entries: &[HelpEntry]) -> std::collections::BTreeSet<String> {
+    let mut keys = std::collections::BTreeSet::new();
+    for e in entries.iter().filter(|e| !e.signature.starts_with(": ")) {
+        keys.insert(e.name.clone());
+        for (field, ..) in &e.fields {
+            keys.insert(format!("{}.{}", e.name, field.trim_end_matches('?')));
+        }
+    }
+    keys
+}
+
 /// One documented thing: a function, a method, or a class (a value shape).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelpEntry {
@@ -187,7 +242,8 @@ pub fn parse_stub_with(src: &str, keep_deprecated: bool) -> Vec<HelpEntry> {
         }
         if let Some(rest) = t.strip_prefix("---@class ") {
             flush_class(&mut class, &mut out);
-            let name = rest.split_whitespace().next().unwrap_or("").to_string();
+            // `---@class prova.RatchetOpts: prova.MeasureOpts` names `prova.RatchetOpts`: the parent is not the name.
+            let name = rest.split_whitespace().next().unwrap_or("").trim_end_matches(':').to_string();
             modules.saw_class(&name);
             class = Some((name, collapse(&prose), Vec::new(), deprecated));
             prose.clear();
@@ -465,5 +521,36 @@ function prova.resource(token) end
         // Filtering is how an agent narrows 100+ entries to the one it needs.
         assert!(!filter(&all, "shell").is_empty());
         assert!(filter(&all, "zzz-no-such-thing").is_empty());
+    }
+
+    /// The since table and the stubs agree both ways: a stub with no row has no floor to teach, and a
+    /// row with no stub (renamed, removed) teaches a floor for nothing.
+    #[test]
+    fn since_rows_match_the_stubs() {
+        let keys = since_keys(&core_entries());
+        let rows: std::collections::BTreeSet<String> = since_table().keys().cloned().collect();
+        assert!(rows.len() > 900, "library/since.toml parses: {} rows", rows.len());
+        let missing: Vec<_> = keys.difference(&rows).collect();
+        let stale: Vec<_> = rows.difference(&keys).collect();
+        assert!(
+            missing.is_empty(),
+            "stub entries with no row in library/since.toml (add each as \"next\"): {missing:?}"
+        );
+        assert!(stale.is_empty(), "library/since.toml rows naming no stub entry (renamed or removed?): {stale:?}");
+    }
+
+    #[test]
+    fn since_says_its_grade() {
+        let run = since("shell.run").expect("shell.run has a row");
+        assert_eq!(run.to_string(), "since 0.1.0");
+        let stdin = since("prova.ShellOpts.stdin?").expect("a field, ? and all");
+        assert_eq!(stdin.to_string(), "stubbed since 0.16.0");
+        assert_eq!(Since { version: "next".into(), exact: true }.to_string(), "since the next release");
+    }
+
+    #[test]
+    fn a_class_with_a_parent_is_named_without_it() {
+        let entries = parse_stub("---@class prova.RatchetOpts: prova.MeasureOpts\n---@field on_regress? string\n");
+        assert_eq!(entries[0].name, "prova.RatchetOpts");
     }
 }

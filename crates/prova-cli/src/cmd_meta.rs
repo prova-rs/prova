@@ -306,6 +306,10 @@ pub(crate) fn introspect_subcommand(args: Vec<String>) -> ExitCode {
         if !e.summary.is_empty() {
             prova_core::outln!("      {}", e.summary);
         }
+        // The floor a package needs to call it: exact, or "stubbed since" when it is an upper bound.
+        if let Some(since) = prova_core::help::since(&e.name) {
+            prova_core::outln!("      {since}");
+        }
     }
     prova_core::outln!();
     match &filter {

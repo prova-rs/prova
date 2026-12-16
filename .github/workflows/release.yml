@@ -5,7 +5,8 @@ name: Release
 #
 # To cut a release, either:
 #   - run the "Prepare Release" workflow (bumps Cargo.toml + pushes the tag), or
-#   - bump the workspace version, commit, then `git tag vX.Y.Z && git push --tags`.
+#   - bump the workspace version, run `scripts/since-release.sh X.Y.Z` (a release build refuses an
+#     unstamped "next" row in library/since.toml), commit, then `git tag vX.Y.Z && git push --tags`.
 #
 # Pre-release tags (e.g. v0.2.0-rc.1) are published as GitHub pre-releases and
 # never marked --latest nor pushed to the main `prova` Homebrew formula.

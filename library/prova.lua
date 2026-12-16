@@ -390,11 +390,12 @@ function GroupBuilder:describe(label, body) end
 prova = {}
 
 --- The API surface, as data — every function, method, and value shape as
---- `{ name, signature, summary }`. `filter` narrows by case-insensitive substring across name and
+--- `{ name, signature, summary, since, since_exact }`: `since` is the first release it shipped in,
+--- and `since_exact` is false when that is only an upper bound. `filter` narrows by case-insensitive substring across name and
 --- summary. Ask this instead of guessing: `prova.help("shell")`, `prova.help("ShellResult")`.
 --- Parsed from these same stubs, so it cannot drift from what your editor completes.
 ---@param filter? string
----@return { name: string, signature: string, summary: string }[]
+---@return { name: string, signature: string, summary: string, since?: string, since_exact?: boolean }[]
 function prova.help(filter) end
 
 ---Declare a fixture: a named factory producing a value, with scoped teardown and dependencies.

@@ -896,7 +896,14 @@ impl ProvaMcpServer {
             };
             let rows: Vec<_> = entries
                 .iter()
-                .map(|e| json!({ "name": e.name, "signature": e.signature, "summary": e.summary }))
+                .map(|e| {
+                    let mut row = json!({ "name": e.name, "signature": e.signature, "summary": e.summary });
+                    if let Some(since) = prova_core::help::since(&e.name) {
+                        row["since"] = json!(since.version);
+                        row["since_exact"] = json!(since.exact);
+                    }
+                    row
+                })
                 .collect();
             let mut answer = json!({ "entries": rows });
             if let Some(note) = note {

@@ -567,6 +567,10 @@ fn install_run_facts(lua: &Lua, prova: &Table, config: &RunConfig) -> mlua::Resu
                 row.set("name", e.name.as_str())?;
                 row.set("signature", e.signature.as_str())?;
                 row.set("summary", e.summary.as_str())?;
+                if let Some(since) = crate::help::since(&e.name) {
+                    row.set("since", since.version.as_str())?;
+                    row.set("since_exact", since.exact)?;
+                }
                 out.set(i + 1, row)?;
             }
             Ok(out)

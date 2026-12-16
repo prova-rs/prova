@@ -121,9 +121,9 @@ jobs:
           git config user.name "${COMMIT_USER}"
           git config user.email "${COMMIT_EMAIL}"
           # Bump on whatever branch this workflow was dispatched from.
-          # cargo-workspaces commits "Release vX.Y.Z", creates a single `vX.Y.Z`
-          # tag, and pushes both the commit and the tag. The pushed tag then
-          # triggers release.yml.
+          # cargo-workspaces commits "Release vX.Y.Z" and creates a single `vX.Y.Z`
+          # tag; the end of this step pushes both. The pushed tag then triggers
+          # release.yml.
           #
           # The commit message must NOT contain [skip ci]: GitHub applies skip
           # markers in the head commit to every push event that references it —
@@ -132,4 +132,17 @@ jobs:
             --allow-branch "${GITHUB_REF_NAME}" \
             -m "Release %v" \
             --no-individual-tags \
+            --no-git-push \
             --force '*'
+          # An API added since the last release has a "next" row in library/since.toml: stamp it with this
+          # version in the release commit itself (the tag moves with the amend), so the release a floor names
+          # is the one that ships it. A release build refuses a "next" row, so one left can't ship.
+          version=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          scripts/since-release.sh "${version}"
+          if ! git diff --quiet -- library/since.toml; then
+            git add library/since.toml
+            git commit --amend --no-edit
+            git tag -f -a "v${version}" -m "Release ${version}"
+          fi
+          # One atomic push: the branch never carries a release commit whose tag didn't land.
+          git push --atomic origin "HEAD:${GITHUB_REF_NAME}" "v${version}"

@@ -29,6 +29,7 @@ fn main() {
     println!("cargo:rustc-env=PROVA_VERSION={}", stamp(&base));
 
     stub_opts();
+    since_stamped();
     #[cfg(feature = "grpc")]
     state_wire();
 }
@@ -55,8 +56,27 @@ fn state_wire() {
         .expect("proto/prova/state/v1/state.proto compiles");
 }
 
+#[path = "src/since_rows.rs"]
+mod since_rows;
 #[path = "src/stub_classes.rs"]
 mod stub_classes;
+
+/// A release build refuses an API whose `library/since.toml` row still reads "next": prepare-release
+/// writes the version it tags into those rows, so one left means the release would teach a floor that
+/// names no release. Each unstamped row is named.
+fn since_stamped() {
+    println!("cargo:rerun-if-changed=../../library/since.toml");
+    if !std::env::var("PROVA_RELEASE").is_ok_and(|v| v == "1") {
+        return;
+    }
+    let table = std::fs::read_to_string("../../library/since.toml").unwrap_or_default();
+    let rows = since_rows::unreleased(&table);
+    assert!(
+        rows.is_empty(),
+        "library/since.toml has rows a release must stamp (prepare-release writes its version over \"next\"): {}",
+        rows.join(", ")
+    );
+}
 
 /// Generate `$OUT_DIR/stub_opts.rs`: one `&[&str]` per `---@class prova.*` in `library/*.lua`,
 /// holding its fields (inherited ones included). The runtime's closed option tables are these

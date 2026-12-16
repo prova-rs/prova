@@ -27,7 +27,7 @@ name = "vm"
 factory = "topologies.vm"
 requires = ["prlctl"]
 [requires]
-prova = ">=0.4"                   # compat-gated against the running prova
+prova = ">=0.30.18"               # compat-gated against the running prova: see "Choosing the floor"
 ```
 
 ## The contract
@@ -53,6 +53,14 @@ prova = ">=0.4"                   # compat-gated against the running prova
   `pkg.dir .. "/fixtures/token.json"`. `prova.root` is the CONSUMER's root, never yours. `pkg` is
   bound only in the package's own chunks (its entry and what it `require`s), on a run and under
   `prova package lint` alike; `plugin` is its deprecated spelling. `prova introspect pkg`.
+
+## Choosing the floor
+
+`[requires] prova` is the oldest prova your package works on: the highest "since" among the APIs
+`init.lua` and its proofs call, options included. `prova introspect <name>` shows each one:
+`since 0.30.18` is the first release that had it; `stubbed since 0.16.0` is the first whose stubs
+carried it, an upper bound, since it may have worked earlier. Set the floor too high and the package
+refuses consumers it would work for; too low and it fails at run time for them instead.
 
 ## Where packages live, nearest first
 
