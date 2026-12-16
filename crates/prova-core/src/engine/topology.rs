@@ -42,9 +42,15 @@ pub fn up(
             () = wait_for_shutdown() => Ok(()),
         };
         // Always tear down whatever got provisioned — a clean signal, a mid-provision failure, or
-        // an interrupt part-way through.
-        teardown_all_and_warn(&state).await;
-        result
+        // an interrupt part-way through. A teardown that failed is the outcome, not a footnote to a
+        // clean hold: resources may still be running.
+        let failed = teardown_all_and_warn(&state).await;
+        match result {
+            Ok(()) if failed > 0 => Err(mlua::Error::RuntimeError(format!(
+                "topology {name:?}: {failed} teardown failure(s) — resources may still be running"
+            ))),
+            other => other,
+        }
     })
 }
 

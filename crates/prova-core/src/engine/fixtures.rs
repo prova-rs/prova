@@ -285,7 +285,10 @@ pub(super) async fn teardown_scope(scope: &Rc<RefCell<ScopeState>>) -> Vec<Strin
 /// They must go somewhere. These are exactly the paths that stop containers, so a swallowed teardown
 /// error is a resource still running after prova said it was done — the operator's machine quietly
 /// accumulating what a green run promised it had reaped.
-pub(super) async fn teardown_all_and_warn(state: &RunState) {
+///
+/// Returns how many teardowns failed, so a caller that reports an outcome (`up`) never calls a
+/// failed teardown clean.
+pub(super) async fn teardown_all_and_warn(state: &RunState) -> usize {
     let mut late = teardown_file_scopes(state).await;
     late.extend(teardown_results("suite", teardown_scope(&state.suite).await, None, None));
     for r in &late {
@@ -294,6 +297,7 @@ pub(super) async fn teardown_all_and_warn(state: &RunState) {
     if !late.is_empty() {
         crate::errln!("prova: {} teardown failure(s) — resources may still be running; check `docker ps`", late.len());
     }
+    late.len()
 }
 
 pub(super) fn teardown_results(

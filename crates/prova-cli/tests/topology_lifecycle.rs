@@ -130,3 +130,64 @@ fn start_returns_only_once_the_log_holds_the_endpoint_block() {
         "the log a reader follows after `start` exits holds the endpoint block: {log:?}"
     );
 }
+
+/// A package whose `[topologies]` entry `name` runs `teardown` (Lua) at scope end.
+fn package_with_teardown(tag: &str, name: &str, teardown: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("prova-topo-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("fixture")).unwrap();
+    std::fs::write(
+        root.join("prova.toml"),
+        format!(
+            "[run]\nproofs = [\".\"]\n[luals]\nmanage = \"never\"\n\
+             [dependencies]\nfixture = {{ path = \"./fixture\" }}\n\
+             [topologies]\n{name} = {{ package = \"fixture\", factory = \"{name}\" }}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(root.join("fixture/prova.toml"), "[package]\nname = \"fixture\"\n").unwrap();
+    std::fs::write(
+        root.join("fixture/init.lua"),
+        format!(
+            "local M = {{}}\nfunction M.{name}(ctx)\n  ctx:defer(function() {teardown} end)\n  \
+             return {{ web = {{ url = \"http://127.0.0.1:18432\" }} }}\nend\nreturn M\n"
+        ),
+    )
+    .unwrap();
+    root
+}
+
+/// `down` is `start`'s inverse: it names the holder's log and relays what the teardown says while
+/// it runs, then reports a clean teardown as `torn down`.
+#[test]
+fn down_relays_the_teardown_and_names_the_log() {
+    let root = package_with_teardown("down-relay", "relayed", "print(\"RELEASING-RELAYED\")");
+    let start = prova(&root, &["start", "relayed"]);
+    assert!(start.status.success(), "start failed: {}", String::from_utf8_lossy(&start.stderr));
+
+    let down = prova(&root, &["down", "relayed"]);
+    let err = String::from_utf8_lossy(&down.stderr);
+    assert!(down.status.success(), "down failed: {err}");
+    assert!(err.contains("following") && err.contains("relayed.log"), "down names the log: {err}");
+    assert!(err.contains("RELEASING-RELAYED"), "the teardown's own output is relayed: {err}");
+    assert!(String::from_utf8_lossy(&down.stdout).contains("torn down relayed."));
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// A teardown that fails is said at the terminal and exits non-zero, instead of `torn down`.
+#[test]
+fn down_reports_a_failed_teardown() {
+    let root = package_with_teardown("down-fail", "broken", "error(\"TEARDOWN-BROKE\")");
+    let start = prova(&root, &["start", "broken"]);
+    assert!(start.status.success(), "start failed: {}", String::from_utf8_lossy(&start.stderr));
+
+    let down = prova(&root, &["down", "broken"]);
+    let err = String::from_utf8_lossy(&down.stderr);
+    assert!(!down.status.success(), "a failed teardown must not exit 0: {err}");
+    assert!(err.contains("TEARDOWN-BROKE"), "the holder's error is relayed: {err}");
+    assert!(err.contains("did not tear down cleanly"), "down says so: {err}");
+    assert!(!String::from_utf8_lossy(&down.stdout).contains("torn down"), "no false all-clear");
+    let ps = prova(&root, &["ps"]);
+    assert!(String::from_utf8_lossy(&ps.stdout).contains("no topologies running"), "the holder exited and its record is gone");
+    std::fs::remove_dir_all(&root).ok();
+}

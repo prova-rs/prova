@@ -729,6 +729,13 @@ impl LogRelay {
         LogRelay { path, pos: 0, ready_marker: format!("\n  {name} — up:").into_bytes(), stopped: false }
     }
 
+    /// A relay that echoes only what the holder writes from now on — `down`'s view of a log that
+    /// already holds the whole bring-up.
+    fn from_end(path: PathBuf, name: &str) -> LogRelay {
+        let pos = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        LogRelay { pos, ..LogRelay::new(path, name) }
+    }
+
     /// Every complete line written since the last read, consuming them. A trailing partial line is
     /// left for next time: it keeps `ready_marker` from being split across two reads, and a
     /// half-written progress line is not worth showing early.
@@ -1042,21 +1049,79 @@ pub(crate) fn down_subcommand(args: Vec<String>) -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    prova_core::errln!("prova: tearing down topology {name:?} (pid {})…", rec.pid);
+    // `down` is `start`'s inverse, so it narrates the same way: everything the holder writes from
+    // the signal on — commands, warnings, errors — is relayed until the holder exits.
+    let log = runstate::log_path(&home, &name);
+    let since = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
+    let mut relay = LogRelay::from_end(log.clone(), &name);
+    interrupt::arm();
+    prova_core::errln!("prova: tearing down topology {name:?} (pid {}) — following {}", rec.pid, log.display());
     runstate::terminate(rec.pid);
-    // The holder runs its teardown, then removes its own record and exits — wait for it to be gone.
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while runstate::is_alive(rec.pid) && Instant::now() < deadline {
+    // The holder runs its teardown, then removes its own record and exits. Each step it runs is
+    // bounded by its own timeout, so this budget only catches a holder that is wedged — and even
+    // then its record stays: the pid is alive, and a live holder nobody tracks is worse than a
+    // stale line in `prova ps`.
+    let deadline = Instant::now() + DOWN_BUDGET;
+    loop {
+        relay.pump();
+        if !runstate::is_alive(rec.pid) {
+            break;
+        }
+        if interrupt::raised() {
+            relay.pump_remaining();
+            prova_core::errln!(
+                "\nprova down: stopped following — {name:?} is still tearing down in the background \
+                 (pid {}); watch {}",
+                rec.pid,
+                log.display()
+            );
+            return ExitCode::from(130);
+        }
+        if Instant::now() >= deadline {
+            relay.pump_remaining();
+            prova_core::errln!(
+                "prova down: {name:?} (pid {}) is still tearing down after {}s; its record stays until \
+                 it exits — watch {}",
+                rec.pid,
+                DOWN_BUDGET.as_secs(),
+                log.display()
+            );
+            return crate::exit::host();
+        }
         std::thread::sleep(Duration::from_millis(200));
     }
-    if runstate::is_alive(rec.pid) {
-        prova_core::errln!("prova down: {name:?} (pid {}) did not exit within 120s", rec.pid);
-        runstate::remove(&home, &name);
-        return crate::exit::host();
-    }
+    relay.pump_remaining();
     runstate::remove(&home, &name);
-    prova_core::outln!("torn down {name}.");
-    ExitCode::SUCCESS
+    if clean_teardown(&log, since) != Some(false) {
+        prova_core::outln!("torn down {name}.");
+        ExitCode::SUCCESS
+    } else {
+        prova_core::errln!(
+            "prova down: {name:?} did not tear down cleanly — its own words are above (and in {})",
+            log.display()
+        );
+        crate::exit::host()
+    }
+}
+
+/// How long `down` follows a holder before saying it is still going. Generous on purpose: a
+/// teardown that waits on a cloud (an instance reaching terminated) is bounded by its own timeouts.
+const DOWN_BUDGET: Duration = Duration::from_secs(15 * 60);
+
+/// Whether the holder's log, from `since` on, reports a clean teardown: `prova up` prints its
+/// "torn down." line only when teardown succeeded, and its error otherwise. `None` when the log
+/// holds nothing from the teardown: a holder started attached (`prova up` in a terminal) writes
+/// there instead, and its exit is all `down` can see.
+fn clean_teardown(log: &std::path::Path, since: u64) -> Option<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(log).ok()?;
+    let mut buf = Vec::new();
+    f.seek(SeekFrom::Start(since)).ok()?;
+    f.read_to_end(&mut buf).ok()?;
+    if buf.is_empty() {
+        return None;
+    }
+    Some(find(&buf, b"\n  torn down.").is_some())
 }
 
 /// Parse `<topology> [--fixed] [--profile NAME] [--manifest PATH]` for the `start`/`down` verbs.
