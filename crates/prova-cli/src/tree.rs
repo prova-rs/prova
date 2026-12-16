@@ -140,6 +140,59 @@ pub fn dirty_paths(start: &Path) -> Result<Vec<String>, String> {
     Ok(paths)
 }
 
+/// Every path the branch changes since it left the default branch, the working copy's changes and untracked
+/// files included, by name: what is being written now, however often it was committed on the way (under jj every
+/// snapshot is a commit). The base is the merge-base with the remote's default branch: git's `origin/HEAD`, jj's
+/// `trunk()`. With no such branch the base is the working copy's parent, so only uncommitted changes count. What
+/// prova writes itself never counts. `Err` names the repository and why it can't be read.
+pub fn branch_paths(start: &Path) -> Result<Vec<String>, String> {
+    let vcs = detect(start).ok_or_else(|| format!("{} is not inside a jj or git repository", start.display()))?;
+    let run = |root: &Path, tool: &str, args: &[&str]| -> Result<String, String> {
+        let mut c = Command::new(tool);
+        c.args(args).current_dir(root);
+        crate::bounded::output(&mut c, None, VCS_PATIENCE)
+            .map(|out| String::from_utf8_lossy(&out).into_owned())
+            .map_err(|why| format!("{tool} {} in {}: {why}", args.join(" "), root.display()))
+    };
+    let mut paths: Vec<String> = match &vcs {
+        Vcs::Git(root) => {
+            let base = run(root, "git", &["merge-base", "HEAD", "origin/HEAD"])
+                .ok()
+                .map(|b| b.trim().to_string())
+                .filter(|b| !b.is_empty())
+                .unwrap_or_else(|| "HEAD".into());
+            let mut paths: Vec<String> = run(root, "git", &["diff", "--name-only", &base])
+                .unwrap_or_default()
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect();
+            paths.extend(dirty_paths(root)?);
+            paths
+        }
+        Vcs::Jj(root) => {
+            // trunk() is root() when no remote default branch is known: then the base is @-, as git's HEAD.
+            let fork = "heads(::@- & ::trunk())";
+            let known = run(
+                root,
+                "jj",
+                &["log", "--no-graph", "--color", "never", "-r", "trunk() ~ root()", "-T", "commit_id"],
+            )
+            .is_ok_and(|out| !out.trim().is_empty());
+            let base = if known { fork } else { "@-" };
+            run(root, "jj", &["diff", "--name-only", "--color", "never", "--from", base, "--to", "@"])?
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect()
+        }
+    };
+    paths.retain(|p| !prova_writes(p));
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
+
 /// The commit a run is for (the record's `commit`). On GitHub Actions: the pull request's head on a
 /// `pull_request` or `pull_request_target` event (GITHUB_SHA is the merge commit there), else
 /// `GITHUB_SHA`. Elsewhere: the commit a clean working copy sits on, since a dirty one holds bytes no

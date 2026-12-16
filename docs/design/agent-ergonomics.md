@@ -2061,9 +2061,11 @@ first red), and the fold takes the greatest state per test (`new` < `adopted` < 
 final in any order. A narrowed run updates only the leaves it ran.
 
 A test first seen passing is `new`, and owed a red, only while it is being written: the ledger
-already holds seen rows, and its file differs from the committed tree (changed or untracked, read by
-the same `dirty_paths` a plant reads). Every other first sight is `adopted`: a committed test a
-narrowed run had not reached, the first run in a home or a CI checkout (which says how many), or a
+already holds seen rows, and the branch changed its file since it left the default branch
+(`tree::branch_paths`: against the merge-base with git's `origin/HEAD` or jj's `trunk()`, committed or
+not, since under jj every snapshot is a commit; with no default branch known, against the last
+commit). Every other first sight is `adopted`: a test the branch never touched that a narrowed run
+had not reached, the first run in a home or a CI checkout (which says how many), or a
 home with no repository to tell. A suite that predates the ledger is not reported whole, and a
 narrowed first run does not leave the rest of a committed suite owing a red. A falsify run that
 turns an adopted leaf red upgrades it.

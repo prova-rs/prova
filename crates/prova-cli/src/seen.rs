@@ -30,8 +30,8 @@ pub(crate) fn settle(
     plan
 }
 
-/// `ran`, each leaf marked `changed` when its file differs from the committed tree (crate::tree::dirty_paths, the
-/// one reader of that). Asked only when it can matter: the ledger is kept and some leaf passed unseen. No
+/// `ran`, each leaf marked `changed` when the branch changed its file since it left the default branch
+/// (crate::tree::branch_paths, the one reader of that), committed or not. Asked only when it can matter: the ledger is kept and some leaf passed unseen. No
 /// repository, or one that can't be read, marks nothing: a home that can't tell what is being written adopts.
 fn mark_changed(
     home: &crate::home::Home,
@@ -43,7 +43,7 @@ fn mark_changed(
     if prior.is_empty() || !ran.iter().any(unseen) {
         return ran;
     }
-    let (Some(root), Ok(dirty)) = (crate::tree::repo_root(&home.dir), crate::tree::dirty_paths(&home.dir)) else {
+    let (Some(root), Ok(dirty)) = (crate::tree::repo_root(&home.dir), crate::tree::branch_paths(&home.dir)) else {
         return ran;
     };
     let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());

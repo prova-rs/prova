@@ -2,8 +2,9 @@
 --- failed by its own assertion has never shown it can catch a broken system, so it fails a run that is otherwise green,
 --- named in the output, in `last-run.json` (`never_seen_red`) and in the MCP run answer; `--never-seen-red=warn`
 --- (MCP `never_seen_red = "warn"`) names it without failing. A falsify run judges mutants and is never failed by it.
---- A test first seen passing is new only while it is being written: its file differs from the committed tree, on a
---- ledger that already holds seen rows. A committed test a narrowed run had not reached is adopted. Only a leaf's
+--- A test first seen passing is new only while it is being written: the branch changed its file since it left the
+--- default branch (committed or not; with no default branch known, since the last commit), on a ledger that already
+--- holds seen rows. A test the branch never touched, that a narrowed run had not reached, is adopted. Only a leaf's
 --- own assertion counts as red: a runtime
 --- error or a file that fails to load says nothing about what the test asserts. A fresh ledger (a new home, a CI
 --- checkout) adopts what it finds and says how many, so a suite that predates the ledger is not reported whole.
@@ -108,6 +109,56 @@ prova.test("a committed test a narrowed first run never reached is adopted when 
   t:expect(full.code, "a committed test is not being written now\n" .. full.stdout):equals(0)
   t:expect(full.stdout):never():contains("never seen red")
   t:expect(state_of(sb.pkg, "later")):equals("adopted")
+end)
+
+prova.test("a test committed on the branch before its first run is still owed its red", function(t)
+  local sb = t:use(sandbox)
+  local git = function(args) shell.run(args, { cwd = sb.pkg, check = true }) end
+  -- The default branch, as a clone knows it: origin/HEAD at the base commit.
+  git({ "git", "update-ref", "refs/remotes/origin/main", "HEAD" })
+  git({ "git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main" })
+  t:expect(prova_in(sb.pkg).code):equals(0)
+  fs.write(sb.pkg .. "/proofs/branch_test.lua", 'prova.test("branch", function(t) t:expect(3):equals(3) end)\n')
+  git({ "git", "add", "-A" })
+  git({ "git", "-c", "user.email=seen@prova.invalid", "-c", "user.name=seen", "commit", "-qm", "a test" })
+  local r = prova_in(sb.pkg)
+  t:expect(r.code, "committing first is no way round it\n" .. r.stdout):equals(1)
+  t:expect(r.stdout):contains("branch_test › branch")
+  t:expect(r.stdout, "what the default branch holds is not owed"):never():contains("steady_test › steady")
+end)
+
+prova.test("under jj, where every snapshot is a commit, a test the branch adds is owed its red", {
+  requires = { "jj", "git" },
+}, function(t)
+  local root = t:tempdir("jj")
+  local remote, pkg = root .. "/remote.git", root .. "/pkg"
+  local cfg = root .. "/jj.toml"
+  fs.write(cfg, 'user.name = "seen"\nuser.email = "seen@prova.invalid"\n')
+  local env = { JJ_CONFIG = cfg }
+  local sh = function(args, cwd) return shell.run(args, { cwd = cwd or pkg, env = env, check = true }) end
+  sh({ "git", "init", "-q", "--bare", remote }, root)
+  sh({ "jj", "git", "init", pkg }, root)
+  fs.write(pkg .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(pkg .. "/.gitignore", ".prova/\n")
+  fs.write(pkg .. "/proofs/steady_test.lua", 'prova.test("steady", function(t) t:expect(1):equals(1) end)\n')
+  fs.write(pkg .. "/proofs/trunk_test.lua", 'prova.test("trunk", function(t) t:expect(2):equals(2) end)\n')
+  sh({ "jj", "commit", "-m", "base" })
+  sh({ "jj", "git", "remote", "add", "origin", remote })
+  sh({ "jj", "bookmark", "create", "main", "-r", "@-" })
+  -- A new bookmark pushes as is from jj 0.39; an older jj asks for --allow-new.
+  if shell.run({ "jj", "git", "push", "--bookmark", "main" }, { cwd = pkg, env = env }).code ~= 0 then
+    sh({ "jj", "git", "push", "--bookmark", "main", "--allow-new" })
+  end
+  local run = function(...)
+    return shell.run({ prova.bin, ... }, { cwd = pkg, env = { PROVA_VAR_DIR = "", JJ_CONFIG = cfg }, merge_stderr = true })
+  end
+  t:expect(run("-k", "steady").code, "a fresh ledger adopts what a narrowed run reaches"):equals(0)
+  fs.write(pkg .. "/proofs/branch_test.lua", 'prova.test("branch", function(t) t:expect(3):equals(3) end)\n')
+  sh({ "jj", "commit", "-m", "a test" })
+  local r = run()
+  t:expect(r.code, r.stdout):equals(1)
+  t:expect(r.stdout):contains("branch_test › branch")
+  t:expect(r.stdout, "the default branch's test, first reached now, is adopted"):never():contains("trunk_test › trunk")
 end)
 
 prova.test("a test added later is named until its own assertion goes red; a runtime error does not count", function(t)
