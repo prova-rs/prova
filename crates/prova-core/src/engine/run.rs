@@ -517,6 +517,7 @@ pub(super) async fn run_flow(lua: &Lua, steps: &[PlanItem], state: &Rc<RunState>
             continue;
         }
         let step_results = run_one(lua, step, state, Some(flow_scope.clone())).await;
+        super::setup::flush_console(lua);
         if step_results.iter().any(|r| !r.teardown && r.outcome == Outcome::Failed) {
             let failed = step_name(&step.path);
             cascade = Some(format!("skipped: earlier step {failed:?} failed"));
@@ -545,10 +546,13 @@ pub(super) fn step_name(path: &str) -> &str {
 }
 
 pub(super) async fn run_unit(lua: &Lua, unit: &PlanUnit, state: &Rc<RunState>) -> Vec<NodeResult> {
-    match unit {
+    let results = match unit {
         PlanUnit::Test(item) => run_one(lua, item, state, None).await,
         PlanUnit::Flow { steps } => run_flow(lua, steps, state).await,
-    }
+    };
+    // What the unit's rows left on a line without its newline is written with them, not with the next.
+    super::setup::flush_console(lua);
+    results
 }
 
 /// The unit-level outcome used for dependency gating: a unit failed if any of its leaf results
