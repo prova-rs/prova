@@ -12,8 +12,8 @@ on and what it must still do itself.
   `COOKIE`, `PRIVATE`, `DSN`, and the like), when the value is 8 bytes or longer. A shorter value
   would mask ordinary words. The mask names the variable: `[redacted:DEPLOY_TOKEN]`.
 - **Token shapes, whatever their source:** GitHub tokens, AWS access key ids, Slack tokens,
-  Anthropic and `sk-` API keys, Google API keys, JWTs (signed or unsigned), and PEM private key
-  blocks.
+  Anthropic and `sk-` API keys, Google API keys, JWTs (signed or unsigned, with or without the
+  signature's dot, `=`-padded or in standard base64), and PEM private key blocks.
 - **Passwords in connection strings** (`prova ps` only, for now): URL userinfo, `password=` and
   `pwd=` pairs, and Oracle's `user/password@` form.
 
@@ -29,7 +29,7 @@ still resumes. A token-shaped value is masked even there.
 | The flake ledger | 0.30.25 |
 | Attachments (`t:attach`) | 0.30.32 |
 | `prova ps`, including connection-string passwords | after 0.30.32 |
-| Unsigned (`alg: none`) JWTs, in each of the above | after 0.30.32 |
+| Unsigned (`alg: none`) JWTs, and JWTs that are padded, in standard base64, or logged without their signature, in each of the above | after 0.30.32 |
 | The console: every report format, prova's own narration, and a suite's `print`, `io.write`, `io.stdout` and `io.stderr` | after 0.30.32 |
 
 **The console** is masked line by line, since in CI it is the job log. One line passes whole: an
