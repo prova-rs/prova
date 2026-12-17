@@ -60,5 +60,8 @@ proof_dir = "proofs"
 This file is also where a team bakes ITS preferences into `project` — when a human says "use my
 init defaults", this is where those live.
 
+A fresh init ends by naming how an agent picks prova up: `prova skill --install` writes the skill to
+`.claude/skills/prova/SKILL.md`, and `prova mcp` serves the tools over stdio MCP (`prova learn mcp`).
+
 See also: `prova learn archetect` (proving an archetype: render, verify, local mode) · `prova learn quality` (what `rust-project` gives you) · `prova learn project` (what it writes, and where) · `prova learn packages` (adding one
 after) · `prova learn package-authoring` (authoring instead)

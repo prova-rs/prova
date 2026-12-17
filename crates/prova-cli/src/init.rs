@@ -27,6 +27,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+/// What a fresh init tells an agent (or its person): prova teaches itself, by the skill and the MCP server, and the
+/// command that enables each. An agent told both exist picks prova up in a turn.
+const AGENT_HINT: &str = "\
+For an agent: `prova skill --install` writes prova's skill to .claude/skills/prova/SKILL.md, and
+`prova mcp` serves prova's tools over stdio MCP (register it with your agent; `prova learn mcp`).
+Start with `prova learn` for the topics.";
+
 /// The catalog key the interactive picker pre-highlights.
 const DEFAULT_KEY: &str = "project";
 
@@ -332,6 +339,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
         prova_core::outln!("\nprova: rendered {key:?} into the existing package. Run `prova` to execute the suite.");
     } else {
         prova_core::outln!("\nprova: initialized. Run `prova` to execute the suite.");
+        prova_core::outln!("{AGENT_HINT}");
     }
     ExitCode::SUCCESS
 }
