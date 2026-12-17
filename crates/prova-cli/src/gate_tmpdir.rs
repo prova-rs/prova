@@ -66,7 +66,8 @@ fn probe(root: &Path, dir: &Path) -> std::io::Result<()> {
     }
     reap_dead(root);
     let _ = std::fs::remove_dir_all(dir); // a dead run with our pid: its leavings are no one's
-    std::fs::create_dir(dir)?;
+                                          // 0700 whatever the umask: under 0277 a plain create is 0500 and the probe's own write is refused.
+    prova_core::scratch::private_dir(dir)?;
     let file = dir.join(".probe");
     {
         use std::io::Write;

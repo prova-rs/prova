@@ -67,4 +67,9 @@ end)
 ]])
   local r = shell.run({ "sh", "-c", "umask 0277 && exec \"$0\"", prova.bin }, { cwd = dir, merge_stderr = true, check = false })
   t:expect(r.code, r.stdout):equals(0)
+  -- A host that names a gate root makes the run's dir there too, under the same umask.
+  local gate = t:tempdir("gate")
+  local g = shell.run({ "sh", "-c", "umask 0277 && exec \"$0\"", prova.bin },
+    { cwd = dir, merge_stderr = true, check = false, env = { PROVA_GATE_TMPDIR = gate } })
+  t:expect(g.code, "under a gate root:\n" .. g.stdout):equals(0)
 end)

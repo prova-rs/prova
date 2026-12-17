@@ -181,7 +181,7 @@ fn numbered(root: &Path, label: &str) -> std::io::Result<PathBuf> {
 
 /// Create one directory, exactly 0700 on unix; elsewhere the platform's default. The mode is set again
 /// after the create, since the umask narrows a create's mode (0277 would leave 0500, unwritable).
-fn private_dir(dir: &Path) -> std::io::Result<()> {
+pub fn private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
