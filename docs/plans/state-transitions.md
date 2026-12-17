@@ -1,6 +1,6 @@
 # State transitions: proving how a file changes, not only what it ends as
 
-Status: proposed, for review before any code.
+Status: agreed in review (H, L), building. The review's answers are folded in below; "Settled in review" lists them.
 
 ## The gap
 
@@ -17,12 +17,12 @@ proof expects, invariants that hold at every state, and a bound by which it sett
 
 ```lua
 local w = watch.file(t, "/var/lib/node/status.json", {
-  read = function(bytes) return json.decode(bytes).phase end,  -- the state; nil while absent
+  read = function(bytes) return json.decode(bytes).phase end,  -- the state (watch.absent while absent)
   every = "50ms",                                              -- how often it is sampled
 })
 start_the_node()                                               -- drive the system
 w:transitions(t, {
-  expect = { nil, "Pending", "Running", "Ready" },             -- in this order, each seen
+  expect = { watch.absent, "Pending", "Running", "Ready" },    -- in this order, each seen
   invariant = function(state, bytes) return json.decode(bytes).node ~= nil end,
   settles = "Ready", within = "60s",                           -- the end, and its bound
 })
@@ -47,10 +47,11 @@ state, unit-tested without a clock or a file:
 |---|---|---|
 | **settled** | every `expect` state seen, in order; every invariant held; `settles` reached within the bound | green |
 | **out of order** | a state seen before one `expect` puts ahead of it | the two states and the sequence |
-| **unexpected** | a state `expect` does not list (with `strict = true`; off by default, which allows extra states between expected ones) | the state and where it came |
+| **forbidden** | a state `forbid` lists (states `expect` doesn't list are otherwise allowed) | the state and when |
 | **invariant broken** | `invariant` false or raising at any observed state | the state, its bytes and the reason |
 | **not settled** | the bound passed before `settles` | the last state and the sequence so far |
-| **unclear: not observed** | an `expect` state never seen, but a later one was | the gap, and the sampling interval: the system may have skipped it, or passed through it between samples |
+| **did not hold** | with `holds`, the settled state left within it | the state it left for, and when |
+| **not observed** | an `expect` state never seen, but a later one was | the measured gap around it, and how many reads in it answered nothing: the system may have skipped it, or passed through it between samples |
 
 The last is the honest answer polling can give. A missed state is red (the proof asked to see it and
 did not), but it is named as *unclear*, never as "the system skipped it", because sampling cannot tell
@@ -83,8 +84,25 @@ A proof drives a scripted file through `absent → Pending → Running → Ready
 
 Each is seen red against a mutant of the kernel before it lands.
 
-## Open questions for review
+## Settled in review
 
-1. Module name: `watch` (new global) or under `fs` (`fs.watch`) with `watch.source` as the general form?
-2. Default `strict`: off (extra states allowed) or on?
-3. Is "unclear: not observed" red, as proposed, or a distinct outcome a proof can opt to accept?
+- **A `watch` global**, never `fs.watch`: its general form reads ssh and kubectl, so naming it after
+  files names it after its narrowest case. `watch.file` is sugar over `watch.source`.
+- **Absent is `watch.absent`**, a sentinel like `json.null`: a Lua array cannot hold a leading `nil`,
+  so `expect = { watch.absent, "Pending", "Ready" }`.
+- **`strict` is gone.** A state `expect` doesn't list is allowed; a state that must never appear goes
+  in `forbid = { … }` (or `invariant`), which says why it is wrong.
+- **The first sample is taken before `watch.source` returns**, so the state before the change is
+  captured, never raced by the drive that follows.
+- **An unread sample is no state.** A read that raises (a torn write, a decode error) or outlasts its
+  own bound is *unread*: never `absent`, never passed to `invariant`. It widens the gap around it,
+  and a state missed beside it is said as unread, not skipped.
+- **A gap is measured**: "not observed" names the time between the two samples around it, never
+  `every`, since a read over ssh takes longer than the interval.
+- **"Not observed" is red, with no way to accept it.** An accept would become the way to quiet a
+  flaky watch; the fix is a faster sample or a source that keeps its history.
+- **`holds = "5s"`**: once settled, the state is watched that long, and leaving it is its own
+  outcome, *did not hold*.
+
+The outcomes, in the order they are judged: **invariant broken**, **forbidden**, **out of order**,
+**not observed**, **not settled**, **did not hold**, else **settled**.

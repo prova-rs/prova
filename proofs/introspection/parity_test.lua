@@ -19,6 +19,7 @@
 local roots = {
   prova = prova,
   shell = shell,
+  watch = watch,
   fs = fs,
   net = net,
   http = http,

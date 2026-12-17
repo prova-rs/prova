@@ -1018,6 +1018,8 @@ pub(super) fn build_lua(root_name: String, config: &RunConfig) -> mlua::Result<(
         config.report_custody.clone(),
     )?;
 
+    // The run's one clock, for a module that bounds or stamps a wait (`watch`): never a direct read.
+    lua.set_app_data(config.clock().clone());
     // A render module notes a local render into the run's account through this (engine.rs).
     lua.set_app_data(crate::engine::LocalRenders(config.local_render_registry().clone()));
     // Host-provided plugin modules (e.g. `archetect`), installed into every Lua state.
