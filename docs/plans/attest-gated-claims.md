@@ -26,8 +26,11 @@ never run the proof, and has to say so.
 
 1. **A new verdict, GATED.** It applies to a claim whose only missing evidence is proofs this run
    was not allowed to run:
-   - a `requires` that wasn't met (a skip whose reason prova wrote as `requires "<cap>" (…)`);
+   - a `requires` that wasn't met: a skip whose recorded kind is `requires`, naming its capability;
    - a switch that wasn't thrown.
+
+   This is decided by value, never by matching the reason's text. GATED is the one verdict that
+   softens a fail, so rewording a skip reason must never be able to turn a NOT into a GATED.
 
    It names what is missing:
 
@@ -48,10 +51,14 @@ never run the proof, and has to say so.
    setting, no claim property and no `[attest]` table. Whether to accept GATED is the job's
    decision, made where the job is defined.
 
-4. **The record says why a leaf was held back by a switch.** Today a switched-off leaf is only in
-   `deselected`, which a selection also fills. A new field, `switched_off: [path]`, is defaulted and
-   skipped when empty. It is additive, so an older reader skips it. Without it, attest could not
-   tell "not thrown" from "not selected", and would have to guess.
+4. **The record says why a leaf was held back, by value.** Two additive fields, defaulted and
+   skipped when empty, so an older reader skips them:
+   - each `skipped` entry gains `requires: "<cap>"` when an unmet requirement skipped it. The reason
+     text stays as it is, for people to read.
+   - a new `switched_off: [{ path, switch }]`. Today a switched-off leaf is only in `deselected`,
+     which a selection also fills, so attest could not tell "not thrown" from "not selected".
+
+   A record from before these fields has neither, so its skips read as NOT, never GATED.
 
 5. **The joint form agrees.** `attest --record …` computes GATED per covering proof across all its
    records:
@@ -60,6 +67,11 @@ never run the proof, and has to say so.
 
    So a fan-out where one leg has the capability attests the claim, and one where no leg has it
    says GATED.
+
+6. **Owed keeps it visible.** With `--gated=warn` on every leg, a claim could stay GATED forever
+   with nothing saying so. `prova owed` lists each claim that was GATED in the last record
+   (`GATED  docs/spec.md#live  — needs "aws"; no run here has proven it`), so "nobody runs this
+   anywhere" stays on the ledger.
 
 ## What this does not do
 
@@ -74,6 +86,9 @@ never run the proof, and has to say so.
   exits 0 with GATED and the tally.
 - The same claim with a second covering proof that fails: NOT under `--gated=warn`, exit 1.
 - A switch-gated proof: GATED. The same proof deselected by `--node`: NOT.
+- A skip whose reason text reads `requires "x" (…)` but carries no `requires` kind (written by
+  hand, or by an older prova): NOT.
+- `prova owed` after a run where a claim was GATED lists it as GATED.
 - Two records, one with the capability: ATTESTED. Neither with it: GATED.
 - `--gated=fail` behaves as the default does. An unknown value (`--gated=maybe`) is refused with
   exit 78, naming both accepted values.
