@@ -399,11 +399,11 @@ fn add_mode_methods<M: UserDataMethods<Matcher>>(methods: &mut M) {
 fn add_equality_methods<M: UserDataMethods<Matcher>>(methods: &mut M) {
     methods.add_method("equals", |_, this, other: Value| {
         let pass = values_equal(&this.subject, &other);
-        this.record(pass, || format!("expected {}, got {}", display(&other), display(&this.subject)))
+        this.record(pass, || unequal(&other, &this.subject))
     });
     methods.add_method("eq", |_, this, other: Value| {
         let pass = values_equal(&this.subject, &other);
-        this.record(pass, || format!("expected {}, got {}", display(&other), display(&this.subject)))
+        this.record(pass, || unequal(&other, &this.subject))
     });
 
     // Compare the subject against a stored `.snap` file colocated with the test
@@ -819,6 +819,36 @@ pub fn subset_mismatch(shape: &Table, subject: &Table, path: &mut Vec<String>) -
         path.pop();
         if mismatch.is_some() {
             return mismatch;
+        }
+    }
+    None
+}
+
+/// `equals`' failure: two tables name their first difference by path, as `matches` does, rather
+/// than `expected <table>, got <table>`.
+fn unequal(expected: &Value, actual: &Value) -> String {
+    let head = format!("expected {}, got {}", display(expected), display(actual));
+    let (Value::Table(e), Value::Table(a)) = (expected, actual) else { return head };
+    let first = subset_mismatch(e, a, &mut Vec::new()).or_else(|| extra_key(a, e, &mut Vec::new()));
+    match first {
+        Some(at) => format!("{head}: first difference at {at}"),
+        None => head,
+    }
+}
+
+/// The first key `actual` has that `expected` lacks, walking tables both hold.
+fn extra_key(actual: &Table, expected: &Table, path: &mut Vec<String>) -> Option<String> {
+    for pair in actual.clone().pairs::<Value, Value>() {
+        let Ok((key, value)) = pair else { continue };
+        path.push(key_segment(&key));
+        let found = match (expected.get::<Value>(key).unwrap_or(Value::Nil), &value) {
+            (Value::Nil, _) => Some(format!("{}: expected nothing, got {}", path_str(path), display(&value))),
+            (Value::Table(e), Value::Table(a)) => extra_key(a, &e, path),
+            _ => None,
+        };
+        path.pop();
+        if found.is_some() {
+            return found;
         }
     }
     None

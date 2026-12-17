@@ -517,12 +517,40 @@ fn specs_driver(args: &[String], clock: &prova_clock::Clock) -> Option<ExitCode>
         "capture" => Some(capture_subcommand(rest.to_vec())),
         "fetch" => Some(crate::pinned::fetch_subcommand(rest)),
         "backfill" => {
+            if rest.iter().any(|a| a == "--help" || a == "-h") {
+                prova_core::outln!(
+                    "usage: prova specs backfill [<selection>...]\n\n\
+                     Every proof no claim backs: no `covers`, or only addresses in a scheme prova does not\n\
+                     read. Exits 1 while any is listed, a worklist to drive to zero: write the claim in a\n\
+                     [specs] doc, then add `covers = \"doc.md#id\"` to the proof (`prova learn claims`).\n\
+                     With no spec source declared, nothing is owed a claim, and it exits 0 saying so."
+                );
+                return Some(ExitCode::SUCCESS);
+            }
+            if let Some(code) = backfill_without_specs() {
+                return Some(code);
+            }
             let mut full = vec!["--backfill".to_string()];
             full.extend(rest.iter().cloned());
             Some(run(full, clock))
         }
         _ => None,
     }
+}
+
+/// `backfill` in a package that declares no spec source: nothing is owed a claim, as `attest` says
+/// there, so it exits 0 saying so rather than listing every proof as UNBACKED.
+fn backfill_without_specs() -> Option<ExitCode> {
+    let home = resolve_home(None).ok()?;
+    let manifest = crate::read_manifest(&home).ok()?;
+    if manifest.specs.as_ref().is_some_and(|s| !s.source.is_empty()) || !spec_scan_roots(&manifest).is_empty() {
+        return None;
+    }
+    prova_core::outln!(
+        "prova: specs backfill — no spec source declared here (no `[[specs.source]]`), so no proof is owed a \
+         claim; nothing to backfill (`prova learn spec` declares one)"
+    );
+    Some(ExitCode::SUCCESS)
 }
 
 pub(crate) fn specs_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {

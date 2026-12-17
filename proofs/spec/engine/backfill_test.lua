@@ -8,7 +8,8 @@
 local function mkpkg(ctx, body)
   local proj = ctx:tempdir() .. "/pkg"
   fs.mkdir(proj .. "/proofs")
-  fs.write(proj .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.mkdir(proj .. "/docs")
+  fs.write(proj .. "/prova.toml", '[run]\nproofs = ["proofs"]\n\n[[specs.source]]\ntype = "directory"\npath = "docs"\n')
   fs.write(proj .. "/proofs/widget_test.lua", body)
   return proj
 end
@@ -47,7 +48,7 @@ prova.test("bare", function(t) t:expect(1):equals(1) end)
   -- A read-only discovery: no run artifacts, no IDE wiring, and above all no fabricated spec doc.
   t:expect(fs.exists(proj .. "/.luarc.json"), "backfill does not wire the IDE"):equals(false)
   t:expect(fs.exists(proj .. "/.prova/var"), "backfill records no run state"):equals(false)
-  t:expect(fs.exists(proj .. "/docs"), "backfill fabricates no spec doc"):equals(false)
+  t:expect(#fs.glob(proj .. "/docs", "**/*"), "backfill fabricates no spec doc"):equals(0)
 end)
 
 -- A dependency package that declares proofs on the consumer's behalf (a standards package's
@@ -58,7 +59,8 @@ local function mkconsumer(ctx)
   local proj = ctx:tempdir() .. "/consumer"
   fs.mkdir(proj .. "/proofs")
   fs.mkdir(proj .. "/standards")
-  fs.write(proj .. "/prova.toml", '[run]\nproofs = ["proofs"]\n\n[dependencies]\nstandards = "./standards"\n')
+  fs.mkdir(proj .. "/docs")
+  fs.write(proj .. "/prova.toml", '[run]\nproofs = ["proofs"]\n\n[dependencies]\nstandards = "./standards"\n\n[[specs.source]]\ntype = "directory"\npath = "docs"\n')
   fs.write(proj .. "/standards/init.lua", [[
 return {
   check = function()
