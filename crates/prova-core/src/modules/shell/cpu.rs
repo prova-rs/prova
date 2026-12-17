@@ -1,20 +1,25 @@
 //! How much CPU a conduct has done: the idle clock's second half of the evidence.
 
-/// Cumulative CPU consumed by `pid`, in opaque monotonic ticks — units are irrelevant, only
-/// increase matters: the question is "did the child do WORK since the last look", never "how
-/// much". Native readers only (procfs, libproc): shelling out to `ps` would trade a guess about
+/// Cumulative CPU consumed by `pid` and the children it has reaped, in opaque monotonic ticks — units
+/// are irrelevant, only increase matters: the question is "did the child do WORK since the last look",
+/// never "how much". A reaped child's time counts because work done in short-lived children (a shell
+/// loop running `date`, a build running one tool after another) lands there, not in the parent's own
+/// time, and sums over a live process only ever grow. Native readers only (procfs, libproc): shelling out to `ps` would trade a guess about
 /// output cadence for a guess about ps dialects — the same disease, one tool over. `None` — the
 /// process is gone, or a platform with no reader — degrades supervision to bytes-only.
 #[cfg(target_os = "linux")]
 fn child_cpu_ticks(pid: u32) -> Option<u64> {
     // /proc/<pid>/stat, split from the LAST ')' so a comm with spaces or parens cannot shift
-    // the fields: the tokens after it start at state (field 3); utime/stime are fields 14/15.
+    // the fields: the tokens after it start at state (field 3); utime/stime are fields 14/15, and
+    // cutime/cstime (its reaped children's) 16/17.
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let rest = stat.rsplit_once(')')?.1;
     let mut fields = rest.split_whitespace();
     let utime: u64 = fields.nth(11)?.parse().ok()?;
     let stime: u64 = fields.next()?.parse().ok()?;
-    Some(utime.saturating_add(stime))
+    let cutime: u64 = fields.next()?.parse().ok()?;
+    let cstime: u64 = fields.next()?.parse().ok()?;
+    Some(utime.saturating_add(stime).saturating_add(cutime).saturating_add(cstime))
 }
 
 #[cfg(target_os = "macos")]
@@ -32,7 +37,12 @@ fn child_cpu_ticks(pid: u32) -> Option<u64> {
     if rc != 0 {
         return None;
     }
-    Some(info.ri_user_time.saturating_add(info.ri_system_time))
+    Some(
+        info.ri_user_time
+            .saturating_add(info.ri_system_time)
+            .saturating_add(info.ri_child_user_time)
+            .saturating_add(info.ri_child_system_time),
+    )
 }
 
 #[cfg(windows)]
