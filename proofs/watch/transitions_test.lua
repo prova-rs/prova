@@ -103,6 +103,16 @@ prova.test("no settle within the bound is not settled, naming the last state", {
   t:expect(v.message):contains('the last state seen was "Running"')
 end)
 
+prova.test("a read bounded past the whole watch is refused, naming both", { covers = DOC .. "#watch-judges-the-sequence" }, function(t)
+  local path = t:tempdir("w") .. "/status.json"
+  local w = watch.file(t, path, { every = "50ms", timeout = "1500ms", read = function(b) return json.decode(b).phase end })
+  local ok, err = pcall(function() return w:verdict({ expect = ORDER, within = "1s" }) end)
+  t:expect(ok):equals(false)
+  t:expect(tostring(err)):contains("a read's `timeout` (1500ms) is longer than `within` (1000ms)")
+  local fine = watch.file(t, path, { every = "50ms", timeout = "100ms", read = function(b) return json.decode(b).phase end })
+  t:expect(fine:verdict({ expect = { watch.absent }, within = "200ms" }).outcome):equals("settled")
+end)
+
 prova.test("a failed transition reaches the test as red", { covers = DOC .. "#watch-judges-the-sequence" }, function(t)
   local dir = t:tempdir("child")
   fs.write(dir .. "/prova.toml", '[run]\nproofs = ["."]\n')
