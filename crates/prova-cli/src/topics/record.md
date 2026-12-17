@@ -56,7 +56,7 @@ prova: attest docs/design.md#drain-not-preemption
     (requires "placement_broker" ("placement_broker" is unavailable))
 ```
 
-Exit 1 when the obligation is not attested; exit 2 for a usage error — in CI a missing argument is a
+Exit 1 when the obligation is not attested; exit 78 for a usage error — in CI a missing argument is a
 broken pipeline, an unattested claim is a real finding.
 
 **Only an executed, passing proof attests.** Skipped, deselected, absent from the record, failed,

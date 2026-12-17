@@ -402,7 +402,12 @@ fn resolve_claim_address(
     let matches = claims::matching_id(&scanned, &address);
     match matches.len() {
         1 => Ok(matches[0].address.clone()),
-        0 => Ok(address),
+        0 => {
+            prova_core::outln!("prova: attest {address}");
+            prova_core::outln!("  ↳ NOT attested — no claim has the id `{address}`");
+            prova_core::outln!("    (`prova specs --claims` lists every claim, by address)");
+            Err(ExitCode::FAILURE)
+        }
         n => {
             prova_core::outln!("prova: attest {address}");
             prova_core::outln!("  ambiguous — {n} claims match:");

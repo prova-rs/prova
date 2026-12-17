@@ -867,7 +867,7 @@ async fn run_command(cmd: &CommandSpec, o: &RunOpts, progress: &Arc<dyn Progress
             Some(&activity),
         )
         .await
-        .map_err(|e| spawn_failed(cmd, &e))?;
+        .map_err(|e| spawn_failed(cmd, &e, o.cwd.as_deref()))?;
         finished(supervised, cmd, o)?
     } else {
         // Unbounded: the buffered wait, isolated and leased like every conduct, so prova's own
@@ -895,7 +895,7 @@ async fn run_command(cmd: &CommandSpec, o: &RunOpts, progress: &Arc<dyn Progress
                 child.wait_with_output().await
             }
         };
-        run.await.map_err(|e| spawn_failed(cmd, &e))?
+        run.await.map_err(|e| spawn_failed(cmd, &e, o.cwd.as_deref()))?
     };
 
     let mut stdout = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -1332,7 +1332,13 @@ mod horai_session_tests {
 /// `NotFound` earns the extra sentence because it is overwhelmingly one thing: the tool is not
 /// installed, or not on this PATH. Other kinds (a permission bit, a bad interpreter line) are left
 /// to speak for themselves rather than be told they are a PATH problem.
-fn spawn_failed(cmd: &CommandSpec, e: &std::io::Error) -> mlua::Error {
+fn spawn_failed(cmd: &CommandSpec, e: &std::io::Error, cwd: Option<&str>) -> mlua::Error {
+    // The OS says NotFound for a missing working directory too: name it, not the PATH.
+    if let Some(dir) = cwd.filter(|d| !std::path::Path::new(d).is_dir()) {
+        return mlua::Error::RuntimeError(format!(
+            "shell.run could not start `{cmd}`: its cwd `{dir}` is not a directory (does it exist yet?)"
+        ));
+    }
     let hint = if e.kind() == std::io::ErrorKind::NotFound { " — is it installed and on PATH?" } else { "" };
     mlua::Error::RuntimeError(format!("shell.run failed to spawn `{cmd}`: {e}{hint}"))
 }
