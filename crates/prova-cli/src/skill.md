@@ -17,6 +17,8 @@ the same suite run in CI so the bar outlives your context.
 The loop:
 
 1. `prova init` — scaffold `prova.toml` + IDE stubs (skip if the repo has one; find it by walking up).
+   A repo that already has a harness (make targets, scripts, Playwright, Chainsaw) is cut over part
+   by part, both running until they agree: `prova learn cutover` is the interview.
 2. Probe unknowns with `prova eval '<lua>'` — one-shot code in the full environment, no test-file ceremony.
 3. Write the proof in a `*.prova.lua` file (`*_test.lua` also accepted) **in a directory matching the manifest's `[run] proofs`
    patterns** (directory names, `["proofs"]` by default — `prova learn project` names this

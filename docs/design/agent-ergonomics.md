@@ -2076,3 +2076,14 @@ suite owing a red. A falsify run that turns an adopted leaf red upgrades it.
 
 The ledger is never aged. A compaction, if one comes, keeps the greatest seen row per test:
 otherwise a red test reads as never seen again, and a trimmed ledger adopts from empty.
+
+## 23. A harness is cut over, not rewritten
+
+<!-- claim: cutover-interview recorded=2026-12-17 -->
+A repository that already has a harness is moved to prova part by part. `learn cutover` (also `migrate`,
+`brownfield`) is the interview, in five stages: survey what CI runs, as parts; write what each part
+actually asserts as anchored claims, so `prova owed` lists the cutover's work; scaffold beside the
+harness; port each part to a proof that covers its claims and also runs the old part, so one run
+gives both verdicts; retire a part only when its claims attest, deleting it, its CI step and its
+call in the proof together. The skill's loop names it where an agent meets a repo that has tests.
+
