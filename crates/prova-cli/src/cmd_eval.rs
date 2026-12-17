@@ -94,7 +94,8 @@ fn print_eval_help() {
          \x20 prova eval 'local db = require(\"postgres\").container(ctx); return db.url'\n\
          \n\
          --topology NAME probes a held topology (`prova start NAME`): its recorded value is a\n\
-         global named NAME, and the instance is the holder's, never torn down by the eval:\n\
+         global named NAME (a name Lua can't spell, as `_G[\"orders-db\"]`), and the instance is the\n\
+         holder's, never torn down by the eval:\n\
          \x20 prova eval --topology node 'return shell.run({{\"ssh\", node.host, \"cat /etc/node.json\"}}).stdout'\n\
          see `prova learn observe` for turning what you see into claims and proofs."
     );

@@ -12,7 +12,6 @@ end)
 
 prova.test("reads through the stack", function(t)
   local e = t:use(env)                     -- in a test: it's a fixture
-  ...
 end)
 ```
 
@@ -28,7 +27,6 @@ the factory from a package and register it; a test then builds that same factory
 ```toml
 [topologies]
 orders = { package = "kitchen", topology = "orders" }
-vm     = { package = "parallels", topology = "vm", options = { image = "ubuntu-24.04" } }
 ```
 
 ```lua
@@ -72,6 +70,8 @@ should be held on its own; the outer's package lists the inner's in its `[depend
 | MCP `up { name }` → `run`/`eval` `{ topology = name }` → `down { name }` | WARM inside the server — millisecond re-runs while iterating; see `prova learn mcp` |
 | `prova up <git-url>` | stand up a topology a remote repo advertises |
 
+A held environment accumulates state: that's the point. `down` then `up` when isolation matters.
+
 ## In this package
 
 {{topologies}}
@@ -82,7 +82,8 @@ Inside a topology factory (and ONLY there) `ctx.network` is an ambient managed n
 auto-join, aliased by recipe name, each with TWO addresses. `res.url` (127.0.0.1 + mapped port) is
 what the TEST RUNNER dials; `res.network` (`{ url, host, port, alias }`) is what IN-NETWORK
 consumers (a containerized SUT) dial. Wiring a container to a host `url` is the classic mistake:
-inside a container, `127.0.0.1` is that container. Hand the SUT `db.network.url`.
+inside a container, `127.0.0.1` is that container. Hand the SUT `db.network.url`; probe it yourself
+over `app.url`.
 
 See also: `prova learn fixtures` (a topology IS a fixture) · `prova learn doubles` (what it stands
 up) · `prova learn running` (selecting and holding one) · `prova learn capabilities` (what the

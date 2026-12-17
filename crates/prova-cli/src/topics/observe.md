@@ -12,7 +12,8 @@ when it is ready and shows its endpoints.
 ## 2. Probe it
 
 `prova eval --topology node '<lua>'` runs a snippet against the held instance: its recorded value
-is the global `node`, and the eval never tears it down. Over MCP: `eval { topology = "node", code }`.
+is the global `node` (`_G["orders-db"]` for a name Lua can't spell), and the eval never tears it
+down. Over MCP: `eval { topology = "node", code }`.
 
 ```sh
 prova eval --topology node 'return shell.run({ "ssh", node.host, "cat /etc/node/config.json" }).stdout'

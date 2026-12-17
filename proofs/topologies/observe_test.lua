@@ -30,7 +30,8 @@ return M
     '[run]', 'proofs = ["proofs"]', '',
     '[dependencies]', 'svc = "plugins/svc.lua"', '',
     '[topologies]', string.format('node = { package = "svc", factory = "node", options = { dir = %q } }', root .. "/machine"),
-    'slow = { package = "svc", factory = "slow" }', '',
+    'slow = { package = "svc", factory = "slow" }',
+    string.format('orders-db = { package = "svc", factory = "node", options = { dir = %q } }', root .. "/orders"), '',
     '[[specs.source]]', 'type = "directory"', 'path = "docs/design"',
   }, "\n") .. "\n")
 end
@@ -102,6 +103,21 @@ prova.test("eval --topology with nothing held is refused, naming how to hold it"
   t:expect(r.code, "refused, not evaluated against nothing"):never():equals(0)
   t:expect(r.stdout):contains("no held topology by that name is running")
   t:expect(r.stdout, "and how to hold one"):contains("prova start node")
+end)
+
+prova.test("a held name Lua can't spell is reached as _G[name], as eval's help says", {
+  requires = { "unix" },
+  covers = "docs/design/topologies.md#observe-then-prove",
+}, function(t)
+  local root = t:tempdir("hyphen") .. "/pkg"
+  package(root)
+  local started = verb(root, { "start", "orders-db" })
+  t:defer(function() verb(root, { "down", "orders-db" }) end)
+  t:expect(started.code, started.stdout):equals(0)
+  local r = verb(root, { "eval", "--topology", "orders-db", 'return _G["orders-db"].dir' })
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout):contains(root .. "/orders")
+  t:expect(verb(root, { "eval", "--help" }).stdout, "the help teaches the form"):contains('_G["orders-db"]')
 end)
 
 prova.test("eval --topology on a holder still starting is refused, never bound to its empty value", {

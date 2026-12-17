@@ -78,6 +78,10 @@ prova.test("a composed topology held by start: the inner up first and down last,
   t:expect(http.get(value.host.url .. "/who").body, "the inner endpoint, from the held record"):equals("host")
   t:expect(http.get(value.node.url .. "/host").body, "the outer was handed the inner's endpoint"):equals(value.host.url)
 
+  local ps = verb(root, "ps")
+  t:expect(ps.stdout, "ps shows the inner's endpoint"):contains(value.host.url)
+  t:expect(ps.stdout, "and the outer's"):contains(value.node.url)
+
   local down = verb(root, "down", "node")
   t:expect(down.code, down.stdout):equals(0)
   t:expect(lines(log)):equals({ "host up", "node up", "node down", "host down" })
@@ -119,4 +123,6 @@ prova.test("learn topologies teaches the shape", { covers = "docs/design/topolog
   t:expect(r.stdout):contains("## One topology on another")
   t:expect(r.stdout, "the inner factory, on the outer's ctx"):contains('require("ec2").host(ctx, opts)')
   t:expect(r.stdout, "and the order that follows"):contains("so the inner goes down last")
+  t:expect(r.stdout, "a held environment's trade"):contains("A held environment accumulates state")
+  t:expect(r.stdout, "the runner's side of the vantage"):contains("probe it yourself")
 end)
