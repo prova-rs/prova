@@ -29,9 +29,9 @@ A run keeps which tests have ever failed by their own assertion. One that never 
 is otherwise green, named after the summary and in `last-run.json` as `never_seen_red`: see it red
 once (its `falsified_by` under `prova tests falsify`, or red before the change). `--never-seen-red=warn`
 names without failing. A raised error or a file that fails to load is no assertion, so it never
-counts. Only a test the branch adds or changes is owed one, committed or not; what the default branch
-holds, and the first run in a new home or CI checkout, is adopted. Committing a test doesn't
-clear it: only its own red does.
+counts. Only a test the branch adds is owed one, committed or not; what the default branch holds
+(an edited test's siblings too), the first run in a new home, and a run with `CI` set, is adopted.
+Committing a test doesn't clear it: only its own red does.
 
 See also: `prova learn falsify` (declaring and running the no-op mutation) · `prova learn authoring`
 (where proofs are written) · `prova learn pdd` (why green is not evidence)

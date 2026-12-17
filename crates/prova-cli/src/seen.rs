@@ -30,9 +30,11 @@ pub(crate) fn settle(
     plan
 }
 
-/// `ran`, each leaf marked `changed` when the branch changed its file since it left the default branch
-/// (crate::tree::branch_paths, the one reader of that), committed or not. Asked only when it can matter: the ledger is kept and some leaf passed unseen. No
-/// repository, or one that can't be read, marks nothing: a home that can't tell what is being written adopts.
+/// `ran`, each leaf marked `changed` when the branch adds it: its file changed since the branch left the default
+/// branch (crate::tree::branch, the one reader of that), committed or not, and its name is new to that file
+/// (prova_core::seen::added), so a sibling of an edited test is not owed a red. Asked only when it can matter: the
+/// ledger is kept and some leaf passed unseen. A gate ([`gate`]), a home with no repository, or one whose branch
+/// can't be read (said once) marks nothing: a home that can't tell what is being written adopts.
 fn mark_changed(
     home: &crate::home::Home,
     prior: &std::collections::BTreeMap<String, prova_core::seen::Seen>,
@@ -40,18 +42,45 @@ fn mark_changed(
 ) -> Vec<prova_core::seen::Ran> {
     let mut ran = ran.to_vec();
     let unseen = |r: &prova_core::seen::Ran| r.passed && !prior.contains_key(&r.test);
-    if prior.is_empty() || !ran.iter().any(unseen) {
+    if prior.is_empty() || !ran.iter().any(unseen) || gate() || crate::tree::repo_root(&home.dir).is_none() {
         return ran;
     }
-    let (Some(root), Ok(dirty)) = (crate::tree::repo_root(&home.dir), crate::tree::branch_paths(&home.dir)) else {
-        return ran;
+    let branch = match crate::tree::branch(&home.dir) {
+        Ok(b) => b,
+        Err(why) => {
+            prova_core::errln!("seen-red: branch paths unread ({why}), so tests first seen here are adopted");
+            return ran;
+        }
     };
     let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let dirty: std::collections::BTreeSet<std::path::PathBuf> = dirty.iter().map(|p| canon(&root.join(p))).collect();
-    for r in &mut ran {
-        r.changed = r.file.as_deref().is_some_and(|f| dirty.contains(&canon(std::path::Path::new(f))));
+    let root = canon(&branch.root);
+    let changed: std::collections::BTreeSet<&str> = branch.paths.iter().map(String::as_str).collect();
+    // Each changed file read once, as it is now and as the base holds it.
+    let mut texts: std::collections::BTreeMap<String, Option<(String, Option<String>)>> = Default::default();
+    for r in ran.iter_mut().filter(|r| r.passed && !prior.contains_key(&r.test)) {
+        let Some(file) = r.file.as_deref() else { continue };
+        let Some(rel) =
+            canon(std::path::Path::new(file)).strip_prefix(&root).ok().map(|p| p.to_string_lossy().replace('\\', "/"))
+        else {
+            continue;
+        };
+        if !changed.contains(rel.as_str()) {
+            continue;
+        }
+        let text = texts
+            .entry(rel.clone())
+            .or_insert_with(|| std::fs::read_to_string(file).ok().map(|now| (now, branch.base_text(&rel))));
+        r.changed = text.as_ref().is_some_and(|(now, base)| prova_core::seen::added(&r.test, now, base.as_deref()));
     }
     ran
+}
+
+/// This run is a gate's (`CI` set, as CI services set it and a gate can): it adopts every first sight, since a
+/// gate's checkout is never where a test is written; the author's home ledger judges that. A prova a proof drives
+/// inherits its run's `CI`, so only a top-level run reads it.
+fn gate() -> bool {
+    let top = prova_core::run_depth() == 0;
+    top && std::env::var("CI").is_ok_and(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "" | "0" | "false"))
 }
 
 /// The run's end, as a seen row stamps it.

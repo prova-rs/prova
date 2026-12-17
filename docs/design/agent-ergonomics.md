@@ -2061,14 +2061,18 @@ first red), and the fold takes the greatest state per test (`new` < `adopted` < 
 final in any order. A narrowed run updates only the leaves it ran.
 
 A test first seen passing is `new`, and owed a red, only while it is being written: the ledger
-already holds seen rows, and the branch changed its file since it left the default branch
-(`tree::branch_paths`: against the merge-base with git's `origin/HEAD` or jj's `trunk()`, committed or
+already holds seen rows, the branch changed its file since it left the default branch
+(`tree::branch`: against the merge-base with git's `origin/HEAD` or jj's `trunk()`, committed or
 not, since under jj every snapshot is a commit; with no default branch known, against the last
-commit). Every other first sight is `adopted`: a test the branch never touched that a narrowed run
-had not reached, the first run in a home or a CI checkout (which says how many), or a
-home with no repository to tell. A suite that predates the ledger is not reported whole, and a
-narrowed first run does not leave the rest of a committed suite owing a red. A falsify run that
-turns an adopted leaf red upgrades it.
+commit), and its own name is a string literal in that file now and not in the file the base holds
+(`seen::added`). Every other first sight is `adopted`: a test the default branch holds that a
+narrowed run had not reached, a sibling of an edited test, a test whose name is built at run time
+(the rule can't tell who wrote it, and never fails a test on a guess), the first run in a home or a
+CI checkout (which says how many), a gate's run (`CI` set at the top level: a gate's checkout is
+never where a test is written, the author's home is), or a home with no repository to tell. A
+branch that can't be read says so once ("branch paths unread") and adopts. A suite that predates
+the ledger is not reported whole, and a narrowed first run does not leave the rest of a committed
+suite owing a red. A falsify run that turns an adopted leaf red upgrades it.
 
 The ledger is never aged. A compaction, if one comes, keeps the greatest seen row per test:
 otherwise a red test reads as never seen again, and a trimmed ledger adopts from empty.

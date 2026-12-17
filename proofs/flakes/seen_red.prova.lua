@@ -4,7 +4,9 @@
 --- (MCP `never_seen_red = "warn"`) names it without failing. A falsify run judges mutants and is never failed by it.
 --- A test first seen passing is new only while it is being written: the branch changed its file since it left the
 --- default branch (committed or not; with no default branch known, since the last commit), on a ledger that already
---- holds seen rows. A test the branch never touched, that a narrowed run had not reached, is adopted. Only a leaf's
+--- holds seen rows, and its name is new to that file. A test the default branch holds, that a narrowed run had not
+--- reached, is adopted, a sibling in an edited file too; so is every first sight in a gate's run (`CI` set at the top
+--- level) and in a branch that can't be read, which says so. Only a leaf's
 --- own assertion counts as red: a runtime
 --- error or a file that fails to load says nothing about what the test asserts. A fresh ledger (a new home, a CI
 --- checkout) adopts what it finds and says how many, so a suite that predates the ledger is not reported whole.
@@ -154,11 +156,88 @@ prova.test("under jj, where every snapshot is a commit, a test the branch adds i
   end
   t:expect(run("-k", "steady").code, "a fresh ledger adopts what a narrowed run reaches"):equals(0)
   fs.write(pkg .. "/proofs/branch_test.lua", 'prova.test("branch", function(t) t:expect(3):equals(3) end)\n')
+  fs.write(pkg .. "/proofs/trunk_test.lua", fs.read(pkg .. "/proofs/trunk_test.lua")
+    .. 'prova.test("trunk sibling", function(t) t:expect(4):equals(4) end)\n')
   sh({ "jj", "commit", "-m", "a test" })
   local r = run()
   t:expect(r.code, r.stdout):equals(1)
   t:expect(r.stdout):contains("branch_test › branch")
-  t:expect(r.stdout, "the default branch's test, first reached now, is adopted"):never():contains("trunk_test › trunk")
+  t:expect(r.stdout, "a test the branch adds beside one trunk holds"):contains("trunk_test › trunk sibling")
+  t:expect(r.stdout, "the default branch's test, first reached now, is adopted"):never():contains("trunk_test › trunk\n")
+end)
+
+prova.test("editing a file names only the tests the branch adds to it, never their unseen siblings", function(t)
+  local sb = t:use(sandbox)
+  local git = function(args) shell.run(args, { cwd = sb.pkg, check = true }) end
+  git({ "git", "update-ref", "refs/remotes/origin/main", "HEAD" })
+  git({ "git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main" })
+  -- `later` is never reached, so the ledger has no row for it when its file changes.
+  t:expect(prova_in(sb.pkg, { "-k", "steady" }).code):equals(0)
+  local file = sb.pkg .. "/proofs/later_test.lua"
+  fs.write(file, fs.read(file) .. [[
+prova.test("later sibling", function(t) t:expect(5):equals(5) end)
+for _, n in ipairs({ "one" }) do
+  prova.test("built " .. n, function(t) t:expect(n):equals("one") end)
+end
+]])
+  git({ "git", "add", "-A" })
+  git({ "git", "-c", "user.email=seen@prova.invalid", "-c", "user.name=seen", "commit", "-qm", "a sibling" })
+  local r = prova_in(sb.pkg)
+  t:expect(r.code, r.stdout):equals(1)
+  t:expect(r.stdout):contains("1 test never seen red")
+  t:expect(r.stdout):contains("later_test › later sibling")
+  t:expect(state_of(sb.pkg, "later"), "a sibling the default branch holds"):equals("adopted")
+  t:expect(state_of(sb.pkg, "built one"), "a name built at run time is never failed on a guess"):equals("adopted")
+end)
+
+prova.test("a branch that can't be read says so and adopts, never fails on it", function(t)
+  local root = t:tempdir("unborn")
+  local pkg = root .. "/pkg"
+  fs.mkdir(pkg .. "/proofs")
+  fs.write(pkg .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(pkg .. "/proofs/steady_test.lua", 'prova.test("steady", function(t) t:expect(1):equals(1) end)\n')
+  -- No commit yet: HEAD is unborn, so the branch's diff has no base to read.
+  shell.run({ "git", "init", "-q" }, { cwd = pkg, check = true })
+  t:expect(prova_in(pkg).code):equals(0)
+  fs.write(pkg .. "/proofs/new_test.lua", 'prova.test("new", function(t) t:expect(2):equals(2) end)\n')
+  local r = prova_in(pkg)
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout):contains("seen-red: branch paths unread")
+  t:expect(state_of(pkg, "new")):equals("adopted")
+end)
+
+prova.test("a gate's run (CI set) adopts a test the branch adds; a prova a proof drives ignores its CI", function(t)
+  local sb = t:use(sandbox)
+  t:expect(prova_in(sb.pkg).code):equals(0)
+  fs.write(sb.pkg .. "/proofs/branch_test.lua", 'prova.test("branch", function(t) t:expect(3):equals(3) end)\n')
+  local nested = shell.run({ prova.bin }, {
+    cwd = sb.pkg, env = { PROVA_VAR_DIR = "", CI = "true" }, merge_stderr = true, timeout = "120s",
+  })
+  t:expect(nested.code, "CI read only at the top level\n" .. nested.stdout):equals(1)
+  t:expect(nested.stdout):contains("branch_test › branch")
+  fs.write(sb.pkg .. "/proofs/gate_test.lua", 'prova.test("gate", function(t) t:expect(4):equals(4) end)\n')
+  local gate = shell.run({ prova.bin, "-k", "gate" }, {
+    cwd = sb.pkg, env = { PROVA_VAR_DIR = "", CI = "true", PROVA_RUN_DEPTH = "0" }, merge_stderr = true,
+    timeout = "120s",
+  })
+  t:expect(gate.code, gate.stdout):equals(0)
+  t:expect(state_of(sb.pkg, "gate")):equals("adopted")
+end)
+
+prova.test("a gate's detached worktree of a mirror clone adopts a committed new test", function(t)
+  local sb = t:use(sandbox)
+  local git = function(args, cwd) shell.run(args, { cwd = cwd or sb.pkg, check = true }) end
+  fs.write(sb.pkg .. "/proofs/branch_test.lua", 'prova.test("branch", function(t) t:expect(3):equals(3) end)\n')
+  git({ "git", "add", "-A" })
+  git({ "git", "-c", "user.email=seen@prova.invalid", "-c", "user.name=seen", "commit", "-qm", "a test" })
+  local mirror, wt = sb.root .. "/mirror.git", sb.root .. "/wt"
+  git({ "git", "clone", "-q", "--mirror", sb.pkg, mirror }, sb.root)
+  git({ "git", "worktree", "add", "-q", "--detach", wt, "HEAD" }, mirror)
+  -- A kept ledger that has not seen the new test: the gate's tree from an earlier train.
+  t:expect(prova_in(wt, { "-k", "steady" }).code):equals(0)
+  local r = prova_in(wt)
+  t:expect(r.code, "a gate's tree is never where a test is written\n" .. r.stdout):equals(0)
+  t:expect(state_of(wt, "branch")):equals("adopted")
 end)
 
 prova.test("a test added later is named until its own assertion goes red; a runtime error does not count", function(t)

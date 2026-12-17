@@ -14,9 +14,10 @@
 //! a leaf that only failed that way gets no row.
 //!
 //! NEW OR ADOPTED: a leaf first seen passing is `new` (and owed a red) only when it is being written now: the
-//! ledger already holds seen rows, and its file differs from the committed tree (changed or untracked). Every
-//! other first sight is `adopted`: a committed test a narrowed run had not reached, the first run in a home or a
-//! CI checkout (and that run says how many), or a home with no repository to tell. A suite that predates the
+//! ledger already holds seen rows, and the branch adds it: its file changed since the branch left the default
+//! branch, committed or not, and its name is new to that file ([`added`]). Every other first sight is `adopted`: a
+//! test the default branch holds that a narrowed run had not reached, a sibling of an edited test, the first run in
+//! a home or a CI checkout (and that run says how many), a gate (`CI` set), or a home with no repository to tell. A suite that predates the
 //! ledger is not a suite of unproven tests. An adopted leaf is not reported; a falsify run that turns it red
 //! upgrades it.
 //!
@@ -66,7 +67,7 @@ pub struct Ran {
     pub passed: bool,
     /// Its own assertion failed.
     pub asserted_red: bool,
-    /// Its file differs from the committed tree (changed or untracked): it is being written now. Set by the host.
+    /// The branch adds it ([`added`], in a file the branch changed): it is being written now. Set by the host.
     pub changed: bool,
     /// The file it is declared in (absolute), so the host can tell `changed`.
     pub file: Option<String>,
@@ -133,6 +134,24 @@ pub fn plan(prior: &BTreeMap<String, Seen>, ran: &[Ran], schema: u32, run: &str,
         out.adopted_fresh = Some(adopted);
     }
     out
+}
+
+/// Whether a leaf in a file the branch changed is one the branch adds, and so owed a red: its own name (the key's
+/// last ` › ` segment) is a string literal in its file now (`current`) and not in the file the base holds (`base`,
+/// `None` when the base has no such file). A sibling the branch only shares a file with is in both, so adopted. A
+/// leaf whose name is built at run time is a literal in neither, and the rule can't tell what the branch wrote, so it
+/// adopts: a test is never failed on a guess.
+pub fn added(test: &str, current: &str, base: Option<&str>) -> bool {
+    let name = test.rsplit(" › ").next().unwrap_or(test);
+    declares(current, name) && !base.is_some_and(|b| declares(b, name))
+}
+
+/// `text` holds `name` as a Lua string literal: in double or single quotes, escaped as Lua would, or long brackets.
+fn declares(text: &str, name: &str) -> bool {
+    let escaped = |q: char| name.replace('\\', "\\\\").replace(q, &format!("\\{q}"));
+    text.contains(&format!("\"{}\"", escaped('"')))
+        || text.contains(&format!("'{}'", escaped('\'')))
+        || text.contains(&format!("[[{name}]]"))
 }
 
 #[cfg(test)]
@@ -223,5 +242,19 @@ mod tests {
         let prior = BTreeMap::from([("t".to_string(), Seen::Red)]);
         let p = plan(&prior, &[ran("t", true, false)], 1, "r", "t");
         assert!(p.rows.is_empty() && p.never_seen_red.is_empty(), "a red leaf passing again stays red");
+    }
+
+    #[test]
+    fn a_leaf_is_added_only_when_its_name_is_new_to_its_file() {
+        let base = "describe(\"orders\", function()\n  it(\"creates\", f)\nend)";
+        let now = "describe(\"orders\", function()\n  it(\"creates\", f)\n  it('cancels', f)\nend)";
+        assert!(added("orders › cancels", now, Some(base)), "a leaf the branch adds");
+        assert!(!added("orders › creates", now, Some(base)), "a sibling the base holds");
+        assert!(added("orders › creates", now, None), "a file the base doesn't hold: every literal leaf is added");
+        assert!(!added("orders › case 1", now, None), "a name built at run time is adopted, never guessed");
+        assert!(!added("orders › creates", "it(\"creates more\", f)", None), "a prefix is not its name");
+        assert!(added("q › say \"hi\"", "it(\"say \\\"hi\\\"\", f)", None), "escaped as Lua writes it");
+        assert!(!added("q › it's", "it(\"it's\", f)", Some("it('it\\'s', g)")), "either quote style");
+        assert!(added("long", "test([[long]], f)", None));
     }
 }
