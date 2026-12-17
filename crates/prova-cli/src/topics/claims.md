@@ -54,8 +54,8 @@ the way a promise's reason graduates.
 - **Duplicate id in one file** — an **error**. Unlike the rest this is a defect: an ambiguous
 address cannot be discharged by anything.
 
-External addresses (`jira:PROVA-142`) are opaque here — unresolvable is not unbound, and saying
-otherwise sends an agent hunting for prose that was never local.
+External addresses (`jira:PROVA-142`) are opaque: unresolvable is not unbound. An unknown scheme
+(`anything:x`) is DANGLING and backs nothing; a declared spec source that is missing is MALFORMED.
 
 ## Pinning — catching drift that stays green
 

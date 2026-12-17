@@ -16,7 +16,7 @@ use crate::packages::ResolvedPackages;
 
 /// External schemes prova reads in `covers`. A package named like one would make `jira:X#y` read as
 /// that package's address, so the declaration is refused, naming the clash (E m/81629).
-const SCHEMES: &[&str] = &["jira", "junit", "http", "https", "github"];
+const SCHEMES: &[&str] = claims::EXTERNAL_SCHEMES;
 
 /// Why the claims couldn't be read, and whose fault that is: the exit code says it (crate::exit).
 #[derive(Debug)]

@@ -200,6 +200,11 @@ pub enum ClaimError {
         path: PathBuf,
         source: std::io::Error,
     },
+    /// A declared source that is not there. Red, never skipped: a repository that loses its docs
+    /// must not pass a gate that reads them as "no claims declared".
+    Missing {
+        path: PathBuf,
+    },
 }
 
 impl std::fmt::Display for ClaimError {
@@ -217,6 +222,11 @@ impl std::fmt::Display for ClaimError {
             ClaimError::Io { path, source } => {
                 write!(f, "reading {}: {source}", path.display())
             }
+            ClaimError::Missing { path } => write!(
+                f,
+                "declared spec source `{}` does not exist: restore it, or remove its [[specs.source]] entry",
+                path.display()
+            ),
         }
     }
 }
@@ -291,6 +301,9 @@ fn malformed(problems: Vec<ClaimError>) -> Vec<Owed> {
                 subject: format!("{}:{again}", file.display()),
                 detail: p.to_string(),
             },
+            ClaimError::Missing { ref path } => {
+                Owed { status: Status::Malformed, subject: path.display().to_string(), detail: p.to_string() }
+            }
             ClaimError::Io { .. } => unreachable!("collect returns Io as its error"),
         })
         .collect()
@@ -308,9 +321,11 @@ fn collect(
             collect_dir(root, &path, claims, problems)?;
         } else if path.exists() {
             collect_file(root, &path, claims, problems)?;
+        } else {
+            // A row, not a hard stop: the report verbs still read every other source, and the
+            // gate (`attest`, strict `scan`) refuses on it.
+            problems.push(ClaimError::Missing { path: PathBuf::from(entry) });
         }
-        // A declared-but-missing path is not an error here: docs get moved, and `owed` reporting a
-        // missing directory as a hard failure would block the very reconciliation you ran it for.
     }
     Ok(())
 }
@@ -533,6 +548,19 @@ fn valid_iso_date(s: &str) -> bool {
     (1..=12).contains(&month) && (1..=31).contains(&day)
 }
 
+/// The external schemes prova reads in `covers` (`jira:PROVA-142`): an address in one is opaque,
+/// owed to no local prose. Any other `scheme:x` names nothing prova can read, so it backs nothing.
+pub const EXTERNAL_SCHEMES: &[&str] = &["jira", "junit", "http", "https", "github"];
+
+/// The scheme of an external-looking address (`x:y`, no `#`) that is none of [`EXTERNAL_SCHEMES`].
+pub fn unknown_scheme(raw: &str) -> Option<&str> {
+    if raw.contains('#') {
+        return None;
+    }
+    let (scheme, _) = raw.split_once(':')?;
+    (!EXTERNAL_SCHEMES.contains(&scheme)).then_some(scheme)
+}
+
 /// Reconcile anchors against what the proofs claim to discharge.
 pub fn reconcile(claims: &[Claim], proofs: &[crate::ProofObligation]) -> Vec<Owed> {
     let mut owed = Vec::new();
@@ -543,6 +571,18 @@ pub fn reconcile(claims: &[Claim], proofs: &[crate::ProofObligation]) -> Vec<Owe
             // unbound, and reporting one as the other would send an agent hunting for prose that
             // was never supposed to be local.
             if raw.contains(':') && !raw.contains('#') {
+                if let Some(scheme) = unknown_scheme(raw) {
+                    owed.push(Owed {
+                        status: Status::Dangling,
+                        subject: raw.to_string(),
+                        detail: format!(
+                            "{} covers it, but `{scheme}:` is no scheme prova reads ({}) and it names no \
+                             claim (`doc.md#id`)",
+                            proof.path,
+                            EXTERNAL_SCHEMES.join(", ")
+                        ),
+                    });
+                }
                 continue;
             }
             let (address, pin) = split_pin(raw);

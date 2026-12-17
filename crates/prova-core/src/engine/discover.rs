@@ -129,7 +129,8 @@ pub struct ListNode {
     pub promised: bool,
     /// True when this leaf declares at least one `covers` binding — a claim backs it. False is the
     /// backfill red condition: a proof tied to no documented claim (a dangling `covers` still counts
-    /// as backed here — the missing claim is `owed`'s concern, not backfill's).
+    /// as backed here — the missing claim is `owed`'s concern, not backfill's). An address in a
+    /// scheme prova does not read (`anything:x`) names no claim at all, so it backs nothing.
     pub backed: bool,
     /// The dependency package that declared this node (a standards package's `check {}`), by
     /// canonical name; `None` for the project's own. Its claims live in that package's repository,
@@ -148,7 +149,7 @@ pub(super) fn list_plan(col: &Collector, config: &RunConfig) -> mlua::Result<Vec
         .iter()
         .flat_map(|leaf| {
             let promised = leaf.promises.is_some();
-            let backed = !leaf.covers.is_empty();
+            let backed = leaf.covers.iter().any(|c| crate::ledger::claims::unknown_scheme(c).is_none());
             let package = leaf.package.clone();
             leaf.unit.leaf_paths().into_iter().map(move |p| ListNode {
                 path: p.to_string(),

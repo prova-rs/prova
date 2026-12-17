@@ -150,6 +150,7 @@ prova.test("a pinned page is promoted and captured where it is kept, never from 
   requires = { "unix" }, covers = DOC .. "#pinned-page-is-changed-where-it-is-kept",
 }, function(t)
   local p = package(t, { manifest = '\n[[specs.source]]\ntype = "directory"\npath = "docs"\n' })
+  fs.mkdir(p.root .. "/pkg/docs")
   for _, id in ipairs({ "shrinks", POOL .. "#shrinks" }) do
     local r = p.prova({ "specs", "promote", id })
     t:expect(r.code, r.stdout):equals(78)
