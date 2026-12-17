@@ -158,16 +158,87 @@ pub(crate) fn list_reminders(
 ///
 /// Exit 1 when the obligation is not attested; exit 78 for a usage error. The distinction matters in
 /// CI: a missing argument is a broken pipeline, an unattested claim is a real finding.
-/// `prova attest`'s arguments: the address, if any, every `--record` path, and whether `--format
-/// json` was asked for. `Err` carries the exit for `--help` (success) or a usage error (config).
-fn attest_args(args: Vec<String>) -> Result<(Option<String>, Vec<PathBuf>, bool), ExitCode> {
+/// What a GATED claim does to `attest`'s exit (docs/plans/attest-gated-claims.md): it fails, by
+/// default, or this one run accepts it (`--gated=warn`), saying GATED out loud either way. A per-run
+/// word, never a setting: whether to accept it is the job's decision, made where the job is defined.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum GatedPolicy {
+    #[default]
+    Fail,
+    Warn,
+}
+
+impl GatedPolicy {
+    pub(crate) fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "fail" => Ok(GatedPolicy::Fail),
+            "warn" => Ok(GatedPolicy::Warn),
+            other => Err(format!(
+                "--gated takes fail (the default: a claim not run here fails) or warn (this run accepts it), not {other:?}"
+            )),
+        }
+    }
+
+    fn accepts(self) -> bool {
+        self == GatedPolicy::Warn
+    }
+}
+
+/// The line under a gate that GATED failed: how to accept it, once.
+fn gated_hint(policy: GatedPolicy, gated: usize) {
+    if gated > 0 && !policy.accepts() {
+        prova_core::outln!(
+            "  GATED fails by default: a run that can run it attests it, or accept it for this run with --gated=warn"
+        );
+    }
+}
+
+/// The tally line, and the exit: every claim attested, or accepted as gated under `--gated=warn`.
+fn tally(attested: usize, gated: usize, of: usize, policy: GatedPolicy) -> ExitCode {
+    if gated > 0 {
+        prova_core::outln!("\n  {attested} of {of} attested, {gated} gated (not run here)");
+    } else {
+        prova_core::outln!("\n  {attested} of {of} attested");
+    }
+    gated_hint(policy, gated);
+    let accepted = if policy.accepts() { gated } else { 0 };
+    if attested + accepted == of {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// `prova attest`'s arguments: the address, if any, every `--record` path, whether `--format json` was asked
+/// for, and the GATED policy. `Err` carries the exit for `--help` (success) or a usage error (config).
+struct AttestArgs {
+    address: Option<String>,
+    record_paths: Vec<PathBuf>,
+    json: bool,
+    gated: GatedPolicy,
+}
+
+fn attest_args(args: Vec<String>) -> Result<AttestArgs, ExitCode> {
     let mut address: Option<String> = None;
     let mut record_paths: Vec<PathBuf> = Vec::new();
     let mut json = false;
+    let mut gated = GatedPolicy::default();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if let Some(asked) = crate::format_flag(&arg, &mut args, "attest") {
             json = asked?;
+            continue;
+        }
+        let value = match arg.strip_prefix("--gated=") {
+            Some(v) => Some(v.to_string()),
+            None if arg == "--gated" => Some(args.next().unwrap_or_default()),
+            None => None,
+        };
+        if let Some(value) = value {
+            gated = GatedPolicy::parse(&value).map_err(|e| {
+                prova_core::errln!("prova: attest: {e}");
+                crate::exit::config()
+            })?;
             continue;
         }
         if let Some(path) = arg.strip_prefix("--record=") {
@@ -189,7 +260,7 @@ fn attest_args(args: Vec<String>) -> Result<(Option<String>, Vec<PathBuf>, bool)
         match arg.as_str() {
             "-h" | "--help" => {
                 prova_core::outln!(
-                    "usage: prova attest [<doc.md#claim-id> | <claim-id>] [--record <path>]... [--format json]\n\n\
+                    "usage: prova attest [<doc.md#claim-id> | <claim-id>] [--record <path>]... [--format json] [--gated=fail|warn]\n\n\
                      Reports whether the proof covering an obligation actually executed in the last\n\
                      recorded run. A skipped, deselected or absent proof attests nothing.\n\n\
                      A bare claim id resolves when exactly one claim carries it; an ambiguous id\n\
@@ -199,7 +270,11 @@ fn attest_args(args: Vec<String>) -> Result<(Option<String>, Vec<PathBuf>, bool)
                      per CI job, instead of the last run: a proof that ran in any of them is evidence,\n\
                      red in any wins, an infra case is neither, and every record must share one tree.\n\n\
                      --format json answers one address as {{ address, attested, verdict, proof?, reason? }},\n\
-                     the MCP `attest` tool's shape, with the same exit."
+                     the MCP `attest` tool's shape, with the same exit.\n\n\
+                     GATED: a claim whose only missing proofs this host held back (a `requires` it\n\
+                     answered no to, a switch not thrown). It fails by default; --gated=warn accepts\n\
+                     it for this run, still saying GATED. Over --record, only a proof gated in every\n\
+                     record is GATED."
                 );
                 return Err(ExitCode::SUCCESS);
             }
@@ -214,11 +289,11 @@ fn attest_args(args: Vec<String>) -> Result<(Option<String>, Vec<PathBuf>, bool)
             }
         }
     }
-    Ok((address, record_paths, json))
+    Ok(AttestArgs { address, record_paths, json, gated })
 }
 
 pub(crate) fn attest_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
-    let (address, record_paths, json) = match attest_args(args) {
+    let AttestArgs { address, record_paths, json, gated } = match attest_args(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
@@ -251,14 +326,14 @@ pub(crate) fn attest_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -
     // mixed in silently, never a record quietly dropped (docs/plans/attest-across-records.md).
     if !record_paths.is_empty() {
         return match load_named_records(&record_paths) {
-            Ok(records) => attest_over_records(&home, &manifest, &packages_resolved, address, &records, clock),
+            Ok(records) => attest_over_records(&home, &manifest, &packages_resolved, address, &records, gated, clock),
             Err(code) => code,
         };
     }
 
     // No address: the pipeline's question. Reconcile the whole account into one exit code.
     let Some(address) = address else {
-        return attest_all(&home, &manifest, &packages_resolved, clock);
+        return attest_all(&home, &manifest, &packages_resolved, gated, clock);
     };
 
     if let Some(rest) = address.strip_prefix("junit:") {
@@ -301,12 +376,13 @@ pub(crate) fn attest_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -
         .collect();
 
     let verdict = record::attest(&recorded, &bindings);
+    let accepted = verdict.is_attested() || (gated.accepts() && matches!(verdict, record::Attested::Gated { .. }));
     if json {
         prova_core::outln!("{}", verdict_json(&address, &verdict));
-        return if verdict.is_attested() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+    } else {
+        print_verdict(&address, &recorded, &verdict, gated);
     }
-    print_verdict(&address, &recorded, &verdict);
-    if verdict.is_attested() {
+    if accepted {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -314,7 +390,7 @@ pub(crate) fn attest_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -
 }
 
 /// One address's verdict, said: attested (ran, or reused and on which warrant), or why not.
-fn print_verdict(address: &str, recorded: &record::Record, verdict: &record::Attested) {
+fn print_verdict(address: &str, recorded: &record::Record, verdict: &record::Attested, gated: GatedPolicy) {
     prova_core::outln!("prova: attest {address}");
     match verdict {
         record::Attested::Yes { path } => match recorded.reused_from.get(path) {
@@ -346,6 +422,14 @@ fn print_verdict(address: &str, recorded: &record::Record, verdict: &record::Att
             prova_core::outln!("  ↳ NOT attested — {path} did not execute in the recorded run");
             prova_core::outln!("    ({why})");
         }
+        record::Attested::Gated { path, why } => {
+            prova_core::outln!("  ↳ GATED — {path} was not run here ({why})");
+            if gated.accepts() {
+                prova_core::outln!("    (accepted for this run by --gated=warn: it is not attested)");
+            } else {
+                gated_hint(gated, 1);
+            }
+        }
         record::Attested::Unbound => {
             prova_core::outln!("  ↳ NOT attested — no proof declares `covers = \"{address}\"`");
             prova_core::outln!("    (`prova owed` lists every obligation and its binding)");
@@ -373,6 +457,10 @@ pub(crate) fn verdict_json(address: &str, verdict: &record::Attested) -> serde_j
         record::Attested::NoEvidence { path, why } => json!({
             "address": address, "attested": false, "verdict": "no_evidence", "proof": path,
             "reason": why,
+        }),
+        record::Attested::Gated { path, why } => json!({
+            "address": address, "attested": false, "verdict": "gated", "proof": path,
+            "reason": format!("not run here: {why}"),
         }),
         record::Attested::Unbound => json!({
             "address": address, "attested": false, "verdict": "unbound",
@@ -667,6 +755,7 @@ pub(crate) fn attest_all(
     home: &home::Home,
     manifest: &Manifest,
     packages_resolved: &packages::ResolvedPackages,
+    gated_policy: GatedPolicy,
     clock: &prova_clock::Clock,
 ) -> ExitCode {
     let scanned = match crate::spec_sources::scan(home, manifest, packages_resolved) {
@@ -703,6 +792,7 @@ pub(crate) fn attest_all(
     };
 
     let mut attested = 0usize;
+    let mut gated = 0usize;
     prova_core::outln!("prova: attest — {} claim(s)", claims.len());
     for claim in &claims {
         let bindings: Vec<String> = proofs
@@ -722,17 +812,16 @@ pub(crate) fn attest_all(
             record::Attested::NoEvidence { path, why } => {
                 prova_core::outln!("  NOT       {}  — {path} did not execute ({why})", claim.address);
             }
+            record::Attested::Gated { path, why } => {
+                gated += 1;
+                prova_core::outln!("  GATED     {}  — {path} was not run here ({why})", claim.address);
+            }
             record::Attested::Unbound => {
                 prova_core::outln!("  NOT       {}  — no proof declares `covers` for it", claim.address);
             }
         }
     }
-    prova_core::outln!("\n  {attested} of {} attested", claims.len());
-    if attested == claims.len() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
+    tally(attested, gated, claims.len(), gated_policy)
 }
 
 /// Read every record `--record` named, refusing (config) on one that can't be read and on records of
@@ -813,6 +902,7 @@ fn attest_over_records(
     packages_resolved: &packages::ResolvedPackages,
     address: Option<String>,
     records: &[prova_core::ledger::Record],
+    gated_policy: GatedPolicy,
     clock: &prova_clock::Clock,
 ) -> ExitCode {
     use prova_core::ledger::JointAttested;
@@ -835,6 +925,7 @@ fn attest_over_records(
     };
     prova_core::outln!("prova: attest — {} claim(s) over {} record(s)", addresses.len(), records.len());
     let mut attested = 0usize;
+    let mut gated = 0usize;
     for address in &addresses {
         let bindings: Vec<String> = proofs
             .iter()
@@ -860,17 +951,16 @@ fn attest_over_records(
             JointAttested::NoEvidence { path, why } => {
                 prova_core::outln!("  NOT       {address}  — {path} did not execute ({why})");
             }
+            JointAttested::Gated { path, why } => {
+                gated += 1;
+                prova_core::outln!("  GATED     {address}  — {path} was run in no record ({why})");
+            }
             JointAttested::Unbound => {
                 prova_core::outln!("  NOT       {address}  — no proof declares `covers` for it");
             }
         }
     }
-    prova_core::outln!("\n  {attested} of {} attested", addresses.len());
-    if attested == addresses.len() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
+    tally(attested, gated, addresses.len(), gated_policy)
 }
 
 /// Resolve the project's inputs and compute the account in `prova_core::ledger`,
@@ -1197,6 +1287,7 @@ end)
                 claims_narrowed: false,
                 claims_not_run: None,
                 pulled_in: Vec::new(),
+                switched_off: Vec::new(),
                 verdict: String::new(),
                 flakes: Vec::new(),
                 deputed: vec![record::DeputedRow {
@@ -1214,7 +1305,11 @@ end)
             };
             let path = "ledger_test › covers the claim".to_string();
             if skip {
-                record.skipped.push(record::Skipped { path, reason: "requires docker (docker: not on PATH)".into() });
+                record.skipped.push(record::Skipped {
+                    path,
+                    reason: "requires docker (docker: not on PATH)".into(),
+                    requires: None,
+                });
             } else {
                 record.executed.insert(path, executed);
             }

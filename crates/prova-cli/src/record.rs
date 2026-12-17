@@ -59,6 +59,7 @@ pub const KEPT_RUNS_MAX: usize = 32;
 // The canonical run-record types live in the core ledger so embeddings can read the same file.
 pub use prova_core::ledger::{
     attest, Attested, Counts, DeputedRow, Executed, MeasurementRow, Record, ReminderEntry, ReportRow, Skipped,
+    SwitchedOff,
 };
 
 /// Convert the engine's evaluated reminders into record rows.
@@ -495,6 +496,7 @@ mod tests {
             claims_narrowed: false,
             claims_not_run: None,
             pulled_in: Vec::new(),
+            switched_off: Vec::new(),
             verdict: "green".into(),
             flakes: vec![],
         }

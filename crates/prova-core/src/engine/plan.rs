@@ -109,6 +109,10 @@ pub(super) struct Leaf {
     /// The unmet `requires` itself (`requires "swift" ("swift" is unavailable)`), beside the skip it
     /// makes by default: under `--requires=strict` the run reads THIS and fails the leaf as infra.
     pub(super) unmet_requires: Option<String>,
+    /// The `requires` expression this host answered no to, when that is why the leaf skips: a
+    /// definite answer, never a check that could not answer. The run record keeps it on the skip,
+    /// so attest tells a claim gated here from one that is missing (docs/plans/attest-gated-claims.md).
+    pub(super) gated_by: Option<String>,
     /// Effective tags: the unit's own plus every enclosing group's (selection matches on these).
     pub(super) tags: Vec<String>,
     /// Effective opt-in classes (own `switch` + every enclosing scope's). Off unless every one is
@@ -261,6 +265,7 @@ pub(super) fn push_leaf(leaves: &mut Vec<Leaf>, unit: PlanUnit, node: &Node, inh
         requires,
         precondition_skip: None,
         unmet_requires: None,
+        gated_by: None,
         tags,
         switches,
         // Test-level only, by design: the leaf's own flag, never an ancestor's.
@@ -354,12 +359,16 @@ pub(super) fn apply_falsify_filter(plan: Plan, enabled: bool) -> (Plan, usize, V
 /// Per-class held-back counts: switch class → how many leaves it kept out of this run.
 pub(super) type SwitchedOff = std::collections::BTreeMap<String, usize>;
 
+/// Each leaf a switch held back, by reported path and file, with the first switch not thrown.
+pub(super) type HeldBySwitch = Vec<(String, usize, String)>;
+
 pub(super) fn apply_switch_filter(
     plan: Plan,
     thrown: &std::collections::BTreeSet<String>,
     sel: &Selection,
-) -> (Plan, usize, Vec<(String, usize)>, SwitchedOff) {
+) -> (Plan, usize, Vec<(String, usize)>, SwitchedOff, HeldBySwitch) {
     let mut off: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut by: HashMap<(String, usize), String> = HashMap::new();
     let keep: Vec<bool> = plan
         .leaves
         .iter()
@@ -373,11 +382,19 @@ pub(super) fn apply_switch_filter(
             for s in l.switches.iter().filter(|s| !thrown.contains(*s)) {
                 *off.entry(s.clone()).or_insert(0) += 1;
             }
+            if let Some(first) = l.switches.iter().find(|s| !thrown.contains(*s)) {
+                for item in l.unit.items() {
+                    by.insert((item.path.clone(), item.file), first.clone());
+                }
+            }
             false
         })
         .collect();
     let (plan, deselected, dropped) = narrow_plan(plan, keep);
-    (plan, deselected, dropped, off)
+    // What was dropped, not what was marked: a leaf a kept one depends on came back in as a gate.
+    let held =
+        dropped.iter().filter_map(|(p, f)| by.get(&(p.clone(), *f)).map(|s| (p.clone(), *f, s.clone()))).collect();
+    (plan, deselected, dropped, off, held)
 }
 
 /// Narrow to one side of the promise⇄proof state duality: `promises_only` keeps the open promises,
@@ -629,6 +646,11 @@ pub(super) fn claims_of(plan: &BTreeMap<String, CarriedLeaf>, held: &[String]) -
 }
 
 /// Qualify a batch of `(path, file index)` pairs against the collector's file table.
+/// Each leaf a switch held back, by its file-qualified path, with its switch.
+pub(super) fn qualify_held(held: HeldBySwitch, file_paths: &[PathBuf]) -> std::collections::BTreeMap<String, String> {
+    held.into_iter().map(|(p, f, s)| (qualify_leaf_path(&p, file_paths.get(f).map(PathBuf::as_path)), s)).collect()
+}
+
 pub(super) fn qualify_all(dropped: Vec<(String, usize)>, file_paths: &[PathBuf]) -> Vec<String> {
     dropped
         .into_iter()
@@ -755,18 +777,19 @@ pub(super) fn build_plan(col: &Collector, caps: &Capabilities) -> mlua::Result<P
 /// whose *reason* was the error text — which made this function's own doc comment false, and made
 /// `"*" = "error"` a noisier `"warn"` rather than a gate.
 pub(super) fn resolve_requires(leaves: &mut [Leaf], caps: &Capabilities) -> mlua::Result<()> {
-    let mut cache: HashMap<String, Result<Option<String>, String>> = HashMap::new();
+    let mut cache: HashMap<String, Result<Option<crate::engine::capabilities::Unmet>, String>> = HashMap::new();
     for leaf in leaves.iter_mut() {
         for cap in &leaf.requires {
             // `Ok(None)` = satisfied; `Ok(Some(reason))` = unmet, and why; `Err` = misconfigured.
             // Memoized: version probes shell out.
-            let status = cache.entry(cap.clone()).or_insert_with(|| caps.expr_status(cap)).clone();
+            let status = cache.entry(cap.clone()).or_insert_with(|| caps.expr_unmet(cap)).clone();
             let unmet = match status {
                 Err(e) => return Err(mlua::Error::RuntimeError(e)),
                 Ok(None) => None,
-                Ok(Some(reason)) => Some(format!("requires {cap:?} ({reason})")),
+                Ok(Some(u)) => Some((format!("requires {cap:?} ({})", u.reason), u.definite)),
             };
-            if let Some(reason) = unmet {
+            if let Some((reason, definite)) = unmet {
+                leaf.gated_by = definite.then(|| cap.clone());
                 // An unmet `requires` wins over the spec flag — nothing was observed, so there is
                 // no outcome to invert. But "not applicable on this machine" and "not built
                 // anywhere" are different facts with different remedies, and collapsing them into

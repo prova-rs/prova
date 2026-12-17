@@ -661,6 +661,17 @@ fn infra_leaf(unit: &PlanUnit, state: &RunState, kind: &str, line: impl Fn(&str)
         .collect()
 }
 
+/// A skipped leaf's results. When this host answered no to its `requires` and that is why it skips (a precondition
+/// skip), each reported path's `RequiresUnmet` goes first, before its `NodeFinished`.
+fn emit_skipped(reporter: &mut dyn Reporter, summary: &mut Summary, leaf: &Leaf, results: &[NodeResult]) {
+    if let (Some(requires), Some(_)) = (&leaf.gated_by, &leaf.precondition_skip) {
+        for r in results {
+            reporter.event(&Event::RequiresUnmet { path: &r.path, requires });
+        }
+    }
+    emit_finished(reporter, summary, results);
+}
+
 pub(super) fn emit_finished(reporter: &mut dyn Reporter, summary: &mut Summary, results: &[NodeResult]) {
     for result in results {
         summary.tally(result.outcome);
@@ -1014,7 +1025,7 @@ pub(super) async fn run_plan(
                     for path in leaves[i].unit.leaf_paths() {
                         reporter.event(&Event::NodeStarted { path });
                     }
-                    emit_finished(reporter, summary, &results);
+                    emit_skipped(reporter, summary, &leaves[i], &results);
                     outcome[i] = Some(Outcome::Skipped);
                     started[i] = true;
                     changed = true;

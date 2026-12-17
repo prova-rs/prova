@@ -1118,8 +1118,9 @@ fn execute_collected(
         let whole = carried_leaves(&plan, &col.file_paths);
         // Switches first: held-back classes are not part of this run's membership at all, so the
         // selection below never counts them among what `-k` deselected.
-        let (plan, switch_deselected, switch_dropped, switched_off) =
+        let (plan, switch_deselected, switch_dropped, switched_off, held) =
             apply_switch_filter(plan, &config.switches, &config.selection);
+        let switched_off_paths = qualify_held(held, &col.file_paths);
         let (plan, mut deselected, mut dropped) = apply_selection(plan, &config.selection);
         let (plan, falsify_deselected, falsify_dropped) = apply_falsify_filter(plan, config.falsify_narrows());
         let (plan, spec_deselected, spec_dropped) = apply_specs_filter(plan, config.promises_only, config.proofs_only);
@@ -1177,8 +1178,17 @@ fn execute_collected(
             interned: config.interned.clone(),
         });
         let dropped = (dropped, claims_held_back);
-        (plan, deselected, dropped, (reused, reused_inputs, input_keys), switched_off, pulled_in, state)
+        (
+            plan,
+            deselected,
+            dropped,
+            (reused, reused_inputs, input_keys),
+            (switched_off, switched_off_paths),
+            pulled_in,
+            state,
+        )
     };
+    let (switched_off, switched_off_paths) = switched_off;
     let (reused, reused_inputs, input_keys) = reused;
 
     seed_attached(lua, col, &state, config)?;
@@ -1194,6 +1204,7 @@ fn execute_collected(
         reused_inputs,
         input_keys,
         switched_off,
+        switched_off_paths,
         reminders_declared: col.borrow().reminders.len(),
         ..Summary::default()
     };

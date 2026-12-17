@@ -63,13 +63,45 @@ pub struct Capabilities {
     fell_through: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
 }
 
+/// What a capability check said. `No` is an answer — the tool is not on PATH, a probe replied with
+/// something else, the package's predicate said no — and only an answer gates a claim
+/// (docs/plans/attest-gated-claims.md). `Unclear` is a check that could not answer: a probe that
+/// failed on every attempt, a daemon that didn't reply. It skips exactly as `No` does, but it is
+/// never "unavailable here": a broken probe must not read as a host that lacks the tool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Yes,
+    No,
+    Unclear,
+}
+
+impl Answer {
+    fn of(yes: bool) -> Self {
+        if yes {
+            Answer::Yes
+        } else {
+            Answer::No
+        }
+    }
+}
+
+/// Why a capability expression is unmet here: the words for a person, and whether it is an answer
+/// (`definite`) or only a check that could not answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unmet {
+    pub reason: String,
+    /// True when the host answered no (absent, or a version that answered and doesn't satisfy).
+    /// False when the check could not answer: unclear is not unavailable.
+    pub definite: bool,
+}
+
 /// Memoized answers for the lazily-probed kinds. Availability and version are cached separately
 /// because they cost different subprocesses: a bare `requires = { "docker" }` needs only the
 /// liveness probe, and folding both into one entry would make it pay for a version query nothing
 /// asked for.
 #[derive(Default, Debug)]
 struct Memo {
-    available: std::collections::BTreeMap<String, bool>,
+    available: std::collections::BTreeMap<String, Answer>,
     version: std::collections::BTreeMap<String, Option<semver::Version>>,
 }
 
@@ -230,29 +262,40 @@ impl CommandProbe {
     }
 
     /// Is this capability available? `probe` decides when given, else PATH presence.
+    #[cfg(test)]
     fn available(&self) -> bool {
+        self.answer() == Answer::Yes
+    }
+
+    /// Yes, no, or unclear: a command that ran and said something else is a no; one that is not
+    /// there at all is a no; one that is there and failed on every attempt could not answer.
+    fn answer(&self) -> Answer {
         let Some(args) = &self.probe else {
-            return binary_on_path(&self.command);
+            return Answer::of(binary_on_path(&self.command));
         };
         let attempts = self.retries.max(1);
         for attempt in 0..attempts {
             if let Some((out, err)) = run_streams(&self.command, args) {
                 let Some(expected) = &self.expect else {
-                    return true;
+                    return Answer::Yes;
                 };
                 if self.stream.pick(&out, &err).trim().eq_ignore_ascii_case(expected.trim()) {
-                    return true;
+                    return Answer::Yes;
                 }
                 // The command answered and said something else. That is a definitive NO — retrying
                 // would not change a Windows-container daemon's mind — so stop rather than burn the
                 // whole backoff budget on a settled answer.
-                return false;
+                return Answer::No;
             }
             if attempt + 1 < attempts {
                 std::thread::sleep(Duration::from_millis(300));
             }
         }
-        false
+        if command_exists(&self.command) {
+            Answer::Unclear
+        } else {
+            Answer::No
+        }
     }
 
     /// Which version, if the question is meaningful and answerable here.
@@ -447,19 +490,19 @@ impl Capabilities {
     }
 
     /// A declared name's answer, or `None` if `name` carries no declaration.
-    fn declared_answer(&self, name: &str) -> Option<bool> {
+    fn declared_answer(&self, name: &str) -> Option<Answer> {
         if self.resolved.contains_key(name) {
-            return Some(true);
+            return Some(Answer::Yes);
         }
         if self.refused.contains(name) {
-            return Some(false);
+            return Some(Answer::No);
         }
         if let Some(probe) = self.probes.get(name) {
-            return Some(self.memo_available(name, || probe.available()));
+            return Some(self.memo_available(name, || probe.answer()));
         }
         if let Some(preset) = self.intrinsics.get(name) {
             let preset = preset.clone();
-            return Some(self.memo_available(name, || builtin_available(&preset)));
+            return Some(self.memo_available(name, || builtin_answer(&preset)));
         }
         None
     }
@@ -470,18 +513,23 @@ impl Capabilities {
     /// A declared name never consults the layers below it. That is the point of declaring: the
     /// vocabulary says what the word means here, and prova asks exactly that question.
     pub fn available(&self, name: &str) -> bool {
+        self.answer(name) == Answer::Yes
+    }
+
+    /// [`Capabilities::available`], keeping a check that could not answer apart from a no.
+    pub fn answer(&self, name: &str) -> Answer {
         if let Some(answer) = self.declared_answer(name) {
             return answer;
         }
         if is_builtin_capability(name) {
             let owned = name.to_string();
-            return self.memo_available(name, || builtin_available(&owned));
+            return self.memo_available(name, || builtin_answer(&owned));
         }
         if self.undeclared == UndeclaredPolicy::Warn {
             self.fell_through.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(name.to_string());
         }
         let owned = name.to_string();
-        self.memo_available(name, || binary_on_path(&owned))
+        self.memo_available(name, || Answer::of(binary_on_path(&owned)))
     }
 
     /// The version a constraint compares against. `None` = no version to compare, which makes a
@@ -510,7 +558,7 @@ impl Capabilities {
     /// on the same cold name — harmless, and far better than the alternative: holding the mutex
     /// across a subprocess spawn would let one worker's absent-docker backoff (8 attempts, 300ms
     /// apart) block every other worker asking about `unix`.
-    fn memo_available(&self, name: &str, probe: impl FnOnce() -> bool) -> bool {
+    fn memo_available(&self, name: &str, probe: impl FnOnce() -> Answer) -> Answer {
         if let Some(hit) = self.memo.lock().unwrap_or_else(std::sync::PoisonError::into_inner).available.get(name) {
             return *hit;
         }
@@ -545,19 +593,30 @@ impl Capabilities {
     /// string means. Name before version, so an absent tool never reaches a probe and
     /// `windows >= 10` short-circuits on unix.
     pub fn expr_status(&self, expr: &str) -> Result<Option<String>, String> {
+        Ok(self.expr_unmet(expr)?.map(|u| u.reason))
+    }
+
+    /// [`Capabilities::expr_status`], saying too whether an unmet expression is the host's answer
+    /// or a check that could not answer (docs/plans/attest-gated-claims.md).
+    pub fn expr_unmet(&self, expr: &str) -> Result<Option<Unmet>, String> {
         let parsed = CapabilityExpr::parse(expr)?;
         self.check_declared(parsed.name)?;
-        if !self.available(parsed.name) {
-            return Ok(Some(format!("{:?} is unavailable", parsed.name)));
+        let unmet = |reason: String, definite: bool| Ok(Some(Unmet { reason, definite }));
+        match self.answer(parsed.name) {
+            Answer::Yes => {}
+            Answer::No => return unmet(format!("{:?} is unavailable", parsed.name), true),
+            Answer::Unclear => {
+                return unmet(format!("{:?}'s check could not answer, so it is unclear here", parsed.name), false)
+            }
         }
         let Some(req) = parsed.req else {
             return Ok(None);
         };
         match self.version(parsed.name) {
             Some(v) if req.matches(&v) => Ok(None),
-            Some(v) => Ok(Some(format!("{} {v} does not satisfy {req}", parsed.name))),
+            Some(v) => unmet(format!("{} {v} does not satisfy {req}", parsed.name), true),
             None => {
-                Ok(Some(format!("{}'s version could not be determined, so {req} cannot be confirmed", parsed.name)))
+                unmet(format!("{}'s version could not be determined, so {req} cannot be confirmed", parsed.name), false)
             }
         }
     }
@@ -848,15 +907,19 @@ pub(super) fn run_streams(program: &str, args: &[String]) -> Option<(String, Str
 /// predicates, compiled-in native clients, and finally any tool-of-that-name on PATH (so
 /// `requires = { "kubectl" }` just works). A missing capability never fails a test — it skips it,
 /// visibly.
+#[cfg(test)]
 pub(super) fn builtin_available(name: &str) -> bool {
-    match name {
-        // The docker daemon must be reachable *and* the feature compiled in. Retry a few times: a
-        // single `docker info` can transiently fail when the daemon is momentarily busy (heavy
-        // container churn — e.g. many container tests tearing down at once), which would otherwise
-        // skip a whole test spuriously. Memoized by `Capabilities`, so the cost is bounded; a
-        // genuinely-absent daemon fails fast (connection-refused is instant), so the retry budget is
-        // paid mostly as backoff sleeps only when the daemon is present-but-busy.
-        "docker" => cfg!(feature = "docker") && docker_runs_linux_containers(),
+    builtin_answer(name) == Answer::Yes
+}
+
+/// [`builtin_available`], keeping a check that could not answer apart from a no. Only docker's can
+/// fail to answer: its CLI is there and `docker info` failed on every attempt. Every other built-in
+/// is a fact of this build or this host.
+pub(super) fn builtin_answer(name: &str) -> Answer {
+    if name == "docker" {
+        return if cfg!(feature = "docker") { docker_answer() } else { Answer::No };
+    }
+    Answer::of(match name {
         "github" => std::env::var_os("GITHUB_TOKEN").is_some(),
         // Platform predicates. `shell.run("…")` routes a STRING through the platform's shell — `sh -c`
         // on unix, `cmd /C` on Windows — so a test asserting POSIX syntax (`$VAR`, `;`, `1>&2`,
@@ -876,7 +939,39 @@ pub(super) fn builtin_available(name: &str) -> bool {
             Some(compiled) => compiled,
             None => binary_on_path(other),
         },
+    })
+}
+
+/// The docker daemon must be reachable *and* the feature compiled in. Retry a few times: a
+/// single `docker info` can transiently fail when the daemon is momentarily busy (heavy
+/// container churn — e.g. many container tests tearing down at once), which would otherwise
+/// skip a whole test spuriously. Memoized by `Capabilities`, so the cost is bounded; a
+/// genuinely-absent daemon fails fast (connection-refused is instant), so the retry budget is
+/// paid mostly as backoff sleeps only when the daemon is present-but-busy.
+///
+/// Docker: no CLI is a no. A CLI whose daemon never answered `docker info` is
+/// unclear. A daemon that answered with another OS type is a no.
+fn docker_answer() -> Answer {
+    if !command_exists("docker") {
+        return Answer::No;
     }
+    if !command_succeeds_retry("docker", &["info"], 8) {
+        return Answer::Unclear;
+    }
+    match std::process::Command::new("docker").args(["info", "--format", "{{.OSType}}"]).output() {
+        Ok(o) if o.status.success() => {
+            Answer::of(String::from_utf8_lossy(&o.stdout).trim().eq_ignore_ascii_case("linux"))
+        }
+        _ => Answer::Unclear,
+    }
+}
+
+/// Is `command` there to run: a path that is a file, or a bare name on PATH.
+fn command_exists(command: &str) -> bool {
+    if command.contains('/') || command.contains('\\') {
+        return std::path::Path::new(command).is_file();
+    }
+    binary_on_path(command)
 }
 
 /// Whether `name` is a native-client capability and, if so, whether *this* build compiled it in.
@@ -920,14 +1015,7 @@ pub(super) fn command_succeeds(program: &str, args: &[&str]) -> bool {
 /// *under* a manifest must go through [`Capabilities`] instead, so a declared override is honored
 /// (docs/design/capabilities.md#one-resolution-point).
 pub fn docker_runs_linux_containers() -> bool {
-    if !command_succeeds_retry("docker", &["info"], 8) {
-        return false;
-    }
-    std::process::Command::new("docker")
-        .args(["info", "--format", "{{.OSType}}"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().eq_ignore_ascii_case("linux"))
-        .unwrap_or(false)
+    docker_answer() == Answer::Yes
 }
 
 pub(super) fn command_succeeds_retry(program: &str, args: &[&str], attempts: u32) -> bool {

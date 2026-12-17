@@ -1046,6 +1046,7 @@ fn build_reporter(cli: &Cli, env: &RunEnv, home: &Option<Home>) -> Result<Failur
         claims: std::collections::BTreeMap::new(),
         attached: std::collections::HashMap::new(),
         seen: Vec::new(),
+        requires_unmet: std::collections::HashMap::new(),
     })
 }
 

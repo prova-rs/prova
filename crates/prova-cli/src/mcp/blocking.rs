@@ -186,9 +186,12 @@ pub(super) fn attest_blocking(env: &McpEnv, req: AttestRequest) -> Result<(serde
         .map(|p| p.path.clone())
         .collect();
 
+    let policy = crate::GatedPolicy::parse(req.gated.as_deref().unwrap_or("fail"))?;
     let verdict = crate::record::attest(&recorded, &bindings);
+    let accepted = verdict.is_attested()
+        || (policy == crate::GatedPolicy::Warn && matches!(verdict, crate::record::Attested::Gated { .. }));
     let body = crate::cmd_attest::verdict_json(&address, &verdict);
-    Ok((body, !verdict.is_attested()))
+    Ok((body, !accepted))
 }
 
 /// Resolve a call's package and compute its evidence account — the shared front half of the

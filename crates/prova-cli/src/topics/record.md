@@ -65,11 +65,14 @@ Exiting 0 on "I found nothing to check" is the vacuous pass this whole line of w
 several proofs cover one claim they are all obligations, not a menu: one skipped sibling is enough
 to withhold the attestation.
 
+**GATED** is a claim whose only missing proofs this host held back: a `requires` it answered no to
+(the skip's `requires` field), or a switch not thrown (`switched_off`). A check that could not answer
+is NOT. GATED fails by default; `--gated=warn` accepts it for one run, and `prova owed` keeps it listed.
+
 ## Reading it directly
 
 The record is plain JSON and stable across runs, so a reviewer or a script can read it without
 prova:
-
 ```bash
 jq '.summary, (.skipped[] | .path)' .prova/var/last-run.json
 jq -r '.failures | to_entries[] | "\(.key): \(.value.message)"' .prova/var/last-run.json
@@ -77,14 +80,11 @@ jq -r '.failures | to_entries[] | "\(.key): \(.value.message)"' .prova/var/last-
 
 ## What it is not
 
-- **Not signed.** The threat model is a careless agent, not a malicious one. An agent that would
-  forge a record would equally write a falsifier that mutates nothing; a signature buys key
+- **Not signed.** The threat model is a careless agent, not a malicious one: a signature buys key
   management, not truth.
-- **Not a gate.** Recording never changes a run's verdict, output or exit code. Machinery that
-  taxes the ordinary path is machinery people switch off.
+- **Not a gate.** Recording never changes a run's verdict, output or exit code.
 - **Not a coverage metric.** It says what executed, not what was worth executing. Pair it with
   `prova learn falsify` — a proof that ran and cannot fail is its own kind of nothing.
 
-See also: `prova learn claims` (the obligation attested) · `prova learn evidence` (the account it
-feeds) · `prova learn verifiers` (where 'did it run' hides) · `prova learn secrets`
-(what a record masks)
+See also: `prova learn claims` (the obligation) · `prova learn evidence` (the account) · `prova learn
+verifiers` (where 'did it run' hides) · `prova learn secrets` (what a record masks)

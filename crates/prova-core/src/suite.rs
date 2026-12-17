@@ -73,6 +73,10 @@ enum OwnedEvent {
         name: String,
         file: String,
     },
+    RequiresUnmet {
+        path: String,
+        requires: String,
+    },
     NodeReused {
         path: String,
         from: String,
@@ -112,6 +116,9 @@ impl Reporter for ChannelReporter {
             Event::Logged { path, lines } => OwnedEvent::Logged { path: (*path).to_string(), lines: lines.to_vec() },
             Event::Attached { path, name, file } => {
                 OwnedEvent::Attached { path: (*path).to_string(), name: (*name).to_string(), file: (*file).to_string() }
+            }
+            Event::RequiresUnmet { path, requires } => {
+                OwnedEvent::RequiresUnmet { path: (*path).to_string(), requires: (*requires).to_string() }
             }
             Event::NodeReused { path, from, by_inputs, file, line, tags } => OwnedEvent::NodeReused {
                 path: (*path).to_string(),
@@ -324,6 +331,7 @@ fn run_sequential(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunCon
                 for (class, n) in s.switched_off {
                     *summary.switched_off.entry(class).or_insert(0) += n;
                 }
+                summary.switched_off_paths.extend(s.switched_off_paths);
                 summary.reminders_declared += s.reminders_declared;
             }
             Err(err) => report_suite_error(reporter, &mut summary, suite, &err.to_string()),
@@ -364,6 +372,7 @@ fn run_pooled(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunConfig)
                         // the same shape: not nodes, so no event ever carries them.
                         let _ = dtx.send(PlanFacts {
                             deselected_paths: s.deselected_paths,
+                            switched_off_paths: s.switched_off_paths,
                             claims_held_back: s.claims_held_back,
                             pulled_in_paths: s.pulled_in_paths,
                             reused_paths: s.reused_paths,
@@ -424,6 +433,7 @@ fn run_pooled(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunConfig)
         for (class, n) in facts.switched_off {
             *summary.switched_off.entry(class).or_insert(0) += n;
         }
+        summary.switched_off_paths.extend(facts.switched_off_paths);
         summary.reminders_declared += facts.reminders_declared;
     }
     summary
@@ -445,6 +455,7 @@ fn hold_back(summary: &mut Summary, claims: std::collections::BTreeMap<String, V
 /// waiting to happen.
 struct PlanFacts {
     deselected_paths: Vec<String>,
+    switched_off_paths: std::collections::BTreeMap<String, String>,
     claims_held_back: std::collections::BTreeMap<String, Vec<String>>,
     pulled_in_paths: Vec<String>,
     reused_paths: Vec<String>,
@@ -468,6 +479,9 @@ fn forward(reporter: &mut dyn Reporter, summary: &mut Summary, event: OwnedEvent
         OwnedEvent::Logged { path, lines } => reporter.event(&Event::Logged { path: &path, lines: &lines }),
         OwnedEvent::Attached { path, name, file } => {
             reporter.event(&Event::Attached { path: &path, name: &name, file: &file });
+        }
+        OwnedEvent::RequiresUnmet { path, requires } => {
+            reporter.event(&Event::RequiresUnmet { path: &path, requires: &requires });
         }
         OwnedEvent::NodeReused { path, from, by_inputs, file, line, tags } => {
             reporter.event(&Event::NodeReused {

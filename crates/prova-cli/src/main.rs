@@ -901,6 +901,8 @@ struct FailureRecorder {
     attached: std::collections::HashMap<String, Vec<prova_core::ledger::Attachment>>,
     /// Every leaf that settled, as the seen account reads it (crate::seen).
     seen: Vec<prova_core::seen::Ran>,
+    /// The `requires` a leaf skipped on, held until that leaf's `NodeFinished`: its skip keeps it.
+    requires_unmet: std::collections::HashMap<String, String>,
 }
 
 impl FailureRecorder {
@@ -928,6 +930,9 @@ impl Reporter for FailureRecorder {
         // was reused, and a claim none of whose leaves ran here is still proven by them (R m/87036).
         if let prova_core::Event::NodeReused { path, file, tags, .. } = event {
             self.speaks_for(&record::qualified(path, *file), tags);
+        }
+        if let prova_core::Event::RequiresUnmet { path, requires } = event {
+            self.requires_unmet.insert((*path).to_string(), (*requires).to_string());
         }
         if let prova_core::Event::Attached { path, name, file } = event {
             let attachment = prova_core::ledger::Attachment { name: (*name).to_string(), file: (*file).to_string() };
@@ -989,9 +994,11 @@ impl Reporter for FailureRecorder {
                     self.executed.insert(key, record::Executed::Promised);
                 }
                 // Verbatim: a reason paraphrased by the recorder is a reason nobody can act on.
-                prova_core::Outcome::Skipped => {
-                    self.skipped.push(record::Skipped { path: key, reason: message.unwrap_or("skipped").to_string() })
-                }
+                prova_core::Outcome::Skipped => self.skipped.push(record::Skipped {
+                    path: key,
+                    reason: message.unwrap_or("skipped").to_string(),
+                    requires: self.requires_unmet.remove(*path),
+                }),
             }
             if let Some(journal) = self.journal.as_mut() {
                 journal.row(row);

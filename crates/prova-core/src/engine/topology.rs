@@ -385,8 +385,10 @@ impl HeldTopology {
             let plan = build_plan(&col, &self.config.capabilities)?;
             let whole = carried_leaves(&plan, &col.file_paths);
             // Same order as the cold path: held-back classes leave the membership before selection.
-            let (plan, switch_deselected, switch_dropped, switched_off) =
+            let (plan, switch_deselected, switch_dropped, switched_off, held) =
                 apply_switch_filter(plan, &self.config.switches, selection);
+            let switched_off_paths = qualify_held(held, &col.file_paths);
+
             let (plan, mut deselected, mut dropped) = apply_selection(plan, selection);
             let (plan, falsify_deselected, falsify_dropped) = apply_falsify_filter(plan, self.config.falsify_narrows());
             let (plan, spec_deselected, spec_dropped) =
@@ -434,8 +436,9 @@ impl HeldTopology {
             for idx in 0..=files.len() {
                 state.file_scope(idx).borrow_mut().cache.insert(id, self.value.clone());
             }
-            (plan, deselected, (dropped, claims_held_back), switched_off, pulled_in, state)
+            (plan, deselected, (dropped, claims_held_back), (switched_off, switched_off_paths), pulled_in, state)
         };
+        let (switched_off, switched_off_paths) = switched_off;
 
         let mut config = self.config.clone();
         config.selection = selection.clone();
@@ -447,6 +450,7 @@ impl HeldTopology {
             claims_held_back,
             pulled_in_paths: pulled_in,
             switched_off,
+            switched_off_paths,
             ..Summary::default()
         };
         // The holder's runtime, not a fresh one: held resources may be bound to it.

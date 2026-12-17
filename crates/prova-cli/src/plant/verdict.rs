@@ -282,7 +282,7 @@ pub(super) mod tests {
             &[("a", Executed::Passed, None), ("b", Executed::Failed, None), ("c", Executed::Promised, None)],
             &[("tests::parses", "passed"), ("tests::other", "skipped")],
         );
-        r.skipped.push(crate::record::Skipped { path: "d".into(), reason: "no docker".into() });
+        r.skipped.push(crate::record::Skipped { path: "d".into(), reason: "no docker".into(), requires: None });
         assert_eq!(not_green(&r, &["parses".into()]), vec!["b is failed", "c is promised", "d is skipped (no docker)"]);
         assert_eq!(not_green(&r, &["other".into(), "absent".into()]).len(), 5, "a case not green, and one not there");
         assert_eq!(not_green(&clean(), &[]), vec!["the selection runs no row"]);
@@ -313,7 +313,11 @@ pub(super) mod tests {
         let red = of(&[("a", Executed::Passed, None), ("b", Executed::Passed, None)]);
         assert_eq!(judge(&red, &clean, &[]).kind, Kind::Red);
         let mut gated = of(&[("a", Executed::Failed, Some("expected 1, got 2"))]);
-        gated.skipped.push(crate::record::Skipped { path: "b".into(), reason: "dependency a did not pass".into() });
+        gated.skipped.push(crate::record::Skipped {
+            path: "b".into(),
+            reason: "dependency a did not pass".into(),
+            requires: None,
+        });
         let v = judge(&gated, &clean, &[]);
         assert_eq!(v.kind, Kind::Vacuous);
         assert_eq!(v.not_red[0], "a, a dependency, is failed under the plant");
@@ -328,7 +332,7 @@ pub(super) mod tests {
     fn a_row_that_vanished_under_the_plant_is_named_never_red() {
         let clean = record("run-0-1", &[("a", Executed::Passed, None), ("b", Executed::Passed, None)], &[]);
         let mut planted = record("run-1-1", &[("a", Executed::Passed, None)], &[]);
-        planted.skipped.push(crate::record::Skipped { path: "b".into(), reason: "needs x".into() });
+        planted.skipped.push(crate::record::Skipped { path: "b".into(), reason: "needs x".into(), requires: None });
         let v = judge(&planted, &clean, &[]);
         assert_eq!(v.kind, Kind::Vacuous);
         assert_eq!(v.not_red, vec!["b did not run under the plant (skipped: needs x)".to_string()]);

@@ -368,6 +368,10 @@ pub struct Summary {
     /// without a wall of SKIP rows. The leaves are also counted in `deselected` and named in
     /// `deselected_paths` — this map only adds the per-class grouping.
     pub switched_off: std::collections::BTreeMap<String, usize>,
+    /// Each leaf a switch held back, by its file-qualified path (as `deselected_paths` names it), and
+    /// the first switch not thrown. The record keeps it, so `attest` can say GATED for a claim only a
+    /// switch kept from running here (docs/plans/attest-gated-claims.md).
+    pub switched_off_paths: std::collections::BTreeMap<String, String>,
     /// The reported path of every deselected leaf. The count above answers "how many"; the run
     /// record needs "which", because a selection is the cheapest way of all to report green having
     /// tested nothing in particular.
@@ -457,6 +461,15 @@ pub enum Event<'a> {
         path: &'a str,
         name: &'a str,
         file: &'a str,
+    },
+    /// A leaf about to be reported skipped because this host answered no to one of its `requires`:
+    /// the expression, as written. Sent just before its `NodeFinished`, and only for a definite no,
+    /// never for a check that could not answer. Advisory: the skip is the `NodeFinished`; a reader
+    /// that does not know this event ignores it. The run record keeps it on the skip, by value, so
+    /// `attest` can say a claim is gated here rather than missing (docs/plans/attest-gated-claims.md).
+    RequiresUnmet {
+        path: &'a str,
+        requires: &'a str,
     },
     /// A leaf this run carried instead of executing (`--resume`, `--reuse`): its pass stands from the run `from` names.
     /// Sent for each one before anything executes, so a reader of the stream holds every leaf the run answers for. An
@@ -650,6 +663,9 @@ pub fn event_to_json(event: &Event) -> serde_json::Value {
         }
         Event::Attached { path, name, file } => {
             json!({ "type": "attachment", "path": path, "name": name, "file": file })
+        }
+        Event::RequiresUnmet { path, requires } => {
+            json!({ "type": "requires_unmet", "path": path, "requires": requires })
         }
         Event::NodeReused { path, from, by_inputs, file, line, tags } => json!({
             "type": "node_reused",
@@ -1212,6 +1228,7 @@ mod tests {
             reused_inputs: std::collections::BTreeMap::new(),
             input_keys: std::collections::BTreeMap::new(),
             switched_off: std::collections::BTreeMap::new(),
+            switched_off_paths: std::collections::BTreeMap::new(),
             reminders_declared: 0,
             flaky: 0,
             flakes: Vec::new(),

@@ -40,6 +40,20 @@ pub struct Skipped {
     /// The skip reason as reported (`requires "docker" (…unavailable)`, a failed dependency, …).
     /// Verbatim, because a reason paraphrased by the recorder is a reason nobody can act on.
     pub reason: String,
+    /// The `requires` expression this host answered no to, when that is why it skipped: by value,
+    /// never read back from `reason`, because it is what lets `attest` say GATED rather than NOT
+    /// (docs/plans/attest-gated-claims.md). Absent for every other skip, for a check that could not
+    /// answer, and in an older record (readers first).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires: Option<String>,
+}
+
+/// A leaf a switch held back: never run, and never deselected by a selection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwitchedOff {
+    pub path: String,
+    /// The first of its switches this run did not throw.
+    pub switch: String,
 }
 
 /// A red leaf's own words — kept in the record so a red can be read once the console is gone
@@ -699,6 +713,11 @@ pub struct Record {
     /// none of them (docs/design/lifecycle.md#falsify-judges-the-selected). Defaulted, and skipped when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pulled_in: Vec<String>,
+    /// The leaves a switch held back, each with the switch: they are in `deselected` too, which a
+    /// selection also fills, so this is how `attest` tells "not thrown" from "not selected". Defaulted,
+    /// and skipped when empty; an older record has none, so its deselections read as NOT, never GATED.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub switched_off: Vec<SwitchedOff>,
 }
 
 /// What a whole plant proved, over every one of its runs; the same stamp is on each.
@@ -764,8 +783,21 @@ pub enum Attested {
     Red { path: String, outcome: Executed },
     /// A covering proof exists, and did not run.
     NoEvidence { path: String, why: String },
+    /// Every covering proof that did not pass was held back by this host alone: a `requires` it
+    /// answered no to, or a switch not thrown (docs/plans/attest-gated-claims.md). Not attested; a
+    /// gate may accept it per run (`--gated=warn`), never by setting. `why` names the gate.
+    Gated { path: String, why: String },
     /// Nothing claims to discharge this address at all.
     Unbound,
+}
+
+/// Why a covering proof was held back by this host alone, read by value from the record: the
+/// `requires` on its skip, or its switch. `None` for every other reason it did not run.
+fn gated_in(record: &Record, binding: &str) -> Option<String> {
+    if let Some(requires) = record.skipped.iter().find(|s| s.path == binding).and_then(|s| s.requires.as_deref()) {
+        return Some(format!("needs {requires:?}, which this host answered no to"));
+    }
+    record.switched_off.iter().find(|s| s.path == binding).map(|s| format!("switch {:?} not thrown", s.switch))
 }
 
 impl Attested {
@@ -789,7 +821,14 @@ pub fn attest(record: &Record, bindings: &[String]) -> Attested {
     if bindings.is_empty() {
         return Attested::Unbound;
     }
+    // Held, not returned: GATED is the one verdict that softens a fail, so any other covering proof
+    // that is red or missing still wins.
+    let mut gated: Option<Attested> = None;
     for binding in bindings {
+        if let Some(why) = gated_in(record, binding) {
+            gated.get_or_insert(Attested::Gated { path: binding.clone(), why });
+            continue;
+        }
         if let Some(skipped) = record.skipped.iter().find(|s| &s.path == binding) {
             return Attested::NoEvidence { path: binding.clone(), why: skipped.reason.clone() };
         }
@@ -817,7 +856,7 @@ pub fn attest(record: &Record, bindings: &[String]) -> Attested {
             }
         }
     }
-    Attested::Yes { path: bindings[0].clone() }
+    gated.unwrap_or_else(|| Attested::Yes { path: bindings[0].clone() })
 }
 
 /// The verdict for one obligation over several records — one per CI job or leg
@@ -834,6 +873,9 @@ pub enum JointAttested {
     /// A covering proof executed in no record. `why` gives each record's own reason, or the runs an
     /// infra case came from.
     NoEvidence { path: String, why: String },
+    /// A covering proof was held back by its host in EVERY record (`Attested::Gated`), and no other
+    /// covering proof is red or missing. One leg that could run it and didn't pass it is NOT.
+    Gated { path: String, why: String },
     /// Nothing claims to discharge this address at all.
     Unbound,
 }
@@ -885,14 +927,20 @@ pub fn one_tree(records: &[Record]) -> Result<(), String> {
 /// things that must hold.
 pub fn attest_over(records: &[Record], bindings: &[String]) -> JointAttested {
     let mut first_yes: Option<JointAttested> = None;
+    let mut gated: Option<JointAttested> = None;
     for binding in bindings {
         let verdict = attest_one_over(records, binding);
-        if !verdict.is_attested() {
-            return verdict;
+        match verdict {
+            JointAttested::Yes { .. } => {
+                first_yes.get_or_insert(verdict);
+            }
+            JointAttested::Gated { .. } => {
+                gated.get_or_insert(verdict);
+            }
+            _ => return verdict,
         }
-        first_yes.get_or_insert(verdict);
     }
-    first_yes.unwrap_or(JointAttested::Unbound)
+    gated.or(first_yes).unwrap_or(JointAttested::Unbound)
 }
 
 /// One covering proof over every record: red anywhere wins, then a pass anywhere, then infra, then
@@ -902,7 +950,12 @@ fn attest_one_over(records: &[Record], binding: &str) -> JointAttested {
     let mut red: Option<(Executed, String)> = None;
     let mut infra: Vec<String> = Vec::new();
     let mut absent: Vec<String> = Vec::new();
+    let mut gated: Vec<String> = Vec::new();
     for r in records {
+        if let Some(why) = gated_in(r, binding) {
+            gated.push(format!("{why} in {}", r.run_id));
+            continue;
+        }
         if let Some(s) = r.skipped.iter().find(|s| s.path == binding) {
             absent.push(format!("skipped in {}: {}", r.run_id, s.reason));
             continue;
@@ -934,7 +987,10 @@ fn attest_one_over(records: &[Record], binding: &str) -> JointAttested {
         (None, None) if !infra.is_empty() => {
             JointAttested::NoEvidence { path, why: format!("infra in {}", infra.join(", ")) }
         }
-        (None, None) => JointAttested::NoEvidence { path, why: absent.join("; ") },
+        (None, None) if absent.is_empty() => JointAttested::Gated { path, why: gated.join("; ") },
+        (None, None) => {
+            JointAttested::NoEvidence { path, why: absent.into_iter().chain(gated).collect::<Vec<_>>().join("; ") }
+        }
     }
 }
 /// The whole account, computed once — every stage of the lifecycle with its count, plus the
@@ -964,8 +1020,35 @@ pub fn account(claims: &[Claim], proofs: &[crate::ProofObligation], record: Opti
     let promised = proofs.iter().filter(|p| p.promises.is_some()).count();
     let attested =
         record.as_ref().map(|r| active().filter(|c| attest(r, &bindings_for(&c.address)).is_attested()).count());
-    let owed = reconcile(claims, proofs);
+    let mut owed = reconcile(claims, proofs);
+    if let Some(r) = record {
+        owed.extend(gated_owed(claims, proofs, r));
+    }
     Account { claimed, bound, promised, attested, owed }
+}
+
+/// A GATED row for each claim the record held back by its host alone: with
+/// `--gated=warn` on every leg, nothing else would say that no run anywhere proves it.
+pub fn gated_owed(claims: &[Claim], proofs: &[crate::ProofObligation], record: &Record) -> Vec<Owed> {
+    claims
+        .iter()
+        .filter(|c| c.kind == Kind::Claim)
+        .filter_map(|c| {
+            let bindings: Vec<String> = proofs
+                .iter()
+                .filter(|p| p.covers.iter().any(|cv| split_pin(cv).0 == c.address))
+                .map(|p| p.path.clone())
+                .collect();
+            match attest(record, &bindings) {
+                Attested::Gated { path, why } => Some(Owed {
+                    status: Status::Gated,
+                    subject: c.address.clone(),
+                    detail: format!("{path} was not run in run {} ({why}); no run here has proven it", record.run_id),
+                }),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1070,7 +1153,10 @@ mod tests {
             summary: Counts::default(),
             executed: executed.iter().map(|(p, o)| (p.to_string(), *o)).collect(),
             failures: BTreeMap::new(),
-            skipped: skipped.iter().map(|(p, r)| Skipped { path: p.to_string(), reason: r.to_string() }).collect(),
+            skipped: skipped
+                .iter()
+                .map(|(p, r)| Skipped { path: p.to_string(), reason: r.to_string(), requires: None })
+                .collect(),
             deselected: desel.iter().map(|d| d.to_string()).collect(),
             reminders: Vec::new(),
             deputed: Vec::new(),
@@ -1083,6 +1169,7 @@ mod tests {
             claims_narrowed: false,
             claims_not_run: None,
             pulled_in: Vec::new(),
+            switched_off: Vec::new(),
             verdict: String::new(),
             flakes: Vec::new(),
             measurements: Vec::new(),

@@ -194,8 +194,13 @@ pub(crate) fn owed_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> 
     // question — what is owed here? — and attention owed is part of the answer. Read from the run
     // record, never evaluated: `owed` is a query verb and executes nothing. Watching and
     // unevaluated reminders live in `prova reminders`, not here — only DUE is *owed*.
+    let last = record::load(&home);
+    // A claim the last run held back by its host alone is owed a run that can prove it.
+    if let Some(r) = &last {
+        owed.extend(prova_core::ledger::gated_owed(&claims, &proofs, r));
+    }
     let due: Vec<record::ReminderEntry> =
-        record::load(&home).map(|r| r.reminders.into_iter().filter(|e| e.is_due()).collect()).unwrap_or_default();
+        last.map(|r| r.reminders.into_iter().filter(|e| e.is_due()).collect()).unwrap_or_default();
 
     // Proofs skipped in every run for the `[cliffs]` window: a compat claim never judged is owed a
     // verdict. Read from the kept fold, never evaluated.
