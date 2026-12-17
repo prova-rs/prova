@@ -136,6 +136,8 @@ pub struct ListNode {
     /// canonical name; `None` for the project's own. Its claims live in that package's repository,
     /// so `prova specs backfill` counts it apart instead of asking the consumer to back it.
     pub package: Option<String>,
+    /// The leaf's `covers` addresses as declared, for a listing that shows what backs it.
+    pub covers: Vec<String>,
 }
 
 /// The shared tail of discovery: build the plan (validations included), honor selection and the
@@ -151,11 +153,13 @@ pub(super) fn list_plan(col: &Collector, config: &RunConfig) -> mlua::Result<Vec
             let promised = leaf.promises.is_some();
             let backed = leaf.covers.iter().any(|c| crate::ledger::claims::unknown_scheme(c).is_none());
             let package = leaf.package.clone();
+            let covers = leaf.covers.clone();
             leaf.unit.leaf_paths().into_iter().map(move |p| ListNode {
                 path: p.to_string(),
                 promised,
                 backed,
                 package: package.clone(),
+                covers: covers.clone(),
             })
         })
         .collect())

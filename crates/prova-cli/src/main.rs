@@ -472,6 +472,20 @@ fn value_flag(arg: &str, args: &mut impl Iterator<Item = String>, names: &[&str]
     None
 }
 
+/// `--format json|console` on a report verb: `None` when `arg` is not the flag, else whether JSON
+/// was asked for, or the usage exit for any other value (said, naming the verb and both formats).
+fn format_flag(arg: &str, args: &mut impl Iterator<Item = String>, verb: &str) -> Option<Result<bool, ExitCode>> {
+    let v = value_flag(arg, args, &["--format"])?;
+    Some(match v.as_str() {
+        "json" => Ok(true),
+        "console" => Ok(false),
+        other => {
+            prova_core::errln!("prova: {verb}: unknown format {other:?} (expected console|json)");
+            Err(crate::exit::config())
+        }
+    })
+}
+
 /// Read and parse the package manifest at `home.manifest` — the shared front half of every verb
 /// that starts from the manifest. Prints the error and yields exit 2 on failure.
 fn read_manifest(home: &home::Home) -> Result<Manifest, ExitCode> {

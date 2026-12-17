@@ -156,15 +156,20 @@ pub(crate) fn list_reminders(
 /// fact about a run, and it is the fact an agent gets wrong — a suite that exits 0 having skipped
 /// the only proof for a claim reports covered, honestly, and is wrong.
 ///
-/// Exit 1 when the obligation is not attested; exit 2 for a usage error. The distinction matters in
+/// Exit 1 when the obligation is not attested; exit 78 for a usage error. The distinction matters in
 /// CI: a missing argument is a broken pipeline, an unattested claim is a real finding.
-/// `prova attest`'s arguments: the address, if any, and every `--record` path. `Err` carries the exit
-/// for `--help` (success) or a usage error (config).
-fn attest_args(args: Vec<String>) -> Result<(Option<String>, Vec<PathBuf>), ExitCode> {
+/// `prova attest`'s arguments: the address, if any, every `--record` path, and whether `--format
+/// json` was asked for. `Err` carries the exit for `--help` (success) or a usage error (config).
+fn attest_args(args: Vec<String>) -> Result<(Option<String>, Vec<PathBuf>, bool), ExitCode> {
     let mut address: Option<String> = None;
     let mut record_paths: Vec<PathBuf> = Vec::new();
+    let mut json = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
+        if let Some(asked) = crate::format_flag(&arg, &mut args, "attest") {
+            json = asked?;
+            continue;
+        }
         if let Some(path) = arg.strip_prefix("--record=") {
             record_paths.push(PathBuf::from(path));
             continue;
@@ -184,7 +189,7 @@ fn attest_args(args: Vec<String>) -> Result<(Option<String>, Vec<PathBuf>), Exit
         match arg.as_str() {
             "-h" | "--help" => {
                 prova_core::outln!(
-                    "usage: prova attest [<doc.md#claim-id> | <claim-id>] [--record <path>]...\n\n\
+                    "usage: prova attest [<doc.md#claim-id> | <claim-id>] [--record <path>]... [--format json]\n\n\
                      Reports whether the proof covering an obligation actually executed in the last\n\
                      recorded run. A skipped, deselected or absent proof attests nothing.\n\n\
                      A bare claim id resolves when exactly one claim carries it; an ambiguous id\n\
@@ -192,7 +197,9 @@ fn attest_args(args: Vec<String>) -> Result<(Option<String>, Vec<PathBuf>), Exit
                      and exit non-zero unless each one is attested — the CI gate.\n\n\
                      --record <path> (repeatable) reads the records runs emitted with `--record`, one\n\
                      per CI job, instead of the last run: a proof that ran in any of them is evidence,\n\
-                     red in any wins, an infra case is neither, and every record must share one tree."
+                     red in any wins, an infra case is neither, and every record must share one tree.\n\n\
+                     --format json answers one address as {{ address, attested, verdict, proof?, reason? }},\n\
+                     the MCP `attest` tool's shape, with the same exit."
                 );
                 return Err(ExitCode::SUCCESS);
             }
@@ -207,14 +214,27 @@ fn attest_args(args: Vec<String>) -> Result<(Option<String>, Vec<PathBuf>), Exit
             }
         }
     }
-    Ok((address, record_paths))
+    Ok((address, record_paths, json))
 }
 
 pub(crate) fn attest_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
-    let (address, record_paths) = match attest_args(args) {
+    let (address, record_paths, json) = match attest_args(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
+    // JSON answers one claim address. The gate over every claim, a deputed case and named records
+    // are console answers: said so, with where the whole account's JSON lives.
+    if json
+        && (address.is_none()
+            || !record_paths.is_empty()
+            || address.as_deref().is_some_and(|a| a.starts_with("junit:")))
+    {
+        prova_core::errln!(
+            "prova: attest: --format json answers one claim address (`prova attest <doc.md#id> --format json`); \
+             the whole account as JSON is `prova evidence --format json`"
+        );
+        return crate::exit::config();
+    }
 
     let home = match resolve_home(None) {
         Ok(h) => h,
@@ -244,7 +264,7 @@ pub(crate) fn attest_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -
     if let Some(rest) = address.strip_prefix("junit:") {
         return attest_deputed(&home, &address, rest);
     }
-    let address = match resolve_claim_address(&home, &manifest, &packages_resolved, address) {
+    let address = match resolve_claim_address(&home, &manifest, &packages_resolved, address, json) {
         Ok(a) => a,
         Err(code) => return code,
     };
@@ -252,6 +272,10 @@ pub(crate) fn attest_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -
     // No record at all is the absence of evidence, not the absence of a problem. Treating it as
     // fine would make the atom opt-out by simply never running anything.
     let Some(recorded) = record::load(&home) else {
+        if json {
+            prova_core::outln!("{}", no_record_json(&address));
+            return ExitCode::FAILURE;
+        }
         prova_core::outln!("prova: attest {address}");
         prova_core::outln!("  ↳ no run has been recorded here — run the suite first (`prova`)");
         return ExitCode::FAILURE;
@@ -277,8 +301,22 @@ pub(crate) fn attest_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -
         .collect();
 
     let verdict = record::attest(&recorded, &bindings);
+    if json {
+        prova_core::outln!("{}", verdict_json(&address, &verdict));
+        return if verdict.is_attested() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+    }
+    print_verdict(&address, &recorded, &verdict);
+    if verdict.is_attested() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// One address's verdict, said: attested (ran, or reused and on which warrant), or why not.
+fn print_verdict(address: &str, recorded: &record::Record, verdict: &record::Attested) {
     prova_core::outln!("prova: attest {address}");
-    match &verdict {
+    match verdict {
         record::Attested::Yes { path } => match recorded.reused_from.get(path) {
             // Said as what happened: the pass was carried forward, not executed in this record's
             // run — and on which warrant, since "its declared inputs" is not "the identical tree".
@@ -313,11 +351,44 @@ pub(crate) fn attest_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -
             prova_core::outln!("    (`prova owed` lists every obligation and its binding)");
         }
     }
-    if verdict.is_attested() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+}
+
+/// One address's verdict as JSON: the shape the MCP `attest` tool returns, from the one mapping both
+/// faces call, so the CLI and the tool cannot disagree about what a verdict is called.
+pub(crate) fn verdict_json(address: &str, verdict: &record::Attested) -> serde_json::Value {
+    use serde_json::json;
+    match verdict {
+        record::Attested::Yes { path } => json!({
+            "address": address, "attested": true, "verdict": "attested", "proof": path,
+        }),
+        record::Attested::Red { path, outcome } => json!({
+            "address": address, "attested": false, "verdict": "red", "proof": path,
+            "reason": match outcome {
+                record::Executed::Failed => "the covering proof ran and failed",
+                record::Executed::Promised => "the covering proof is an open promise, red by definition",
+                record::Executed::Flaky => "the covering proof is FLAKY: it failed and passed on the same tree, which is a defect, not evidence",
+                record::Executed::Passed | record::Executed::Reused => "unreachable",
+            },
+        }),
+        record::Attested::NoEvidence { path, why } => json!({
+            "address": address, "attested": false, "verdict": "no_evidence", "proof": path,
+            "reason": why,
+        }),
+        record::Attested::Unbound => json!({
+            "address": address, "attested": false, "verdict": "unbound",
+            "reason": "no proof declares `covers` for this address",
+        }),
     }
+}
+
+/// No run recorded: the absence of evidence, as JSON (the MCP `attest` tool's answer too).
+pub(crate) fn no_record_json(address: &str) -> serde_json::Value {
+    serde_json::json!({
+        "address": address,
+        "attested": false,
+        "verdict": "no_evidence",
+        "reason": "no run has been recorded for this package — run the suite first",
+    })
 }
 
 /// A deputed address (`junit:<suite>#<name>`) asks about a case another verifier produced
@@ -386,6 +457,7 @@ fn resolve_claim_address(
     manifest: &Manifest,
     packages_resolved: &packages::ResolvedPackages,
     address: String,
+    json: bool,
 ) -> Result<String, ExitCode> {
     if address.contains('#') {
         return Ok(address);
@@ -402,6 +474,27 @@ fn resolve_claim_address(
     let matches = claims::matching_id(&scanned, &address);
     match matches.len() {
         1 => Ok(matches[0].address.clone()),
+        0 if json => {
+            prova_core::outln!(
+                "{}",
+                serde_json::json!({
+                    "address": address, "attested": false, "verdict": "unbound",
+                    "reason": format!("no claim has the id `{address}` (`prova specs --claims` lists every claim)"),
+                })
+            );
+            Err(ExitCode::FAILURE)
+        }
+        n if json => {
+            prova_core::outln!(
+                "{}",
+                serde_json::json!({
+                    "address": address, "attested": false, "verdict": "ambiguous",
+                    "candidates": matches.iter().map(|m| m.address.clone()).collect::<Vec<_>>(),
+                    "reason": format!("{n} claims carry this id: name one by its full address"),
+                })
+            );
+            Err(crate::exit::config())
+        }
         0 => {
             prova_core::outln!("prova: attest {address}");
             prova_core::outln!("  ↳ NOT attested — no claim has the id `{address}`");
@@ -701,7 +794,7 @@ fn joint_addresses(
             );
             Err(crate::exit::config())
         }
-        Some(a) => resolve_claim_address(home, manifest, packages_resolved, a).map(|a| vec![a]),
+        Some(a) => resolve_claim_address(home, manifest, packages_resolved, a, false).map(|a| vec![a]),
         None => {
             let scanned = crate::spec_sources::scan(home, manifest, packages_resolved).map_err(|e| {
                 prova_core::errln!("prova: {e}");
