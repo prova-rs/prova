@@ -86,8 +86,9 @@ fn code_only(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Does `code` name `api` (`fs.copy`) as itself or as `prova.fs.copy`, not as part of a longer name?
-fn calls(code: &str, api: &str) -> bool {
+/// Does `code` name `api` (`fs.copy`) as `prova.fs.copy`, or (when `bare`) as itself, never as part of a
+/// longer name (`myfs.copy`, `myprova.fs.copy`, `x:fs.copy`)?
+fn calls(code: &str, api: &str, bare: bool) -> bool {
     let bytes = code.as_bytes();
     let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
     let mut from = 0;
@@ -95,9 +96,11 @@ fn calls(code: &str, api: &str) -> bool {
         let end = at + api.len();
         let after_ok = bytes.get(end).is_none_or(|b| !ident(*b));
         let before_ok = match at.checked_sub(1).map(|i| bytes[i]) {
-            None => true,
-            Some(b'.') => code[..at].ends_with("prova."),
-            Some(b) => !ident(b) && b != b':',
+            None => bare,
+            Some(b'.') => code[..at]
+                .strip_suffix("prova.")
+                .is_some_and(|head| head.as_bytes().last().is_none_or(|b| !ident(*b) && *b != b'.' && *b != b':')),
+            Some(b) => bare && !ident(b) && b != b':',
         };
         if before_ok && after_ok {
             return true;
@@ -107,22 +110,54 @@ fn calls(code: &str, api: &str) -> bool {
     false
 }
 
-/// Every core module function `sources` call, with its since row.
-pub fn uses(sources: &[String]) -> Vec<Use> {
-    let code: Vec<String> = sources.iter().map(|s| code_only(s)).collect();
-    module_functions()
-        .into_iter()
-        .filter(|api| code.iter().any(|c| calls(c, api)))
-        .filter_map(|api| prova_core::help::since(&api).map(|since| Use { api, since }))
-        .collect()
+/// Does `code` bind `module` itself (`local shell = …`, `local a, fs = …`, `local function json`, or a
+/// top-level `fs = …`)? Then its bare `module.fn` is the package's own, not core's.
+fn shadows(code: &str, module: &str) -> bool {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    code.lines().any(|line| {
+        let line = line.trim_start();
+        let names: &str = if let Some(rest) = line.strip_prefix("local function ") {
+            rest.split(|c: char| !ident(c)).next().unwrap_or("")
+        } else if let Some(rest) = line.strip_prefix("local ") {
+            rest.split('=').next().unwrap_or("")
+        } else {
+            // A top-level assignment: `fs = …` (not `fs == …`, nor `fs.x = …`).
+            let name: String = line.chars().take_while(|c| ident(*c)).collect();
+            let after = line[name.len()..].trim_start();
+            return name == module && after.starts_with('=') && !after.starts_with("==");
+        };
+        names.split(',').any(|n| n.trim() == module)
+    })
 }
 
-/// The lowest version a `[requires] prova` range admits: the highest of its lower bounds, `0.0.0` when it
+/// Every core module function `sources` call, with its since row, and the modules a source shadows (its
+/// bare calls to them are not judged).
+pub fn uses(sources: &[String]) -> (Vec<Use>, Vec<String>) {
+    let code: Vec<String> = sources.iter().map(|s| code_only(s)).collect();
+    let mut shadowed = std::collections::BTreeSet::new();
+    let used = module_functions()
+        .into_iter()
+        .filter(|api| {
+            let module = api.split('.').next().unwrap_or("");
+            code.iter().any(|c| {
+                let own = shadows(c, module);
+                if own {
+                    shadowed.insert(module.to_string());
+                }
+                calls(c, api, !own)
+            })
+        })
+        .filter_map(|api| prova_core::help::since(&api).map(|since| Use { api, since }))
+        .collect();
+    (used, shadowed.into_iter().collect())
+}
+
+/// The lowest version a `[requires] prova` range admits: the highest of its lower bounds, `None` when it
 /// has none (`*`, or only an upper bound).
-pub fn floor(req: &str) -> Result<semver::Version, String> {
+pub fn floor(req: &str) -> Result<Option<semver::Version>, String> {
     use semver::Op;
     let range = semver::VersionReq::parse(req).map_err(|e| format!("invalid `requires.prova` range {req:?}: {e}"))?;
-    let mut low = semver::Version::new(0, 0, 0);
+    let mut low: Option<semver::Version> = None;
     for c in &range.comparators {
         let v = semver::Version::new(c.major, c.minor.unwrap_or(0), c.patch.unwrap_or(0));
         let bound = match c.op {
@@ -130,8 +165,8 @@ pub fn floor(req: &str) -> Result<semver::Version, String> {
             Op::Greater => Some(semver::Version::new(v.major, v.minor, v.patch + 1)),
             _ => None,
         };
-        if let Some(b) = bound.filter(|b| *b > low) {
-            low = b;
+        if let Some(b) = bound.filter(|b| low.as_ref().is_none_or(|l| b > l)) {
+            low = Some(b);
         }
     }
     Ok(low)
@@ -159,7 +194,16 @@ pub fn judge(req: Option<&str>, used: &[Use]) -> Result<Finding, String> {
         }
         return Ok(finding);
     };
-    let low = floor(req)?;
+    let Some(low) = floor(req)? else {
+        // No lower bound: one sentence naming the floor to add, not a finding per API.
+        if let Some(top) = highest(true) {
+            finding.errors.push(format!(
+                "`[requires] prova = {req:?}` names no lower bound, so it admits any prova; {} needs {}: write `>= {}` into it",
+                top.api, top.since.version, top.since.version
+            ));
+        }
+        return Ok(finding);
+    };
     for exact in [true, false] {
         let Some(top) = highest(exact) else { continue };
         let below = version(top).is_none_or(|v| v > low);
@@ -218,7 +262,7 @@ mod tests {
     use super::*;
 
     fn uses_of(src: &str) -> Vec<String> {
-        uses(&[src.to_string()]).into_iter().map(|u| u.api).collect()
+        uses(&[src.to_string()]).0.into_iter().map(|u| u.api).collect()
     }
 
     #[test]
@@ -253,15 +297,44 @@ mod tests {
     #[test]
     fn a_longer_name_is_no_call() {
         assert!(!uses_of("myfs.copy(a, b)").contains(&"fs.copy".to_string()));
+        assert!(!uses_of("myprova.fs.copy(a, b)").contains(&"fs.copy".to_string()), "prova. must be the name itself");
+        assert!(!uses_of("x.prova.fs.copy(a, b)").contains(&"fs.copy".to_string()));
         assert!(!uses_of("x:fs.copy").contains(&"fs.copy".to_string()));
     }
 
     #[test]
+    fn a_shadowed_module_is_the_packages_own() {
+        for src in [
+            "local shell = require('mine')\nshell.run('x')",
+            "local a, shell = 1, {}\nshell.run('x')",
+            "shell = {}\nshell.run('x')",
+            "local function shell() end\nshell.run('x')",
+        ] {
+            let (used, shadowed) = uses(&[src.to_string()]);
+            assert!(!used.iter().any(|u| u.api == "shell.run"), "{src}");
+            assert_eq!(shadowed, vec!["shell".to_string()], "{src}");
+        }
+        let (used, _) = uses(&["local shell = {}\nprova.shell.run('x')".to_string()]);
+        assert!(used.iter().any(|u| u.api == "shell.run"), "prova.shell is still core");
+        let (used, shadowed) = uses(&["local ok = x and\n  shell == nil\nshell.run('x')".to_string()]);
+        assert!(used.iter().any(|u| u.api == "shell.run") && shadowed.is_empty(), "a comparison binds nothing");
+    }
+
+    #[test]
     fn floor_is_the_highest_lower_bound() {
-        assert_eq!(floor(">= 0.30.10").unwrap(), semver::Version::new(0, 30, 10));
-        assert_eq!(floor(">= 0.30, < 0.31").unwrap(), semver::Version::new(0, 30, 0));
-        assert_eq!(floor("^0.30.5").unwrap(), semver::Version::new(0, 30, 5));
-        assert_eq!(floor("*").unwrap(), semver::Version::new(0, 0, 0));
+        let v = |a, b, c| Some(semver::Version::new(a, b, c));
+        assert_eq!(floor(">= 0.30.10").unwrap(), v(0, 30, 10));
+        assert_eq!(floor(">= 0.30, < 0.31").unwrap(), v(0, 30, 0));
+        assert_eq!(floor("^0.30.5").unwrap(), v(0, 30, 5));
+        assert_eq!(floor("*").unwrap(), None);
+        assert_eq!(floor("< 0.31").unwrap(), None);
+    }
+
+    #[test]
+    fn no_lower_bound_is_said_once() {
+        let f = judge(Some("< 0.31"), &[used("fs.copy", "0.30.27", true), used("fs.glob", "0.30.20", true)]).unwrap();
+        assert_eq!(f.errors.len(), 1, "{f:?}");
+        assert!(f.errors[0].contains("names no lower bound") && f.errors[0].contains("`>= 0.30.27`"), "{f:?}");
     }
 
     fn used(api: &str, version: &str, exact: bool) -> Use {

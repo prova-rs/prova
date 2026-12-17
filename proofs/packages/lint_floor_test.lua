@@ -61,3 +61,23 @@ prova.test("an API named only in a string or a comment is no call", {
   t:expect(r.code, r.stdout):equals(0)
   t:expect(r.stdout):never():contains("floor")
 end)
+
+prova.test("a module the package rebinds is its own, and lint says so", {
+  proves = "a package's own `fs` is never judged against core's since rows",
+}, function(t)
+  local init = "local fs = { copy = function(a, b) return a, b end }\nlocal M = {}\nfunction M.copy(a, b) return fs.copy(a, b) end\nreturn M\n"
+  local r = lint(package(t, ">= 0.30.10", init))
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout):contains("`fs` is rebound in the package")
+end)
+
+prova.test("a range with no lower bound is told the floor to add, once", {
+  proves = "`< 0.31` admits any prova: lint names the lower bound to write, in one finding",
+}, function(t)
+  local init = "local M = {}\nfunction M.copy(a, b) return fs.copy(a, b) end\nfunction M.glob(p) return fs.glob(p) end\nreturn M\n"
+  local r = lint(package(t, "< 0.31", init))
+  t:expect(r.code, r.stdout):equals(1)
+  t:expect(r.stdout):contains("names no lower bound")
+  local _, n = r.stdout:gsub("floor:", "")
+  t:expect(n, r.stdout):equals(1)
+end)

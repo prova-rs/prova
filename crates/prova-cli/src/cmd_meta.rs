@@ -30,8 +30,15 @@ pub(crate) fn package_subcommand(args: Vec<String>) -> ExitCode {
                         // The floor: the core APIs the package calls against its `[requires] prova`.
                         let floor = match &ns {
                             Some((_, dir)) => {
-                                let used = crate::lint_floor::uses(&crate::lint_floor::sources(path, dir));
-                                crate::lint_floor::judge(crate::lint_floor::requirement(dir).as_deref(), &used)
+                                let (used, shadowed) = crate::lint_floor::uses(&crate::lint_floor::sources(path, dir));
+                                crate::lint_floor::judge(crate::lint_floor::requirement(dir).as_deref(), &used).map(|mut f| {
+                                    for m in shadowed {
+                                        f.warnings.push(format!(
+                                            "`{m}` is rebound in the package, so its bare `{m}.…` calls are not judged; `prova.{m}.…` still is"
+                                        ));
+                                    }
+                                    f
+                                })
                             }
                             None => Ok(crate::lint_floor::Finding::default()),
                         };
