@@ -176,15 +176,7 @@ pub(super) fn attest_blocking(env: &McpEnv, req: AttestRequest) -> Result<(serde
     };
 
     let Some(recorded) = crate::record::load(&call.home) else {
-        return Ok((
-            json!({
-                "address": address,
-                "attested": false,
-                "verdict": "no_evidence",
-                "reason": "no run has been recorded for this package — run the suite first",
-            }),
-            true,
-        ));
+        return Ok((crate::cmd_attest::no_record_json(&address), true));
     };
 
     let proofs = crate::collect_obligations(&call.home, &manifest, &call.dependencies, &env.clock)?;
@@ -195,30 +187,8 @@ pub(super) fn attest_blocking(env: &McpEnv, req: AttestRequest) -> Result<(serde
         .collect();
 
     let verdict = crate::record::attest(&recorded, &bindings);
-    let attested = verdict.is_attested();
-    let body = match &verdict {
-        crate::record::Attested::Yes { path } => json!({
-            "address": address, "attested": true, "verdict": "attested", "proof": path,
-        }),
-        crate::record::Attested::Red { path, outcome } => json!({
-            "address": address, "attested": false, "verdict": "red", "proof": path,
-            "reason": match outcome {
-                crate::record::Executed::Failed => "the covering proof ran and failed",
-                crate::record::Executed::Promised => "the covering proof is an open promise, red by definition",
-                crate::record::Executed::Flaky => "the covering proof is FLAKY: it failed and passed on the same tree, which is a defect, not evidence",
-                crate::record::Executed::Passed | crate::record::Executed::Reused => "unreachable",
-            },
-        }),
-        crate::record::Attested::NoEvidence { path, why } => json!({
-            "address": address, "attested": false, "verdict": "no_evidence", "proof": path,
-            "reason": why,
-        }),
-        crate::record::Attested::Unbound => json!({
-            "address": address, "attested": false, "verdict": "unbound",
-            "reason": "no proof declares `covers` for this address",
-        }),
-    };
-    Ok((body, !attested))
+    let body = crate::cmd_attest::verdict_json(&address, &verdict);
+    Ok((body, !verdict.is_attested()))
 }
 
 /// Resolve a call's package and compute its evidence account — the shared front half of the

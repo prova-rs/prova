@@ -37,8 +37,116 @@ pub(crate) fn spec_scan_roots(manifest: &Manifest) -> Vec<String> {
 /// Reports, never gates. The single exception is an unreadable anchor or a duplicate claim id: a
 /// defect rather than unfinished work. It is listed as MALFORMED with the rest of the account and
 /// the exit is non-zero, but it never stops the other claims being answered.
+/// `prova owed --pin`: write each covered claim's text digest into its proof's `covers`, refused
+/// while any anchor is unreadable.
+fn owed_pin(home: &home::Home, manifest: &Manifest, claims: &[claims::Claim], malformed: &[claims::Owed]) -> ExitCode {
+    let files = match proof_files(home, manifest) {
+        Ok(f) => f,
+        Err(e) => {
+            prova_core::errln!("prova: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    // Pinning writes digests into proof files: refuse it while any anchor is unreadable, so a
+    // pin is never taken against a ledger with a hole in it.
+    if let Some(first) = malformed.first() {
+        prova_core::errln!("prova: malformed anchor at {} — {}", first.subject, first.detail);
+        return ExitCode::FAILURE;
+    }
+    match claims::pin(&files, claims) {
+        Ok(n) => prova_core::outln!("prova: pinned claim text in {n} file(s)"),
+        Err(e) => {
+            prova_core::errln!("prova: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// `prova owed`'s flags: whether to pin, and whether `--format json` was asked for. `Err` carries
+/// the exit for `--help` (success) or a usage error (config).
+fn owed_args(args: Vec<String>) -> Result<(bool, bool), ExitCode> {
+    let mut pinning = false;
+    let mut json = false;
+    let mut it = args.into_iter();
+    while let Some(arg) = it.next() {
+        if let Some(asked) = crate::format_flag(&arg, &mut it, "owed") {
+            match asked {
+                Ok(j) => json = j,
+                Err(code) => return Err(code),
+            }
+            continue;
+        }
+        match arg.as_str() {
+            "--pin" => pinning = true,
+            "-h" | "--help" => {
+                prova_core::outln!(
+                    "usage: prova owed [--format json]\n\
+                     \x20      prova owed --pin\n\n\
+                     Everything this package still owes: open promises, UNPROVEN claims, DANGLING covers,\n\
+                     STALE pins, MALFORMED anchors, DUE reminders and CLIFFs (proofs skipped in every run).\n\
+                     A report: exits 0 unless an anchor is MALFORMED.\n\n\
+                     --format json     {{ owed: [{{ status, subject, detail }}] }}, the MCP `owed` tool's rows\n\
+                     --pin             write each covered claim's text digest into its proof's `covers`"
+                );
+                return Err(ExitCode::SUCCESS);
+            }
+            other => {
+                prova_core::errln!(
+                    "prova: owed: unexpected argument {other:?}\nusage: prova owed [--format json | --pin]"
+                );
+                return Err(crate::exit::config());
+            }
+        }
+    }
+    Ok((pinning, json))
+}
+
+/// The ledger as JSON: the MCP `owed` tool's rows, DUE and CLIFF rows after them, and `unread` when
+/// the cliffs fold could not be read. Exits as the console does: non-zero only for a MALFORMED anchor.
+fn owed_json(
+    owed: &[claims::Owed],
+    due: &[record::ReminderEntry],
+    cliffs: &[prova_core::cliffs::Cliff],
+    unread: Option<&str>,
+) -> ExitCode {
+    let mut rows: Vec<serde_json::Value> = owed
+        .iter()
+        .map(|o| serde_json::json!({ "status": o.status.tag(), "subject": o.subject, "detail": o.detail }))
+        .collect();
+    rows.extend(due.iter().map(|e| {
+        let detail = match &e.why {
+            Some(w) => format!("{w} — {}", e.message),
+            None => e.message.clone(),
+        };
+        serde_json::json!({ "status": "DUE", "subject": e.name, "detail": detail })
+    }));
+    rows.extend(
+        cliffs
+            .iter()
+            .map(|c| serde_json::json!({ "status": "CLIFF", "subject": c.node, "detail": crate::cliffs::line(c) })),
+    );
+    let mut answer = serde_json::json!({ "owed": rows });
+    if let Some(why) = unread {
+        answer["unread"] = serde_json::json!(crate::cliffs::unread_line(why));
+    }
+    prova_core::outln!("{answer}");
+    if owed.iter().any(|o| o.status == claims::Status::Malformed) {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
 pub(crate) fn owed_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
-    let pinning = args.iter().any(|a| a == "--pin");
+    let (pinning, json) = match owed_args(args) {
+        Ok(parsed) => parsed,
+        Err(code) => return code,
+    };
+    if pinning && json {
+        prova_core::errln!("prova: owed: --pin writes proof files and answers in prose; it takes no --format json");
+        return crate::exit::config();
+    }
     let home = match resolve_home(None) {
         Ok(h) => h,
         Err(code) => return code,
@@ -73,27 +181,7 @@ pub(crate) fn owed_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> 
     };
 
     if pinning {
-        let files = match proof_files(&home, &manifest) {
-            Ok(f) => f,
-            Err(e) => {
-                prova_core::errln!("prova: {e}");
-                return ExitCode::FAILURE;
-            }
-        };
-        // Pinning writes digests into proof files: refuse it while any anchor is unreadable, so a
-        // pin is never taken against a ledger with a hole in it.
-        if let Some(first) = malformed.first() {
-            prova_core::errln!("prova: malformed anchor at {} — {}", first.subject, first.detail);
-            return ExitCode::FAILURE;
-        }
-        match claims::pin(&files, &claims) {
-            Ok(n) => prova_core::outln!("prova: pinned claim text in {n} file(s)"),
-            Err(e) => {
-                prova_core::errln!("prova: {e}");
-                return ExitCode::FAILURE;
-            }
-        }
-        return ExitCode::SUCCESS;
+        return owed_pin(&home, &manifest, &claims, &malformed);
     }
 
     let mut owed = malformed;
@@ -124,6 +212,9 @@ pub(crate) fn owed_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> 
         Ok(c) => (c, None),
         Err(why) => (Vec::new(), Some(why)),
     };
+    if json {
+        return owed_json(&owed, &due, &cliffs, unread.as_deref());
+    }
     if let Some(why) = &unread {
         prova_core::outln!("  {}", crate::cliffs::unread_line(why));
     }
@@ -519,15 +610,18 @@ fn specs_driver(args: &[String], clock: &prova_clock::Clock) -> Option<ExitCode>
         "backfill" => {
             if rest.iter().any(|a| a == "--help" || a == "-h") {
                 prova_core::outln!(
-                    "usage: prova specs backfill [<selection>...]\n\n\
+                    "usage: prova specs backfill [<selection>...] [--format json]\n\n\
                      Every proof no claim backs: no `covers`, or only addresses in a scheme prova does not\n\
                      read. Exits 1 while any is listed, a worklist to drive to zero: write the claim in a\n\
                      [specs] doc, then add `covers = \"doc.md#id\"` to the proof (`prova learn claims`).\n\
-                     With no spec source declared, nothing is owed a claim, and it exits 0 saying so."
+                     With no spec source declared, nothing is owed a claim, and it exits 0 saying so.\n\n\
+                     --format json answers {{ unbacked: [path], packages: {{ name: count }} }}, with the same exit."
                 );
                 return Some(ExitCode::SUCCESS);
             }
-            if let Some(code) = backfill_without_specs() {
+            let json = rest.windows(2).any(|w| w[0] == "--format" && w[1] == "json")
+                || rest.iter().any(|a| a == "--format=json");
+            if let Some(code) = backfill_without_specs(json) {
                 return Some(code);
             }
             let mut full = vec!["--backfill".to_string()];
@@ -540,11 +634,21 @@ fn specs_driver(args: &[String], clock: &prova_clock::Clock) -> Option<ExitCode>
 
 /// `backfill` in a package that declares no spec source: nothing is owed a claim, as `attest` says
 /// there, so it exits 0 saying so rather than listing every proof as UNBACKED.
-fn backfill_without_specs() -> Option<ExitCode> {
+fn backfill_without_specs(json: bool) -> Option<ExitCode> {
     let home = resolve_home(None).ok()?;
     let manifest = crate::read_manifest(&home).ok()?;
     if manifest.specs.as_ref().is_some_and(|s| !s.source.is_empty()) || !spec_scan_roots(&manifest).is_empty() {
         return None;
+    }
+    if json {
+        prova_core::outln!(
+            "{}",
+            serde_json::json!({
+                "unbacked": [], "packages": {},
+                "note": "no spec source declared here (no `[[specs.source]]`), so no proof is owed a claim",
+            })
+        );
+        return Some(ExitCode::SUCCESS);
     }
     prova_core::outln!(
         "prova: specs backfill — no spec source declared here (no `[[specs.source]]`), so no proof is owed a \

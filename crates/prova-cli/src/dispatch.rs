@@ -858,7 +858,9 @@ fn switches_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig
 /// A proof a dependency package declared (a standards package's `check {}`) is not the
 /// consumer's to back: the package answers for it against its own spec, in its own repository.
 /// Those are counted by package and said, never listed or gated on.
-fn backfill_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig) -> ExitCode {
+///
+/// `--format json` answers `{ unbacked: [path], packages: { name: count } }`, with the same exit.
+fn backfill_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig, json: bool) -> ExitCode {
     let mut unbacked: Vec<String> = Vec::new();
     let mut by_package: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     for suite in suites {
@@ -882,6 +884,10 @@ fn backfill_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig
             out(format!("  {n} declared by dependency package `{pkg}` — backed by its own spec, not listed"));
         }
     };
+    if json {
+        prova_core::outln!("{}", serde_json::json!({ "unbacked": unbacked, "packages": by_package }));
+        return if unbacked.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) };
+    }
     if unbacked.is_empty() {
         prova_core::outln!("prova: every proof is backed by a claim — nothing to backfill");
         left_out(&mut |l| prova_core::outln!("{l}"));
@@ -903,9 +909,17 @@ fn backfill_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig
 /// so the listed collection is exactly what a run would collect (suite-level `spec`/`requires`/
 /// name). `--list-tagged` state-tags each node with its side of the promise⇄proof duality;
 /// plain `--list` stays bare paths (stable, machine-friendly).
-fn nodes_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig, tagged: bool) -> ExitCode {
+///
+/// `--format json` answers `{ nodes: [{ path, state, covers }] }` — the MCP `tests` tool's rows,
+/// with each leaf's state (`proof` or `promise`) and the `covers` addresses it declares.
+fn nodes_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig, tagged: bool, json: bool) -> ExitCode {
+    let mut rows: Vec<serde_json::Value> = Vec::new();
     for suite in suites {
         match discover_suite(suite, config) {
+            Ok(nodes) if json => rows.extend(nodes.iter().map(|n| {
+                let state = if n.promised { "promise" } else { "proof" };
+                serde_json::json!({ "path": n.path, "state": state, "covers": n.covers })
+            })),
             Ok(nodes) if tagged => nodes.iter().for_each(|n| {
                 let tag = if n.promised { "PROMISE" } else { "PROOF" };
                 prova_core::outln!("  {tag:<8} {}", n.path);
@@ -916,6 +930,9 @@ fn nodes_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig, t
                 return crate::exit::red();
             }
         }
+    }
+    if json {
+        prova_core::outln!("{}", serde_json::json!({ "nodes": rows }));
     }
     ExitCode::SUCCESS
 }
@@ -1318,10 +1335,10 @@ fn answer_query(
         return Some(reminders_listing(suites, config, home, cli.reminders_state));
     }
     if cli.backfill {
-        return Some(backfill_listing(suites, config));
+        return Some(backfill_listing(suites, config, matches!(cli.format, Some(Format::Json))));
     }
     if cli.list {
-        return Some(nodes_listing(suites, config, cli.list_tagged));
+        return Some(nodes_listing(suites, config, cli.list_tagged, matches!(cli.format, Some(Format::Json))));
     }
     None
 }
