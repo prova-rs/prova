@@ -286,7 +286,9 @@ byte-only bound killed a healthy compile) — so `idle_timeout = "90s"` kills on
 window passes with NO bytes on either stream AND no CPU progress: a genuine hang or a
 lock-starved conduct (~0 CPU) dies faster than any honest deadline, a quiet-but-busy one is
 never falsely killed, and the error names both absent evidences and carries the output tail
-so the stall point is in the report. CPU is read natively — procfs on Linux, libproc on
+so the stall point is in the report. CPU is the conduct's whole process group's, because the
+work is often a grandchild's while the child only waits (`cargo` on a silent `rustc`); Windows,
+with no group listing yet, reads the child alone. CPU is read natively — procfs on Linux, libproc on
 macOS, `GetProcessTimes` on Windows, degrading to bytes-only where no reader exists — never
 by shelling to `ps`, whose dialects would re-import the guessing this claim exists to kill.
 The wall-clock `timeout` remains the optional outer bound; the two compose. (Field report

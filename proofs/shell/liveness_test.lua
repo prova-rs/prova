@@ -44,6 +44,22 @@ print(r.stdout)
   t:expect(r.stdout):contains("finished")
 end)
 
+prova.test("a silent child waiting on a busy grandchild survives: the group's CPU is the heartbeat", {
+  covers = "docs/design/verifiers.md#conduct-heartbeat-not-deadline",
+  proves = "only the direct child's own CPU was read, so a command that waits on its work (cargo on a silent rustc, \
+sh -c on a step before its echo) was killed as dead while the work ran flat out",
+}, function(t)
+  -- The outer sh only waits; the inner sh is busy for ~2s with nothing on the pipes.
+  local r = subject_eval([[
+local r = shell.run("sh -c 'deadline=$(( $(date +%s) + 2 )); while [ $(date +%s) -lt $deadline ]; do :; done'; echo finished",
+  { idle_timeout = "500ms" })
+print("code=" .. r.code)
+print(r.stdout)
+]])
+  t:expect(r.stdout, "the group's work is life"):contains("code=0")
+  t:expect(r.stdout):contains("finished")
+end)
+
 prova.test("a silent hang dies at the idle bound, and the error names the silence", {
   covers = "docs/design/verifiers.md#conduct-heartbeat-not-deadline",
   proves = "a genuine hang is caught FASTER than any honest deadline: the author no longer prices the whole build, only how long silence is believable — and the failure must read as 'went quiet', with the tail, never as a generic timeout",
