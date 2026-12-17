@@ -104,3 +104,18 @@ prova.test("tests --format json carries each leaf's state and covers", {
   t:expect(covered.covers[1]):equals("docs/a.md#one")
   t:expect(#by(doc.nodes, "path", "bare").covers):equals(0)
 end)
+
+prova.test("specs backfill refuses a format it does not know, as owed does", {
+  proves = "one --format reader: backfill, owed and attest refuse an unknown format alike",
+}, function(t)
+  -- No spec source: the path backfill answers itself, before any run reads the flag.
+  local proj = t:tempdir("nospec") .. "/pkg"
+  fs.mkdir(proj .. "/proofs")
+  fs.write(proj .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(proj .. "/proofs/a_test.lua", 'prova.test("a", {}, function(t) t:expect(1):equals(1) end)\n')
+  for _, argv in ipairs({ { "specs", "backfill", "--format", "yaml" }, { "owed", "--format", "yaml" } }) do
+    local r = verb(proj, argv)
+    t:expect(r.code, r.stdout):equals(78)
+    t:expect(r.stderr):contains('unknown format "yaml"')
+  end
+end)

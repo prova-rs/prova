@@ -619,8 +619,16 @@ fn specs_driver(args: &[String], clock: &prova_clock::Clock) -> Option<ExitCode>
                 );
                 return Some(ExitCode::SUCCESS);
             }
-            let json = rest.windows(2).any(|w| w[0] == "--format" && w[1] == "json")
-                || rest.iter().any(|a| a == "--format=json");
+            // The one `--format` reader owed and attest use, so an unknown format is refused the same way.
+            let mut json = false;
+            let mut it = rest.iter().cloned();
+            while let Some(arg) = it.next() {
+                match crate::format_flag(&arg, &mut it, "specs backfill") {
+                    Some(Ok(j)) => json = j,
+                    Some(Err(code)) => return Some(code),
+                    None => {}
+                }
+            }
             if let Some(code) = backfill_without_specs(json) {
                 return Some(code);
             }
