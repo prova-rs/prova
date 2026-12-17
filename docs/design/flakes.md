@@ -54,8 +54,10 @@ re-run pass (the merged case is written `<flakyFailure message=…>` with the pr
 What wrote the account is read from its root, exactly: `<testsuites name="nextest-run">` is nextest's,
 and anything else is a producer prova doesn't know. `junit.merge` writes its own root, so it writes
 the producer on each case (`prova.producer`), and a case's own property is read before its root's: a
-merge of two deputies' accounts stays right case by case. The ledger's `deputed.producer` says it
-(absent when not known), beside the account `file`.
+merge of two deputies' accounts stays right case by case. The ledger's `deputed.producer` says it,
+beside the account `file`: `"nextest"`, or `"unknown"` for a producer prova doesn't name. A line an
+older prova wrote has none; it is read as not nextest's, and its recap says the producer was not
+recorded, never that another deputy wrote it.
 
 When a prova leaf conducts a deputy and the deputy's case flaked, both are recorded: the leaf
 failed and then passed on the same tree, and so did the case.

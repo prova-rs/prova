@@ -274,8 +274,9 @@ pub struct DeputedRef {
     pub verifier: String,
     pub suite: String,
     pub name: String,
-    /// What wrote the account ([`crate::DeputedCase::producer`]): `"nextest"`, or absent when prova doesn't know.
-    /// Optional and additive, so an older reader skips it; absent reads as not known.
+    /// What wrote the account: `"nextest"`, or [`UNKNOWN`] for a producer prova doesn't name. Absent on a line an
+    /// older prova wrote, before it recorded one: [`FlakeEvent::producer_recorded`] says so, never "another deputy".
+    /// Optional and additive, so an older reader skips it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub producer: Option<String>,
     /// The account file the case was read from, when it was read from one.
@@ -285,12 +286,20 @@ pub struct DeputedRef {
 
 /// [`DeputedRef::producer`] for an account nextest wrote.
 pub const NEXTEST: &str = "nextest";
+/// [`DeputedRef::producer`] for an account whose producer prova doesn't name.
+pub const UNKNOWN: &str = "unknown";
 
 impl FlakeEvent {
     /// Whether this flake is a deputed case of a producer prova doesn't know: all that is known of it is that it
     /// failed and passed on one tree, never that it is a concurrency defect or how to stress it.
+    /// A line whose producer was never recorded counts too: it can't be shown to be nextest's.
     pub fn of_another_deputy(&self) -> bool {
         self.deputed.as_ref().is_some_and(|d| d.producer.as_deref() != Some(NEXTEST))
+    }
+
+    /// Whether a deputed flake's line records what wrote its account. False only for a line an older prova wrote.
+    pub fn producer_recorded(&self) -> bool {
+        self.deputed.as_ref().is_none_or(|d| d.producer.is_some())
     }
 }
 
