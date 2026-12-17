@@ -44,6 +44,13 @@ the masked handle; a file you open is yours, not the console.
 Also not masked: the live output of a child prova runs for itself (the project's build, cargo); a
 proof's own commands run through `shell.run`, which pipes them.
 
+## Private scratch
+
+Every temp directory prova makes (`t:tempdir`, a fixture's `ctx:tempdir`, `fs.tempdir`) is created
+0700 on unix, after 0.30.33, so no other user on the host can enter it to read what you stage there.
+Files inside keep your umask. A container that runs as another user and reads a mounted temp dir
+needs it widened first: `shell.run({ "chmod", "755", dir })`.
+
 ## What a package must still do itself
 
 - **Keep secrets out of argv.** A command line is printed when a `shell.run` is slow, and other

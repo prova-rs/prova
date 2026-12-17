@@ -162,19 +162,33 @@ pub fn run_dir(label: &str) -> std::io::Result<PathBuf> {
     numbered(&run_root()?, label)
 }
 
-/// The next of this run's numbered directories, under `root`.
+/// The next of this run's numbered directories, under `root`. Each is made private (0700 on unix): a
+/// proof stages secrets in its scratch, and on a shared /tmp no other user may enter it.
 fn numbered(root: &Path, label: &str) -> std::io::Result<PathBuf> {
     static NTH: AtomicU64 = AtomicU64::new(0);
     let label = safe_label(label);
     loop {
         let nth = NTH.fetch_add(1, Ordering::Relaxed);
         let dir = root.join(if label.is_empty() { nth.to_string() } else { format!("{nth}-{label}") });
-        match std::fs::create_dir(&dir) {
+        match private_dir(&dir) {
             Ok(()) => return Ok(dir),
             // A dead run that had our pid left it: never ours to use, so the next number.
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
+    }
+}
+
+/// Create one directory, 0700 on unix whatever the umask; elsewhere the platform's default.
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(dir)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir(dir)
     }
 }
 
