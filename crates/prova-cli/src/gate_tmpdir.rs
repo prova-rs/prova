@@ -65,8 +65,9 @@ fn probe(root: &Path, dir: &Path) -> std::io::Result<()> {
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no such directory (is its volume mounted?)"));
     }
     reap_dead(root);
-    let _ = std::fs::remove_dir_all(dir); // a dead run with our pid: its leavings are no one's
-                                          // 0700 whatever the umask: under 0277 a plain create is 0500 and the probe's own write is refused.
+    // A dead run with our pid: its leavings are no one's.
+    let _ = std::fs::remove_dir_all(dir);
+    // 0700 whatever the umask: under 0277 a plain create is 0500 and the probe's own write is refused.
     prova_core::scratch::private_dir(dir)?;
     let file = dir.join(".probe");
     {
