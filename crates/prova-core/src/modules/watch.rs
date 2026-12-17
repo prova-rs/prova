@@ -230,6 +230,17 @@ pub mod kernel {
             let unread = samples.iter().filter(|s| matches!(s, Sample::Unread { .. })).count();
             return Verdict::NotSettled { last: steps.last().map(|s| s.state.clone()), within: spec.within, unread };
         };
+        // Settled, but owing an expected state the walk never reached (`settles` named apart from `expect`).
+        if let Some(missing) = spec.expect.get(next) {
+            let step = &steps[settle];
+            return Verdict::NotObserved {
+                missing: missing.clone(),
+                before: settle.checked_sub(1).map(|p| steps[p].state.clone()),
+                after: step.state.clone(),
+                gap: step.gap,
+                unread: step.unread,
+            };
+        }
         let at = steps[settle].first;
         if let Some(left) = steps.get(settle + 1) {
             return Verdict::DidNotHold {
@@ -278,6 +289,8 @@ struct Inner {
     clock: Clock,
     began: Mono,
     every: Duration,
+    /// The per-read `timeout`, when the proof named one: `w:transitions` refuses one past its `within`.
+    named_bound: Option<Duration>,
     kept: Vec<Kept>,
     task: Option<tokio::task::AbortHandle>,
 }
@@ -357,6 +370,10 @@ fn opt_duration(opts: &Option<Table>, site: &str, key: &str, default: Duration) 
 async fn start(lua: Lua, ctx: Value, source: Function, opts: Option<Table>) -> mlua::Result<Watch> {
     let every = opt_duration(&opts, "watch", "every", Duration::from_millis(100))?;
     let bound = opt_duration(&opts, "watch", "timeout", Duration::from_secs(10))?;
+    let named_bound = match &opts {
+        Some(t) if t.contains_key("timeout")? => Some(bound),
+        _ => None,
+    };
     let read: Option<Function> = match &opts {
         Some(t) => t.get("read")?,
         None => None,
@@ -367,7 +384,8 @@ async fn start(lua: Lua, ctx: Value, source: Function, opts: Option<Table>) -> m
         .map(|c| c.clone())
         .ok_or_else(|| mlua::Error::RuntimeError("watch: no clock was handed to this Lua state".into()))?;
     let began = clock.now_mono();
-    let inner = Rc::new(RefCell::new(Inner { clock: clock.clone(), began, every, kept: Vec::new(), task: None }));
+    let inner =
+        Rc::new(RefCell::new(Inner { clock: clock.clone(), began, every, named_bound, kept: Vec::new(), task: None }));
     let got = read_once(&clock, &source, &read, bound).await;
     keep(&lua, &inner, got);
     let task = {
@@ -467,6 +485,15 @@ fn steps_table(lua: &Lua, samples: &[Sample], kept: &[Value]) -> mlua::Result<Ta
 /// invariant at every state a read answered, and judge: `{ outcome, message, states }`.
 async fn verdict(lua: &Lua, this: &Watch, spec: &Table) -> mlua::Result<Table> {
     let (spec, invariant) = spec_of(lua, spec)?;
+    // Nested bounds, inner shorter: a read the proof bounded past the whole watch's could never be said.
+    // The default read bound is cut by `within` instead, since the watch stops there.
+    if let Some(read) = this.inner.borrow().named_bound.filter(|b| *b > spec.within) {
+        return Err(mlua::Error::RuntimeError(format!(
+            "w:transitions: a read's `timeout` ({}ms) is longer than `within` ({}ms): an inner bound must be shorter; lower the watch's `timeout` or raise `within`",
+            read.as_millis(),
+            spec.within.as_millis()
+        )));
+    }
     loop {
         let (now, every, clock) = {
             let inner = this.inner.borrow();
@@ -596,6 +623,16 @@ mod tests {
             &spec(),
         );
         assert_eq!(v, Verdict::Settled { at: ms(400) });
+    }
+
+    #[test]
+    fn settling_apart_from_expect_still_owes_every_expected_state() {
+        let spec = Spec { expect: vec![s("A"), s("B")], settles: s("C"), ..spec() };
+        let v = judge(&[seen(0, s("A")), seen(100, s("C"))], &spec);
+        assert_eq!(v.outcome(), "not observed", "{v}");
+        assert!(v.to_string().contains("\"B\" was never seen"), "{v}");
+        let all = judge(&[seen(0, s("A")), seen(50, s("B")), seen(100, s("C"))], &spec);
+        assert_eq!(all, Verdict::Settled { at: ms(100) });
     }
 
     #[test]
