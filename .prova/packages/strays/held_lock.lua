@@ -27,8 +27,12 @@ end
 --- live in a box-wide directory, where a fixed name would be a shared secret. Its files go when the test ends, after
 --- every process the test started (a defer runs last in, first out, so take the token first): nobody else knows the
 --- name, so nobody can be opening them. Left behind, 4,800 had piled up on one host in nine days (2026-12-12).
+---
+--- Unique across runs as well as within one: a tempdir is `run-<pid>/<n>`, and `<n>` alone is a counter every run
+--- starts at 0, so two runs at once (two sweeps on one host) named the same token and released each other's reads.
 function M.token(t, prefix, suffix)
-  local tok = prefix .. "-" .. t:tempdir():match("([^/\\]+)$") .. "-" .. suffix
+  local run, nth = t:tempdir():match("([^/\\]+)[/\\]([^/\\]+)$")
+  local tok = prefix .. "-" .. run .. "-" .. nth .. "-" .. suffix
   local dir = M.machine_dir()
   t:defer(function()
     fs.remove_all(dir .. "/" .. tok .. ".lock")
