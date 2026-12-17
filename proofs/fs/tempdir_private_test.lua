@@ -49,3 +49,22 @@ prova.test("every temp directory prova makes is 0700", {
   t:expect(r.code, r.stdout):equals(0)
   t:expect(r.stdout):contains("5 passed, 0 failed")
 end)
+
+prova.test("a narrow umask still gets a writable 0700 directory", {
+  proves = "the mode is exact: a umask that would strip the owner's write leaves prova's scratch usable",
+  requires = { "unix" },
+}, function(t)
+  local dir = t:tempdir("umask")
+  fs.mkdir(dir .. "/proofs")
+  fs.write(dir .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(dir .. "/proofs/umask_test.lua", [[
+prova.test("narrow", {}, function(t)
+  local d = t:tempdir()
+  t:expect(shell.run({ "ls", "-ld", d }).stdout:sub(1, 10)):equals("drwx------")
+  fs.write(d .. "/f", "x")
+  t:expect(fs.read(d .. "/f")):equals("x")
+end)
+]])
+  local r = shell.run({ "sh", "-c", "umask 0277 && exec \"$0\"", prova.bin }, { cwd = dir, merge_stderr = true, check = false })
+  t:expect(r.code, r.stdout):equals(0)
+end)

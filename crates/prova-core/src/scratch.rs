@@ -179,12 +179,14 @@ fn numbered(root: &Path, label: &str) -> std::io::Result<PathBuf> {
     }
 }
 
-/// Create one directory, 0700 on unix whatever the umask; elsewhere the platform's default.
+/// Create one directory, exactly 0700 on unix; elsewhere the platform's default. The mode is set again
+/// after the create, since the umask narrows a create's mode (0277 would leave 0500, unwritable).
 fn private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new().mode(0o700).create(dir)
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        std::fs::DirBuilder::new().mode(0o700).create(dir)?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
     }
     #[cfg(not(unix))]
     {
@@ -287,7 +289,16 @@ pub fn boot() {
 
 /// Create `dir` and every parent, returning it — the one-liner every caller above needs.
 pub fn ensure(dir: PathBuf) -> std::io::Result<PathBuf> {
-    std::fs::create_dir_all(&dir)?;
+    // Each component this creates is private ([`private_dir`]): a scratch root is prova's own, and a
+    // narrow umask must not leave one that its runs can't write into. One that exists is left as it is.
+    let missing: Vec<&Path> = dir.ancestors().take_while(|p| !p.as_os_str().is_empty() && !p.exists()).collect();
+    for part in missing.into_iter().rev() {
+        match private_dir(part) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
     Ok(dir)
 }
 
