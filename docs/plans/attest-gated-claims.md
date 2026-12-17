@@ -32,6 +32,11 @@ never run the proof, and has to say so.
    This is decided by value, never by matching the reason's text. GATED is the one verdict that
    softens a fail, so rewording a skip reason must never be able to turn a NOT into a GATED.
 
+   Only a definite "not here" gates: a tool not on PATH, a probe that answered no, a version that
+   answered and does not satisfy. A capability whose check could not answer (a probe that never
+   replied, a version that could not be read) is unclear, not unavailable: its skip carries no
+   `requires` kind, so the claim stays NOT. A broken probe can never make a claim GATED.
+
    It names what is missing:
 
    ```
@@ -89,6 +94,7 @@ never run the proof, and has to say so.
 - A skip whose reason text reads `requires "x" (…)` but carries no `requires` kind (written by
   hand, or by an older prova): NOT.
 - `prova owed` after a run where a claim was GATED lists it as GATED.
+- A capability whose probe never answers (a command that hangs past its bound): NOT, not GATED.
 - Two records, one with the capability: ATTESTED. Neither with it: GATED.
 - `--gated=fail` behaves as the default does. An unknown value (`--gated=maybe`) is refused with
   exit 78, naming both accepted values.
