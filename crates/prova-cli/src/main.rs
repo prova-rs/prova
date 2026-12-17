@@ -599,6 +599,7 @@ mod cmd_attest;
 mod cmd_dirs;
 mod cmd_flakes;
 mod cmd_reports;
+mod lint_floor;
 use cmd_attest::*;
 
 mod cmd_eval;

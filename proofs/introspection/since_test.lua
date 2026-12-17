@@ -31,13 +31,15 @@ prova.test("a release stamps each new API's row with its version, and a rerun ch
 }, function(t)
   local dir = t:tempdir()
   local table = dir .. "/since.toml"
-  fs.write(table, '[since]\n"shell.run" = "0.1.0"\n"junit.claims" = "next"\n[stubbed]\n"Context:manage" = "next"\n')
+  fs.write(table, '[since]\n"shell.run" = "0.1.0"\n"junit.claims" = "next"\n"fs.copy"="next"\n"fs.glob"   =  "next" \n[stubbed]\n"Context:manage" = "next"\n')
   local script = prova.root .. "/scripts/since-release.sh"
   t:expect(shell.run({ script, "0.30.33", table }).code):equals(0)
   local once = fs.read(table)
   t:expect(once, "no row is left unstamped"):never():contains('"next"')
   t:expect(once):contains('"junit.claims" = "0.30.33"')
   t:expect(once):contains('"Context:manage" = "0.30.33"')
+  t:expect(once, "any spacing around = is stamped"):contains('"fs.copy"="0.30.33"')
+  t:expect(once):contains('"fs.glob"   =  "0.30.33"')
   t:expect(once, "a stamped row is left as it was"):contains('"shell.run" = "0.1.0"')
   t:expect(shell.run({ script, "0.30.34", table }).code):equals(0)
   t:expect(fs.read(table), "a rerun changes nothing"):equals(once)
