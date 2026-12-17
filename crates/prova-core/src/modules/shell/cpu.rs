@@ -64,31 +64,37 @@ fn child_cpu_ticks(_pid: u32) -> Option<u64> {
     None
 }
 
-/// The CPU of the conduct's whole process group: the child leads it (`isolate_group`), and the work
-/// is often a grandchild's while the child only waits (`cargo build` on a silent rustc, `sh -c` on
-/// a step before its `echo`). Each live member's own time, summed. Off the platforms that list a
-/// group, the child's own.
-pub(super) fn tree_cpu_ticks(pid: u32) -> Option<u64> {
-    let own = child_cpu_ticks(pid)?;
-    let Ok(pgid) = i32::try_from(pid) else { return Some(own) };
-    let others = crate::leaves::group_pids(pgid)
-        .into_iter()
-        .filter(|p| *p != pgid)
-        .filter_map(|p| u32::try_from(p).ok().and_then(child_cpu_ticks))
-        .fold(0u64, u64::saturating_add);
-    Some(own.saturating_add(others))
+/// What each member of the conduct's process group has run, by pid: the child leads the group
+/// (`isolate_group`), and the work is often a grandchild's while the child only waits (`cargo build`
+/// on a silent rustc, `sh -c` on a step before its `echo`). Off the platforms that list a group, the
+/// child alone. `None` when the child is gone or no reader exists.
+pub(super) type GroupCpu = Option<std::collections::HashMap<u32, u64>>;
+
+pub(super) fn group_cpu(pid: u32) -> GroupCpu {
+    let mut by_pid = std::collections::HashMap::from([(pid, child_cpu_ticks(pid)?)]);
+    let Ok(pgid) = i32::try_from(pid) else { return Some(by_pid) };
+    for member in crate::leaves::group_pids(pgid).into_iter().filter_map(|p| u32::try_from(p).ok()) {
+        if let Some(ticks) = child_cpu_ticks(member) {
+            by_pid.entry(member).or_insert(ticks);
+        }
+    }
+    Some(by_pid)
 }
 
-/// One idle-window verdict: did the child accrue CPU since the last look? Updates the watermark
-/// on progress. `false` also covers "no reader on this platform" and "process gone" — both
-/// degrade to bytes-only supervision, the stricter posture.
-pub(super) fn cpu_advanced(pid: Option<u32>, last: &mut Option<u64>) -> bool {
-    let now = pid.and_then(tree_cpu_ticks);
-    match (now, *last) {
-        (Some(now), Some(prev)) if now > prev => {
-            *last = Some(now);
-            true
-        }
+/// One idle-window verdict: did the group do work since the last look? Judged per member, never by a
+/// sum: a member that exits takes its whole lifetime's CPU out of any sum, so the next busy one would
+/// have to out-run it before anything counted. Work is a member whose ticks rose since its own last
+/// look, or a new member that has run at all. The look always moves to now, so an exit lowers
+/// nothing. `false` also covers "no reader on this platform" and "process gone": both degrade to
+/// bytes-only supervision, the stricter posture.
+pub(super) fn cpu_advanced(pid: Option<u32>, last: &mut GroupCpu) -> bool {
+    let now = pid.and_then(group_cpu);
+    let advanced = match (&now, &*last) {
+        (Some(now), Some(prev)) => now.iter().any(|(p, t)| prev.get(p).map_or(*t > 0, |old| t > old)),
         _ => false,
+    };
+    if now.is_some() {
+        *last = now;
     }
+    advanced
 }

@@ -60,6 +60,22 @@ print(r.stdout)
   t:expect(r.stdout):contains("finished")
 end)
 
+prova.test("a busy member that exits and is followed by a fresh one keeps the conduct alive", {
+  covers = "docs/design/verifiers.md#conduct-heartbeat-not-deadline",
+  proves = "a sum over live members falls when one exits, so the next busy one had to out-run the first's whole \
+lifetime before anything counted: cargo's rustc for one crate, then the next, killed as dead mid-build",
+}, function(t)
+  -- Two busy grandchildren of ~2s each, one after the other, under a 1s idle bound, with the pipes quiet.
+  local busy = "sh -c 'deadline=$(( $(date +%s) + 2 )); while [ $(date +%s) -lt $deadline ]; do :; done'"
+  local r = subject_eval([[
+local r = shell.run("]] .. busy .. "; " .. busy .. [[; echo finished", { idle_timeout = "1s" })
+print("code=" .. r.code)
+print(r.stdout)
+]])
+  t:expect(r.stdout, "the second member's work is life"):contains("code=0")
+  t:expect(r.stdout):contains("finished")
+end)
+
 prova.test("a silent hang dies at the idle bound, and the error names the silence", {
   covers = "docs/design/verifiers.md#conduct-heartbeat-not-deadline",
   proves = "a genuine hang is caught FASTER than any honest deadline: the author no longer prices the whole build, only how long silence is believable — and the failure must read as 'went quiet', with the tail, never as a generic timeout",

@@ -9,7 +9,7 @@ use mlua::{Lua, Table, UserData, UserDataFields, UserDataMethods, Value};
 use crate::progress::{self, Kind, Progress};
 
 mod cpu;
-use cpu::{cpu_advanced, tree_cpu_ticks};
+use cpu::{cpu_advanced, group_cpu};
 pub(crate) mod sampler;
 
 /// `prova.containerized(spec)` — build a grammar-conformant namespace (`{ client?, container }`) from
@@ -613,7 +613,7 @@ pub(super) async fn run_supervised(
     let mut out = child.stdout.take().ok_or_else(|| std::io::Error::other("child stdout was not captured"))?;
     let mut err = child.stderr.take().ok_or_else(|| std::io::Error::other("child stderr was not captured"))?;
     let pid = child.id();
-    let mut last_cpu = pid.and_then(tree_cpu_ticks);
+    let mut last_cpu = pid.and_then(group_cpu);
     let deadline = wall.map(|w| tokio::time::Instant::now() + w);
     // Armed at spawn, disarmed by the first byte on either stream — a tool answers once, and after
     // that the question ("did it ever start?") is settled for the rest of the conduct.
@@ -627,7 +627,7 @@ pub(super) async fn run_supervised(
     let mut sampling = sampler::Sampling::new(sample);
     // What moved since the last look, told to the activity (D's must still-says-progress-not-time): its own CPU sample,
     // so the idle bound's comparison above is never disturbed by the look.
-    let (mut moved_bytes, mut look_cpu) = (0u64, pid.and_then(tree_cpu_ticks));
+    let (mut moved_bytes, mut look_cpu) = (0u64, pid.and_then(group_cpu));
     let mut look_at = tokio::time::Instant::now() + MOVE_LOOK;
     while !(out_done && err_done) {
         tokio::select! {
