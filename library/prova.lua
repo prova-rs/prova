@@ -285,7 +285,7 @@ function Matcher:matches_snapshot(opts) end
 ---@class prova.TestOpts : prova.UnitOpts
 ---@field promises? string               # a proof authored AHEAD of its implementation; the value is the mandatory reason. Red reports PROMISED (CI green); green FAILS until it graduates to `proves` in the same commit (`prova learn promises`)
 ---@field proves? string                 # the kept promise's context — runtime-inert; a non-empty string; never together with `promises`
----@field covers? string                 # the prose claim this proof discharges: "docs/design.md#claim-id", optionally pinned "@<hash>" (`prova learn claims`)
+---@field covers? string|string[]        # the prose claims this proof discharges: "docs/design.md#claim-id" or a list of them, each optionally pinned "@<hash>" (`prova learn claims`)
 ---@field falsified_by? fun(t: prova.TestContext)  # a mutation the body must catch; applied only by `prova tests falsify`, which inverts the verdict (`prova learn falsify`)
 ---@field inputs? string[]               # package-relative paths or globs; `--reuse` carries a prior pass forward while they are byte-identical
 ---@field tools? string[]                # command lines whose stdout joins the reuse key ("rustc -vV"): the inputs that live outside the tree; one that fails or does not answer refuses reuse by name

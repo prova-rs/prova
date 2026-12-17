@@ -399,9 +399,9 @@ like every other retired spelling (docs/design/manifest.md#deprecated-spellings-
 are scanned and its anchors resolve, instead of every `covers` reporting DANGLING ("no anchor
 exists") while the prose sits right there in the file. Silently ignoring a whole section is the
 manifest layer's version of a dropped option: the author declared the spec source, prova agreed, and
-nothing was read. Found via the checklist init archetype, which still scaffolds `[claims]`; the
-bridge fixes every generated copy at once, and the archetype's own regeneration is cleanup, not the
-fix. Retires at 1.0 with the other pre-1.0 spellings.
+nothing was read. Found via a checklist init archetype that scaffolded `[claims]` (since retired from
+the catalog); the bridge still fixes every copy generated from it. Retires at 1.0 with the other
+pre-1.0 spellings.
 
 <!-- claim: buildkit-wedge-hangs-suites-silently recorded=2026-08-13 -->
 **A tool that never answers at all is a third failure mode, and `first_byte` is its bound.** The
