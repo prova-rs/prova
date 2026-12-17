@@ -779,7 +779,7 @@ fn attach_held(
 /// A starting record is a claim on the NAME, honored by the inhabited verbs' guard. It is not an
 /// environment. Whether a run should WAIT for ready instead of provisioning its own is a real
 /// question and a separate one; not binding to nothing is the floor.
-fn attachable(rec: &runstate::Record) -> bool {
+pub(crate) fn attachable(rec: &runstate::Record) -> bool {
     rec.status == runstate::Status::Ready && runstate::is_alive(rec.pid)
 }
 

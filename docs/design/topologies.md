@@ -368,6 +368,17 @@ down last, under every holder (`prova up` and its Ctrl-C, `prova start` and `pro
 fixture). The inner's endpoints travel in the outer's value, so the held record and `ps` show them.
 `learn topologies` teaches the shape.
 
+## Proofs from what a live system shows (done)
+
+<!-- claim: observe-then-prove recorded=2026-12-17 -->
+A fact that lives only in a running system is proven by holding it, probing it, recording what was
+seen, and proving the part that is the contract. `prova eval --topology NAME` (MCP `eval { topology }`,
+past the server's own warm holds) binds a held instance `prova start` holds, its recorded value the
+global NAME, never torn down by the eval; with nothing held it is refused, naming `prova start NAME`.
+Each observation is captured as a backlog item whose prose carries the command that showed it,
+promoted to a claim when it is the contract, and covered by a proof run first against the held
+instance (`prova --topology NAME`) and then fresh. `learn observe` walks the loop.
+
 ## Run-wide topologies — the run is a holder too (done)
 
 A `prova.topology(...)` in a proof file is a **fixture**, local to the files that declare it. So a

@@ -236,6 +236,19 @@ fn record_verdict(caps: &mut Capabilities, name: &str, verdict: Value) -> Result
 
 pub fn eval_snippet(code: &str, config: &RunConfig) -> mlua::Result<serde_json::Value> {
     let (lua, col) = build_lua("eval".to_string(), config)?;
+    // A held topology the caller bound (`prova eval --topology NAME`): its recorded value is a global
+    // named after it, as in a warm eval. A name a global already holds would shadow a built-in, so it
+    // is refused by name rather than silently winning or losing.
+    for att in &config.attached {
+        if !matches!(lua.globals().get::<Value>(att.name.as_str())?, Value::Nil) {
+            return Err(mlua::Error::runtime(format!(
+                "the held topology {:?} is named like a global prova already sets, so eval can't bind it by name; \
+                 read it from a test with `prova --topology {}` instead",
+                att.name, att.name
+            )));
+        }
+        lua.globals().set(att.name.as_str(), super::topology::json_to_lua(&lua, &att.value)?)?;
+    }
 
     // One transient scope for the whole eval, over a state that knows the snippet's fixtures.
     let state = Rc::new(RunState {

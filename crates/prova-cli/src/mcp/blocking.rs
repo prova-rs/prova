@@ -297,6 +297,7 @@ pub(super) fn eval_blocking(
     env: &McpEnv,
     code: String,
     package: Option<String>,
+    topology: Option<String>,
 ) -> Result<(serde_json::Value, bool), String> {
     if code.trim().is_empty() {
         return Err("eval: the snippet is empty".into());
@@ -314,8 +315,20 @@ pub(super) fn eval_blocking(
             (Some(call.home), call.dependencies)
         }
     };
-    let config = crate::engine_config(1, &plugins, home.as_ref(), prova_core::progress::null(), &env.clock);
+    let mut config = crate::engine_config(1, &plugins, home.as_ref(), prova_core::progress::null(), &env.clock);
+    if let Some(name) = &topology {
+        // Not held warm by this server: a `prova start`ed holder in the package, or the warm contract's
+        // refusal (never a cold provision).
+        let (value, _) = crate::cmd_eval::held_value(home.as_ref(), name)
+            .map_err(|why| format!("{why}; or call up {{ name = {name:?} }} to hold it in this server"))?;
+        config = config.with_attached_topology(name.clone(), value);
+    }
     eval_snippet(&code, &config).map(|value| (value, false)).map_err(|e| e.to_string())
+}
+
+/// Whether this server holds `topology` warm.
+pub(super) fn warm_holds(warm: &WarmRegistry, topology: &str) -> bool {
+    warm_lock(warm).is_ok_and(|w| w.get(topology).is_some())
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -66,6 +66,8 @@ struct EvalCli {
     manifest_path: Option<String>,
     packages: Vec<String>,
     force_json: bool,
+    /// `--topology NAME`: bind the held (`prova start`ed) instance of NAME, as a global named after it.
+    topology: Option<String>,
 }
 
 /// `prova eval --help`. Its own function because the text is longer than the parser around
@@ -73,6 +75,7 @@ struct EvalCli {
 fn print_eval_help() {
     prova_core::outln!(
         "usage: prova eval '<lua code>' [--format json] [--profile NAME] [--manifest PATH] [-P name=source]\n\
+         \x20                       [--topology NAME]\n\
          \n\
          run a one-shot Lua snippet in the full prova environment — built-in modules\n\
          (fs, shell, docker, http, …), manifest-declared plugins via require(), and a\n\
@@ -88,7 +91,12 @@ fn print_eval_help() {
          examples:\n\
          \x20 prova eval 'return 1 + 1'\n\
          \x20 prova eval 'return fs.exists(\"Cargo.toml\")'\n\
-         \x20 prova eval 'local db = require(\"postgres\").container(ctx); return db.url'"
+         \x20 prova eval 'local db = require(\"postgres\").container(ctx); return db.url'\n\
+         \n\
+         --topology NAME probes a held topology (`prova start NAME`): its recorded value is a\n\
+         global named NAME, and the instance is the holder's, never torn down by the eval:\n\
+         \x20 prova eval --topology node 'return shell.run({{\"ssh\", node.host, \"cat /etc/node.json\"}}).stdout'\n\
+         see `prova learn observe` for turning what you see into claims and proofs."
     );
 }
 
@@ -100,6 +108,7 @@ fn parse_eval_args(args: Vec<String>) -> Result<EvalCli, ExitCode> {
     let mut manifest_path: Option<String> = None;
     let mut packages: Vec<String> = Vec::new();
     let mut force_json = false;
+    let mut topology: Option<String> = None;
 
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
@@ -109,6 +118,10 @@ fn parse_eval_args(args: Vec<String>) -> Result<EvalCli, ExitCode> {
         }
         if let Some(v) = value_flag(&arg, &mut it, &["--manifest"]) {
             manifest_path = Some(v);
+            continue;
+        }
+        if let Some(v) = value_flag(&arg, &mut it, &["--topology"]) {
+            topology = Some(v);
             continue;
         }
         if let Some(v) = value_flag(&arg, &mut it, &["--package", "-P", "--plugin"]) {
@@ -189,14 +202,15 @@ fn parse_eval_args(args: Vec<String>) -> Result<EvalCli, ExitCode> {
         prova_core::errln!("prova eval: the snippet is empty");
         return Err(crate::exit::config());
     }
-    Ok(EvalCli { code, profile, manifest_path, packages, force_json })
+    Ok(EvalCli { code, profile, manifest_path, packages, force_json, topology })
 }
 
 pub(crate) fn eval_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
-    let EvalCli { code, profile, manifest_path, packages: cli_packages, force_json } = match parse_eval_args(args) {
-        Ok(cli) => cli,
-        Err(code) => return code,
-    };
+    let EvalCli { code, profile, manifest_path, packages: cli_packages, force_json, topology } =
+        match parse_eval_args(args) {
+            Ok(cli) => cli,
+            Err(code) => return code,
+        };
 
     let layout = match XdgSystemLayout::new() {
         Ok(layout) => layout,
@@ -231,7 +245,19 @@ pub(crate) fn eval_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> 
     if let Err(code) = layer_cli_packages(&cli_packages, &layout, &sources, &mut packages_resolved) {
         return code;
     }
-    let config = engine_config(1, &packages_resolved, home.as_ref(), prova_core::progress::null(), clock);
+    let mut config = engine_config(1, &packages_resolved, home.as_ref(), prova_core::progress::null(), clock);
+    if let Some(name) = &topology {
+        match held_value(home.as_ref(), name) {
+            Ok((value, pid)) => {
+                prova_core::errln!("prova eval: probing held topology {name:?} (pid {pid}): its LIVE state");
+                config = config.with_attached_topology(name.clone(), value);
+            }
+            Err(why) => {
+                prova_core::errln!("prova eval: --topology {why}");
+                return crate::exit::host();
+            }
+        }
+    }
 
     match prova_core::eval_snippet(&code, &config) {
         Ok(value) => {
@@ -242,6 +268,24 @@ pub(crate) fn eval_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> 
             prova_core::errln!("prova eval: {err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// The recorded value of the held topology `name`, for `prova eval --topology` and MCP `eval { topology }`
+/// past the server's own warm holds: a live, ready holder in this package, with its pid, or why not and
+/// how to get one. The eval reads the holder's state and never tears it down: the holder stays the one
+/// reaper.
+pub(crate) fn held_value(home: Option<&Home>, name: &str) -> Result<(serde_json::Value, u32), String> {
+    let rec = home.and_then(|h| runstate::records(h).into_iter().find(|r| r.name == name));
+    match rec {
+        Some(rec) if crate::dispatch::attachable(&rec) => Ok((rec.value, rec.pid)),
+        Some(rec) if runstate::is_alive(rec.pid) => {
+            Err(format!("topology {name:?} is still starting (pid {}); wait for `prova ps` to say ready", rec.pid))
+        }
+        _ => Err(format!(
+            "topology {name:?}: no held topology by that name is running in this package \
+             (see `prova ps`; hold one with `prova start {name}`)"
+        )),
     }
 }
 
@@ -301,6 +345,10 @@ mod tests {
         assert!(parse_eval_args(args(&[])).is_err(), "no snippet");
         assert!(parse_eval_args(args(&["  "])).is_err(), "empty snippet");
         assert!(parse_eval_args(args(&["a", "b"])).is_err(), "one snippet only");
+
+        let cli = parse_eval_args(args(&["--topology", "node", "return node.url"])).unwrap();
+        assert_eq!(cli.topology.as_deref(), Some("node"), "the held topology the snippet reads");
+        assert_eq!(cli.code, "return node.url");
     }
 }
 

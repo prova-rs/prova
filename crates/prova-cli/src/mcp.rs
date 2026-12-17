@@ -58,7 +58,7 @@ mod blocking;
 use blocking::{
     attest_blocking, capabilities_blocking, capture_blocking, down_blocking, eval_blocking, evidence_blocking,
     list_blocking, owed_blocking, packages_blocking, reminders_blocking, run_blocking, specs_blocking, status_blocking,
-    switches_blocking, up_blocking, warm_eval_blocking, warm_run_blocking,
+    switches_blocking, up_blocking, warm_eval_blocking, warm_holds, warm_run_blocking,
 };
 
 /// A plant as a named job: `run { falsify, patch }` and `job`.
@@ -938,16 +938,18 @@ impl ProvaMcpServer {
 
     #[tool(
         name = "eval",
-        description = "Evaluate a one-shot Lua snippet in the full prova environment (built-in modules like fs/shell/docker/http, manifest-declared plugins via require(), a real transient ctx torn down afterwards) — the MCP mirror of `prova eval`. With `topology`, evaluate WARM inside a held topology: its value is a global named after it (e.g. `return orders.db.url`). Returns the snippet's returned value as compact JSON. A raising snippet returns an error result carrying the Lua error. Pass `package` (a directory or manifest path) to target ANOTHER package anywhere on disk — the server's startup package is only the default, and a `package` resolves fresh, so a manifest you just scaffolded works without a restart."
+        description = "Evaluate a one-shot Lua snippet in the full prova environment (built-in modules like fs/shell/docker/http, manifest-declared plugins via require(), a real transient ctx torn down afterwards) — the MCP mirror of `prova eval`. With `topology`, evaluate against a held topology: WARM inside one this server holds (`up`), else bound to one `prova start` holds in the package; either way its value is a global named after it (e.g. `return orders.db.url`) and the eval never tears it down. Returns the snippet's returned value as compact JSON. A raising snippet returns an error result carrying the Lua error. Pass `package` (a directory or manifest path) to target ANOTHER package anywhere on disk — the server's startup package is only the default, and a `package` resolves fresh, so a manifest you just scaffolded works without a restart."
     )]
     async fn eval(&self, Parameters(req): Parameters<EvalRequest>) -> CallToolResult {
         let _serialized = self.run_lock.lock().await;
         let env = self.env.clone();
         if let Some(topology) = req.topology.clone() {
             let warm = self.warm.clone();
-            return blocking(move || warm_eval_blocking(&warm, &topology, req.code)).await;
+            if warm_holds(&warm, &topology) {
+                return blocking(move || warm_eval_blocking(&warm, &topology, req.code)).await;
+            }
         }
-        judging(env, req.package.clone(), move |env| eval_blocking(env, req.code, req.package)).await
+        judging(env, req.package.clone(), move |env| eval_blocking(env, req.code, req.package, req.topology)).await
     }
 
     #[tool(
