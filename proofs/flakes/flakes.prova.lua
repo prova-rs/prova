@@ -303,7 +303,7 @@ prova.test("the account holds", function(t) junit.verify(t, { results = prova.ro
   t:expect(r.stdout):never():contains("concurrency defect")
   t:expect(r.stdout):never():contains("not load")
   t:expect(r.stdout):contains("1 FLAKY test — failed and passed on one tree")
-  t:expect(ledger(dir)[1].deputed.producer, "no producer prova knows"):equals(nil)
+  t:expect(ledger(dir)[1].deputed.producer, "recorded, as a producer prova does not name"):equals("unknown")
 end)
 
 prova.test("a run with both kinds of flake says each with its own count", {

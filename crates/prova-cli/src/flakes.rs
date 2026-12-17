@@ -191,7 +191,9 @@ impl Watch {
                 _ => continue,
             };
             let file = Some(c.file.clone()).filter(|f| !f.is_empty());
-            let deputed = DeputedRef { verifier: key.0, suite: key.1, name: key.2, producer: c.producer.clone(), file };
+            // Always recorded, so an absent producer means only "an older prova's line".
+            let producer = Some(c.producer.clone().unwrap_or_else(|| prova_core::ledger::UNKNOWN.to_string()));
+            let deputed = DeputedRef { verifier: key.0, suite: key.1, name: key.2, producer, file };
             let test = format!("{}#{}", deputed.suite, deputed.name);
             found.push((test, deputed, failed_run, first_line(first.as_deref()), source));
         }

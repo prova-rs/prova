@@ -585,7 +585,12 @@ fn reproduce_line(f: &prova_core::ledger::FlakeEvent) -> String {
         (Some(d), _) => {
             let retried = if f.source == "junit-retry" { "the deputy retried it and it passed: " } else { "" };
             let from = d.file.as_deref().map(|file| format!(" (its account: {file})")).unwrap_or_default();
-            format!("{retried}rerun {} › {} with the deputy{from}", d.suite, d.name)
+            let unrecorded = if f.producer_recorded() {
+                ""
+            } else {
+                "; what wrote its account was not recorded (an older prova's line)"
+            };
+            format!("{retried}rerun {} › {} with the deputy{from}{unrecorded}", d.suite, d.name)
         }
         (None, Some(node)) => format!("rerun: prova --node {node:?}"),
         (None, None) => format!("rerun: prova -k {:?}", f.test),
@@ -610,6 +615,27 @@ impl Reporter for HumanReporter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn deputed_flake(producer: Option<&str>) -> prova_core::ledger::FlakeEvent {
+        let line = serde_json::json!({
+            "schema": 1, "kind": "flake", "test": "s#t", "tree": null, "failed_run": "run-a", "passed_run": "run-b",
+            "first_failure": null, "source": "rerun", "binary": "b", "at": "t0",
+            "deputed": { "verifier": "junit", "suite": "s", "name": "t", "producer": producer },
+        });
+        serde_json::from_value(line).unwrap()
+    }
+
+    /// A line an older prova wrote has no producer: it says so, and is neither stressed as nextest's nor said as
+    /// another deputy's; a line naming `unknown` is another deputy's and says nothing more.
+    #[test]
+    fn a_line_with_no_producer_says_it_was_not_recorded() {
+        let old = reproduce_line(&deputed_flake(None));
+        assert!(old.contains("was not recorded"), "{old}");
+        assert!(!old.contains("prova stress"), "{old}");
+        let other = reproduce_line(&deputed_flake(Some("unknown")));
+        assert_eq!(other, "rerun s › t with the deputy");
+        assert!(reproduce_line(&deputed_flake(Some("nextest"))).starts_with("stress: prova stress -E"));
+    }
 
     /// The two escape layers of a workflow command: data escapes the message body's `%`/CR/LF;
     /// a property value additionally escapes `:` and `,` (the property-list delimiters). Getting
