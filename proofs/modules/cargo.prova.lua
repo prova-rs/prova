@@ -543,7 +543,10 @@ end)
 
 for _, case in ipairs({
   { case = "a cold build past its own bound is the host's, infra, and nothing is held", first = false, verdict = "infra" },
-  { case = "a warm build past its own bound is the change's, red, never infra", first = true, verdict = "red" },
+  -- The first build is slowed to ~1s and the bound is 6s: far (3×) even when a loaded host slows the first conduct,
+  -- where a 2s bound read a ~0.7s first build as "near" and called the overrun the host's.
+  { case = "a warm build past its own bound is the change's, red, never infra", first = true, first_sleep = 1,
+    bound = "6s", verdict = "red" },
   { case = "a Cargo.lock moved since the target's last build reads cold, the host's", first = true, moved = true,
     verdict = "infra" },
   { case = "a build inside its own bound goes on to the held run", first = false, verdict = "pass" },
@@ -587,7 +590,8 @@ prova.test("cargo.conduct's build bound: " .. case.case, {
   if case.moved then
     fs.write(root .. "/Cargo.lock", "# version = 3\n# a dependency moved\n")
   end
-  local r = case.verdict == "pass" and conduct(0, "30s") or conduct(20, "2s", case.args)
+  local bound = case.bound or "2s"
+  local r = case.verdict == "pass" and conduct(0, "30s") or conduct(20, bound, case.args)
   local held = fs.exists(log) and fs.read(log) or ""
   if case.verdict == "pass" then
     t:expect(r.code, "the held leg passes:\n" .. r.stdout):equals(0)
@@ -595,7 +599,7 @@ prova.test("cargo.conduct's build bound: " .. case.case, {
     return
   end
   t:expect(r.code, "not green:\n" .. r.stdout):never():equals(0)
-  t:expect(r.stdout, "said as the conduct's build, with its bound"):contains("outran its build_timeout 2s")
+  t:expect(r.stdout, "said as the conduct's build, with its bound"):contains("outran its build_timeout " .. bound)
   t:expect(held, "the hold is never handed the run"):equals("")
   if case.verdict == "infra" then
     t:expect(r.stdout, "the cause is infra, by value"):contains('"cause":"infra"')
