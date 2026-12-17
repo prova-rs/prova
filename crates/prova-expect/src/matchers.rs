@@ -804,7 +804,7 @@ fn values_equal_at(a: &Value, b: &Value, depth: usize) -> bool {
 /// Returns the FIRST mismatch as a `path: expected X, got Y` line — the table-aware diff that
 /// pinpoints `status.readyReplicas: expected 3, got 1` instead of `<table> != <table>`.
 pub fn subset_mismatch(shape: &Table, subject: &Table, path: &mut Vec<String>) -> Option<String> {
-    for pair in shape.clone().pairs::<Value, Value>() {
+    for pair in sorted_pairs(shape) {
         let Ok((key, expected)) = pair else {
             return Some(format!("{}: unreadable shape entry", path_str(path)));
         };
@@ -838,7 +838,7 @@ fn unequal(expected: &Value, actual: &Value) -> String {
 
 /// The first key `actual` has that `expected` lacks, walking tables both hold.
 fn extra_key(actual: &Table, expected: &Table, path: &mut Vec<String>) -> Option<String> {
-    for pair in actual.clone().pairs::<Value, Value>() {
+    for pair in sorted_pairs(actual) {
         let Ok((key, value)) = pair else { continue };
         path.push(key_segment(&key));
         let found = match (expected.get::<Value>(key).unwrap_or(Value::Nil), &value) {
@@ -852,6 +852,30 @@ fn extra_key(actual: &Table, expected: &Table, path: &mut Vec<String>) -> Option
         }
     }
     None
+}
+
+/// A table's pairs in a fixed order (integer keys ascending, then strings, then the rest by
+/// type), so the difference a diff names is the same on every run: Lua's hash order is not.
+fn sorted_pairs(t: &Table) -> Vec<mlua::Result<(Value, Value)>> {
+    let mut ok: Vec<(Value, Value)> = Vec::new();
+    let mut bad: Vec<mlua::Result<(Value, Value)>> = Vec::new();
+    for pair in t.clone().pairs::<Value, Value>() {
+        match pair {
+            Ok(kv) => ok.push(kv),
+            Err(e) => bad.push(Err(e)),
+        }
+    }
+    let rank = |k: &Value| match k {
+        Value::Integer(i) => (0, *i as f64, String::new()),
+        Value::Number(n) => (0, *n, String::new()),
+        Value::String(s) => (1, 0.0, s.to_string_lossy().to_string()),
+        other => (2, 0.0, other.type_name().to_string()),
+    };
+    ok.sort_by(|a, b| {
+        let (ka, kb) = (rank(&a.0), rank(&b.0));
+        ka.0.cmp(&kb.0).then(ka.1.total_cmp(&kb.1)).then(ka.2.cmp(&kb.2))
+    });
+    ok.into_iter().map(Ok).chain(bad).collect()
 }
 
 /// One path segment for the subset diff: array indices render as `[i]`, string keys as-is.
