@@ -144,3 +144,23 @@ end)
 ]] })
   t:expect(shell.run(prova.bin, { cwd = proj }):ok()):is_true()
 end)
+
+-- ── a bare file: the smallest package ─────────────────────────────────────────────────────────
+
+prova.test("a file run with no prova.toml above it has the globals a package with no [globals] has", {
+  proves = "an ad-hoc run injected nothing, so `shell` and `fs` were nil there, with no word why, while the \
+smallest package had them",
+}, function(t)
+  local dir = t:tempdir("bare")
+  t:expect(fs.exists(dir .. "/prova.toml")):is_false()
+  fs.write(dir .. "/bare_test.lua", [[
+prova.test("the default globals are here", function(t)
+  t:expect(shell.run({ "echo", "hi" }).stdout):contains("hi")
+  t:expect(fs.exists(prova.bin)):is_true()
+  t:expect(json.encode({ 1 })):equals("[1]")
+end)
+]])
+  local r = shell.run({ prova.bin, "bare_test.lua" }, { cwd = dir, merge_stderr = true })
+  t:expect(r.code, r.stdout):equals(0)
+  t:expect(r.stdout):contains("1 passed")
+end)
