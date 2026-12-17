@@ -1,0 +1,88 @@
+//! How a slow run narrates a long command: its command word and the words that say what it does.
+
+/// `full` is the command's display name (cut at the fit); `words`, its words. When the display name was not cut, it
+/// is said whole.
+pub(super) fn narrated(full: String, words: &[String]) -> String {
+    const MAX: usize = 60;
+    if !full.ends_with('…') {
+        return full;
+    }
+    let Some((cmd, rest)) = words.split_first() else { return full };
+    let mut said = vec![cmd.clone()];
+    // Options elided since the last word said: one `…` stands for each run of them.
+    let mut pending = false;
+    let mut kept = 0;
+    let mut i = 0;
+    while i < rest.len() {
+        let w = &rest[i];
+        if w.starts_with('-') && w.len() > 1 {
+            pending = true;
+            let takes_value = w.starts_with("--") && !w.contains('=') && w.len() > 2;
+            if takes_value && rest.get(i + 1).is_some_and(|v| !v.starts_with('-')) {
+                i += 1;
+            }
+        } else {
+            if std::mem::take(&mut pending) {
+                said.push("…".to_string());
+            }
+            said.push(w.clone());
+            kept += 1;
+        }
+        i += 1;
+    }
+    if pending {
+        said.push("…".to_string());
+    }
+    // Fewer than two words of what it does: a boolean flag may have taken the subcommand as its value, so the
+    // cut line says more.
+    if kept < 2 {
+        return full;
+    }
+    let flat = said.join(" ");
+    if flat.chars().count() <= MAX {
+        return flat;
+    }
+    let head: String = flat.chars().take(MAX - 1).collect();
+    format!("{head}…")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::CommandSpec;
+
+    fn said(argv: &[&str]) -> String {
+        CommandSpec::Argv(argv.iter().map(|a| (*a).to_string()).collect()).narrated_name()
+    }
+
+    /// The field report (prova-ec2): leading options filled the whole line, so the narration never reached what
+    /// the call does.
+    #[test]
+    fn a_long_command_keeps_what_it_does_and_elides_its_options() {
+        let line = said(&[
+            "aws",
+            "--profile",
+            "sandbox-admin",
+            "--region",
+            "us-west-2",
+            "ec2",
+            "describe-instances",
+            "--instance-ids",
+            "i-0123456789abcdef0",
+        ]);
+        assert_eq!(line, "aws … ec2 describe-instances …");
+    }
+
+    #[test]
+    fn a_command_that_fits_is_said_whole() {
+        assert_eq!(said(&["aws", "--region", "r", "s3", "ls"]), "aws --region r s3 ls");
+    }
+
+    /// A boolean flag before the subcommand reads as an option with a value, so too little is left: the cut line,
+    /// as before, rather than a narration that hides the subcommand.
+    #[test]
+    fn too_little_left_falls_back_to_the_cut_line() {
+        let long = "x".repeat(70);
+        let line = said(&["git", "--no-pager", "log", &long]);
+        assert!(line.starts_with("git --no-pager log"), "{line}");
+    }
+}

@@ -10,7 +10,10 @@ use crate::progress::{self, Kind, Progress};
 
 mod cpu;
 use cpu::{cpu_advanced, group_cpu};
+mod narrate;
 pub(crate) mod sampler;
+mod unset;
+use unset::opt_unset;
 
 /// `prova.containerized(spec)` — build a grammar-conformant namespace (`{ client?, container }`) from
 /// a compact spec, so first-party recipes and third-party plugins are authored the same way and come
@@ -970,52 +973,11 @@ impl CommandSpec {
     /// `--name` with no `=`; a lone short or boolean flag is dropped alone. Never used to match anything: the leaf
     /// marks read [`Self::display_name`].
     pub(super) fn narrated_name(&self) -> String {
-        const MAX: usize = 60;
-        let full = self.display_name();
-        if !full.ends_with('…') {
-            return full;
-        }
         let words: Vec<String> = match self {
             Self::Shell(s) => s.split_whitespace().map(str::to_string).collect(),
             Self::Argv(argv) => argv.iter().flat_map(|a| a.split_whitespace()).map(str::to_string).collect(),
         };
-        let Some((cmd, rest)) = words.split_first() else { return full };
-        let mut said = vec![cmd.clone()];
-        // Options elided since the last word said: one `…` stands for each run of them.
-        let mut pending = false;
-        let mut kept = 0;
-        let mut i = 0;
-        while i < rest.len() {
-            let w = &rest[i];
-            if w.starts_with('-') && w.len() > 1 {
-                pending = true;
-                let takes_value = w.starts_with("--") && !w.contains('=') && w.len() > 2;
-                if takes_value && rest.get(i + 1).is_some_and(|v| !v.starts_with('-')) {
-                    i += 1;
-                }
-            } else {
-                if std::mem::take(&mut pending) {
-                    said.push("…".to_string());
-                }
-                said.push(w.clone());
-                kept += 1;
-            }
-            i += 1;
-        }
-        if pending {
-            said.push("…".to_string());
-        }
-        // Fewer than two words of what it does: a boolean flag may have taken the subcommand as its value, so the
-        // cut line says more.
-        if kept < 2 {
-            return full;
-        }
-        let flat = said.join(" ");
-        if flat.chars().count() <= MAX {
-            return flat;
-        }
-        let head: String = flat.chars().take(MAX - 1).collect();
-        format!("{head}…")
+        narrate::narrated(self.display_name(), &words)
     }
 
     /// The command as the run's dep-info watch reads it (crate::cargo_deps::note): a string is a
@@ -1275,47 +1237,6 @@ fn is_cargo_build(argv: &[String]) -> bool {
 }
 
 #[cfg(test)]
-mod narrated_name_tests {
-    use super::CommandSpec;
-
-    fn said(argv: &[&str]) -> String {
-        CommandSpec::Argv(argv.iter().map(|a| (*a).to_string()).collect()).narrated_name()
-    }
-
-    /// The field report (prova-ec2): leading options filled the whole line, so the narration never reached what
-    /// the call does.
-    #[test]
-    fn a_long_command_keeps_what_it_does_and_elides_its_options() {
-        let line = said(&[
-            "aws",
-            "--profile",
-            "sandbox-admin",
-            "--region",
-            "us-west-2",
-            "ec2",
-            "describe-instances",
-            "--instance-ids",
-            "i-0123456789abcdef0",
-        ]);
-        assert_eq!(line, "aws … ec2 describe-instances …");
-    }
-
-    #[test]
-    fn a_command_that_fits_is_said_whole() {
-        assert_eq!(said(&["aws", "--region", "r", "s3", "ls"]), "aws --region r s3 ls");
-    }
-
-    /// A boolean flag before the subcommand reads as an option with a value, so too little is left: the cut line,
-    /// as before, rather than a narration that hides the subcommand.
-    #[test]
-    fn too_little_left_falls_back_to_the_cut_line() {
-        let long = "x".repeat(70);
-        let line = said(&["git", "--no-pager", "log", &long]);
-        assert!(line.starts_with("git --no-pager log"), "{line}");
-    }
-}
-
-#[cfg(test)]
 mod horai_session_tests {
     use super::*;
 
@@ -1416,48 +1337,6 @@ fn opt_env(opts: &Option<Table>) -> mlua::Result<Vec<(String, String)>> {
                 out.push((k, value));
             }
         }
-    }
-    Ok(out)
-}
-
-/// `unset`: names to remove from the child's environment, applied last, so an inherited variable, and one prova
-/// sets itself, is gone. A name `env` also sets is refused, by name: one call can't mean both.
-fn opt_unset(opts: &Option<Table>, site: &str) -> mlua::Result<Vec<String>> {
-    let Some(t) = opts else { return Ok(Vec::new()) };
-    let names = match t.get::<Value>("unset")? {
-        Value::Nil => return Ok(Vec::new()),
-        Value::Table(names) => names,
-        other => {
-            return Err(mlua::Error::RuntimeError(format!(
-                "{site}: unset must be a list of variable names, like {{ \"GIT_DIR\" }}, not a {}",
-                other.type_name()
-            )))
-        }
-    };
-    let set: Vec<String> = match t.get::<Option<Table>>("env")? {
-        Some(env) => env.pairs::<String, Value>().map(|p| p.map(|(k, _)| k)).collect::<mlua::Result<_>>()?,
-        None => Vec::new(),
-    };
-    let mut out = Vec::new();
-    for name in names.sequence_values::<Value>() {
-        let name = match name? {
-            Value::String(s) => s.to_str()?.to_string(),
-            other => {
-                return Err(mlua::Error::RuntimeError(format!(
-                    "{site}: unset names variables as strings, not a {}",
-                    other.type_name()
-                )))
-            }
-        };
-        if name.is_empty() || name.contains('=') || name.contains('\0') {
-            return Err(mlua::Error::RuntimeError(format!("{site}: unset: {name:?} is not a variable name")));
-        }
-        if set.contains(&name) {
-            return Err(mlua::Error::RuntimeError(format!(
-                "{site}: {name} is both set in env and named in unset; keep one"
-            )));
-        }
-        out.push(name);
     }
     Ok(out)
 }
