@@ -66,6 +66,7 @@ mod terminal;
 /// The turn model — framing, codec, selector — shared by every stream transport so `socket`,
 /// `websocket` and `stdio` cannot drift on what a turn is or how a caller picks one.
 mod turn;
+mod watch;
 mod websocket;
 mod wiretap;
 
@@ -226,6 +227,7 @@ pub(crate) fn install(
     lua.globals().set("hash", formats::make_hash(lua)?)?;
     lua.globals().set("uuid", formats::make_uuid(lua)?)?;
     lua.globals().set("url", formats::make_url(lua)?)?;
+    lua.globals().set("watch", watch::make(lua)?)?;
     #[cfg(feature = "docker")]
     lua.globals().set("docker", docker::make(lua, progress)?)?;
     #[cfg(feature = "http")]

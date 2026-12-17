@@ -156,6 +156,66 @@ function Process:running() end
 ---@return string
 function Process:output() end
 
+---@class prova.WatchOpts
+---@field every? string        # how often the source is read (default "100ms")
+---@field timeout? string      # each read's own bound (default "10s"); a read past it is unread, never absent
+---@field read? fun(bytes: string): any   # project what the source returned to the state judged; raising makes the sample unread
+
+---@class prova.TransitionsSpec
+---@field expect? any[]        # states that must each be seen, in this order; `watch.absent` for "not there"
+---@field forbid? any[]        # states that must never be seen
+---@field settles? any         # the state it must reach (default: the last of `expect`)
+---@field within? string       # the bound, from the watch's start (default "30s")
+---@field holds? string        # how long the settled state must then hold (default "0s")
+---@field invariant? fun(state: any, bytes: string): boolean   # must hold at every state a read answered with bytes
+
+---@class prova.WatchStep
+---@field state any            # the state (`watch.absent` when the source returned nothing)
+---@field at_ms integer        # when it was first seen, from the watch's start
+---@field gap_ms integer       # the measured time since the state before it was last seen
+---@field unread integer       # reads in that gap that answered nothing
+
+---@class prova.WatchVerdict
+---@field outcome string       # settled | invariant broken | forbidden | out of order | not observed | not settled | did not hold
+---@field message string       # the outcome, said with its states and times
+---@field states prova.WatchStep[]
+
+---@class prova.Watch
+local Watch = {}
+--- Wait until the source settles (and holds) or the bound passes, then judge the sequence it showed and
+--- assert it settled: red names the outcome (out of order, not observed, …). Returns the verdict.
+---@param t prova.TestContext
+---@param spec prova.TransitionsSpec
+---@return prova.WatchVerdict
+function Watch:transitions(t, spec) end
+--- `transitions` without the assertion: the verdict, for a proof that checks a red outcome itself.
+---@param spec prova.TransitionsSpec
+---@return prova.WatchVerdict
+function Watch:verdict(spec) end
+--- The sequence seen so far, equal neighbours collapsed.
+---@return prova.WatchStep[]
+function Watch:states() end
+--- Stop reading the source. The test's teardown stops it too.
+function Watch:stop() end
+
+---@class prova.watch
+---@field absent lightuserdata   # the state of a source that returned nothing (a missing file); compares by identity
+watch = {}
+--- Watch any source from before the proof drives the system: `fn` returns what it shows (nil when
+--- nothing is there), read once before this returns and then every `every` beside the test, until the
+--- test ends or a verdict is asked. `fn` may be an ssh `cat` or a `kubectl get`. See docs/design/watch.md.
+---@param t prova.TestContext
+---@param fn fun(): string|nil
+---@param opts? prova.WatchOpts
+---@return prova.Watch
+function watch.source(t, fn, opts) end
+--- `watch.source` over a local file: its bytes, or nil while it does not exist.
+---@param t prova.TestContext
+---@param path string
+---@param opts? prova.WatchOpts
+---@return prova.Watch
+function watch.file(t, path, opts) end
+
 ---@class prova.SpawnOpts
 ---@field cwd? string
 ---@field env? table<string, string|number|boolean>   # scalars coerce — ports stay numbers
