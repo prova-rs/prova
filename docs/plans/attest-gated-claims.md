@@ -1,6 +1,7 @@
 # A claim proven only where it can run
 
-Status: proposed.
+Status: built. The claims are in docs/design/lifecycle.md (`a-claim-not-run-here-is-gated`,
+`unclear-is-not-unavailable`, `owed-names-the-gated`); the proofs are proofs/spec/engine/attest_gated_test.lua.
 
 ## The gap
 

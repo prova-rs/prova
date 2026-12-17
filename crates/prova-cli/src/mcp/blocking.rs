@@ -168,8 +168,11 @@ pub(super) fn attest_blocking(env: &McpEnv, req: AttestRequest) -> Result<(serde
         .map(|p| p.path.clone())
         .collect();
 
+    let policy = crate::GatedPolicy::parse(req.gated.as_deref().unwrap_or("fail"))?;
     let verdict = crate::record::attest(&recorded, &bindings);
     let attested = verdict.is_attested();
+    let accepted =
+        attested || (policy == crate::GatedPolicy::Warn && matches!(verdict, crate::record::Attested::Gated { .. }));
     let body = match &verdict {
         crate::record::Attested::Yes { path } => json!({
             "address": address, "attested": true, "verdict": "attested", "proof": path,
@@ -187,12 +190,16 @@ pub(super) fn attest_blocking(env: &McpEnv, req: AttestRequest) -> Result<(serde
             "address": address, "attested": false, "verdict": "no_evidence", "proof": path,
             "reason": why,
         }),
+        crate::record::Attested::Gated { path, why } => json!({
+            "address": address, "attested": false, "verdict": "gated", "proof": path,
+            "reason": format!("not run here: {why}"),
+        }),
         crate::record::Attested::Unbound => json!({
             "address": address, "attested": false, "verdict": "unbound",
             "reason": "no proof declares `covers` for this address",
         }),
     };
-    Ok((body, !attested))
+    Ok((body, !accepted))
 }
 
 /// Resolve a call's package and compute its evidence account — the shared front half of the

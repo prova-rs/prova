@@ -988,6 +988,12 @@ pub(super) async fn run_plan(
                     for path in leaves[i].unit.leaf_paths() {
                         reporter.event(&Event::NodeStarted { path });
                     }
+                    // Only when the unmet `requires` is why it skips: a precondition skip.
+                    if let (Some(requires), Some(_)) = (&leaves[i].gated_by, &leaves[i].precondition_skip) {
+                        for r in &results {
+                            reporter.event(&Event::RequiresUnmet { path: &r.path, requires });
+                        }
+                    }
                     emit_finished(reporter, summary, &results);
                     outcome[i] = Some(Outcome::Skipped);
                     started[i] = true;

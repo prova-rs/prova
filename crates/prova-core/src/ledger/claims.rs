@@ -152,6 +152,10 @@ pub enum Status {
     /// resolves and the proof still passes, but the claim now says something the proof may not
     /// check. Only the text can catch it.
     Stale,
+    /// A claim the last run held back by its host alone: a `requires` it answered no to, a switch
+    /// not thrown (docs/plans/attest-gated-claims.md). A gate may accept it per run; this row keeps
+    /// "nobody runs this anywhere" on the ledger. Read from the record, never evaluated.
+    Gated,
     /// A proof authored ahead of its implementation — flagged `promises`, not yet kept.
     Promised,
 }
@@ -164,6 +168,7 @@ impl Status {
             Status::Backlogged => "BACKLOGGED",
             Status::Unproven => "UNPROVEN",
             Status::Stale => "STALE",
+            Status::Gated => "GATED",
             Status::Promised => "PROMISED",
         }
     }

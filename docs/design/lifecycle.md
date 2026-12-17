@@ -166,6 +166,22 @@ non-zero unless each one is attested — one exit-code answer for a pipeline.
 An address at a time is a developer's question; the pipeline's question is "is everything this
 project claims actually evidenced", and it has to be one exit code or CI cannot gate on it.
 
+<!-- claim: a-claim-not-run-here-is-gated recorded=2026-12-17 -->
+A claim whose only missing evidence is proofs this host held back — a `requires` it answered no
+to, or a switch not thrown — is GATED, not NOT. It still fails by default; `--gated=warn` accepts
+it for one run and says GATED all the same. Over several records, only a proof held back in every
+one is GATED. The record keeps the gate by value (the skip's `requires`, the `switched_off` list),
+never read back from a reason's words, so a reworded message or an older record reads NOT.
+
+<!-- claim: unclear-is-not-unavailable recorded=2026-12-17 -->
+Only an answer gates. A capability check that could not answer — a probe that failed on every
+attempt, a daemon that never replied — skips as before, but its skip says it was unclear and the
+claim stays NOT: a broken probe never reads as a host that lacks the tool.
+
+<!-- claim: owed-names-the-gated recorded=2026-12-17 -->
+`prova owed` lists each claim the last run held back as GATED, so a claim no run anywhere proves
+stays on the ledger even where every gate accepts it.
+
 ### The account is a library, not a binary
 
 A CLI is one renderer of the account, and it must not be the only one that can compute it. Today the

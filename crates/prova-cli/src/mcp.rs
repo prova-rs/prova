@@ -482,6 +482,10 @@ struct AttestRequest {
     /// A directory or manifest path: attest against THAT package instead of the server's startup
     /// package. Resolves fresh.
     package: Option<String>,
+    /// What a GATED verdict (every missing proof held back by this host: a `requires` it answered
+    /// no to, a switch not thrown) does: "fail" (the default, isError) or "warn" (accepted for this
+    /// call, still verdict "gated" and attested=false). The CLI's `--gated`.
+    gated: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -949,7 +953,7 @@ impl ProvaMcpServer {
 
     #[tool(
         name = "attest",
-        description = "Did the proof covering an obligation actually RUN? The question `0 failed` cannot answer — a suite in which every proof skipped reports exactly that, honestly, and establishes nothing. Reads the record the last run wrote and reconciles it against the `covers = \"<doc>#<id>\"` bindings for `address`. Returns compact JSON: { address, attested, verdict, proof?, reason? } where verdict is one of attested | red | no_evidence | unbound. ONLY an executed, passing proof attests: skipped, deselected, absent from the run, failed, and still-promised all come back attested=false, and the result is marked isError so it cannot be skimmed past. Call this before reporting a doc-anchored obligation as done. Pass `package` (a directory or manifest path) to target ANOTHER package anywhere on disk. See learn { topic = \"record\" }."
+        description = "Did the proof covering an obligation actually RUN? The question `0 failed` cannot answer — a suite in which every proof skipped reports exactly that, honestly, and establishes nothing. Reads the record the last run wrote and reconciles it against the `covers = \"<doc>#<id>\"` bindings for `address`. Returns compact JSON: { address, attested, verdict, proof?, reason? } where verdict is one of attested | red | no_evidence | gated | unbound. gated = the covering proof was held back by this host alone (a `requires` it answered no to, a switch not thrown); it is isError unless `gated = \"warn\"`. ONLY an executed, passing proof attests: skipped, deselected, absent from the run, failed, and still-promised all come back attested=false, and the result is marked isError so it cannot be skimmed past. Call this before reporting a doc-anchored obligation as done. Pass `package` (a directory or manifest path) to target ANOTHER package anywhere on disk. See learn { topic = \"record\" }."
     )]
     async fn attest(&self, Parameters(req): Parameters<AttestRequest>) -> CallToolResult {
         let _serialized = self.run_lock.lock().await;

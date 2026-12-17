@@ -22,10 +22,9 @@ mean *no evidence was produced*:
 
 And a **verdict** — `"green"`, `"flaky"` or `"red"` — with the run's `flakes`: a test that failed and
 passed on the same tree and prova is `"flaky"` in `executed`, never `"passed"`, and attests nothing.
-Every flake event is also appended to `.prova/var/flakes.jsonl`, which no run ever truncates
-(docs/design/flakes.md). `prova flakes` reads it: each flake by its test and failed run, and its class once one is
-named (`prova flakes class <test> <failed-run> <class> --why "…"`, appended beside it; `prova flakes classes` lists
-them). A reader counting flakes reads `kind = "flake"` rows alone; a class is a `kind = "classed"` row.
+Every flake event is also appended to `.prova/var/flakes.jsonl`, never truncated. `prova flakes` reads it: each
+flake by its test and failed run, and its class once one is named (`prova flakes class <test> <failed-run> <class>
+--why "…"`; `prova flakes classes` lists them). A flake is a `kind = "flake"` row; a class, `kind = "classed"`.
 
 And each red leaf's own words, in **failures**, keyed as `executed` is, so a red can be read once
 the console is gone:
@@ -56,14 +55,17 @@ prova: attest docs/design.md#drain-not-preemption
     (requires "placement_broker" ("placement_broker" is unavailable))
 ```
 
-Exit 1 when the obligation is not attested; exit 2 for a usage error — in CI a missing argument is a
-broken pipeline, an unattested claim is a real finding.
+Exit 1 when the obligation is not attested; exit 2 for a usage error.
 
 **Only an executed, passing proof attests.** Skipped, deselected, absent from the record, failed,
 flaky, still an open `spec`, or covered by nothing at all — every one of those is the absence of evidence.
 Exiting 0 on "I found nothing to check" is the vacuous pass this whole line of work refuses. Where
 several proofs cover one claim they are all obligations, not a menu: one skipped sibling is enough
 to withhold the attestation.
+
+**GATED** is a claim whose only missing proofs this host held back: a `requires` it answered no to
+(the skip's `requires` field), or a switch not thrown (`switched_off`). A check that could not answer
+is NOT. GATED fails by default; `--gated=warn` accepts it for one run, and `prova owed` keeps it listed.
 
 ## Reading it directly
 
@@ -77,11 +79,9 @@ jq -r '.failures | to_entries[] | "\(.key): \(.value.message)"' .prova/var/last-
 
 ## What it is not
 
-- **Not signed.** The threat model is a careless agent, not a malicious one. An agent that would
-  forge a record would equally write a falsifier that mutates nothing; a signature buys key
+- **Not signed.** The threat model is a careless agent, not a malicious one: a signature buys key
   management, not truth.
-- **Not a gate.** Recording never changes a run's verdict, output or exit code. Machinery that
-  taxes the ordinary path is machinery people switch off.
+- **Not a gate.** Recording never changes a run's verdict, output or exit code.
 - **Not a coverage metric.** It says what executed, not what was worth executing. Pair it with
   `prova learn falsify` — a proof that ran and cannot fail is its own kind of nothing.
 
