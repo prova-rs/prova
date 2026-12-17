@@ -95,6 +95,26 @@ fn forwards_the_archetypes_user_output() {
     cleanup(&project);
 }
 
+/// A fresh init tells an agent how to pick prova up: the skill and the MCP server, each by the command that enables
+/// it. The skill command it names works from the new package (it writes the skill where agents read it).
+#[test]
+fn a_fresh_init_names_the_skill_and_the_mcp_server() {
+    let (project, xdg) = scratch("agent-hint");
+    let out = init(&project, &xdg, &["basic", "--headless"]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("`prova skill --install`"), "the skill's command is not named: {stdout}");
+    assert!(stdout.contains("`prova mcp`"), "the MCP server's command is not named: {stdout}");
+    let skill = Command::new(env!("CARGO_BIN_EXE_prova"))
+        .current_dir(&project)
+        .args(["skill", "--install"])
+        .output()
+        .expect("run prova skill --install");
+    assert!(skill.status.success(), "stderr: {}", String::from_utf8_lossy(&skill.stderr));
+    assert!(read(&project, ".claude/skills/prova/SKILL.md").contains("prova"), "the skill was not written");
+    cleanup(&project);
+}
+
 /// Proof 8: precedence — a CLI `--answer` overrides the entry's baked answer (`project_name=baked`).
 #[test]
 fn cli_answer_overrides_a_baked_answer() {
