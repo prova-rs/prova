@@ -122,6 +122,7 @@ function ShellResult:ok() end
 ---@class prova.ShellOpts
 ---@field cwd? string
 ---@field env? table<string, string|number|boolean>   # scalars coerce — ports stay numbers
+---@field unset? string[]     # remove these variables from the child's environment (an inherited GIT_DIR, say); a name also in `env` is refused
 ---@field timeout? string     # wall-clock outer bound, e.g. "120s" — prices the whole task
 ---@field idle_timeout? string # liveness bound, e.g. "90s": kill only when a window passes with NO bytes on either stream AND no CPU progress (native readers; bytes-only where none exists) — bounds death, never work (composes with `timeout`)
 ---@field first_byte? string # start-up bound, e.g. "30s": kill if NOTHING arrives on either stream within this long of spawn — the "it never answered" clock (a wedged daemon), disarmed for good by the first byte; "0s" disables
@@ -219,6 +220,7 @@ function watch.file(t, path, opts) end
 ---@class prova.SpawnOpts
 ---@field cwd? string
 ---@field env? table<string, string|number|boolean>   # scalars coerce — ports stay numbers
+---@field unset? string[]     # remove these variables from the child's environment; a name also in `env` is refused
 
 ---@class prova.shell
 shell = {}
