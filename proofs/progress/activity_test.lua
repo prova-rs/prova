@@ -154,3 +154,23 @@ end)
   t:expect(table.concat(said, "\n"), "a command narrated under the 400ms threshold"):equals("")
   t:expect(starts <= timed, "a start line is closed by a done line naming its time:\n" .. r.stderr):equals(true)
 end)
+
+prova.test("a long command is narrated by what it does, its leading options elided", {
+  proves = "cut at the fit alone, `sh --profile p --region r … ` hid the words that say what the call does; the \
+narration keeps the command word and its non-option words, with `…` where options were",
+}, function(t)
+  local dir = t:tempdir()
+  fs.mkdir(dir .. "/proofs")
+  fs.write(dir .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  -- A command that takes leading options and then says what it does: `sh -c` ignores the words after its script.
+  fs.write(dir .. "/proofs/long_test.lua", [[
+prova.test("a long call", function(t)
+  shell.run({ "sh", "-c", "sleep 1", "--profile", "a-long-profile-name", "--region", "us-somewhere-9",
+    "describe-instances", "the-one-we-want" }, { check = true })
+end)
+]])
+  local r = run(dir, "--progress always")
+  t:expect(r.code, r.stdout .. r.stderr):equals(0)
+  t:expect(r.stderr, "what it does is said:\n" .. r.stderr):contains("describe-instances the-one-we-want")
+  t:expect(r.stderr, "the options are not:\n" .. r.stderr):never():contains("a-long-profile-name")
+end)
