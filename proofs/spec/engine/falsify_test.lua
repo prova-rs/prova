@@ -328,10 +328,15 @@ prova.test("a flow pulled in as a dependency runs its steps uninverted, without 
   proves = "the mark reaches every step of a flow the selection depends on: no step's falsifier runs and no step is \
 inverted, so the selected row is judged after the flow ran as it always does. That is the plumbing falsify's idle \
 default rests on too: a step that is not judged takes only the bounds it declares (the unit tests on bounds \
-bounds gate that, without waiting out the real 30s)",
+gate that, without waiting out the real 30s)",
 }, function(t)
   local proj = t:use(closure)
   local marker = proj .. "/step-falsified"
+  -- Removed by defer, so a row that raises leaves nothing for the next row on the shared fixture.
+  t:defer(function()
+    fs.remove_all(proj .. "/proofs/flow_dep_test.lua")
+    fs.remove_all(marker)
+  end)
   fs.write(proj .. "/proofs/flow_dep_test.lua", [[
 local boot = prova.flow("a boot, then a check", function(flow)
   flow:step("the boot", { falsified_by = function(t) fs.write(prova.root .. "/step-falsified", "") end }, function(t)
@@ -351,9 +356,7 @@ end)
 ]])
   local r = shell.run({ prova.bin, "tests", "falsify", "--node", "the row that needs the booted flow" },
     { cwd = proj, merge_stderr = true, timeout = "90s" })
-  fs.remove_all(proj .. "/proofs/flow_dep_test.lua")
   local falsified = fs.exists(marker)
-  fs.remove_all(marker)
   t:expect(falsified, "a step of a dependency flow never runs its falsifier:\n" .. r.stdout):equals(false)
   t:expect(r.stdout):contains("PASS  the boot")
   t:expect(r.stdout):contains("PASS  the check after it")
@@ -368,6 +371,10 @@ its verdict inverts. Only narrow_plan's `!keep[d]` keeps the closure from markin
 }, function(t)
   local proj = t:use(closure)
   local marker = proj .. "/setup-falsified"
+  t:defer(function()
+    fs.remove_all(proj .. "/proofs/both_test.lua")
+    fs.remove_all(marker)
+  end)
   fs.write(proj .. "/proofs/both_test.lua", [[
 local state = { ok = true }
 
@@ -389,9 +396,7 @@ end)
 ]])
   local r = shell.run({ prova.bin, "tests", "falsify", "--node", "the named setup", "--node", "the named dependent" },
     { cwd = proj, merge_stderr = true, timeout = "90s" })
-  fs.remove_all(proj .. "/proofs/both_test.lua")
   local falsified = fs.exists(marker)
-  fs.remove_all(marker)
   t:expect(falsified, "the named setup's falsifier ran:\n" .. r.stdout):equals(true)
   t:expect(r.code, r.stdout):equals(0)
   t:expect(r.stdout):contains("2 passed")
