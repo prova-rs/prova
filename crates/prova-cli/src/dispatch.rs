@@ -528,7 +528,8 @@ fn resolve_env(cli: &mut Cli, home: &Option<Home>, layout: &XdgSystemLayout) -> 
                 // No manifest, so there is no companion — built-in capabilities still work;
                 // registered ones are simply absent.
                 capabilities: prova_core::Capabilities::default(),
-                globals_inject: Vec::new(),
+                // No manifest means no `[globals]`: the default set, as a manifest without the section gets.
+                globals_inject: prova_core::default_inject(),
                 // No manifest, no [placement]; the env var is still honoured at the handshake.
                 placement_broker: None,
                 heed: crate::manifest::Heed::None, // no manifest, nothing promised attention
