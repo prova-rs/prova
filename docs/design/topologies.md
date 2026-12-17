@@ -359,6 +359,15 @@ The run record carries `attached: [names]` — live-state evidence is legitimate
 hermetic evidence (the environment predates the run and may carry state from prior ones), so the
 provenance is durable where `attest`/`evidence` read.
 
+## One topology on another (done)
+
+<!-- claim: composed-topology recorded=2026-12-17 -->
+One registered topology is built on another by its factory calling the inner package's factory
+with its own `ctx`, and nothing more: the inner comes up first and, ctx teardown being LIFO, goes
+down last, under every holder (`prova up` and its Ctrl-C, `prova start` and `prova down`, a test's
+fixture). The inner's endpoints travel in the outer's value, so the held record and `ps` show them.
+`learn topologies` teaches the shape.
+
 ## Run-wide topologies — the run is a holder too (done)
 
 A `prova.topology(...)` in a proof file is a **fixture**, local to the files that declare it. So a
