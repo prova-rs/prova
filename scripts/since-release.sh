@@ -8,6 +8,6 @@ set -euo pipefail
 version="${1:?usage: since-release.sh <version> [<since.toml>]}"
 table="${2:-library/since.toml}"
 stamped="$(mktemp)"
-sed -E "s/^(\"[^\"]+\" = )\"next\"\$/\\1\"${version}\"/" "$table" > "$stamped"
+sed -E "s/^(\"[^\"]+\"[[:space:]]*=[[:space:]]*)\"next\"([[:space:]]*)\$/\\1\"${version}\"\\2/" "$table" > "$stamped"
 cmp -s "$stamped" "$table" || cat "$stamped" > "$table"
 rm -f "$stamped"

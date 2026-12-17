@@ -61,6 +61,8 @@ prova = ">=0.30.18"               # compat-gated against the running prova: see 
 `since 0.30.18` is the first release that had it; `stubbed since 0.16.0` is the first whose stubs
 carried it, an upper bound, since it may have worked earlier. Set the floor too high and the package
 refuses consumers it would work for; too low and it fails at run time for them instead.
+`prova package lint` checks the module functions you call (not methods or options): a floor below
+one's `since` fails, naming the floor to write; below a `stubbed since` it warns.
 
 ## Where packages live, nearest first
 

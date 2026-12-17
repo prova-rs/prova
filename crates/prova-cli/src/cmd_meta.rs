@@ -27,6 +27,26 @@ pub(crate) fn package_subcommand(args: Vec<String>) -> ExitCode {
                 }
                 match prova_core::inspect_package(path, &config) {
                     Ok(report) if report.issues.is_empty() => {
+                        // The floor: the core APIs the package calls against its `[requires] prova`.
+                        let floor = match &ns {
+                            Some((_, dir)) => {
+                                let used = crate::lint_floor::uses(&crate::lint_floor::sources(path, dir));
+                                crate::lint_floor::judge(crate::lint_floor::requirement(dir).as_deref(), &used)
+                            }
+                            None => Ok(crate::lint_floor::Finding::default()),
+                        };
+                        let floor = match floor {
+                            Ok(f) => f,
+                            Err(e) => crate::lint_floor::Finding { errors: vec![e], warnings: Vec::new() },
+                        };
+                        if !floor.errors.is_empty() {
+                            ok = false;
+                            prova_core::outln!("FAIL {file}");
+                            for e in &floor.errors {
+                                prova_core::outln!("       - floor: {e}");
+                            }
+                            continue;
+                        }
                         // A plugin is any Lua namespace: a resource (has facets) or a helper library
                         // (none) — both valid. Report the shape rather than requiring facets.
                         let detail = match report.shape {
@@ -42,6 +62,9 @@ pub(crate) fn package_subcommand(args: Vec<String>) -> ExitCode {
                         // generates it; warn when it's absent so the ecosystem stays IDE-ready.
                         if let Some(warning) = missing_stub_warning(&ns) {
                             prova_core::outln!("     warn: {warning}");
+                        }
+                        for warning in &floor.warnings {
+                            prova_core::outln!("     warn: floor: {warning}");
                         }
                     }
                     Ok(report) => {
