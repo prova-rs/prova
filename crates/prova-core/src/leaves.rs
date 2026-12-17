@@ -248,6 +248,11 @@ pub(crate) struct Group {
 ///
 /// The number is the child's pid, and once the child is reaped and its group is empty another may be given it. Whoever
 /// is makes a new group only by leading it, so a leader that isn't ours says the whole group is a stranger's.
+/// Each pid in the process group `pgid` (live, not zombies), read from the kernel.
+pub(crate) fn group_pids(pgid: i32) -> Vec<i32> {
+    host::in_group(pgid).into_iter().map(|(pid, _)| pid).collect()
+}
+
 pub(crate) fn still_ours(pgid: i32, leader: Option<u64>, found: &[(i32, u64)]) -> Vec<u64> {
     if found.iter().any(|(pid, id)| *pid == pgid && Some(*id) != leader) {
         return Vec::new();
