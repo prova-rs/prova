@@ -854,8 +854,8 @@ fn extra_key(actual: &Table, expected: &Table, path: &mut Vec<String>) -> Option
     None
 }
 
-/// A table's pairs in a fixed order (integer keys ascending, then strings, then the rest by
-/// type), so the difference a diff names is the same on every run: Lua's hash order is not.
+/// A table's pairs in a fixed order (integer keys ascending, then strings, then false before true,
+/// then the rest by type; a table key's identity has no stable order), so the difference a diff names is the same on every run: Lua's hash order is not.
 fn sorted_pairs(t: &Table) -> Vec<mlua::Result<(Value, Value)>> {
     let mut ok: Vec<(Value, Value)> = Vec::new();
     let mut bad: Vec<mlua::Result<(Value, Value)>> = Vec::new();
@@ -869,7 +869,8 @@ fn sorted_pairs(t: &Table) -> Vec<mlua::Result<(Value, Value)>> {
         Value::Integer(i) => (0, *i as f64, String::new()),
         Value::Number(n) => (0, *n, String::new()),
         Value::String(s) => (1, 0.0, s.to_string_lossy().to_string()),
-        other => (2, 0.0, other.type_name().to_string()),
+        Value::Boolean(b) => (2, f64::from(u8::from(*b)), String::new()),
+        other => (3, 0.0, other.type_name().to_string()),
     };
     ok.sort_by(|a, b| {
         let (ka, kb) = (rank(&a.0), rank(&b.0));
