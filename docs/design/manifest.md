@@ -250,6 +250,16 @@ An empty resolution (no `proofs` matches and no `[suites]`) is an error, not a s
 — as is a `--profile` name that doesn't exist, or a selection that matches nothing (see
 `--allow-empty`).
 
+<!-- claim: missing-spec-source-is-red recorded=2026-12-17 -->
+A declared `[[specs.source]]` path that does not exist is red, never "no claims declared":
+`attest` and `specs` refuse naming it, and `owed` lists it as MALFORMED with the rest of its account.
+A repository that loses its docs must not pass the gate that reads them.
+
+<!-- claim: unread-scheme-backs-nothing recorded=2026-12-17 -->
+A `covers` address in a scheme prova does not read (`anything:x`; the external schemes are `jira`,
+`junit`, `http`, `https` and `github`) names no claim, so it backs nothing: `specs backfill` lists its
+proof UNBACKED, and `owed` lists the address DANGLING, naming the schemes prova reads.
+
 ## The package vocabulary, and the spellings it retired
 
 Everything is a package: the project under proof, the libraries it depends on, the topologies
