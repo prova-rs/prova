@@ -287,8 +287,11 @@ window passes with NO bytes on either stream AND no CPU progress: a genuine hang
 lock-starved conduct (~0 CPU) dies faster than any honest deadline, a quiet-but-busy one is
 never falsely killed, and the error names both absent evidences and carries the output tail
 so the stall point is in the report. CPU is the conduct's whole process group's, because the
-work is often a grandchild's while the child only waits (`cargo` on a silent `rustc`); Windows,
-with no group listing yet, reads the child alone. CPU is read natively — procfs on Linux, libproc on
+work is often a grandchild's while the child only waits (`cargo` on a silent `rustc`), judged per
+member (a member whose CPU rose, or a new one), so one that exits never hides the next one's work.
+A group member's work is the conduct's: a background process left running keeps a hung
+foreground alive, and the wall bound is what ends that. Windows, with no group listing yet, reads
+the child alone. CPU is read natively — procfs on Linux, libproc on
 macOS, `GetProcessTimes` on Windows, degrading to bytes-only where no reader exists — never
 by shelling to `ps`, whose dialects would re-import the guessing this claim exists to kill.
 The wall-clock `timeout` remains the optional outer bound; the two compose. (Field report
