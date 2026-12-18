@@ -17,7 +17,11 @@ pub(super) fn narrated(full: String, words: &[String]) -> String {
         let w = &rest[i];
         if w.starts_with('-') && w.len() > 1 {
             pending = true;
-            let takes_value = w.starts_with("--") && !w.contains('=') && w.len() > 2;
+            // `--name value` or `-n value`: the word after may be its value, and narration keeps no value it was
+            // handed. A boolean option that takes the next word instead leaves too little, and falls back below.
+            let long = w.starts_with("--") && !w.contains('=') && w.len() > 2;
+            let short = w.len() == 2 && w.chars().nth(1).is_some_and(|c| c.is_ascii_alphabetic());
+            let takes_value = long || short;
             if takes_value && rest.get(i + 1).is_some_and(|v| !v.starts_with('-')) {
                 i += 1;
             }
@@ -70,6 +74,22 @@ mod tests {
             "i-0123456789abcdef0",
         ]);
         assert_eq!(line, "aws … ec2 describe-instances …");
+    }
+
+    /// A short option's value is elided as a long one's is: narration keeps what the call does, never what it was
+    /// handed (`-H` carries a header, often a credential).
+    #[test]
+    fn a_short_options_value_is_elided_too() {
+        let line = said(&[
+            "gh",
+            "api",
+            "-H",
+            "Authorization: Bearer abcdefghijklmnopqrstuvwxyz",
+            "-X",
+            "POST",
+            "repos/o/r/issues",
+        ]);
+        assert_eq!(line, "gh api … repos/o/r/issues");
     }
 
     #[test]

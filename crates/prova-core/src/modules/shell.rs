@@ -975,7 +975,8 @@ impl CommandSpec {
     pub(super) fn narrated_name(&self) -> String {
         let words: Vec<String> = match self {
             Self::Shell(s) => s.split_whitespace().map(str::to_string).collect(),
-            Self::Argv(argv) => argv.iter().flat_map(|a| a.split_whitespace()).map(str::to_string).collect(),
+            // An argv's words are its elements: an option's value with spaces in it is one word, elided whole.
+            Self::Argv(argv) => argv.clone(),
         };
         narrate::narrated(self.display_name(), &words)
     }
