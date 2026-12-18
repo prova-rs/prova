@@ -750,11 +750,21 @@ mod tests {
 
     /// What `take` with the opener's bound comes to on a lease held saying `line`, and how long it took.
     fn take_saying(name: &str, line: &str, wait: std::time::Duration) -> (std::io::Result<Take>, std::time::Duration) {
+        take_saying_after(name, line, wait, OPENED_AFTER)
+    }
+
+    /// [`take_saying`] with the time rule's bound handed in.
+    fn take_saying_after(
+        name: &str,
+        line: &str,
+        wait: std::time::Duration,
+        opened_after: std::time::Duration,
+    ) -> (std::io::Result<Take>, std::time::Duration) {
         let dir = std::env::temp_dir().join(format!("prova-build-lease-{name}-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&dir));
         let holder = held_saying(&dir, line);
         let started = std::time::Instant::now();
-        let took = take(&dir, wait, Some(OPENED_AFTER));
+        let took = take(&dir, wait, Some(opened_after));
         let elapsed = started.elapsed();
         drop(holder);
         drop(std::fs::remove_dir_all(&dir));
@@ -773,13 +783,14 @@ mod tests {
     }
 
     /// The same by value: a lease saying its live producer opened it is gone on from as soon as the line reads twice,
-    /// never after waiting OPENED_AFTER.
+    /// never after waiting OPENED_AFTER. Proven by value, not by the wall clock: the time rule's bound is set past
+    /// the wait's, so only the line can read it as opened before the take times out, however loaded the host.
     #[test]
     fn a_lease_saying_open_is_read_as_opened_without_waiting_its_time() {
         let line = format!("open {}\n", std::process::id());
-        let (took, elapsed) = take_saying("says-open", &line, SWEEP_WAIT);
-        assert!(matches!(took, Ok(Take::Opened)), "read as opened");
-        assert!(elapsed < OPENED_AFTER, "by its line, not its time: {elapsed:?}");
+        let wait = std::time::Duration::from_secs(30);
+        let (took, _) = take_saying_after("says-open", &line, wait, wait * 10);
+        assert!(matches!(took, Ok(Take::Opened)), "read as opened by its line, before any time rule could");
     }
 
     /// A line whose holder is gone (its pid no process) says nothing: the time rule decides, as for a lease written
