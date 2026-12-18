@@ -644,6 +644,10 @@ pub struct Record {
     /// On a fresh seen ledger, how many leaves this run adopted as proven ([`crate::seen`]). Absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_adopted: Option<usize>,
+    /// The leaves this run passed for the first time since they were seen red ([`crate::seen`]): each asked, once,
+    /// what broken system would still pass it. A note; defaulted and skipped when empty, as `never_seen_red` is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub first_green: Vec<String>,
     /// The report account: every artifact a conduct published this run, in custody. Defaulted so
     /// records written before reports existed still parse.
     #[serde(default)]
@@ -1268,6 +1272,7 @@ mod tests {
             local_renders: Vec::new(),
             never_seen_red: Vec::new(),
             seen_adopted: None,
+            first_green: Vec::new(),
             reports: Vec::new(),
         }
     }

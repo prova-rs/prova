@@ -2057,8 +2057,8 @@ only failed that way gets no row: none of them says anything about what the test
 The fact lives in the flake ledger (`var/flakes.jsonl`) as `kind = "seen"` rows, read by the
 ledger's one reader and appended by its one-write append, so concurrent runs lose nothing and no
 store kind or wire value is added. A row is appended only when a leaf's state changes (first sight,
-first red), and the fold takes the greatest state per test (`new` < `adopted` < `red`), so red is
-final in any order. A narrowed run updates only the leaves it ran.
+first red, first green after it), and the fold takes the greatest state per test (`new` < `adopted` <
+`red` < `green`), so red is never undone in any order. A narrowed run updates only the leaves it ran.
 
 A test first seen passing is `new`, and owed a red, only while it is being written: the ledger
 already holds seen rows, the branch changed its file since it left the default branch
@@ -2076,6 +2076,22 @@ suite owing a red. A falsify run that turns an adopted leaf red upgrades it.
 
 The ledger is never aged. A compaction, if one comes, keeps the greatest seen row per test:
 otherwise a red test reads as never seen again, and a trimmed ledger adopts from empty.
+
+### First green
+
+<a id="first-green"></a>
+<!-- claim: first-green recorded=2026-12-18 -->
+A red test that passes for the first time since is the moment to ask what broken system would still
+pass it: the change that turned it green is fresh, and one red shows only that it catches one broken
+system. The run asks once, as a note after the summary (`first-green: …`), in `last-run.json` as
+`first_green`, and in the MCP `run` answer as `first_green` with `first_green_asks`, pointing to a
+`falsified_by` under `prova tests falsify`. It never fails a run.
+
+It is asked once per test: the ledger keeps the test as `green` (red, then passed), and a later
+green or red asks nothing. A falsify or plant run judges mutants, so its passes turn nothing green;
+and a test red there was red under a broken system it was handed, which is the question's answer
+already, so it is kept as `green` and never asked. A reader that predates `green` skips its row and
+reads the test as red, as it was.
 
 ## 23. A harness is cut over, not rewritten
 
