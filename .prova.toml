@@ -21,10 +21,14 @@ packages     = ".prova/packages"     # this project's own local packages (root-r
                                      # name and a pinned source in [dependencies] instead.
 
 # A run of this suite is red when a process it started still runs after its last teardown
-# (docs/design/manifest.md: claim a-run-leaves-nothing-running). Nothing here is meant to outlive a run, so
-# `may_outlive` excepts nothing. A conductor older than 0.30.29 refuses this key by name.
+# (docs/design/manifest.md: claim a-run-leaves-nothing-running). Only the compile cache's server may outlive a
+# run: a proof that runs real cargo under an ambient `RUSTC_WRAPPER=sccache` (a gate's sweep sets it) starts
+# it when none is up, and it is the host's, shared by every build. A conductor older than 0.30.29 refuses
+# this key by name.
 [isolation]
 leaves_nothing = true
+[isolation.may_outlive]
+sccache = "the compile cache's server: a real cargo under RUSTC_WRAPPER=sccache starts it when none is up, and every build on the host shares it"
 
 # The `parallels` package now lives in its own repo, consumed here as a pinned git source — exactly
 # as any package would, which is the whole point of the extraction. It was incubated in-tree under
