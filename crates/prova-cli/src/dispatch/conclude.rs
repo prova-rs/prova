@@ -333,6 +333,7 @@ fn store_run_record(
         flakes,
         executed: settled.executed,
         failures: std::mem::take(&mut reporter.failures),
+        executed_ms: std::mem::take(&mut reporter.executed_ms),
         skipped: std::mem::take(&mut reporter.skipped),
         deselected: summary.deselected_paths.clone(),
         switched_off: summary

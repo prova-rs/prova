@@ -611,6 +611,11 @@ pub struct Record {
     /// older record without it loads, and an older reader skips it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub failures: BTreeMap<String, Failure>,
+    /// Each leaf this run executed, keyed as `executed` is, with its own wall time in milliseconds,
+    /// so a reader can price a leaf without the human lines. A reused leaf has none: it did not run
+    /// here. Defaulted, so an older record loads, and an older reader skips it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub executed_ms: BTreeMap<String, u64>,
     /// Named, not summed — the whole point of the record.
     pub skipped: Vec<Skipped>,
     /// Named, not summed. Deselection and skipping have different causes and one consequence.
@@ -1247,6 +1252,7 @@ mod tests {
             summary: Counts::default(),
             executed: executed.iter().map(|(p, o)| (p.to_string(), *o)).collect(),
             failures: BTreeMap::new(),
+            executed_ms: Default::default(),
             skipped: skipped
                 .iter()
                 .map(|(p, r)| Skipped { path: p.to_string(), reason: r.to_string(), requires: None })

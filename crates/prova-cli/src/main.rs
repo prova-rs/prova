@@ -887,6 +887,9 @@ struct FailureRecorder {
     executed: std::collections::BTreeMap<String, record::Executed>,
     /// Each failed or flaky leaf's own words, keyed as `executed` is (E m/14546).
     failures: std::collections::BTreeMap<String, prova_core::ledger::Failure>,
+    /// Each executed leaf's own wall time in milliseconds, keyed as `executed` is, so a reader prices
+    /// a leaf from the record and never from the human lines. A skipped leaf did not execute: none.
+    executed_ms: std::collections::BTreeMap<String, u64>,
     skipped: Vec<record::Skipped>,
     /// The run journal (docs/plans/resume.md): every settled leaf, on disk the moment it settles.
     /// `None` for a narrowed run, or one with no tree to key it on.
@@ -939,12 +942,24 @@ impl Reporter for FailureRecorder {
             self.attached.entry((*path).to_string()).or_default().push(attachment);
         }
         if let prova_core::Event::NodeFinished {
-            path, outcome, message, file, line, infra, tags, asserted_red, ..
+            path,
+            outcome,
+            duration,
+            message,
+            file,
+            line,
+            infra,
+            tags,
+            asserted_red,
+            ..
         } = event
         {
             // `--last-failed` re-selects with `--node`, which matches the raw path; the record is
             // keyed on the file-qualified one, so two files' same-named tests stay distinct.
             let key = record::qualified(path, *file);
+            if *outcome != prova_core::Outcome::Skipped {
+                self.executed_ms.insert(key.clone(), u64::try_from(duration.as_millis()).unwrap_or(u64::MAX));
+            }
             // The run's own leaf is no test: it has no assertion to have seen red.
             if *path != prova_core::leaves::ROW {
                 self.seen.push(prova_core::seen::Ran {

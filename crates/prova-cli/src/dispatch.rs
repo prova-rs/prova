@@ -1037,6 +1037,7 @@ fn build_reporter(cli: &Cli, env: &RunEnv, home: &Option<Home>) -> Result<Failur
         failed: Vec::new(),
         executed: std::collections::BTreeMap::new(),
         failures: std::collections::BTreeMap::new(),
+        executed_ms: std::collections::BTreeMap::new(),
         skipped: Vec::new(),
         // Opened by `run` once the journal is planned (it needs the tree and the resume set).
         journal: None,

@@ -88,6 +88,8 @@ prova.test("an input-declaring pass is carried across an unrelated edit, and onl
   t:expect(rec.reused_inputs["widget_test › flaky"], "an executed leaf is not reused"):equals(nil)
   t:expect(rec.executed["widget_test › flaky"]):equals("passed")
   t:expect(rec.summary.reused_inputs, "counted apart"):equals(1)
+  t:expect(rec.executed_ms["widget_test › keyed"], "a reused leaf has no time of its own: it did not run"):is_nil()
+  t:expect(type(rec.executed_ms["widget_test › flaky"]), "an executed one has"):equals("number")
   local second_id = rec.run_id
 
   -- Reuse of a reuse keeps each pass's ORIGIN: the run that executed it.

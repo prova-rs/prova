@@ -476,6 +476,7 @@ mod tests {
             summary: Counts { passed: 2, ..Counts::default() },
             executed: BTreeMap::from([("f › t".to_string(), Executed::Passed)]),
             failures: BTreeMap::new(),
+            executed_ms: Default::default(),
             skipped: vec![],
             deselected: vec!["f › other".into()],
             measurements: vec![],

@@ -38,6 +38,7 @@ A `failed` leaf keeps its failure here; a `flaky` one keeps the first line of th
 after. `cause` is `"infra"` when the leaf failed through `prova.infra(msg)`, or when its message says a
 disk was full (`infra_kind` is then `"disk-full"`). A message past 4 KiB keeps
 its tail, begins with `… `, and `cut` counts the bytes that went. A green run writes no `failures`.
+Each leaf that executed has its own wall time in **executed_ms**, keyed alike; a reused or skipped one has none.
 
 ## attest — the question `owed` cannot answer
 
@@ -71,8 +72,7 @@ is NOT. GATED fails by default; `--gated=warn` accepts it for one run, and `prov
 
 ## Reading it directly
 
-The record is plain JSON and stable across runs, so a reviewer or a script can read it without
-prova:
+The record is plain JSON and stable across runs, so a reviewer or a script can read it without prova:
 ```bash
 jq '.summary, (.skipped[] | .path)' .prova/var/last-run.json
 jq -r '.failures | to_entries[] | "\(.key): \(.value.message)"' .prova/var/last-run.json

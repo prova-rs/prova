@@ -1203,6 +1203,7 @@ end)
                 summary: record::Counts::default(),
                 executed: std::collections::BTreeMap::new(),
                 failures: std::collections::BTreeMap::new(),
+                executed_ms: Default::default(),
                 skipped: vec![],
                 deselected: vec![],
                 measurements: vec![],
