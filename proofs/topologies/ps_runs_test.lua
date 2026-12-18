@@ -16,12 +16,11 @@ local function run(dir, args, env)
   return shell.run(prova.bin .. " " .. args, { cwd = dir, env = env or {}, merge_stderr = true })
 end
 
---- A package whose one proof holds the `node` topology until `release` exists.
-local function holding(root)
+--- A package whose one proof holds the `node` topology, of `scope` (Suite by default), until `release` exists.
+local function holding(root, scope)
   fs.mkdir(root .. "/proofs")
   fs.write(root .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
-  fs.write(root .. "/proofs/hold_test.lua", [[
-local node = prova.topology("node", Scope.Suite, function(ctx)
+  fs.write(root .. "/proofs/hold_test.lua", "local node = prova.topology(\"node\", Scope." .. (scope or "Suite") .. [[, function(ctx)
   return { instance_id = "i-0abc123", token = os.getenv("DEMO_API_TOKEN") }
 end)
 prova.test("holds the node until released", function(t)
@@ -120,4 +119,17 @@ prova.test("uses the node", function(t) t:use(node) end)
   fs.write(torn, "1")
   t:expect(proc:wait(), "the run passes"):equals(0)
   t:expect(run(root, "ps").stdout, "gone once torn down"):contains("no topologies running")
+end)
+
+prova.test("ps shows a run-scoped topology too, up until the run ends",
+  { covers = "docs/design/topologies.md#ps-shows-a-runs-topologies" }, function(t)
+  local root = t:use(scratch)()
+  holding(root, "Run")
+  local release = root .. "/release"
+  local proc, ps = start_run(t, root, release, "s3cr3t-run-scoped")
+  t:expect(ps.stdout, "the run-wide instance said"):matches("node  %[run%]  pid %d+  up %d+s  run run%-")
+  t:expect(ps.stdout):contains("    instance_id = i-0abc123")
+  fs.write(release, "go")
+  t:expect(proc:wait(), "the run passes"):equals(0)
+  t:expect(run(root, "ps").stdout, "nothing up once the run ends"):contains("no topologies running")
 end)

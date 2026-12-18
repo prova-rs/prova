@@ -329,7 +329,12 @@ async fn resolve_run_scoped(lua: &Lua, this: &Ctx, def: &FixtureDef) -> mlua::Re
         ..this.clone()
     };
     let child_ud = lua.create_userdata(child)?;
+    let instance = topology_instance(&this.state, def);
     let settled = run_factory(lua, def, child_ud).await;
+    if let (Some(instance), Ok(json)) = (instance, &settled) {
+        instance.up(json.clone());
+        instance.lasts_the_run();
+    }
     let result = {
         let mut slots = store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match settled {

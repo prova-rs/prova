@@ -33,6 +33,7 @@ pub(crate) struct TopologyInstance {
     id: u64,
     name: String,
     log: SharedTopologyLog,
+    down_on_drop: bool,
 }
 
 impl TopologyInstance {
@@ -40,17 +41,25 @@ impl TopologyInstance {
     pub(crate) fn start(log: &SharedTopologyLog, name: &str) -> TopologyInstance {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         log.event(TopologyEvent::Starting { id, name: name.to_string() });
-        TopologyInstance { id, name: name.to_string(), log: Arc::clone(log) }
+        TopologyInstance { id, name: name.to_string(), log: Arc::clone(log), down_on_drop: true }
     }
 
     pub(crate) fn up(&self, value: serde_json::Value) {
         self.log.event(TopologyEvent::Up { id: self.id, name: self.name.clone(), value });
     }
+
+    /// A `Scope.Run` instance has no scope to tear down in: it is up until the run ends, and the
+    /// run's end clears its log.
+    pub(crate) fn lasts_the_run(mut self) {
+        self.down_on_drop = false;
+    }
 }
 
 impl Drop for TopologyInstance {
     fn drop(&mut self) {
-        self.log.event(TopologyEvent::Down { id: self.id });
+        if self.down_on_drop {
+            self.log.event(TopologyEvent::Down { id: self.id });
+        }
     }
 }
 
@@ -87,5 +96,15 @@ mod tests {
         assert_eq!(ids, [ids[0], ids[1], ids[0], ids[0], ids[1]]);
         assert!(matches!(&events[2], TopologyEvent::Up { value, .. } if value["id"] == "i-1"));
         assert!(matches!(events[3], TopologyEvent::Down { .. }));
+    }
+
+    #[test]
+    fn an_instance_that_lasts_the_run_is_not_said_down() {
+        let seen = Arc::new(Seen::default());
+        let log: SharedTopologyLog = seen.clone();
+        let a = TopologyInstance::start(&log, "node");
+        a.up(serde_json::json!({}));
+        a.lasts_the_run();
+        assert_eq!(seen.0.lock().unwrap().len(), 2, "starting and up, never down");
     }
 }
