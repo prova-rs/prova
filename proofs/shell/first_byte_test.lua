@@ -9,8 +9,8 @@
 --- Every conduct-runtime case drives the SUBJECT through `prova.bin eval` — called directly in this
 --- file, `shell.run` would exercise whichever prova is CONDUCTING the suite.
 
-local function subject_eval(code)
-  return shell.run({ prova.bin, "eval", code }, { merge_stderr = true, timeout = "30s" })
+local function subject_eval(code, timeout)
+  return shell.run({ prova.bin, "eval", code }, { merge_stderr = true, timeout = timeout or "30s" })
 end
 
 prova.test("a command that never speaks dies at the first-byte bound, named as never-started", {
@@ -109,10 +109,12 @@ prova.test("the default bound does not touch a real build — the negative contr
   requires = { "docker" },
   proves = "a start-up bound applied one clock too eagerly turns every image-building suite red on a cold daemon; the value only holds if an ordinary build under the DEFAULT is untouched",
 }, function(t)
+  -- A real build pulls its base on a cold daemon, and a loaded host slows both: this wall bound is sized for
+  -- that, so only the first-byte bound under test can turn the build red, never the harness's own clock.
   local r = subject_eval([[
 local dir = fs.tempdir()
 fs.write(dir .. "/Dockerfile", "FROM alpine:3.20\nRUN echo built\n")
 print("ref=" .. tostring(docker.build{ context = dir }))
-]])
+]], "5m")
   t:expect(r.stdout, "the build completed under the default first-byte bound"):contains("ref=prova-build-")
 end)
