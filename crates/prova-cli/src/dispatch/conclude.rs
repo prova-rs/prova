@@ -284,8 +284,10 @@ fn store_run_record(
     let flakes = if prova_core::admission_refused() { Vec::new() } else { reporter.flakes.events.clone() };
     crate::flakes::append_ledger(home.as_ref(), &flakes, &cli.clock);
     // The seen account (crate::seen): which leaves have ever failed by their own assertion. A note, never a verdict.
-    let seen = crate::seen::settle(home.as_ref(), &reporter.seen, &settled.run_id, &cli.clock);
+    let judging_mutants = cli.falsify || cli.plant.is_some();
+    let seen = crate::seen::settle(home.as_ref(), &reporter.seen, judging_mutants, &settled.run_id, &cli.clock);
     crate::seen::say_adopted(&seen);
+    crate::seen::say_first_green(&seen);
     // The record's output is bounded as a whole, not only per case (D m/21985).
     let mut deputed = record::deputed_rows(&drain(&accounts.deputed));
     let mut local_renders = drain(&accounts.local_renders);
@@ -357,6 +359,7 @@ fn store_run_record(
         local_renders,
         never_seen_red: seen.never_seen_red.clone(),
         seen_adopted: seen.adopted_fresh,
+        first_green: seen.first_green.clone(),
     };
     record::store(home, &rec, cli.record_to.as_deref(), &cli.clock);
     // The skip-cliff fold (crate::cliffs): a plant's or a falsify's rows are not the tree's own, and a

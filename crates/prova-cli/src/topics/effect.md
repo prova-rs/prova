@@ -31,7 +31,8 @@ once (its `falsified_by` under `prova tests falsify`, or red before the change).
 names without failing. A raised error or a file that fails to load is no assertion, so it never
 counts. Only a test the branch adds is owed one, committed or not; what the default branch holds
 (an edited test's siblings too), the first run in a new home, and a run with `CI` set, is adopted.
-Committing a test doesn't clear it: only its own red does.
+Committing a test doesn't clear it: only its own red does. A red test's first green since asks, once
+and never failing the run, what broken system would still pass it (`first-green:`, `first_green`).
 
 See also: `prova learn falsify` (declaring and running the no-op mutation) · `prova learn authoring`
 (where proofs are written) · `prova learn pdd` (why green is not evidence)

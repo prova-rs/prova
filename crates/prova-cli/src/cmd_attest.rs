@@ -1276,6 +1276,7 @@ end)
                 local_renders: Vec::new(),
                 never_seen_red: Vec::new(),
                 seen_adopted: None,
+                first_green: Vec::new(),
                 reports: Vec::new(),
                 reminders: vec![],
                 deputed_narrowed: false,

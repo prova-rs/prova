@@ -315,11 +315,13 @@ end)
   local f = prova_in(sb.pkg, { "tests", "falsify" })
   t:expect(f.code, "the falsifier turned it red, so falsify passes, its passing dependency notwithstanding\n" .. f.stdout):equals(0)
   t:expect(f.stdout, "a falsify run names none"):never():contains("never seen red")
-  t:expect(state_of(sb.pkg, "guarded")):equals("red")
+  -- Red under its falsifier answers what a first green would ask, so it is kept as green and never asked.
+  t:expect(state_of(sb.pkg, "guarded")):equals("green")
   t:expect(state_of(sb.pkg, "setup"), "a dependency that only passed is not seen red"):equals("new")
   local after = prova_in(sb.pkg)
   t:expect(after.stdout, "only the dependency is left"):contains("1 test never seen red")
   t:expect(after.stdout, "and the guarded test is not"):never():contains("guarded_test › guarded")
+  t:expect(after.stdout, "nor asked what a falsifier already answered"):never():contains("first-green")
 end)
 
 --- One MCP `run` call over stdio, answered by id: the decoded result and its error flag.
@@ -362,4 +364,57 @@ prova.test("the MCP run answer names them too, an error unless asked to warn", f
   local warned, warned_error = mcp_run(t, sb.pkg, { never_seen_red = "warn" })
   t:expect(warned_error, "warn names without failing"):equals(false)
   t:expect(#warned.never_seen_red):equals(1)
+end)
+
+--- First green (docs/design/agent-ergonomics.md#first-green): a test seen red that passes for the first time since asks,
+--- once, what broken system would still pass it. A note, never a failure; said on the CLI and in the MCP answer, and
+--- never again for that test, whatever it does after.
+prova.test("a test's first green since its red asks once what broken system would still pass it", {
+  covers = "docs/design/agent-ergonomics.md#first-green",
+}, function(t)
+  local sb = t:use(sandbox)
+  prova_in(sb.pkg)
+  add_moody(sb)
+  prova_in(sb.pkg, { "--never-seen-red=warn" })
+  fs.write(sb.mode, "fail")
+  prova_in(sb.pkg)
+  t:expect(state_of(sb.pkg, "moody")):equals("red")
+
+  fs.write(sb.mode, "pass")
+  local first = prova_in(sb.pkg)
+  t:expect(first.code, "a note, never a failure\n" .. first.stdout):equals(0)
+  t:expect(first.stdout, "asked on its first green"):contains("what broken system would still pass")
+  t:expect(first.stdout, "naming it"):contains("moody_test › moody")
+  t:expect(first.stdout, "pointing to a falsifier"):contains("falsified_by")
+  t:expect(record(sb.pkg).first_green[1]):contains("moody")
+  t:expect(state_of(sb.pkg, "moody"), "kept, so it is asked once"):equals("green")
+
+  local later = prova_in(sb.pkg)
+  t:expect(later.stdout, "never on a later green"):never():contains("what broken system")
+  t:expect(record(sb.pkg).first_green, "nor in its record"):equals(nil)
+  fs.write(sb.mode, "fail")
+  prova_in(sb.pkg)
+  t:expect(state_of(sb.pkg, "moody"), "red again does not undo it"):equals("green")
+  fs.write(sb.mode, "pass")
+  t:expect(prova_in(sb.pkg).stdout, "so it is never asked twice"):never():contains("what broken system")
+end)
+
+prova.test("the MCP run answer asks it too, on the first green only", {
+  covers = "docs/design/agent-ergonomics.md#first-green",
+}, function(t)
+  local sb = t:use(sandbox)
+  mcp_run(t, sb.pkg)
+  add_moody(sb)
+  mcp_run(t, sb.pkg, { never_seen_red = "warn" })
+  fs.write(sb.mode, "fail")
+  mcp_run(t, sb.pkg)
+  fs.write(sb.mode, "pass")
+  local first, first_error = mcp_run(t, sb.pkg)
+  t:expect(first_error, "a note, never an error"):equals(false)
+  t:expect(#first.first_green):equals(1)
+  t:expect(first.first_green[1]):contains("moody")
+  t:expect(first.first_green_asks):contains("what broken system would still pass")
+  local later = mcp_run(t, sb.pkg)
+  t:expect(later.first_green, "never on a later green"):equals(nil)
+  t:expect(later.first_green_asks):equals(nil)
 end)
