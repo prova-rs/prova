@@ -1,5 +1,5 @@
 //! A run's own record (docs/design/topologies.md#ps-shows-a-runs-topologies): while a `prova run`
-//! has a topology up, `<var>/runs/<run-id>.json` says which, since when, and its value as `ps`
+//! has a topology up, `<var>/running/runs/<run-id>.json` says which, since when, and its value as `ps`
 //! shows it. Written by the run as each instance starts, comes up and goes down; removed once
 //! nothing is up. A killed run leaves it behind, for `ps` to say what the run had up.
 //!
@@ -45,9 +45,10 @@ pub struct RunEntry {
     pub record: Result<RunRecord, String>,
 }
 
-/// The runs directory, `<var>/runs/`. Resolves without creating anything.
+/// The in-flight runs directory, `<var>/running/runs/`, beside the held records: `<var>/runs/` is
+/// where finished runs' records are kept. Resolves without creating anything.
 pub fn dir(home: &Home) -> PathBuf {
-    var::path(home).join("runs")
+    var::path(home).join("running").join("runs")
 }
 
 pub fn path(home: &Home, run_id: &str) -> PathBuf {
@@ -80,7 +81,7 @@ pub fn list(home: &Home) -> Vec<RunEntry> {
 /// Write `record` atomically, readable by its owner alone: the same discipline as a holder's.
 fn write(home: &Home, record: &RunRecord) -> std::io::Result<()> {
     use std::io::Write;
-    let d = var::dir(home)?.join("runs");
+    let d = var::dir(home)?.join("running").join("runs");
     std::fs::create_dir_all(&d)?;
     let text = serde_json::to_string_pretty(record).map_err(std::io::Error::other)?;
     let tmp = d.join(format!(".{}.tmp", record.run_id));

@@ -177,7 +177,8 @@ reporting "no topologies defined".
   as returned; `ps` never prints it.
 <!-- claim: ps-shows-a-runs-topologies -->
 - **`ps` shows what an in-flight run has up**, not only what is held. While a `prova run` has a
-  topology up, it keeps a record at `.prova/var/runs/<run-id>.json`: its pid, its run id, and each
+  topology up, it keeps a record at `.prova/var/running/runs/<run-id>.json`, beside the held records
+  (`.prova/var/runs/` keeps finished runs' records): its pid, its run id, and each
   topology instance it has up, with its status (`starting`, then `running`), when its factory started,
   and its value masked as a holder masks it. The run rewrites the record as each instance starts,
   comes up and goes down (after its scope's teardowns have run), and removes it once nothing is up.

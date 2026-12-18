@@ -68,7 +68,7 @@ prova.test("ps shows a run's topology while the run has it up, and nothing once 
   t:expect(row.run_id, "the run named"):matches("^run%-")
   t:expect(row.value.instance_id):equals("i-0abc123")
 
-  local records = fs.glob(root .. "/.prova/var/runs", "*.json")
+  local records = fs.glob(root .. "/.prova/var/running/runs", "*.json")
   t:expect(#records, "the run keeps one record"):equals(1)
   t:expect(fs.read(records[1]), "the raw value is not kept"):never():contains(token)
 
@@ -77,8 +77,10 @@ prova.test("ps shows a run's topology while the run has it up, and nothing once 
 
   fs.write(release, "go")
   t:expect(proc:wait(), "the run passes"):equals(0)
-  t:expect(run(root, "ps").stdout, "nothing up once the run ends"):contains("no topologies running")
-  t:expect(#fs.glob(root .. "/.prova/var/runs", "*.json"), "its record removed"):equals(0)
+  local after = run(root, "ps").stdout
+  t:expect(after, "nothing up once the run ends"):contains("no topologies running")
+  t:expect(after, "a finished run's kept record is not read as one in flight"):never():contains("[unreadable]")
+  t:expect(#fs.glob(root .. "/.prova/var/running/runs", "*.json"), "its record removed"):equals(0)
 end)
 
 prova.test("a killed run's topology is shown stale once, then its record is gone",
