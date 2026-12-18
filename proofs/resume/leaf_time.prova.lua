@@ -11,6 +11,9 @@ prova.test("slow", function(t) shell.run("sleep 0.4", { check = true }); t:expec
 prova.test("quick", function(t) t:expect(1):equals(1) end)
 prova.test("red", function(t) t:expect(1):equals(2) end)
 prova.test("gated", { requires = { "no-such-capability-anywhere" } }, function(t) t:expect(1):equals(1) end)
+prova.group("grouped", function(g)
+  g:test("inner", function(t) t:expect(1):equals(1) end)
+end)
 ]])
   return { pkg = pkg }
 end)
@@ -28,6 +31,7 @@ prova.test("each executed leaf carries its own time, keyed as executed is; a ski
   t:expect(type(ms["widget_test › red"]), "a red leaf executed too"):equals("number")
   t:expect(rec.executed["widget_test › red"]):equals("failed")
   t:expect(ms["widget_test › gated"], "a skipped leaf did not execute"):is_nil()
+  t:expect(type(ms["widget_test › grouped › inner"]), "a grouped leaf has its own time"):equals("number")
   for leaf in pairs(ms) do
     t:expect(rec.executed[leaf] ~= nil, "keyed as executed is: " .. leaf):is_true()
   end
