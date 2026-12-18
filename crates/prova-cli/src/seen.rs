@@ -6,6 +6,7 @@
 pub(crate) fn settle(
     home: Option<&crate::home::Home>,
     ran: &[prova_core::seen::Ran],
+    judging_mutants: bool,
     run_id: &str,
     clock: &prova_clock::Clock,
 ) -> prova_core::seen::Plan {
@@ -23,7 +24,14 @@ pub(crate) fn settle(
         }
     };
     let ran = mark_changed(h, &prior, ran);
-    let plan = prova_core::seen::plan(&prior, &ran, prova_core::ledger::FLAKE_SCHEMA, run_id, &stamp(clock));
+    let plan = prova_core::seen::plan_judging(
+        &prior,
+        &ran,
+        judging_mutants,
+        prova_core::ledger::FLAKE_SCHEMA,
+        run_id,
+        &stamp(clock),
+    );
     if let Err(e) = prova_core::ledger::append_seen(store.as_ref(), &plan.rows) {
         prova_core::errln!("prova: the flake ledger {ledger} could not be written, so seen-red is not kept ({e})");
     }
@@ -87,6 +95,23 @@ fn gate() -> bool {
 fn stamp(clock: &prova_clock::Clock) -> String {
     let nanos = u64::try_from(clock.now_wall().unix_nanos()).unwrap_or(0);
     humantime::format_rfc3339_seconds(std::time::UNIX_EPOCH + std::time::Duration::from_nanos(nanos)).to_string()
+}
+
+/// What a first green asks (docs/design/agent-ergonomics.md#first-green), the CLI's and the MCP answer's one wording.
+pub(crate) const FIRST_GREEN_ASKS: &str = "seen red, now green for the first time: what broken system would still \
+     pass it? Give it a `falsified_by` that breaks the system that way and run `prova tests falsify` (prova learn effect)";
+
+/// Each test green for the first time since it was seen red, asked once: a note, never a failure.
+pub(crate) fn say_first_green(plan: &prova_core::seen::Plan) {
+    if plan.first_green.is_empty() {
+        return;
+    }
+    let n = plan.first_green.len();
+    let plural = if n == 1 { "" } else { "s" };
+    prova_core::errln!("first-green: {n} test{plural} {FIRST_GREEN_ASKS}:");
+    for path in &plan.first_green {
+        prova_core::errln!("  {path}");
+    }
 }
 
 /// The adoption line: a fresh ledger (a new home, a CI checkout) adopted the tests this run found.

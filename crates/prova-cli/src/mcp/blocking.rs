@@ -108,12 +108,18 @@ pub(super) fn run_blocking(env: &McpEnv, req: RunRequest) -> Result<(serde_json:
         "failures": failures,
     });
     // The seen account, as the CLI keeps it: a note, never a verdict, so it marks nothing an error.
-    let seen = crate::seen::settle(lf_home.as_ref(), &reporter.seen, &crate::journal::new_run_id(), &env.clock);
+    let falsify = req.selection.falsify.unwrap_or(false);
+    let seen =
+        crate::seen::settle(lf_home.as_ref(), &reporter.seen, falsify, &crate::journal::new_run_id(), &env.clock);
     if !seen.never_seen_red.is_empty() {
         result["never_seen_red"] = json!(seen.never_seen_red);
     }
     if let Some(n) = seen.adopted_fresh {
         result["seen_adopted"] = json!(n);
+    }
+    if !seen.first_green.is_empty() {
+        result["first_green"] = json!(seen.first_green);
+        result["first_green_asks"] = json!(format!("each test in first_green was {}", crate::seen::FIRST_GREEN_ASKS));
     }
     if let Some(n) = note {
         result["note"] = json!(n);
@@ -124,7 +130,6 @@ pub(super) fn run_blocking(env: &McpEnv, req: RunRequest) -> Result<(serde_json:
         Some("warn") => true,
         Some(other) => return Err(format!("never_seen_red: unknown {other:?} (expected \"fail\" or \"warn\")")),
     };
-    let falsify = req.selection.falsify.unwrap_or(false);
     let fails = crate::seen::judge(&seen.never_seen_red, falsify, summary.failed == 0, warn) == Some(true);
     if falsify {
         // A falsify call judges mutants: its passes are no test's own, so it names none.

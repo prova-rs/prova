@@ -4,9 +4,13 @@
 //!
 //! THE FACT lives in the flake ledger (`var/flakes.jsonl`) as rows of kind [`SEEN_KIND`], beside the flake and
 //! classed rows, read by the same reader ([`crate::ledger::FlakeLedger::read`]) and appended by the same one-write
-//! append. A row is appended only when a leaf's state changes: first sight, or first red. Folding takes the greatest
-//! state per test ([`Seen`]'s order), so the fold is the same in any order and concurrent runs' appends lose nothing:
-//! red is final.
+//! append. A row is appended only when a leaf's state changes: first sight, first red, or first green after it.
+//! Folding takes the greatest state per test ([`Seen`]'s order), so the fold is the same in any order and concurrent
+//! runs' appends lose nothing: red is never undone.
+//!
+//! FIRST GREEN (docs/design/agent-ergonomics.md#first-green): a red test that passes for the first time since is the
+//! moment to ask what broken system would still pass it, once. `green` keeps that it was asked, so a later green or
+//! red asks nothing. A reader that predates `green` skips its row and reads the test as red, as it was.
 //!
 //! WHAT COUNTS AS RED: only a leaf whose own assertion failed (`asserted_red` on its `NodeFinished`): a matcher or
 //! `expect_all`, including a promise's body and a body red under its falsifier. A load, setup or runtime error, a
@@ -41,6 +45,8 @@ pub enum Seen {
     Adopted,
     /// Failed by its own assertion at least once.
     Red,
+    /// Red, then passed: its first green asked what broken system would still pass it. Red too, for every reader.
+    Green,
 }
 
 /// One change of a leaf's [`Seen`] state, as the flake ledger carries it.
@@ -82,6 +88,8 @@ pub struct Plan {
     pub never_seen_red: Vec<String>,
     /// On a fresh ledger, how many leaves this run adopted.
     pub adopted_fresh: Option<usize>,
+    /// The leaves this run turned from [`Seen::Red`] to [`Seen::Green`]: their first green since red, sorted.
+    pub first_green: Vec<String>,
 }
 
 /// Fold `seen` rows into `into`: the greatest state per test.
@@ -93,6 +101,20 @@ pub fn fold(into: &mut BTreeMap<String, Seen>, row: &SeenRow) {
 /// The seen account's change for one run: `prior` is the ledger's folded state, `ran` the leaves this run settled.
 /// Pure: the host reads the ledger and the clock, and appends the rows.
 pub fn plan(prior: &BTreeMap<String, Seen>, ran: &[Ran], schema: u32, run: &str, at: &str) -> Plan {
+    plan_judging(prior, ran, false, schema, run, at)
+}
+
+/// [`plan`], for a run that may be judging mutants (falsify, plant): there a pass is the mutant's verdict, no test's
+/// own, so it turns no red test green; and a test red there was red under a broken system it was handed, which is
+/// the first green's answer already, so it goes straight to [`Seen::Green`] and is asked nothing.
+pub fn plan_judging(
+    prior: &BTreeMap<String, Seen>,
+    ran: &[Ran],
+    judging_mutants: bool,
+    schema: u32,
+    run: &str,
+    at: &str,
+) -> Plan {
     let fresh = prior.is_empty();
     // A leaf that ran twice (a re-run step) is judged once: red if either went red.
     let mut judged: BTreeMap<&str, (bool, bool, bool)> = BTreeMap::new();
@@ -107,7 +129,10 @@ pub fn plan(prior: &BTreeMap<String, Seen>, ran: &[Ran], schema: u32, run: &str,
     for (test, (passed, red, changed)) in judged {
         let was = prior.get(test).copied();
         let now = match (was, red) {
+            (Some(Seen::Green), _) => Seen::Green,
+            (_, true) if judging_mutants => Seen::Green,
             (_, true) => Seen::Red,
+            (Some(Seen::Red), false) if passed && !judging_mutants => Seen::Green,
             (Some(state), false) => state,
             // Failed, but not by its own assertion: nothing learnt of it. A fresh ledger adopts it all the same,
             // since it was there before the ledger; a kept one waits until it passes or goes red.
@@ -128,6 +153,9 @@ pub fn plan(prior: &BTreeMap<String, Seen>, ran: &[Ran], schema: u32, run: &str,
         }
         if now == Seen::New {
             out.never_seen_red.push(test.to_owned());
+        }
+        if now == Seen::Green && was == Some(Seen::Red) {
+            out.first_green.push(test.to_owned());
         }
     }
     if fresh && adopted > 0 {
@@ -240,8 +268,32 @@ mod tests {
             assert_eq!(m["t"], Seen::Red);
         }
         let prior = BTreeMap::from([("t".to_string(), Seen::Red)]);
-        let p = plan(&prior, &[ran("t", true, false)], 1, "r", "t");
-        assert!(p.rows.is_empty() && p.never_seen_red.is_empty(), "a red leaf passing again stays red");
+        let p = plan(&prior, &[ran("t", false, true)], 1, "r", "t");
+        assert!(p.rows.is_empty() && p.never_seen_red.is_empty(), "a red leaf red again stays red");
+    }
+
+    #[test]
+    fn a_red_leafs_first_green_is_said_once_and_kept() {
+        let mut prior = BTreeMap::from([("t".to_string(), Seen::Red), ("u".to_string(), Seen::Adopted)]);
+        let p = plan(&prior, &[ran("t", true, false), ran("u", true, false)], 1, "r", "t");
+        assert_eq!(states(&p), vec![("t".into(), Seen::Green)]);
+        assert_eq!(p.first_green, vec!["t".to_string()], "an adopted leaf's pass is no first green");
+        for row in &p.rows {
+            fold(&mut prior, row);
+        }
+        for again in [ran("t", true, false), ran("t", false, true)] {
+            let p = plan(&prior, &[again], 1, "r", "t");
+            assert!(p.rows.is_empty() && p.first_green.is_empty(), "said once: neither a green nor a red undoes it");
+        }
+        let judged =
+            plan_judging(&BTreeMap::from([("t".to_string(), Seen::Red)]), &[ran("t", true, false)], true, 1, "r", "t");
+        assert!(judged.rows.is_empty() && judged.first_green.is_empty(), "a mutant's verdict is no first green");
+        let new = BTreeMap::from([("t".to_string(), Seen::New)]);
+        let falsified = plan_judging(&new, &[ran("t", true, true)], true, 1, "r", "t");
+        assert_eq!(states(&falsified), vec![("t".into(), Seen::Green)], "red under its falsifier: already answered");
+        assert!(falsified.first_green.is_empty(), "and asked nothing");
+        let both = plan(&BTreeMap::from([("t".to_string(), Seen::Red)]), &[ran("t", true, true)], 1, "r", "t");
+        assert!(both.first_green.is_empty(), "a run that also saw it red is no first green");
     }
 
     #[test]
