@@ -75,10 +75,12 @@ The header says how many records were read: `prova: attest — 8 claim(s) over 3
 
 ## Scope
 
-- **In:** `prova attest` with and without an address.
-- **Out, for now:** `junit:` deputed addresses, refused by name under `--record` (they read the last
-  run only); `prova evidence` and `prova owed`, which keep reading the last run. They can take
-  `--record` the same way later; the join lives in `prova_core::ledger` so they would share it.
+- **In:** `prova attest` with and without an address, and a `junit:` deputed address (a failed or
+  errored case in any record wins, a pass in any is evidence, anything else is neither, said per record).
+  `prova evidence` (ATTESTED and GATED over the records) and `prova owed` (GATED only when every record
+  held the proof back) take `--record` the same way, through the same join in `prova_core::ledger`.
+- **Not joined:** reminders, DUE rows and cliffs stay this checkout's own: they read its last run and
+  its flake ledger, never a record named.
 
 ## Where it lives
 

@@ -993,6 +993,47 @@ fn attest_one_over(records: &[Record], binding: &str) -> JointAttested {
         }
     }
 }
+/// A deputed case's verdict over several records (`attest junit:<suite>#<case> --record ...`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeputedOver {
+    /// It passed in at least one record and failed in none; `run` conducted the first pass (for a resumed deputy,
+    /// the run it was carried from), `file` is the artifact it was read from.
+    Yes { run: String, file: String },
+    /// It failed or errored in some record; `passed_in` names a record it passed in, when one did.
+    Red { outcome: String, message: Option<String>, run: String, passed_in: Option<String> },
+    /// It passed and failed in no record: each record's own reason (skipped, flaky, infra, not ingested).
+    NoEvidence { why: String },
+}
+
+/// One deputed case over `records`, joined as claims are: a failure or an error in any record wins, a pass in any
+/// is evidence, and anything else (skipped, flaky, infra, absent) is neither, said per record.
+pub fn deputed_over(records: &[Record], verifier: &str, suite: &str, name: &str) -> DeputedOver {
+    let mut passed: Option<(String, String)> = None;
+    let mut red: Option<(String, Option<String>, String)> = None;
+    let mut neither: Vec<String> = Vec::new();
+    for r in records {
+        match r.deputed.iter().find(|d| d.verifier == verifier && d.suite == suite && d.name == name) {
+            Some(d) if d.outcome == "passed" => {
+                let run = d.reused_from.clone().unwrap_or_else(|| r.run_id.clone());
+                passed.get_or_insert((run, d.file.clone()));
+            }
+            Some(d) if d.outcome == "failed" || d.outcome == "error" => {
+                red.get_or_insert((d.outcome.clone(), d.message.clone(), r.run_id.clone()));
+            }
+            Some(d) => neither.push(format!("{} in {}", d.outcome, r.run_id)),
+            None if r.deputed_narrowed => neither.push(format!("not conducted in {} (a NARROWED run)", r.run_id)),
+            None => neither.push(format!("not ingested in {}", r.run_id)),
+        }
+    }
+    match (red, passed) {
+        (Some((outcome, message, run)), passed_in) => {
+            DeputedOver::Red { outcome, message, run, passed_in: passed_in.map(|(r, _)| r) }
+        }
+        (None, Some((run, file))) => DeputedOver::Yes { run, file },
+        (None, None) => DeputedOver::NoEvidence { why: neither.join("; ") },
+    }
+}
+
 /// The whole account, computed once — every stage of the lifecycle with its count, plus the
 /// debts. The stages, statically: a claim is BOUND when at least one proof covers it. PROMISED is
 /// the open surface across every origin (claim-covering or not — an open promise is owed either
@@ -1006,11 +1047,51 @@ pub struct Account {
     pub owed: Vec<Owed>,
 }
 
+/// What an account reads: this checkout's last run, judged by [`attest`], or the records `--record` named, joined by
+/// [`attest_over`] even when only one is named, so `evidence --record a.json` says what `attest --record a.json` says.
+#[derive(Clone, Copy)]
+enum Reading<'a> {
+    Last(&'a Record),
+    Named(&'a [Record]),
+}
+
+impl Reading<'_> {
+    fn attested(self, bindings: &[String]) -> bool {
+        match self {
+            Reading::Last(r) => attest(r, bindings).is_attested(),
+            Reading::Named(records) => attest_over(records, bindings).is_attested(),
+        }
+    }
+
+    /// The proof that held the claim back by its host alone, where, and why; `None` when it isn't GATED.
+    fn gated(self, bindings: &[String]) -> Option<(String, String, String)> {
+        match self {
+            Reading::Last(r) => match attest(r, bindings) {
+                Attested::Gated { path, why } => Some((path, format!("run {}", r.run_id), why)),
+                _ => None,
+            },
+            Reading::Named(records) => match attest_over(records, bindings) {
+                JointAttested::Gated { path, why } => Some((path, "any record named".to_string(), why)),
+                _ => None,
+            },
+        }
+    }
+}
+
 /// Reconcile claims, obligations and an optional run record into the whole account.
 pub fn account(claims: &[Claim], proofs: &[crate::ProofObligation], record: Option<&Record>) -> Account {
-    let bindings_for = |address: &str| -> Vec<String> {
-        proofs.iter().filter(|p| p.covers.iter().any(|c| split_pin(c).0 == address)).map(|p| p.path.clone()).collect()
-    };
+    account_reading(claims, proofs, record.map(Reading::Last))
+}
+
+/// The account over the records named (one CI job's each), joined as `attest --record` joins them: red in any wins,
+/// a pass in any is evidence, infra is neither. No records is no run: ATTESTED is `None`, never a zero. The caller
+/// checks the records share one tree ([`one_tree`]).
+pub fn account_over(claims: &[Claim], proofs: &[crate::ProofObligation], records: &[Record]) -> Account {
+    account_reading(claims, proofs, (!records.is_empty()).then_some(Reading::Named(records)))
+}
+
+fn account_reading(claims: &[Claim], proofs: &[crate::ProofObligation], reading: Option<Reading<'_>>) -> Account {
+    let bindings_for = |address: &str| bindings(proofs, address);
     // The account speaks only of claims. Backlog items are the muted state — captured, but not part
     // of what is CLAIMED/BOUND/ATTESTED — so they are filtered out here exactly as they are from
     // `owed`. `reconcile` still sees them all: a proof covering a cold item is worth a BACKLOGGED row.
@@ -1018,35 +1099,44 @@ pub fn account(claims: &[Claim], proofs: &[crate::ProofObligation], record: Opti
     let claimed = active().count();
     let bound = active().filter(|c| !bindings_for(&c.address).is_empty()).count();
     let promised = proofs.iter().filter(|p| p.promises.is_some()).count();
-    let attested =
-        record.as_ref().map(|r| active().filter(|c| attest(r, &bindings_for(&c.address)).is_attested()).count());
+    let attested = reading.map(|r| active().filter(|c| r.attested(&bindings_for(&c.address))).count());
     let mut owed = reconcile(claims, proofs);
-    if let Some(r) = record {
-        owed.extend(gated_owed(claims, proofs, r));
+    if let Some(r) = reading {
+        owed.extend(gated_reading(claims, proofs, r));
     }
     Account { claimed, bound, promised, attested, owed }
+}
+
+/// The proofs that cover `address`, by path.
+fn bindings(proofs: &[crate::ProofObligation], address: &str) -> Vec<String> {
+    proofs.iter().filter(|p| p.covers.iter().any(|c| split_pin(c).0 == address)).map(|p| p.path.clone()).collect()
 }
 
 /// A GATED row for each claim the record held back by its host alone: with
 /// `--gated=warn` on every leg, nothing else would say that no run anywhere proves it.
 pub fn gated_owed(claims: &[Claim], proofs: &[crate::ProofObligation], record: &Record) -> Vec<Owed> {
+    gated_reading(claims, proofs, Reading::Last(record))
+}
+
+/// [`gated_owed`] over the records named: a claim is owed as GATED only when every record held its proof back,
+/// so one job that proved it leaves nothing owed. No records owe nothing.
+pub fn gated_owed_over(claims: &[Claim], proofs: &[crate::ProofObligation], records: &[Record]) -> Vec<Owed> {
+    if records.is_empty() {
+        return Vec::new();
+    }
+    gated_reading(claims, proofs, Reading::Named(records))
+}
+
+fn gated_reading(claims: &[Claim], proofs: &[crate::ProofObligation], reading: Reading<'_>) -> Vec<Owed> {
     claims
         .iter()
         .filter(|c| c.kind == Kind::Claim)
         .filter_map(|c| {
-            let bindings: Vec<String> = proofs
-                .iter()
-                .filter(|p| p.covers.iter().any(|cv| split_pin(cv).0 == c.address))
-                .map(|p| p.path.clone())
-                .collect();
-            match attest(record, &bindings) {
-                Attested::Gated { path, why } => Some(Owed {
-                    status: Status::Gated,
-                    subject: c.address.clone(),
-                    detail: format!("{path} was not run in run {} ({why}); no run here has proven it", record.run_id),
-                }),
-                _ => None,
-            }
+            reading.gated(&bindings(proofs, &c.address)).map(|(path, in_what, why)| Owed {
+                status: Status::Gated,
+                subject: c.address.clone(),
+                detail: format!("{path} was not run in {in_what} ({why}); no run here has proven it"),
+            })
         })
         .collect()
 }

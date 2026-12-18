@@ -1,6 +1,9 @@
 //! Reminders, `prova attest`, and the evidence account.
 
+mod over;
 use super::*;
+use over::{attest_over_records, deputed_over_records};
+pub(crate) use over::{load_named_records, named_records};
 
 pub(crate) fn reminders_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     for arg in &args {
@@ -325,8 +328,11 @@ pub(crate) fn attest_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -
     // Named records: the gate's evidence is exactly what the command line names — never the last run
     // mixed in silently, never a record quietly dropped (docs/plans/attest-across-records.md).
     if !record_paths.is_empty() {
-        return match load_named_records(&record_paths) {
-            Ok(records) => attest_over_records(&home, &manifest, &packages_resolved, address, &records, gated, clock),
+        return match load_named_records("attest", &record_paths) {
+            Ok(records) => match address.as_deref().and_then(|a| a.strip_prefix("junit:")) {
+                Some(rest) => deputed_over_records(address.as_deref().unwrap_or_default(), rest, &records),
+                None => attest_over_records(&home, &manifest, &packages_resolved, address, &records, gated, clock),
+            },
             Err(code) => code,
         };
     }
@@ -843,126 +849,6 @@ fn refuse_local(recorded: &prova_core::ledger::Record, address: &str) -> Result<
     Err(crate::exit::config())
 }
 
-fn load_named_records(paths: &[PathBuf]) -> Result<Vec<prova_core::ledger::Record>, ExitCode> {
-    let mut records = Vec::new();
-    for path in paths {
-        match prova_core::ledger::read_record(path) {
-            Ok(r) => records.push(r),
-            Err(e) => {
-                prova_core::outln!("prova: attest — {e}");
-                prova_core::outln!("  a named record that can't be read is refused, not skipped: a job that failed to emit its record must not shrink the evidence");
-                return Err(crate::exit::config());
-            }
-        }
-    }
-    for r in &records {
-        refuse_local(r, "—")?;
-    }
-    if let Err(e) = prova_core::ledger::one_tree(&records) {
-        prova_core::outln!("prova: attest — {e}");
-        prova_core::outln!(
-            "  records are joined only over one tree: a pass on another tree is not evidence for this one"
-        );
-        return Err(crate::exit::config());
-    }
-    Ok(records)
-}
-
-/// The claim addresses `attest --record` answers for: the one addressed, or every anchored claim.
-/// `Ok(empty)` means no claims are declared, which is said and exits 0, as `attest_all` does.
-fn joint_addresses(
-    home: &home::Home,
-    manifest: &Manifest,
-    packages_resolved: &packages::ResolvedPackages,
-    address: Option<String>,
-) -> Result<Vec<String>, ExitCode> {
-    match address {
-        Some(a) if a.starts_with("junit:") => {
-            prova_core::outln!(
-                "prova: attest — a deputed address (junit:…) reads the last run only; --record joins claims"
-            );
-            Err(crate::exit::config())
-        }
-        Some(a) => resolve_claim_address(home, manifest, packages_resolved, a, false).map(|a| vec![a]),
-        None => {
-            let scanned = crate::spec_sources::scan(home, manifest, packages_resolved).map_err(|e| {
-                prova_core::errln!("prova: {e}");
-                e.code()
-            })?;
-            Ok(scanned.iter().filter(|c| c.kind == claims::Kind::Claim).map(|c| c.address.clone()).collect())
-        }
-    }
-}
-
-/// `prova attest [--address] --record <path>...`: the claims (all of them, or the one addressed) over
-/// several records, joined by `ledger::attest_over`. One line per claim, naming the run that speaks.
-fn attest_over_records(
-    home: &home::Home,
-    manifest: &Manifest,
-    packages_resolved: &packages::ResolvedPackages,
-    address: Option<String>,
-    records: &[prova_core::ledger::Record],
-    gated_policy: GatedPolicy,
-    clock: &prova_clock::Clock,
-) -> ExitCode {
-    use prova_core::ledger::JointAttested;
-    let addresses = match joint_addresses(home, manifest, packages_resolved, address) {
-        Ok(a) => a,
-        Err(code) => return code,
-    };
-    if addresses.is_empty() {
-        prova_core::outln!(
-            "prova: attest — no claims declared here (no `[specs]` docs, or no `<!-- claim: id -->` anchors); nothing to gate on"
-        );
-        return ExitCode::SUCCESS;
-    }
-    let proofs = match collect_obligations(home, manifest, packages_resolved, clock) {
-        Ok(p) => p,
-        Err(e) => {
-            prova_core::errln!("prova: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    prova_core::outln!("prova: attest — {} claim(s) over {} record(s)", addresses.len(), records.len());
-    let mut attested = 0usize;
-    let mut gated = 0usize;
-    for address in &addresses {
-        let bindings: Vec<String> = proofs
-            .iter()
-            .filter(|p| p.covers.iter().any(|c| claims::split_pin(c).0 == *address))
-            .map(|p| p.path.clone())
-            .collect();
-        match prova_core::ledger::attest_over(records, &bindings) {
-            JointAttested::Yes { path, run } => {
-                attested += 1;
-                prova_core::outln!("  ATTESTED  {address}  — {path} ({run})");
-            }
-            JointAttested::Red { path, outcome, run, passed_in } => {
-                let what = match outcome {
-                    prova_core::ledger::Executed::Promised => "is an open promise",
-                    prova_core::ledger::Executed::Flaky => "is flaky",
-                    _ => "failed",
-                };
-                match passed_in {
-                    Some(ok) => prova_core::outln!("  NOT       {address}  — {path} passed in {ok}, {what} in {run}"),
-                    None => prova_core::outln!("  NOT       {address}  — {path} {what} in {run}"),
-                }
-            }
-            JointAttested::NoEvidence { path, why } => {
-                prova_core::outln!("  NOT       {address}  — {path} did not execute ({why})");
-            }
-            JointAttested::Gated { path, why } => {
-                gated += 1;
-                prova_core::outln!("  GATED     {address}  — {path} was run in no record ({why})");
-            }
-            JointAttested::Unbound => {
-                prova_core::outln!("  NOT       {address}  — no proof declares `covers` for it");
-            }
-        }
-    }
-    tally(attested, gated, addresses.len(), gated_policy)
-}
-
 /// Resolve the project's inputs and compute the account in `prova_core::ledger`,
 /// so the arithmetic is shared by the CLI, MCP, and any embedding host that depends on the core crate.
 pub(crate) fn evidence_account(
@@ -985,6 +871,25 @@ pub(crate) fn evidence_account(
     Ok(account)
 }
 
+/// [`evidence_account`] over the records `--record` named, when it named any (loaded and checked by
+/// [`load_named_records`]): ATTESTED and GATED are joined over them as `attest --record` joins them.
+fn evidence_account_over(
+    home: &home::Home,
+    manifest: &Manifest,
+    packages_resolved: &packages::ResolvedPackages,
+    named: Option<&[prova_core::ledger::Record]>,
+    clock: &prova_clock::Clock,
+) -> Result<prova_core::ledger::Account, String> {
+    let Some(records) = named else {
+        return evidence_account(home, manifest, packages_resolved, clock);
+    };
+    let (claims, malformed) = crate::spec_sources::scan_reporting(home, manifest, packages_resolved)?;
+    let proofs = collect_obligations(home, manifest, packages_resolved, clock)?;
+    let mut account = prova_core::ledger::account_over(&claims, &proofs, records);
+    account.owed.splice(0..0, malformed);
+    Ok(account)
+}
+
 /// `prova evidence` — the whole account: every stage of the obligation lifecycle with its count,
 /// then the debts. The command the lifecycle was missing: `owed` shows only what is owed and
 /// `attest` answers one address, so no verb could say where a project stands.
@@ -994,13 +899,25 @@ pub(crate) fn evidence_account(
 /// The console rendering of the account: the four-state header, the deputed and attention
 /// sections (each absent entirely when nothing was adopted or declared, so a package that opted
 /// into neither pays no output), and the owed tally.
-fn print_evidence_console(home: &home::Home, account: prova_core::ledger::Account) {
-    prova_core::outln!("prova: evidence for {}", home.dir.display());
+fn print_evidence_console(
+    home: &home::Home,
+    account: prova_core::ledger::Account,
+    named: Option<&[prova_core::ledger::Record]>,
+) {
+    match named {
+        Some(records) => {
+            prova_core::outln!("prova: evidence for {} over {} record(s)", home.dir.display(), records.len())
+        }
+        None => prova_core::outln!("prova: evidence for {}", home.dir.display()),
+    }
     prova_core::outln!();
     prova_core::outln!("  CLAIMED   {:>4}   anchored claims in the declared docs", account.claimed);
     prova_core::outln!("  BOUND     {:>4}   covered by at least one proof", account.bound);
     prova_core::outln!("  PROMISED  {:>4}   proofs authored ahead of implementation", account.promised);
     match account.attested {
+        Some(n) if named.is_some() => {
+            prova_core::outln!("  ATTESTED  {:>4}   covering proof passed in a record named, and failed in none", n)
+        }
         Some(n) => prova_core::outln!("  ATTESTED  {:>4}   covering proof executed and passed in the recorded run", n),
         None => prova_core::outln!("  ATTESTED     —   no run recorded — run the suite first (`prova`)"),
     }
@@ -1008,11 +925,17 @@ fn print_evidence_console(home: &home::Home, account: prova_core::ledger::Accoun
     // The deputed account (docs/design/verifiers.md): verdicts other verifiers produced,
     // conducted and adopted this run — counts only; `prova attest junit:<suite>#<name>` asks
     // about one. Absent entirely when nothing was ingested.
-    let deputed = record::load(home).map(|r| r.deputed).unwrap_or_default();
+    // Over named records: every record's deputed cases, as each job adopted them.
+    let last = named.is_none().then(|| record::load(home)).flatten();
+    let read: Vec<&prova_core::ledger::Record> = match named {
+        Some(records) => records.iter().collect(),
+        None => last.iter().collect(),
+    };
+    let deputed: Vec<&prova_core::ledger::DeputedRow> = read.iter().flat_map(|r| &r.deputed).collect();
     if !deputed.is_empty() {
         let red = deputed.iter().filter(|d| d.outcome == "failed" || d.outcome == "error").count();
         prova_core::outln!();
-        let narrowed = record::load(home).map(|r| r.deputed_narrowed).unwrap_or(false);
+        let narrowed = read.iter().any(|r| r.deputed_narrowed);
         prova_core::outln!(
             "  DEPUTED   {:>4}   cases adopted from other verifiers ({} red){}",
             deputed.len(),
@@ -1024,6 +947,7 @@ fn print_evidence_console(home: &home::Home, account: prova_core::ledger::Accoun
     // The attention account rides along (docs/design/reminders.md): all three states, from the
     // record — `evidence` is a query verb and evaluates nothing. Absent entirely when the package
     // declares no reminders, so a package that adopted nothing pays no output for it.
+    // Reminders are this checkout's own attention: read from its last run, never from records named.
     let reminders = record::load(home).map(|r| r.reminders).unwrap_or_default();
     if !reminders.is_empty() {
         let count = |s: &str| reminders.iter().filter(|e| e.state == s).count();
@@ -1055,9 +979,14 @@ fn print_evidence_console(home: &home::Home, account: prova_core::ledger::Accoun
 
 pub(crate) fn evidence_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
     let mut force_json = false;
+    let mut record_paths: Vec<PathBuf> = Vec::new();
 
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
+        if let Some(v) = value_flag(&arg, &mut it, &["--record"]) {
+            record_paths.push(PathBuf::from(v));
+            continue;
+        }
         if let Some(v) = value_flag(&arg, &mut it, &["--format"]) {
             match v.as_str() {
                 "json" => force_json = true,
@@ -1072,16 +1001,18 @@ pub(crate) fn evidence_subcommand(args: Vec<String>, clock: &prova_clock::Clock)
         match arg.as_str() {
             "-h" | "--help" => {
                 prova_core::outln!(
-                    "usage: prova evidence [--format json]\n\n\
+                    "usage: prova evidence [--format json] [--record <path>]...\n\n\
                      The whole account: CLAIMED / BOUND / PROMISED / ATTESTED with counts, then\n\
                      what is owed. `prova owed` lists each debt; `prova attest` gates on the account.\n\n\
-                     --format json     emit the account as JSON (default: console)"
+                     --format json     emit the account as JSON (default: console)\n\
+                     --record <path>   read these run records (one per CI job), joined as `attest --record`\n\
+                     \x20                 joins them, in place of this checkout's last run; repeatable"
                 );
                 return ExitCode::SUCCESS;
             }
             other => {
                 prova_core::errln!(
-                    "prova: evidence: unexpected argument {other:?}\nusage: prova evidence [--format json]"
+                    "prova: evidence: unexpected argument {other:?}\nusage: prova evidence [--format json] [--record <path>]..."
                 );
                 return crate::exit::config();
             }
@@ -1095,7 +1026,11 @@ pub(crate) fn evidence_subcommand(args: Vec<String>, clock: &prova_clock::Clock)
         Ok(pair) => pair,
         Err(code) => return code,
     };
-    let account = match evidence_account(&home, &manifest, &packages_resolved, clock) {
+    let named = match named_records("evidence", &record_paths) {
+        Ok(named) => named,
+        Err(code) => return code,
+    };
+    let account = match evidence_account_over(&home, &manifest, &packages_resolved, named.as_deref(), clock) {
         Ok(a) => a,
         Err(e) => {
             prova_core::errln!("prova: {e}");
@@ -1114,7 +1049,7 @@ pub(crate) fn evidence_subcommand(args: Vec<String>, clock: &prova_clock::Clock)
         return ExitCode::SUCCESS;
     }
 
-    print_evidence_console(&home, account);
+    print_evidence_console(&home, account, named.as_deref());
     ExitCode::SUCCESS
 }
 

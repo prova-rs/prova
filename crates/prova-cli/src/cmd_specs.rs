@@ -65,11 +65,16 @@ fn owed_pin(home: &home::Home, manifest: &Manifest, claims: &[claims::Claim], ma
 
 /// `prova owed`'s flags: whether to pin, and whether `--format json` was asked for. `Err` carries
 /// the exit for `--help` (success) or a usage error (config).
-fn owed_args(args: Vec<String>) -> Result<(bool, bool), ExitCode> {
+fn owed_args(args: Vec<String>) -> Result<(bool, bool, Vec<PathBuf>), ExitCode> {
     let mut pinning = false;
     let mut json = false;
+    let mut records = Vec::new();
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
+        if let Some(v) = value_flag(&arg, &mut it, &["--record"]) {
+            records.push(PathBuf::from(v));
+            continue;
+        }
         if let Some(asked) = crate::format_flag(&arg, &mut it, "owed") {
             match asked {
                 Ok(j) => json = j,
@@ -81,12 +86,14 @@ fn owed_args(args: Vec<String>) -> Result<(bool, bool), ExitCode> {
             "--pin" => pinning = true,
             "-h" | "--help" => {
                 prova_core::outln!(
-                    "usage: prova owed [--format json]\n\
+                    "usage: prova owed [--format json] [--record <path>]...\n\
                      \x20      prova owed --pin\n\n\
                      Everything this package still owes: open promises, UNPROVEN claims, DANGLING covers,\n\
                      STALE pins, MALFORMED anchors, DUE reminders and CLIFFs (proofs skipped in every run).\n\
                      A report: exits 0 unless an anchor is MALFORMED.\n\n\
                      --format json     {{ owed: [{{ status, subject, detail }}] }}, the MCP `owed` tool's rows\n\
+                     --record <path>   judge GATED over these run records (one per CI job), joined as `attest\n\
+                     \x20                 --record` joins them, in place of this checkout's last run; repeatable\n\
                      --pin             write each covered claim's text digest into its proof's `covers`"
                 );
                 return Err(ExitCode::SUCCESS);
@@ -99,7 +106,7 @@ fn owed_args(args: Vec<String>) -> Result<(bool, bool), ExitCode> {
             }
         }
     }
-    Ok((pinning, json))
+    Ok((pinning, json, records))
 }
 
 /// The ledger as JSON: the MCP `owed` tool's rows, DUE and CLIFF rows after them, and `unread` when
@@ -139,7 +146,7 @@ fn owed_json(
 }
 
 pub(crate) fn owed_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> ExitCode {
-    let (pinning, json) = match owed_args(args) {
+    let (pinning, json, record_paths) = match owed_args(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
@@ -147,6 +154,10 @@ pub(crate) fn owed_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> 
         prova_core::errln!("prova: owed: --pin writes proof files and answers in prose; it takes no --format json");
         return crate::exit::config();
     }
+    let named = match crate::cmd_attest::named_records("owed", &record_paths) {
+        Ok(named) => named,
+        Err(code) => return code,
+    };
     let home = match resolve_home(None) {
         Ok(h) => h,
         Err(code) => return code,
@@ -195,9 +206,14 @@ pub(crate) fn owed_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> 
     // record, never evaluated: `owed` is a query verb and executes nothing. Watching and
     // unevaluated reminders live in `prova reminders`, not here — only DUE is *owed*.
     let last = record::load(&home);
-    // A claim the last run held back by its host alone is owed a run that can prove it.
-    if let Some(r) = &last {
-        owed.extend(prova_core::ledger::gated_owed(&claims, &proofs, r));
+    // A claim the last run (or every record named) held back by its host alone is owed a run that can prove it.
+    match &named {
+        Some(records) => owed.extend(prova_core::ledger::gated_owed_over(&claims, &proofs, records)),
+        None => {
+            if let Some(r) = &last {
+                owed.extend(prova_core::ledger::gated_owed(&claims, &proofs, r));
+            }
+        }
     }
     let due: Vec<record::ReminderEntry> =
         last.map(|r| r.reminders.into_iter().filter(|e| e.is_due()).collect()).unwrap_or_default();
