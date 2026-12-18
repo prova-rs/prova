@@ -175,6 +175,19 @@ reporting "no topologies defined".
   little. `ps` masks connect strings, not any
   text: a password said some other way inside a string (JSON, `password: …`) is shown. The attach payload in the record is the factory's value
   as returned; `ps` never prints it.
+<!-- claim: ps-shows-a-runs-topologies -->
+- **`ps` shows what an in-flight run has up**, not only what is held. While a `prova run` has a
+  topology up, it keeps a record at `.prova/var/runs/<run-id>.json`: its pid, its run id, and each
+  topology instance it has up, with its status (`starting`, then `running`), when its factory started,
+  and its value masked as a holder masks it. The run rewrites the record as each instance starts,
+  comes up and goes down (after its scope's teardowns have run), and removes it once nothing is up.
+  The record keeps only the masked value: nothing attaches to a run's topology, so the raw value has
+  no reader. `ps` lists each as `<name>  [run]  pid <pid>  up <n>s  run <run-id>`, then its value
+  lines, beside the held ones, and `--json` gives the same rows with `"kind": "run"` and the run id
+  (held rows say `"kind": "held"`). Read-only: `prova down` acts on held topologies alone, and the
+  run tears its own down. A run whose pid is gone is shown `[stale run]`, with what it had up and
+  `its run is gone: what it had up may still be running`, then its record is removed, as a dead
+  holder's is: what a killed run left can still be found once.
 
 ## Port modes — external reachability (done)
 

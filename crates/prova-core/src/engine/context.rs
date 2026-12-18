@@ -210,6 +210,7 @@ pub(super) async fn resolve_use(lua: &Lua, this: &Ctx, target: Value) -> mlua::R
         topology: def.is_topology,
     };
     let child_ud = lua.create_userdata(child)?;
+    let instance = topology_instance(&this.state, &def);
     let value: Value = match def.factory.call_async(child_ud).await {
         Ok(v) => v,
         Err(e) => {
@@ -217,8 +218,18 @@ pub(super) async fn resolve_use(lua: &Lua, this: &Ctx, target: Value) -> mlua::R
             return Err(e);
         }
     };
+    if let Some(instance) = instance {
+        instance.up(super::eval::plain_value_to_json(lua, &value));
+        ss.borrow_mut().topologies.push(instance);
+    }
     ss.borrow_mut().cache.insert(id, value.clone());
     Ok(value)
+}
+
+/// A topology's instance, when this run reports them ([`crate::topology_log`]).
+fn topology_instance(state: &RunState, def: &FixtureDef) -> Option<crate::topology_log::TopologyInstance> {
+    let log = state.topology_log.as_ref().filter(|_| def.is_topology)?;
+    Some(crate::topology_log::TopologyInstance::start(log, &def.name))
 }
 
 /// Resolve a `Scope.Run` fixture through the run-wide conduct store: lazy, blocking,

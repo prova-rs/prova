@@ -766,6 +766,36 @@ fn attach_held(
     Ok((config, attached))
 }
 
+/// What a run has up: the run-wide pool, and the record `prova ps` reads
+/// (docs/design/topologies.md#ps-shows-a-runs-topologies).
+struct RunTopologies {
+    pool: Option<prova_core::TopologyPool>,
+    record: Option<std::sync::Arc<runstate::runs::Recorder>>,
+}
+
+/// The record goes in before the pool starts, so the pool's instances are the run's too.
+fn start_run_topologies(
+    env: &RunEnv,
+    home: &Option<Home>,
+    config: &mut prova_core::RunConfig,
+) -> Result<RunTopologies, ExitCode> {
+    let record = home.as_ref().map(|home| {
+        let run_id = config.run_id.clone().unwrap_or_else(crate::journal::new_run_id);
+        let recorder = std::sync::Arc::new(runstate::runs::Recorder::new(home.clone(), run_id));
+        *config = std::mem::take(config).with_topology_log(recorder.clone());
+        recorder
+    });
+    let pool = cmd_topo::intern_run_wide_topologies(env, config)?;
+    Ok(RunTopologies { pool, record })
+}
+
+fn end_run_topologies(run: RunTopologies) {
+    cmd_topo::reap_run_wide_topologies(run.pool);
+    if let Some(recorder) = run.record {
+        recorder.finish();
+    }
+}
+
 /// Is this record something a run may BIND to?
 ///
 /// Alive is necessary and not sufficient
@@ -1321,7 +1351,7 @@ fn run_with(cli_args: Vec<String>, plant: Option<crate::plant::PlantRun>, clock:
 
     // Run-wide topologies: the pool is started before the query verbs answer (a bad `scope` value
     // is refused whatever the verb) and provisions nothing until a test asks.
-    let run_wide = match cmd_topo::intern_run_wide_topologies(&env, &mut config) {
+    let run_wide = match start_run_topologies(&env, &home, &mut config) {
         Ok(pool) => pool,
         Err(code) => return code,
     };
@@ -1363,7 +1393,7 @@ fn run_with(cli_args: Vec<String>, plant: Option<crate::plant::PlantRun>, clock:
     // The run is over, so the run-wide instances are reaped here — before the summary, because a
     // teardown that takes a minute must not look like a hung reporter, and after every suite,
     // because that is what "run-wide" means.
-    cmd_topo::reap_run_wide_topologies(run_wide);
+    end_run_topologies(run_wide);
     // What `"*" = "warn"` collected, taught as one block. After the run (the set is only complete
     // once every `requires` has been resolved) and before the summary, so it reads as advice about
     // the run rather than a footnote after the verdict.
