@@ -142,14 +142,19 @@ pub fn plan_judging(
         };
         if was != Some(now) {
             adopted += usize::from(now == Seen::Adopted);
-            out.rows.push(SeenRow {
+            let row = |state| SeenRow {
                 schema,
                 kind: SEEN_KIND.to_owned(),
                 test: test.to_owned(),
-                state: now,
+                state,
                 at: at.to_owned(),
                 run: run.to_owned(),
-            });
+            };
+            // A reader from before Green skips a `green` row: a `red` under it keeps the leaf red for that reader.
+            if now == Seen::Green && was < Some(Seen::Red) {
+                out.rows.push(row(Seen::Red));
+            }
+            out.rows.push(row(now));
         }
         if now == Seen::New {
             out.never_seen_red.push(test.to_owned());
@@ -290,10 +295,33 @@ mod tests {
         assert!(judged.rows.is_empty() && judged.first_green.is_empty(), "a mutant's verdict is no first green");
         let new = BTreeMap::from([("t".to_string(), Seen::New)]);
         let falsified = plan_judging(&new, &[ran("t", true, true)], true, 1, "r", "t");
-        assert_eq!(states(&falsified), vec![("t".into(), Seen::Green)], "red under its falsifier: already answered");
+        assert_eq!(
+            states(&falsified),
+            vec![("t".into(), Seen::Red), ("t".into(), Seen::Green)],
+            "red under its falsifier: already answered, over a red row for a reader that skips green"
+        );
         assert!(falsified.first_green.is_empty(), "and asked nothing");
         let both = plan(&BTreeMap::from([("t".to_string(), Seen::Red)]), &[ran("t", true, true)], 1, "r", "t");
         assert!(both.first_green.is_empty(), "a run that also saw it red is no first green");
+    }
+
+    #[test]
+    fn a_reader_that_skips_green_still_reads_a_falsify_greened_leaf_as_red() {
+        // A prova from before Green skips a `green` row it can't parse and folds the rest: under it must lie a `red`.
+        for was in [None, Some(Seen::New), Some(Seen::Adopted)] {
+            let prior: BTreeMap<String, Seen> = was.map(|s| ("t".to_string(), s)).into_iter().collect();
+            let p = plan_judging(&prior, &[ran("t", true, true), ran("k", true, false)], true, 1, "r", "t");
+            let mut older = prior.clone();
+            for row in p.rows.iter().filter(|r| r.state != Seen::Green) {
+                fold(&mut older, row);
+            }
+            assert_eq!(older.get("t"), Some(&Seen::Red), "from {was:?}: an older reader folds it red");
+            let mut now = prior.clone();
+            for row in &p.rows {
+                fold(&mut now, row);
+            }
+            assert_eq!(now.get("t"), Some(&Seen::Green), "from {was:?}: this reader folds it green");
+        }
     }
 
     #[test]
