@@ -45,8 +45,9 @@ pub(super) fn narrated(full: String, words: &[String]) -> String {
     cut(&said.join(" "), MAX)
 }
 
-/// The command's words with every value narration never keeps said as `…`: a short option's value, and a
-/// `--name=value`'s. A long option's next word stays, since it may be the subcommand a boolean flag precedes.
+/// The command's words with every value narration never keeps said as `…`: a short option's value, a `--name=value`'s,
+/// and a long option's next word when a space, `:` or `=` says it is a value. A bare word after a long option stays,
+/// since it may be the subcommand a boolean flag precedes.
 fn unvalued(cmd: &str, rest: &[String]) -> String {
     let mut out = vec![cmd.to_string()];
     let mut i = 0;
@@ -57,7 +58,10 @@ fn unvalued(cmd: &str, rest: &[String]) -> String {
             Some((name, _)) if w.starts_with("--") => out.push(format!("{name}=…")),
             _ => out.push(w.clone()),
         }
-        if short && rest.get(i + 1).is_some_and(|v| !v.starts_with('-')) {
+        let long = w.starts_with("--") && w.len() > 2 && !w.contains('=');
+        let next = rest.get(i + 1).filter(|v| !v.starts_with('-'));
+        // A short option's next word is its value; a long option's is, when it can't be a subcommand.
+        if next.is_some_and(|v| short || (long && v.contains([' ', ':', '=']))) {
             out.push("…".to_string());
             i += 1;
         }
@@ -127,6 +131,14 @@ mod tests {
         let line =
             said(&["curl", "--header=Authorization: Bearer abcdefghijklmnopqrstuvwxyz", "https://example.test/v1"]);
         assert_eq!(line, "curl --header=… https://example.test/v1");
+        // A long option's next word stays when it may be a subcommand (a bare word), and is elided when it can only be
+        // a value: a space, a `:` or an `=` in it (a header, a key=value).
+        let line =
+            said(&["curl", "--header", "Authorization: Bearer abcdefghijklmnopqrstuvwxyz", "https://example.test/v1"]);
+        assert_eq!(line, "curl --header … https://example.test/v1");
+        let long = "x".repeat(70);
+        let line = said(&["kubectl", "--context", "a:b", &long]);
+        assert!(line.starts_with("kubectl --context … xxx"), "{line}");
     }
 
     #[test]
