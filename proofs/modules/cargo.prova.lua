@@ -554,10 +554,12 @@ for _, case in ipairs({
     args = "--features=more", verdict = "infra", said = "cold for this build" },
   { case = "a warm build past a bound near what its shape last took is the host's running slow", first = true,
     first_sleep = 1, verdict = "infra", said = "the host is running slow" },
+  -- The load rows' bound is 15s, far (3×) from any first build under 5s, so a loaded host's slow first conduct can't
+  -- make the bound "near" and say "running slow" before the load is read (a 2s bound did, at a 0.8s first build).
   { case = "a warm build past its bound on an over-committed host is the host's", first = true, load = "32/8",
-    verdict = "infra", said = "the host is over-committed" },
+    bound = "15s", verdict = "infra", said = "the host is over-committed" },
   { case = "a warm build past its bound with the host's load unread is the host's", first = true, load = "",
-    verdict = "infra", said = "load could not be read" },
+    bound = "15s", verdict = "infra", said = "load could not be read" },
 }) do
 prova.test("cargo.conduct's build bound: " .. case.case, {
   requires = { "sh", "rustc" },
