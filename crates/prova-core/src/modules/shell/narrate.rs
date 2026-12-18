@@ -38,15 +38,39 @@ pub(super) fn narrated(full: String, words: &[String]) -> String {
         said.push("…".to_string());
     }
     // Fewer than two words of what it does: a boolean flag may have taken the subcommand as its value, so the
-    // cut line says more.
+    // line says more, with no value narration elides.
     if kept < 2 {
-        return full;
+        return cut(&unvalued(cmd, rest), MAX);
     }
-    let flat = said.join(" ");
-    if flat.chars().count() <= MAX {
-        return flat;
+    cut(&said.join(" "), MAX)
+}
+
+/// The command's words with every value narration never keeps said as `…`: a short option's value, and a
+/// `--name=value`'s. A long option's next word stays, since it may be the subcommand a boolean flag precedes.
+fn unvalued(cmd: &str, rest: &[String]) -> String {
+    let mut out = vec![cmd.to_string()];
+    let mut i = 0;
+    while i < rest.len() {
+        let w = &rest[i];
+        let short = w.len() == 2 && w.starts_with('-') && w.chars().nth(1).is_some_and(|c| c.is_ascii_alphabetic());
+        match w.split_once('=') {
+            Some((name, _)) if w.starts_with("--") => out.push(format!("{name}=…")),
+            _ => out.push(w.clone()),
+        }
+        if short && rest.get(i + 1).is_some_and(|v| !v.starts_with('-')) {
+            out.push("…".to_string());
+            i += 1;
+        }
+        i += 1;
     }
-    let head: String = flat.chars().take(MAX - 1).collect();
+    out.join(" ")
+}
+
+fn cut(line: &str, max: usize) -> String {
+    if line.chars().count() <= max {
+        return line.to_string();
+    }
+    let head: String = line.chars().take(max - 1).collect();
     format!("{head}…")
 }
 
@@ -90,6 +114,19 @@ mod tests {
             "repos/o/r/issues",
         ]);
         assert_eq!(line, "gh api … repos/o/r/issues");
+    }
+
+    /// Too little left to narrate falls back to the line, but never to a value narration elides: a short option's
+    /// value and a `--name=value`'s are `…` there too, while a long option's next word stays (it may be the subcommand
+    /// a boolean flag would otherwise hide).
+    #[test]
+    fn the_fallback_shows_no_value_narration_elides() {
+        let line =
+            said(&["curl", "-s", "-H", "Authorization: Bearer abcdefghijklmnopqrstuvwxyz", "https://example.test/v1"]);
+        assert_eq!(line, "curl -s -H … https://example.test/v1");
+        let line =
+            said(&["curl", "--header=Authorization: Bearer abcdefghijklmnopqrstuvwxyz", "https://example.test/v1"]);
+        assert_eq!(line, "curl --header=… https://example.test/v1");
     }
 
     #[test]
