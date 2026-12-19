@@ -656,13 +656,27 @@ fn stop_holder(child: &mut std::process::Child, name: &str, relay: &mut LogRelay
     // ALREADY running its teardown, and killing it there is precisely how containers get stranded.
     // So we step back and say where it went, rather than doing the destructive thing faster.
     let asked_once = interrupt::count();
+    // Where the teardown's own words begin: the holder says "torn down." only once its release
+    // succeeded, so that line, and a clean exit, are what "released" is judged by, as `prova down`
+    // judges it. Any other exit (a failed teardown, a holder the signal killed) released nothing we
+    // can vouch for.
+    let since = std::fs::metadata(&relay.path).map(|m| m.len()).unwrap_or(0);
     runstate::terminate(child.id());
     let grace = Instant::now() + Duration::from_secs(60);
     while Instant::now() < grace {
         relay.pump_remaining();
-        if matches!(child.try_wait(), Ok(Some(_))) {
+        if let Ok(Some(status)) = child.try_wait() {
             relay.pump_remaining();
-            prova_core::errln!("prova start: {name:?} stopped — what it created was released.");
+            if status.success() && clean_teardown(&relay.path, since) != Some(false) {
+                prova_core::errln!("prova start: {name:?} stopped — what it created was released.");
+            } else {
+                prova_core::errln!(
+                    "prova start: {name:?} stopped, but did not release cleanly (holder {status}) — \
+                     resources it created may survive (check `docker ps`); its own words are above \
+                     (and in {})",
+                    relay.path.display()
+                );
+            }
             return;
         }
         if interrupt::count() > asked_once {

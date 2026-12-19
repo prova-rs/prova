@@ -83,6 +83,31 @@ return M
   }, "\n"))
 end
 
+--- A factory whose release fails: it creates its resource, then waits, and its deferred release errors.
+local function failing_release_package(root, name)
+  fs.mkdir(root .. "/proofs")
+  fs.mkdir(root .. "/plugins")
+  fs.write(root .. "/proofs/a_test.lua",
+    'prova.test("the suite runs", function(t) t:expect(1):equals(1) end)\n')
+  fs.write(root .. "/plugins/stuck.lua", [[
+local M = {}
+function M.stuck(ctx)
+  ctx:defer(function()
+    error("the resource refused to go")
+  end)
+  fs.write("]] .. root .. [[/created.txt", "the resource exists\n")
+  shell.run("sleep 30")
+  return { svc = { url = "http://127.0.0.1:19995" } }
+end
+return M
+]])
+  fs.write(root .. "/prova.toml", table.concat({
+    '[run]', 'proofs = ["proofs"]', '',
+    '[dependencies]', 'stuck = "plugins/stuck.lua"', '',
+    '[topologies]', name .. ' = { package = "stuck", factory = "stuck" }',
+  }, "\n"))
+end
+
 local function wait_until(cond, seconds)
   for _ = 1, seconds * 10 do
     if cond() then return true end
@@ -143,6 +168,8 @@ prova.test("Ctrl-C on `prova start` stops the holder instead of orphaning it", {
   t:expect(proc:wait(), "start reports the interrupt rather than a success it did not have")
     :equals(130)
   t:expect(proc:output(), "…and says what it did about it"):contains("interrupted")
+  t:expect(proc:output(), "…and, the holder having torn down, that what it created was released")
+    :contains("was released")
   local ran = wait_until(function() return fs.exists(root .. "/released.txt") end, 60)
   t:expect(ran, "the holder ran its teardown, so what it created was released"
     .. (ran and "" or ":\n" .. proc:output() .. holder_said(root, name))):is_true()
@@ -209,4 +236,27 @@ prova.test("a stop that lands before the holder's factory first yields still rel
   local released = wait_until(function() return fs.exists(root .. "/released.txt") end, 60)
   t:expect(released, "the stop was heard, and the holder released what it created"
     .. (released and "" or ":\n" .. proc:output() .. holder_said(root, name))):is_true()
+end)
+
+prova.test("an interrupted start says released only when the holder said it tore down", {
+  requires = { "unix" },
+  covers = "docs/design/agent-ergonomics.md#interrupt-leaves-nothing-behind",
+  proves = "start's outcome line is the user's only answer to `what happened to my environment`; it took any exit of the holder for a clean release, so a teardown that failed (or a holder that died by the signal) was reported as released, and what survived went unlooked for",
+}, function(t)
+  local root = t:tempdir("unclean") .. "/pkg"
+  local name = strays.name("unclean")
+  failing_release_package(root, name)
+
+  local proc = shell.spawn({ prova.bin, "start", name }, { cwd = root })
+  t:defer(function()
+    strays.reap("prova up", name)
+  end)
+
+  t:expect(wait_until(function() return fs.exists(root .. "/created.txt") end, 60),
+    "the factory created its resource"):is_true()
+  shell.run("kill -INT " .. proc.pid)
+  t:expect(proc:wait(), "start reports the interrupt"):equals(130)
+  local said = proc:output()
+  t:expect(said, "a failed release is never said to be released"):never():contains("was released")
+  t:expect(said, "…it is said, with what may survive"):contains("did not release cleanly")
 end)

@@ -180,9 +180,11 @@ pub(super) fn load_topology(
     Ok((lua, col, state, id))
 }
 
-/// Instantiate the topology under a held `Scope.File`, report its endpoints, and block until a
-/// shutdown signal. Separated so `up` can run teardown unconditionally afterward — even if the factory
-/// raises mid-provision, the File scope already holds teardowns for whatever came up.
+/// Instantiate the topology under a held `Scope.File`, report its endpoints, and hold: it never
+/// returns `Ok` by itself. `up` races it against its stop listener (made before either is polled), and
+/// that listener alone ends the hold. Separated so `up` can run teardown unconditionally afterward:
+/// even if the factory raises mid-provision, the File scope already holds teardowns for whatever came
+/// up.
 pub(super) async fn provision_and_hold(
     lua: &Lua,
     state: &Rc<RunState>,
@@ -195,7 +197,7 @@ pub(super) async fn provision_and_hold(
     // rehydration payload an attaching run seeds instead of provisioning (see `json_to_lua`).
     let snapshot = plain_value_to_json(lua, &value);
     on_ready(&endpoints, &snapshot);
-    wait_for_shutdown().await;
+    std::future::pending::<()>().await;
     Ok(())
 }
 
@@ -577,30 +579,6 @@ impl Shutdown {
         {
             let _ = tokio::signal::ctrl_c().await;
         }
-    }
-}
-
-/// Block until the user (Ctrl-C / SIGINT) or a supervisor (`prova down`, via SIGTERM) asks to shut
-/// down. Handling SIGTERM here is what lets the detached `start`/`down` layer tear an environment down.
-pub(super) async fn wait_for_shutdown() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-        match signal(SignalKind::terminate()) {
-            Ok(mut term) => {
-                tokio::select! {
-                    _ = tokio::signal::ctrl_c() => {}
-                    _ = term.recv() => {}
-                }
-            }
-            Err(_) => {
-                let _ = tokio::signal::ctrl_c().await;
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = tokio::signal::ctrl_c().await;
     }
 }
 
