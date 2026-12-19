@@ -1,6 +1,8 @@
 //! `prova ps`: this package's running topologies, each with its endpoints and the plain fields of
 //! its factory's value (docs/design/topologies.md#ps-shows-the-value), so a dev topology whose point
-//! is a kubeconfig path can say where it is.
+//! is a kubeconfig path can say where it is. Beside the held ones, the topologies an in-flight run
+//! has up (docs/design/topologies.md#ps-shows-a-runs-topologies): read-only, since the run tears
+//! them down itself.
 
 use super::*;
 
@@ -25,7 +27,10 @@ pub(crate) fn ps_subcommand(args: Vec<String>) -> ExitCode {
             "-h" | "--help" => {
                 prova_core::outln!("usage: prova ps [--json] [--manifest PATH]");
                 prova_core::outln!(
-                    "  --json  one JSON array: each topology's name, status, pid, endpoints and whole value"
+                    "  --json  one JSON array: each topology's kind (held or run), name, status, pid, endpoints and whole value"
+                );
+                prova_core::outln!(
+                    "  a run's topologies are shown beside held ones; `prova down` leaves them to their run"
                 );
                 prova_core::outln!(
                     "  a value is shown as its holder masked it: secret-named keys, and its environment's secrets"
@@ -45,7 +50,8 @@ pub(crate) fn ps_subcommand(args: Vec<String>) -> ExitCode {
         Err(code) => return code,
     };
     let entries = runstate::list(&home);
-    if entries.is_empty() && !json {
+    let runs = runstate::runs::list(&home);
+    if entries.is_empty() && runs.is_empty() && !json {
         prova_core::outln!("no topologies running");
         return ExitCode::SUCCESS;
     }
@@ -72,16 +78,115 @@ pub(crate) fn ps_subcommand(args: Vec<String>) -> ExitCode {
             runstate::Held::Absent => {}
         }
     }
+    let run_rows = run_rows(&home, runs, json);
     if json {
-        let all: Vec<serde_json::Value> = rows.iter().map(|(rec, alive)| as_json(rec, *alive, now)).collect();
+        let mut all: Vec<serde_json::Value> = rows.iter().map(|(rec, alive)| as_json(rec, *alive, now)).collect();
+        all.extend(run_rows.iter().map(|row| run_json(row, now)));
         let text = serde_json::to_string_pretty(&all).unwrap_or_else(|_| "[]".into());
-        prova_core::outln!("{}", prova_core::redact::artifact(&text, rows.iter().map(|(r, _)| r.name.as_str())));
+        let names = rows.iter().map(|(r, _)| r.name.as_str()).chain(run_rows.iter().map(|r| r.topology.name.as_str()));
+        prova_core::outln!("{}", prova_core::redact::artifact(&text, names));
         return ExitCode::SUCCESS;
     }
     for (rec, alive) in &rows {
         print_row(rec, *alive, now);
     }
+    for row in &run_rows {
+        print_run_row(row, now);
+    }
     ExitCode::SUCCESS
+}
+
+/// One topology an in-flight run has up, with its run.
+struct RunRow {
+    run_id: String,
+    pid: u32,
+    alive: bool,
+    topology: runstate::runs::RunTopology,
+}
+
+/// The runs' topologies, oldest run first. A run whose pid is gone is said stale, once: its record
+/// goes after this answer, as a dead holder's does, and what it says is what that run may have left.
+fn run_rows(home: &crate::home::Home, runs: Vec<runstate::runs::RunEntry>, json: bool) -> Vec<RunRow> {
+    let mut out = Vec::new();
+    for entry in runs {
+        let rec = match entry.record {
+            Ok(rec) => rec,
+            Err(why) if json => {
+                prova_core::errln!(
+                    "prova ps: run {}: unreadable record ({why}); the run may still be up",
+                    entry.run_id
+                );
+                continue;
+            }
+            Err(why) => {
+                prova_core::outln!(
+                    "run {}  [unreadable]  {why}\n    the run may still be up — this record cannot say",
+                    entry.run_id
+                );
+                continue;
+            }
+        };
+        let alive = runstate::is_alive(rec.pid);
+        if !alive {
+            runstate::runs::remove(home, &entry.run_id);
+        }
+        out.extend(rec.topologies.into_iter().map(|topology| RunRow {
+            run_id: rec.run_id.clone(),
+            pid: rec.pid,
+            alive,
+            topology,
+        }));
+    }
+    out
+}
+
+fn run_status(row: &RunRow) -> (&'static str, &'static str) {
+    match (row.alive, row.topology.status) {
+        (false, _) => ("stale run", "up"),
+        (true, runstate::Status::Starting) => ("run, starting", "starting for"),
+        (true, runstate::Status::Ready) => ("run", "up"),
+    }
+}
+
+fn print_run_row(row: &RunRow, now: u64) {
+    let (status, verb) = run_status(row);
+    let elapsed = now.saturating_sub(row.topology.started_at);
+    prova_core::outln!(
+        "{}  [{}]  pid {}  {} {}s  run {}",
+        row.topology.name,
+        status,
+        row.pid,
+        verb,
+        elapsed,
+        row.run_id
+    );
+    if !row.alive {
+        prova_core::outln!("    its run is gone: what it had up may still be running");
+    }
+    let redactor = prova_core::redact::Redactor::from_env().sparing([row.topology.name.as_str()]);
+    let lines = value_lines(&row.topology.shown, &[], &redactor);
+    for line in lines.iter().take(VALUE_LINES) {
+        prova_core::outln!("    {line}");
+    }
+    if lines.len() > VALUE_LINES {
+        prova_core::outln!("    … {} more (prova ps --json)", lines.len() - VALUE_LINES);
+    }
+}
+
+fn run_json(row: &RunRow, now: u64) -> serde_json::Value {
+    let status = match (row.alive, row.topology.status) {
+        (false, _) => "stale",
+        (true, s) => s.label(),
+    };
+    serde_json::json!({
+        "kind": "run",
+        "name": row.topology.name,
+        "status": status,
+        "pid": row.pid,
+        "run_id": row.run_id,
+        "up_s": now.saturating_sub(row.topology.started_at),
+        "value": row.topology.shown,
+    })
 }
 
 /// An unreadable record under `--json`: said on stderr, so stdout stays one JSON array.
@@ -129,6 +234,7 @@ fn print_row(rec: &runstate::Record, alive: bool, now: u64) {
 fn as_json(rec: &runstate::Record, alive: bool, now: u64) -> serde_json::Value {
     let (status, _) = status_of(rec, alive);
     serde_json::json!({
+        "kind": "held",
         "name": rec.name,
         "status": status,
         "pid": rec.pid,

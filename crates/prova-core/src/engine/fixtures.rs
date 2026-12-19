@@ -172,6 +172,8 @@ pub(super) struct ScopeState {
     /// scope instance so repeated reads return the same handle. Its teardown is registered on this
     /// same scope right after creation, so LIFO order reaps it *after* the containers joined to it.
     pub(super) network: Option<Value>,
+    /// The topology instances this scope instance brought up, reported down after its teardowns run.
+    pub(super) topologies: Vec<crate::topology_log::TopologyInstance>,
 }
 
 /// Shared across the whole suite run: the fixture registry, the one suite-scope instance, and a lazy
@@ -214,6 +216,8 @@ pub(super) struct RunState {
     /// (docs/design/agent-ergonomics.md#narrate-lock-waits) — a `Scope.Run` reader queued behind
     /// another worker's conduct is the one wait that lands inside the reader's own duration.
     pub(super) progress: std::sync::Arc<dyn crate::progress::Progress>,
+    /// Where this run's topology instances are reported ([`crate::topology_log`]), from the config.
+    pub(super) topology_log: Option<crate::topology_log::SharedTopologyLog>,
     /// The run's one clock ([`crate::RunConfig::clock`]): every time a row reads comes from it.
     pub(super) clock: prova_clock::Clock,
 }
@@ -267,6 +271,8 @@ pub(super) async fn teardown_scope(scope: &Rc<RefCell<ScopeState>>) -> Vec<Strin
     for dir in tempdirs.into_iter().rev() {
         let _ = std::fs::remove_dir_all(&dir);
     }
+    // Down once its teardowns have run, never before: an instance still tearing down is still up.
+    drop(std::mem::take(&mut scope.borrow_mut().topologies));
     errors
 }
 

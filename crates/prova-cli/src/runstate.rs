@@ -23,6 +23,8 @@ use serde::{Deserialize, Serialize};
 use crate::home::Home;
 use crate::var;
 
+pub mod runs;
+
 /// A resource endpoint as recorded in run-state (name → connect URL).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Endpoint {

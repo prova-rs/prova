@@ -378,6 +378,9 @@ pub struct RunConfig {
     /// carries durable results to stdout. Defaults to a silent sink, so a library consumer or a test
     /// pays nothing.
     progress: std::sync::Arc<dyn crate::progress::Progress>,
+    /// Where the run's own topology instances are reported as they come up and go down
+    /// ([`crate::topology_log`]). `None` reports nothing.
+    topology_log: Option<crate::topology_log::SharedTopologyLog>,
     /// The run's one clock (docs/design/clock.md): the binary makes it once and hands it in
     /// ([`RunConfig::with_clock`]); a library consumer that hands none reads the system's.
     clock: prova_clock::Clock,
@@ -495,6 +498,7 @@ impl Default for RunConfig {
             switches: std::collections::BTreeSet::new(),
             conducts: ConductRegistry::default(),
             progress: std::sync::Arc::new(crate::progress::NullProgress),
+            topology_log: None,
             clock: prova_clock::Clock::system(),
             // Default to injecting the full bundled set, so any RunConfig that does not customize
             // injection (eval, up, watch) still exposes the ambient globals — matching the old
@@ -533,6 +537,12 @@ impl RunConfig {
     /// library consumers and every test — only the CLI installs a real renderer.
     pub fn with_progress(mut self, progress: std::sync::Arc<dyn crate::progress::Progress>) -> Self {
         self.progress = progress;
+        self
+    }
+
+    /// Report the run's own topology instances to `log` (docs/design/topologies.md#ps-shows-a-runs-topologies).
+    pub fn with_topology_log(mut self, log: crate::topology_log::SharedTopologyLog) -> Self {
+        self.topology_log = Some(log);
         self
     }
 
@@ -1171,6 +1181,7 @@ fn execute_collected(
             timeout_cap: config.timeout_cap,
             conducts: config.conducts.clone(),
             progress: std::sync::Arc::clone(config.progress()),
+            topology_log: config.topology_log.clone(),
             clock: config.clock().clone(),
             project_dir: config.project_dir.clone(),
             run_id: config.run_id.clone(),
