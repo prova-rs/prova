@@ -846,7 +846,7 @@ async fn run_command(cmd: &CommandSpec, o: &RunOpts, progress: &Arc<dyn Progress
         stderr,
         duration: start.elapsed().as_secs_f64(),
     };
-    note_refusal(cmd, result.code);
+    note_refusal(cmd, result.code, &output.stderr);
     if result.code == 0 {
         activity.done();
     } else {
@@ -1110,7 +1110,11 @@ static NOT_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// exited 100 and the gate bounced for the host's disk). So every failed wrapped conduct asks, once a
 /// run, and a refusal recorded under its session makes the run not-now
 /// (ergon:E/nested-not-now-is-not-now). Only a 75 with no refusal recorded is said.
-fn note_refusal(cmd: &CommandSpec, code: i32) {
+///
+/// A newer horai also says why it built nothing, as its last stderr line: `{"horai":"no-build","kind":K,...}`. A
+/// `disk-floor` or `slot-wait` there, with exit 75, is the host's, so the run is not-now without asking; the kind is
+/// read by value, never the `why`'s wording. Any other kind, or none, asks as before.
+fn note_refusal(cmd: &CommandSpec, code: i32, stderr: &[u8]) {
     if code == 0 || admission_refused() {
         return;
     }
@@ -1118,6 +1122,10 @@ fn note_refusal(cmd: &CommandSpec, code: i32) {
     let Some((horai, true)) = horai_for(argv) else {
         return;
     };
+    if host_said_no_build(code, stderr) {
+        NOT_NOW.store(true, std::sync::atomic::Ordering::SeqCst);
+        return;
+    }
     let refused = session().is_some_and(|id| {
         std::process::Command::new(&horai)
             .args(["refused", &id])
@@ -1132,6 +1140,24 @@ fn note_refusal(cmd: &CommandSpec, code: i32) {
     } else if code == HORAI_NOT_NOW {
         crate::errln!("prova: exit 75 without a horai refusal: {cmd} failed");
     }
+}
+
+/// Whether a wrapped build's end is horai's own no-build for a cause that is the host's: exit 75 and, as the last
+/// non-blank stderr line, horai's typed line with kind `disk-floor` or `slot-wait`. Only the last line counts, since
+/// horai says it after its child's output, so a child's echo of one earlier never makes a red not-now.
+fn host_said_no_build(code: i32, stderr: &[u8]) -> bool {
+    code == HORAI_NOT_NOW && matches!(no_build_kind(stderr).as_deref(), Some("disk-floor" | "slot-wait"))
+}
+
+/// The kind of horai's no-build line, when it is the last non-blank line of `stderr`.
+fn no_build_kind(stderr: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stderr);
+    let last = text.lines().rev().find(|l| !l.trim().is_empty())?;
+    let v: serde_json::Value = serde_json::from_str(last.trim()).ok()?;
+    if v.get("horai")?.as_str()? != "no-build" {
+        return None;
+    }
+    v.get("kind")?.as_str().map(str::to_owned)
 }
 
 /// Whether this run met a horai refusal: the run is then "not now", no verdict, never red (horai
@@ -1265,6 +1291,22 @@ mod horai_session_tests {
         assert!(!wraps(&fmt, new), "fmt builds nothing");
         assert!(!wraps(&other, new), "not cargo");
         assert!(!wraps(&nextest, none), "a horai without run wraps nothing");
+    }
+
+    /// horai run's typed no-build line: a disk floor or a slot that never came is the host's, so the run
+    /// is not-now, never red; budget, another exit, a child's echo before horai's own end, or no line at all is not.
+    #[test]
+    fn horai_says_no_build_by_kind_and_only_on_its_last_line() {
+        let line = |kind: &str| format!("{{\"horai\":\"no-build\",\"kind\":\"{kind}\",\"why\":\"x\"}}\n");
+        assert!(host_said_no_build(75, line("disk-floor").as_bytes()), "disk floor");
+        assert!(host_said_no_build(75, format!("compiling\n{}\n", line("slot-wait")).as_bytes()), "slot wait, last");
+        assert!(!host_said_no_build(75, line("budget").as_bytes()), "budget asks as before");
+        assert!(!host_said_no_build(1, line("disk-floor").as_bytes()), "only with exit 75");
+        let echoed = format!("{}error: test failed\n", line("disk-floor"));
+        assert!(!host_said_no_build(75, echoed.as_bytes()), "an echo before the end is the child's");
+        assert!(!host_said_no_build(75, b"exit 75 from the child\n"), "no line");
+        assert!(!host_said_no_build(75, br#"{"horai":"other","kind":"disk-floor"}"#), "another line of horai's");
+        assert_eq!(no_build_kind(line("slot-wait").as_bytes()).as_deref(), Some("slot-wait"));
     }
 }
 
