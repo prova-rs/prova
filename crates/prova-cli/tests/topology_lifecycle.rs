@@ -188,6 +188,9 @@ fn down_reports_a_failed_teardown() {
     assert!(err.contains("did not tear down cleanly"), "down says so: {err}");
     assert!(!String::from_utf8_lossy(&down.stdout).contains("torn down"), "no false all-clear");
     let ps = prova(&root, &["ps"]);
-    assert!(String::from_utf8_lossy(&ps.stdout).contains("no topologies running"), "the holder exited and its record is gone");
+    assert!(
+        String::from_utf8_lossy(&ps.stdout).contains("no topologies running"),
+        "the holder exited and its record is gone"
+    );
     std::fs::remove_dir_all(&root).ok();
 }
