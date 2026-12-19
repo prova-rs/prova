@@ -145,8 +145,9 @@ prova.test("a second Ctrl-C stops the WAITING, never the holder mid-release", {
   shell.run("kill -INT " .. proc.pid)
   -- The second interrupt must land while the holder is RELEASING: wait for the release to say it
   -- began, never a timed guess (a loaded host took longer than the 1 s this once slept).
-  t:expect(wait_until(function() return fs.exists(root .. "/releasing.txt") end, 60),
-    "the holder began its slow release"):is_true()
+  local releasing = wait_until(function() return fs.exists(root .. "/releasing.txt") end, 60)
+  t:expect(releasing, "the holder began its slow release"
+    .. (releasing and "" or ":\n" .. proc:output() .. holder_said(root, name))):is_true()
   shell.run("kill -INT " .. proc.pid)
 
   t:expect(proc:wait(), "the second interrupt ends the WAIT"):equals(130)
