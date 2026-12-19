@@ -54,6 +54,35 @@ end
 --- at 0325818f and 0f2d1687).
 local strays = require("strays")
 
+--- A factory that creates its resource, then runs on without yielding for `busy` seconds before its
+--- first await: the window in which a holder that listens only once polled has no listener yet.
+local function busy_package(root, name, busy)
+  fs.mkdir(root .. "/proofs")
+  fs.mkdir(root .. "/plugins")
+  fs.write(root .. "/proofs/a_test.lua",
+    'prova.test("the suite runs", function(t) t:expect(1):equals(1) end)\n')
+  fs.write(root .. "/plugins/busy.lua", [[
+local M = {}
+function M.busy(ctx)
+  ctx:defer(function()
+    fs.write("]] .. root .. [[/released.txt", "torn down\n")
+  end)
+  fs.write("]] .. root .. [[/created.txt", "the resource exists\n")
+  local until_at = os.time() + ]] .. busy .. [[
+
+  while os.time() < until_at do fs.exists("]] .. root .. [[/created.txt") end
+  shell.run("sleep 30")
+  return { svc = { url = "http://127.0.0.1:19996" } }
+end
+return M
+]])
+  fs.write(root .. "/prova.toml", table.concat({
+    '[run]', 'proofs = ["proofs"]', '',
+    '[dependencies]', 'busy = "plugins/busy.lua"', '',
+    '[topologies]', name .. ' = { package = "busy", factory = "busy" }',
+  }, "\n"))
+end
+
 local function wait_until(cond, seconds)
   for _ = 1, seconds * 10 do
     if cond() then return true end
@@ -157,4 +186,27 @@ prova.test("a second Ctrl-C stops the WAITING, never the holder mid-release", {
   t:expect(wait_until(function() return fs.exists(root .. "/released.txt") end, 60),
     "the holder finished releasing on its own"):is_true()
   t:expect(holder_exits(name, 30), "…and then exited"):is_true()
+end)
+
+prova.test("a stop that lands before the holder's factory first yields still releases", {
+  requires = { "unix" },
+  covers = "docs/design/agent-ergonomics.md#interrupt-leaves-nothing-behind",
+  proves = "the holder races provisioning against its stop listener; made only when first polled, the listener did not exist while a factory polled first ran its opening steps, so a stop there killed the holder by default disposition and what it had created was never released",
+}, function(t)
+  local root = t:tempdir("early") .. "/pkg"
+  local name = strays.name("early")
+  busy_package(root, name, 5)
+
+  local proc = shell.spawn({ prova.bin, "start", name }, { cwd = root })
+  t:defer(function()
+    strays.reap("prova up", name)
+  end)
+
+  t:expect(wait_until(function() return fs.exists(root .. "/created.txt") end, 60),
+    "the factory created its resource"):is_true()
+  shell.run("kill -INT " .. proc.pid)
+  t:expect(proc:wait(), "start reports the interrupt"):equals(130)
+  local released = wait_until(function() return fs.exists(root .. "/released.txt") end, 60)
+  t:expect(released, "the stop was heard, and the holder released what it created"
+    .. (released and "" or ":\n" .. proc:output() .. holder_said(root, name))):is_true()
 end)

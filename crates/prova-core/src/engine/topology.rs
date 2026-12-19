@@ -37,9 +37,15 @@ pub fn up(
         // by default disposition and every resource it had already created outlived it. Cancelling
         // the provision future drops it mid-flight; whatever it registered is already held by the
         // File scope below, which is what teardown reaps.
+        //
+        // The listener is made HERE, before either branch is polled: made inside the select, it
+        // existed only once tokio's random order polled that branch, so a factory polled first ran
+        // its first steps (created a resource) with no listener, and a SIGTERM in that window killed
+        // the holder by default disposition, its release never run.
+        let mut shutdown = Shutdown::listen();
         let result = tokio::select! {
             r = provision_and_hold(&lua, &state, id, name, on_ready) => r,
-            () = wait_for_shutdown() => Ok(()),
+            () = shutdown.wait() => Ok(()),
         };
         // Always tear down whatever got provisioned — a clean signal, a mid-provision failure, or
         // an interrupt part-way through. A teardown that failed is the outcome, not a footnote to a
@@ -519,6 +525,58 @@ impl HeldTopology {
         block_on_local(&self.rt, async {
             teardown_all_and_warn(&self.state).await;
         });
+    }
+}
+
+/// The holder's stop listeners, made at once so a signal from that moment on is heard: SIGTERM (a
+/// supervisor, `prova down`) and SIGINT (Ctrl-C). A listener made only when first polled leaves a
+/// window in which the default disposition still applies.
+pub(super) struct Shutdown {
+    #[cfg(unix)]
+    term: Option<tokio::signal::unix::Signal>,
+    #[cfg(unix)]
+    int: Option<tokio::signal::unix::Signal>,
+}
+
+impl Shutdown {
+    /// Install both listeners now. Must run inside the runtime.
+    pub(super) fn listen() -> Self {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{signal, SignalKind};
+            Shutdown { term: signal(SignalKind::terminate()).ok(), int: signal(SignalKind::interrupt()).ok() }
+        }
+        #[cfg(not(unix))]
+        {
+            Shutdown {}
+        }
+    }
+
+    /// Until either listener hears its signal.
+    pub(super) async fn wait(&mut self) {
+        #[cfg(unix)]
+        {
+            async fn heard(s: &mut Option<tokio::signal::unix::Signal>) {
+                match s {
+                    Some(s) => {
+                        s.recv().await;
+                    }
+                    None => std::future::pending::<()>().await,
+                }
+            }
+            if self.term.is_none() && self.int.is_none() {
+                let _ = tokio::signal::ctrl_c().await;
+                return;
+            }
+            tokio::select! {
+                () = heard(&mut self.term) => {}
+                () = heard(&mut self.int) => {}
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = tokio::signal::ctrl_c().await;
+        }
     }
 }
 
