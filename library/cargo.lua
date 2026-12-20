@@ -68,6 +68,14 @@ function cargo.build(opts) end
 ---@return string?
 function cargo.host_fault(stdout, stderr) end
 
+--- The conduct directories of `listed` (`pid-<n>` paths, listed before `ps_out` was read) whose process the table
+--- `ps_out` (one pid a line) no longer holds: the ones a conduct removes before it makes its own. A directory listed
+--- whose pid the table holds is kept, so a run starting between the two reads never loses its directory. Pure.
+---@param listed string[]
+---@param ps_out? string
+---@return string[]
+function cargo.gone_siblings(listed, ps_out) end
+
 --- Conduct `cargo nextest run …` under the configured `hold`, the one held conduct: a repo's own nextest leg calls it in
 --- place of `shell.run`. With no hold it is `shell.run(argv, opts)`. With one, the tests are built first, unheld
 --- (`--no-run`), and a failed build is returned; then `hold .. argv` runs, handed `opts.timeout` in whole seconds as

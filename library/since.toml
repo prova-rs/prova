@@ -126,6 +126,7 @@
 "prova.cargo.conduct" = "0.30.16"
 "prova.cargo.configure" = "0.30.8"
 "prova.cargo.finished" = "0.30.21"
+"prova.cargo.gone_siblings" = "next"
 "prova.cargo.host_fault" = "0.30.16"
 "prova.cargo.last" = "0.30.21"
 "prova.cargo.overrun" = "0.30.20"

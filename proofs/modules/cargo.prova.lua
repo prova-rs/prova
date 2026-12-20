@@ -235,7 +235,7 @@ prova.test("a run's conduct writes only under its own directory, never a junit a
 }, function(t)
   local ws = t:use(workspace)
   -- The workspace names a store of its own: the run's replaces it, so it is never written either.
-  fs.write(ws .. "/.config/nextest.toml", fs.read(ws .. "/.config/nextest.toml") .. '\n[store]\ndir = "shared-store"\n')
+  fs.write(ws .. "/.config/nextest.toml", fs.read(ws .. "/.config/nextest.toml") .. '\n[store] # the workspace own, commented\ndir = "shared-store"\n')
   local r, c = run(ws, "")
   t:expect(r.code, "green:\n" .. r.stdout):equals(0)
   t:expect(c, "every module conducted"):equals(3)
@@ -258,6 +258,20 @@ prova.test("a run's conduct writes only under its own directory, never a junit a
   t:expect(fs.exists(base .. "/pid-999999999"), "a planted gone pid's is removed"):equals(false)
   t:expect(fs.exists(mine), "a live process's is kept"):equals(true)
   t:expect(#fs.glob(base, "pid-*"), "the second run's and the live one's: " .. table.concat(fs.glob(base, "pid-*"), ", ")):equals(2)
+end)
+
+--- run_dir's removal, read where it is decided: the directories are listed before the process table is read, so a
+--- process the table holds keeps its directory, and only one it no longer holds is gone (a run starting after the
+--- listing has no directory in it, and so nothing to lose).
+prova.test("a conduct's sibling is removed only when the table read after its listing no longer holds it", function(t)
+  -- Through the subject (prova.bin), never the binary conducting this suite.
+  local r = shell.run({ prova.bin, "eval", [[
+    local cargo = require("prova.cargo")
+    local listed = { "/t/prova-cargo/pid-10", "/t/prova-cargo/pid-20", "/t/prova-cargo/pid-30" }
+    return table.concat(cargo.gone_siblings(listed, "  10\n  30\n  40\n"), ",") .. "|" .. #cargo.gone_siblings(listed, "")
+  ]] })
+  t:expect(r.code, r.stderr):equals(0)
+  t:expect(r.stdout, "only the one the table no longer holds; an empty table, all three"):contains("/t/prova-cargo/pid-20|3")
 end)
 
 --- A workspace cargo cannot read offline (Herald gates `--offline`) fails each proof with cargo's own
