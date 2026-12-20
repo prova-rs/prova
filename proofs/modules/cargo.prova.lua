@@ -235,7 +235,7 @@ prova.test("a run's conduct writes only under its own directory, never a junit a
 }, function(t)
   local ws = t:use(workspace)
   -- The workspace names a store of its own: the run's replaces it, so it is never written either.
-  fs.write(ws .. "/.config/nextest.toml", fs.read(ws .. "/.config/nextest.toml") .. '\n[store]\ndir = "shared-store"\n')
+  fs.write(ws .. "/.config/nextest.toml", fs.read(ws .. "/.config/nextest.toml") .. '\n[store] # the workspace own, commented\ndir = "shared-store"\n')
   local r, c = run(ws, "")
   t:expect(r.code, "green:\n" .. r.stdout):equals(0)
   t:expect(c, "every module conducted"):equals(3)

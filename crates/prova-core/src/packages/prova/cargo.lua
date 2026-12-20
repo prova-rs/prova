@@ -1131,11 +1131,15 @@ end
 local function run_dir(base)
   local pid = (prova.run_id or ""):match("%-(%d+)$")
   local own = pid and ("pid-" .. pid) or ("pid-unknown-" .. (tostring({}):match("0x(%x+)") or "0"))
+  -- The directories first, then the process table: a run that starts between the two has a directory the listing
+  -- missed and a process the table holds, so it is never removed. In the other order its directory was listed and its
+  -- process not yet in the table, and a live run's directory went.
+  local listed = fs.glob(base, "pid-*")
   local live = {}
   local ps = shell.run({ "ps", "-axo", "pid=" }, { timeout = "10s" })
   if ps.code == 0 then
     for n in (ps.stdout or ""):gmatch("%d+") do live[n] = true end
-    for _, p in ipairs(fs.glob(base, "pid-*")) do
+    for _, p in ipairs(listed) do
       local other = p:match("/pid%-(%d+)$")
       if other and not live[other] then fs.remove_all(p) end
     end
@@ -1151,7 +1155,7 @@ local function own_store(workspace_root, dir)
   local cfg = workspace_root .. "/.config/nextest.toml"
   local kept, in_store = {}, false
   for line in ((fs.exists(cfg) and fs.read(cfg) or "") .. "\n"):gmatch("([^\n]*)\n") do
-    if line:match("^%s*%[") then in_store = line:match("^%s*%[store%]%s*$") ~= nil end
+    if line:match("^%s*%[") then in_store = line:match("^%s*%[store%]%s*$") ~= nil or line:match("^%s*%[store%]%s*#") ~= nil end
     if not in_store then kept[#kept + 1] = line end
   end
   kept[#kept + 1] = "[store]"
