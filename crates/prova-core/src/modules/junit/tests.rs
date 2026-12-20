@@ -377,6 +377,45 @@ other words</system-err>
     );
 }
 
+/// nextest 0.9.137 as it writes one: the attribute is the header with its colon left off, the panic's own lines are the
+/// element's text, and the whole output follows. The words are the label, the row's own when a thread of it panicked
+/// first, and never the harness's lines after them; a message that says more than a place is kept
+/// (ergon:H/a-red-keeps-its-panics-words). Red with a header known only by its colon, the place compared with it, any
+/// line that ends in a place taken for a bare one, or the harness's opening read as the panic's.
+#[test]
+fn a_header_without_its_colon_is_labelled_by_the_words_after_it() {
+    let xml = r#"<testsuites name="nextest-run"><testsuite name="pk">
+          <testcase name="io" classname="pk"><failure message="thread &apos;io&apos; (563613451) panicked at src/lib.rs:2:48" type="test failure with exit code 101">thread &apos;io&apos; (563613451) panicked at src/lib.rs:2:48:
+a new build: Os { code: 2, kind: NotFound, message: &quot;No such file or directory&quot; }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure></testcase>
+          <testcase name="other_first" classname="pk"><failure message="thread &apos;other_first&apos; (563613450) panicked at src/lib.rs:8:82" type="test failure with exit code 101">thread &apos;other_first&apos; (563613450) panicked at src/lib.rs:8:82:
+the row&apos;s own</failure>
+            <system-out>
+running 1 test
+test other_first ... FAILED
+</system-out>
+            <system-err>thread &apos;&lt;unnamed&gt;&apos; (563613453) panicked at src/lib.rs:8:50:
+the helper&apos;s
+
+thread &apos;other_first&apos; (563613450) panicked at src/lib.rs:8:82:
+the row&apos;s own</system-err></testcase>
+          <testcase name="older" classname="pk"><failure message="thread &apos;older&apos; panicked at &apos;its own words&apos;, src/lib.rs:3:4" type="x">other text</failure></testcase>
+          <testcase name="inline" classname="pk"><failure message="thread &apos;inline&apos; panicked at a.rs:1:1: no reply from b.rs:2:2" type="x">other text</failure></testcase>
+        </testsuite></testsuites>"#;
+    let mut cases = Vec::new();
+    parse_document(xml, "nextest.xml", &mut cases).unwrap();
+    let said: Vec<&str> = cases.iter().map(|c| c.message.as_deref().unwrap_or_default()).collect();
+    assert_eq!(
+        said,
+        [
+            r#"panicked at src/lib.rs:2:48: a new build: Os { code: 2, kind: NotFound, message: "No such file or directory" }"#,
+            "panicked at src/lib.rs:8:82: the row's own",
+            "thread 'older' panicked at 'its own words', src/lib.rs:3:4",
+            "thread 'inline' panicked at a.rs:1:1: no reply from b.rs:2:2",
+        ]
+    );
+}
+
 /// ergon:E/prova-deputed-panic-message: an `assert_eq!` says what it compared on the lines after its first, so the
 /// label keeps every line of the panic's message, up to the runtime's note; a blank line ends it, and the next
 /// panic never joins it. Red with the label taking only the first line.

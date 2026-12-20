@@ -182,7 +182,7 @@ fn tail(text: &str) -> String {
 /// assertion's own message) are the label. Anything else keeps the first non-empty line (pytest's
 /// `AssertionError: …`). Capped at [`LABEL_MAX`] characters.
 ///
-/// With `place` (a bare header's `file:line:col:`), the panic AT that place wins when the output holds
+/// With `place` (a bare header's [`panic_place`]), the panic AT that place wins when the output holds
 /// it: a spawned thread's panic may come first, and the header names the test's own (D m/12079).
 fn body_label(text: &str, place: Option<&str>) -> Option<String> {
     panic_label(text, place)
@@ -193,7 +193,7 @@ fn body_label(text: &str, place: Option<&str>) -> Option<String> {
 fn panic_label(text: &str, place: Option<&str>) -> Option<String> {
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
     let at_place = place.and_then(|place| {
-        lines.iter().position(|l| l.split_once("panicked at").is_some_and(|(_, p)| p.trim() == place))
+        lines.iter().position(|l| l.split_once("panicked at").is_some_and(|(_, p)| unended(p) == place))
     });
     let label = match at_place.or_else(|| lines.iter().position(|l| l.contains("panicked at"))) {
         Some(at) => {
@@ -209,12 +209,14 @@ fn panic_label(text: &str, place: Option<&str>) -> Option<String> {
 }
 
 /// A panic's message: the lines after its header, from the first that says anything to the first empty one, the
-/// runtime's own note (`note: run with RUST_BACKTRACE`, `stack backtrace:`) or the next panic, at most [`PANIC_LINES`].
+/// runtime's own note (`note: run with RUST_BACKTRACE`, `stack backtrace:`), the harness's own opening (`running 1 test`, the output nextest writes after the panic) or the
+/// next panic, at most [`PANIC_LINES`].
 fn panic_message<'a>(after: &[&'a str]) -> Vec<&'a str> {
     let ends = |l: &&str| {
         l.is_empty()
             || l.starts_with("note: run with `RUST_BACKTRACE")
             || l.starts_with("stack backtrace:")
+            || says_nothing(l)
             || l.contains("panicked at")
     };
     after.iter().copied().skip_while(|l| l.is_empty()).take_while(|l| !ends(l)).take(PANIC_LINES).collect()
@@ -270,12 +272,31 @@ fn kind_label(kind: &str, time_ms: Option<u64>) -> String {
     }
 }
 
-/// A `message` that is only a panic's header (`thread 't' panicked at a.rs:1:1:`) says where, never
+/// A `message` that is only a panic's header (`thread 't' panicked at a.rs:1:1`) says where, never
 /// what: nextest takes the panic's first line, and since Rust 1.73 the panic's words are on the next.
 /// Such a message is read again from the output, which has them ([`body_label`]).
 fn is_bare_panic_header(message: &str) -> bool {
+    panic_place(message).is_some()
+}
+
+/// Where a bare panic header says it panicked, `file:line:col`, or `None` when `message` says more than that. The
+/// panic's own line ends it with a colon, and nextest 0.9.137's attribute leaves the colon off, so either is read. The
+/// words before Rust 1.73 stood ahead of the place, quoted (`panicked at 'words', a.rs:1:1`): no bare header.
+fn panic_place(message: &str) -> Option<&str> {
     let line = message.trim();
-    line.contains("panicked at") && line.ends_with(':') && !line.contains('\n')
+    let place = unended(line.split_once("panicked at")?.1);
+    let mut parts = place.rsplitn(3, ':');
+    let number = |n: Option<&str>| n.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    let placed = number(parts.next()) && number(parts.next());
+    let file = parts.next()?;
+    (placed && !line.contains('\n') && !file.is_empty() && !file.starts_with('\'') && !file.contains(": "))
+        .then_some(place)
+}
+
+/// A panic's place without the colon its own line ends with.
+fn unended(place: &str) -> &str {
+    let place = place.trim();
+    place.strip_suffix(':').unwrap_or(place)
 }
 
 /// Apply one child element of an open `<testcase>` to it — the outcome vocabulary.
@@ -389,7 +410,7 @@ fn full_disk(case: &mut Case) {
 /// output (a panic wins); a failure of a named kind whose output names nothing is named by its kind.
 fn label(case: &mut Case) {
     if case.message.as_deref().is_none_or(is_bare_panic_header) {
-        let place = case.message.as_deref().and_then(|m| m.split_once("panicked at")).map(|(_, p)| p.trim().to_owned());
+        let place = case.message.as_deref().and_then(panic_place).map(str::to_owned);
         let kind = case.kind.as_deref().filter(|k| !k.is_empty());
         case.message = match (panic_label(&case.output, place.as_deref()), kind) {
             (Some(panic), _) => Some(panic),
