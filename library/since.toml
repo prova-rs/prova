@@ -130,6 +130,7 @@
 "prova.cargo.host_fault" = "0.30.16"
 "prova.cargo.last" = "0.30.21"
 "prova.cargo.overrun" = "0.30.20"
+"prova.cargo.own_store" = "next"
 "prova.cargo.verify" = "0.30.8"
 "prova.containerized" = "0.1.1"
 "prova.describe" = "0.1.0"
