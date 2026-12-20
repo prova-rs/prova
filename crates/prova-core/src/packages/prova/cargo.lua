@@ -1123,6 +1123,19 @@ local function toolchain()
   return r.code == 0 and r.stdout or "rustc unknown"
 end
 
+--- The conduct directories of `listed` (pid-<n> paths, listed BEFORE `ps_out` was read) whose process `ps_out` (the
+--- process table, one pid a line) no longer holds: the ones run_dir removes. A directory listed is a process's that was
+--- running or had ended by the time the table was read, so a pid the table holds is kept, and one it doesn't is gone. Pure.
+function cargo.gone_siblings(listed, ps_out)
+  local live, gone = {}, {}
+  for n in (ps_out or ""):gmatch("%d+") do live[n] = true end
+  for _, p in ipairs(listed) do
+    local pid = p:match("/pid%-(%d+)$")
+    if pid and not live[pid] then gone[#gone + 1] = p end
+  end
+  return gone
+end
+
 -- This process's own directory for its conducts, under the build's prova-cargo/: two prova processes in one checkout (a
 -- withdrawn sweep's prova that ran on beside the next, two agents in one tree) each have their own, so neither removes,
 -- nor reads, what the other wrote. One process's runs share it, one after another, as a plant's clean and planted runs
@@ -1131,14 +1144,13 @@ end
 local function run_dir(base)
   local pid = (prova.run_id or ""):match("%-(%d+)$")
   local own = pid and ("pid-" .. pid) or ("pid-unknown-" .. (tostring({}):match("0x(%x+)") or "0"))
-  local live = {}
+  -- The directories first, then the process table: a run that starts between the two has a directory the listing
+  -- missed and a process the table holds, so it is never removed. In the other order its directory was listed and its
+  -- process not yet in the table, and a live run's directory went.
+  local listed = fs.glob(base, "pid-*")
   local ps = shell.run({ "ps", "-axo", "pid=" }, { timeout = "10s" })
   if ps.code == 0 then
-    for n in (ps.stdout or ""):gmatch("%d+") do live[n] = true end
-    for _, p in ipairs(fs.glob(base, "pid-*")) do
-      local other = p:match("/pid%-(%d+)$")
-      if other and not live[other] then fs.remove_all(p) end
-    end
+    for _, p in ipairs(cargo.gone_siblings(listed, ps.stdout)) do fs.remove_all(p) end
   end
   return base .. "/" .. own
 end
@@ -1151,8 +1163,9 @@ local function own_store(workspace_root, dir)
   local cfg = workspace_root .. "/.config/nextest.toml"
   local kept, in_store = {}, false
   for line in ((fs.exists(cfg) and fs.read(cfg) or "") .. "\n"):gmatch("([^\n]*)\n") do
-    if line:match("^%s*%[") then in_store = line:match("^%s*%[store%]%s*$") ~= nil end
-    if not in_store then kept[#kept + 1] = line end
+    if line:match("^%s*%[") then in_store = line:match("^%s*%[store%]%s*$") ~= nil or line:match("^%s*%[store%]%s*#") ~= nil end
+    -- A dotted `store.dir = …` at the top level is the same table, said another way: it goes too.
+    if not in_store and not line:match("^%s*store%.") then kept[#kept + 1] = line end
   end
   kept[#kept + 1] = "[store]"
   kept[#kept + 1] = string.format("dir = %q", dir .. "/nextest")
