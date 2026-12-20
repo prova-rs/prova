@@ -235,7 +235,8 @@ prova.test("a run's conduct writes only under its own directory, never a junit a
 }, function(t)
   local ws = t:use(workspace)
   -- The workspace names a store of its own: the run's replaces it, so it is never written either.
-  fs.write(ws .. "/.config/nextest.toml", fs.read(ws .. "/.config/nextest.toml") .. '\n[store] # the workspace own, commented\ndir = "shared-store"\n')
+  local cfg = fs.read(ws .. "/.config/nextest.toml")
+  fs.write(ws .. "/.config/nextest.toml", cfg .. '\n[store] # the workspace own, commented\ndir = "shared-store"\n')
   local r, c = run(ws, "")
   t:expect(r.code, "green:\n" .. r.stdout):equals(0)
   t:expect(c, "every module conducted"):equals(3)
@@ -252,12 +253,23 @@ prova.test("a run's conduct writes only under its own directory, never a junit a
   local mine = base .. "/pid-" .. prova.run_id:match("%-(%d+)$")
   fs.mkdir(mine)
   fs.mkdir(base .. "/pid-999999999")
+  -- The other way to say the store, a dotted key at the top (before any table), is replaced as well.
+  fs.write(ws .. "/.config/nextest.toml", 'store.dir = "dotted-store"\n' .. cfg)
   local r2 = run(ws, "--uncached")
   t:expect(r2.code, "green again:\n" .. r2.stdout):equals(0)
   t:expect(fs.exists(first[1]), "a gone run's directory is removed"):equals(false)
   t:expect(fs.exists(base .. "/pid-999999999"), "a planted gone pid's is removed"):equals(false)
   t:expect(fs.exists(mine), "a live process's is kept"):equals(true)
   t:expect(#fs.glob(base, "pid-*"), "the second run's and the live one's: " .. table.concat(fs.glob(base, "pid-*"), ", ")):equals(2)
+  t:expect(fs.exists(ws .. "/dotted-store/prova/junit.xml"), "a dotted store is untouched too"):equals(false)
+  -- The directories are listed before the process table is read (H): a run that begins between the two has no
+  -- directory in the listing, so it can't lose one. A ps that makes a directory as the table is read stands for it.
+  local bin = t:tempdir("ps")
+  fs.write(bin .. "/ps", '#!/bin/sh\n/bin/ps "$@"\nmkdir -p "' .. base .. '/pid-999999998"\n')
+  t:expect(shell.run({ "chmod", "+x", bin .. "/ps" }).code, "the ps is runnable"):equals(0)
+  local r3 = run(ws, "--uncached", { PATH = bin .. ":" .. os.getenv("PATH") })
+  t:expect(r3.code, "green a third time:\n" .. r3.stdout):equals(0)
+  t:expect(fs.exists(base .. "/pid-999999998"), "a directory made after the listing is kept"):equals(true)
 end)
 
 --- run_dir's removal, read where it is decided: the directories are listed before the process table is read, so a

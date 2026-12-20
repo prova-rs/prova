@@ -1158,7 +1158,8 @@ end
 -- The nextest config this run conducts under: the workspace's own, its `[store]` replaced by one in the run's directory,
 -- so the junit nextest writes is at a path only this run names (`--config-file`, which nextest reads in place of
 -- .config/nextest.toml). A fixed store, shared by every run in the checkout, is how two conducts wrote one junit.xml and
--- one of them parsed a torn file.
+-- one of them parsed a torn file. The workspace's store is read in the two ways TOML says it: a `[store]` table (a
+-- comment after its header too), and a dotted `store.…` key at the top level. Both go, and the run's is put in.
 local function own_store(workspace_root, dir)
   local cfg = workspace_root .. "/.config/nextest.toml"
   local kept, in_store = {}, false
