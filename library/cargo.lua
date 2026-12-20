@@ -117,13 +117,14 @@ function cargo.conduct(argv, opts, extra) end
 --- A `cargo nextest run` argv that writes its junit in this run's own directory, never the fixed
 --- `target/nextest/<profile>/junit.xml` every run in the checkout shares: the argv with `--config-file` naming a copy of
 --- the workspace's nextest config whose store is that directory, and the junit path it writes. An argv that is no
---- nextest run, or one naming a `--config-file` of its own, is refused.
+--- nextest run, or one naming a `--config-file` of its own, is refused. Hand it the conduct's `env` when that says
+--- NEXTEST_PROFILE, so the junit path is that profile's.
 --- ```lua
 --- local argv, artifact = cargo.own_store({ "cargo", "nextest", "run", "--workspace", "--profile", "prova" })
 --- cargo.conduct(argv, { cwd = prova.root }, { artifact = artifact })
 --- ```
 ---@param argv string[]
----@param opts? { junit?: string } # the junit file's name under the profile, `junit.xml` unless said
+---@param opts? { junit?: string, env?: table<string, string> } # the junit file's name under the profile (`junit.xml` unless said), and the env its conduct runs with, read for NEXTEST_PROFILE
 ---@return string[] argv
 ---@return string artifact
 function cargo.own_store(argv, opts) end

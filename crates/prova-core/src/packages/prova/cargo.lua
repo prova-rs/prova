@@ -1175,10 +1175,14 @@ local function own_store(workspace_root, dir)
   return path, dir .. "/nextest"
 end
 
+-- How many stores this process has made, so each call has its own directory.
+local own_calls = 0
+
 --- A `cargo nextest run` of a deputy's own (a product's proofs/ut/nextest.prova.lua) that writes its junit where only
 --- this run reads it: `argv` with `--config-file` naming a copy of the workspace's .config/nextest.toml whose store is in
 --- this run's own directory, and the path of the junit that run writes, `<store>/<profile>/<junit>` (`opts.junit` is the
---- profile's junit file name, default "junit.xml"). A fixed target/nextest/<profile>/junit.xml is shared by every run in
+--- profile's junit file name, default "junit.xml"; `opts.env` the env its conduct will run with, so a NEXTEST_PROFILE said
+--- there names the profile as nextest will read it). A fixed target/nextest/<profile>/junit.xml is shared by every run in
 --- the checkout, and a run read another's torn file there. Its directory is apart from cargo.accounts', which clears
 --- its own as it starts. Refused: an argv that is no `cargo nextest run`, or one that names a --config-file of its own.
 ---
@@ -1186,7 +1190,7 @@ end
 ---   cargo.conduct(argv, { cwd = prova.root, timeout = "1800s" }, { artifact = artifact })
 function cargo.own_store(argv, opts)
   opts = opts or {}
-  local r = read_run(argv)
+  local r = read_run(argv, opts.env)
   if not r then
     error("prova.cargo.own_store: " .. table.concat(argv, " ") .. " is no `cargo nextest run`", 2)
   end
@@ -1196,8 +1200,9 @@ function cargo.own_store(argv, opts)
   end
   local g = graph()
   local base = run_dir((g and g.target_dir or (prova.root .. "/target")) .. "/prova-own")
-  -- One directory per argv, so two deputies of one run never share one either.
-  local dir = base .. "/" .. hash.sha256(table.concat(argv, "\0")):sub(1, 12)
+  -- One directory per call, so two deputies of one run never share one, the same argv twice included.
+  own_calls = own_calls + 1
+  local dir = base .. "/" .. hash.sha256(table.concat(argv, "\0")):sub(1, 12) .. "-" .. own_calls
   fs.remove_all(dir)
   fs.mkdir(dir)
   local config, store = own_store(g and g.workspace_root or prova.root, dir)
