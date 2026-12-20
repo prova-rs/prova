@@ -274,7 +274,7 @@ end)
 
 --- A deputy that runs nextest itself (a product's proofs/ut/nextest.prova.lua) asks cargo.own_store for its argv and
 --- junit, so its junit is in the run's own directory, never target/nextest/<profile>/junit.xml, which every run in the
---- checkout shares (H's should the-torn-run-is-not-covered).
+--- checkout shares, so a run could read another's torn file there.
 prova.test("a deputy's own nextest run writes its junit under the run's own directory, by cargo.own_store", {
   requires = { "cargo", "cargo-nextest", "git" },
   timeout = "1800s",
