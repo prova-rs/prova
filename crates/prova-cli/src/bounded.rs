@@ -141,15 +141,26 @@ mod tests {
             std::env::temp_dir().join(format!("prova-bounded-ut-{}-{}", std::process::id(), patience.as_millis()));
         let _ = std::fs::remove_file(&fifo);
         assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
-        let (tx, held) = channel();
-        let read = fifo.clone();
-        std::thread::spawn(move || tx.send(std::fs::read(read).map(|_| ())));
+        // The read end is open before anything can write, so no writer, ours or the command's, can come and go unseen.
+        // A read whose end opened only after the last writer closed waits for a writer that never comes: macOS doesn't
+        // call that the end (seen 4 in 60 with the read opened on a thread of its own).
+        let mut read_end = {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&fifo).unwrap()
+        };
         let err = sh(&format!("sleep 30 > '{}' & wait", fifo.display()), patience).unwrap_err();
         assert!(err.contains("so it was stopped"), "{err}");
-        // Our own writer, opened (once the read has opened its end) and closed: the read has a writer whatever the
-        // command reached, and ends at its close unless one of the command's still holds the fifo.
-        let ours = fifo.clone();
-        std::thread::spawn(move || drop(std::fs::OpenOptions::new().write(true).open(ours)));
+        // Our own writer, opened and closed, so the read has had a writer whatever the command reached: it ends at our
+        // close unless one of the command's still holds the fifo.
+        drop(std::fs::OpenOptions::new().write(true).open(&fifo).unwrap());
+        {
+            use std::os::fd::AsRawFd as _;
+            let fd = read_end.as_raw_fd();
+            // SAFETY: fcntl on a descriptor this row opened and still holds, clearing O_NONBLOCK so the read waits.
+            unsafe { libc::fcntl(fd, libc::F_SETFL, libc::fcntl(fd, libc::F_GETFL) & !libc::O_NONBLOCK) };
+        }
+        let (tx, held) = channel();
+        std::thread::spawn(move || tx.send(std::io::Read::read_to_end(&mut read_end, &mut Vec::new()).map(|_| ())));
         assert!(held.recv_timeout(Duration::from_secs(10)).is_ok(), "the sleep it left holds the fifo open");
         let _ = std::fs::remove_file(&fifo);
     }
