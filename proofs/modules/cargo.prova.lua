@@ -283,8 +283,10 @@ prova.test("a deputy's own nextest run writes its junit under the run's own dire
   fs.write(ws .. "/proofs/own.prova.lua", [[
 local cargo = require("prova.cargo")
 prova.test("own store", function(t)
-  local argv, artifact = cargo.own_store({ "cargo", "nextest", "run", "--workspace", "--profile", "prova" })
-  -- One of the workspace's tests asks for the env cargo.accounts' conduct sets, so this run is red; its junit is the point.
+  -- --no-fail-fast: one of the workspace's tests asks for the env cargo.accounts' conduct sets, so this run is red, and
+  -- with fail-fast how many others start before it ends is the host's core count (6 here, 5 on a 3-core runner).
+  local argv, artifact =
+    cargo.own_store({ "cargo", "nextest", "run", "--workspace", "--profile", "prova", "--no-fail-fast" })
   cargo.conduct(argv, { cwd = prova.root, merge_stderr = true, timeout = "600s" })
   t:expect(#prova.junit.load(artifact).cases, "its junit holds the workspace's six cases: " .. artifact):equals(6)
   prova.fs.write(prova.root .. "/artifact.txt", artifact)
