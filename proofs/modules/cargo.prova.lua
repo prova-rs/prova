@@ -272,6 +272,35 @@ prova.test("a run's conduct writes only under its own directory, never a junit a
   t:expect(fs.exists(base .. "/pid-999999998"), "a directory made after the listing is kept"):equals(true)
 end)
 
+--- A deputy that runs nextest itself (a product's proofs/ut/nextest.prova.lua) asks cargo.own_store for its argv and
+--- junit, so its junit is in the run's own directory, never target/nextest/<profile>/junit.xml, which every run in the
+--- checkout shares (H's should the-torn-run-is-not-covered).
+prova.test("a deputy's own nextest run writes its junit under the run's own directory, by cargo.own_store", {
+  requires = { "cargo", "cargo-nextest", "git" },
+  timeout = "1800s",
+}, function(t)
+  local ws = t:use(workspace)
+  fs.write(ws .. "/proofs/own.prova.lua", [[
+local cargo = require("prova.cargo")
+prova.test("own store", function(t)
+  local argv, artifact = cargo.own_store({ "cargo", "nextest", "run", "--workspace", "--profile", "prova" })
+  -- One of the workspace's tests asks for the env cargo.accounts' conduct sets, so this run is red; its junit is the point.
+  cargo.conduct(argv, { cwd = prova.root, merge_stderr = true, timeout = "600s" })
+  t:expect(#prova.junit.load(artifact).cases, "its junit holds the workspace's six cases: " .. artifact):equals(6)
+  prova.fs.write(prova.root .. "/artifact.txt", artifact)
+  local refused = pcall(cargo.own_store, { "cargo", "nextest", "run", "--config-file", "x.toml" })
+  t:expect(refused, "an argv with a --config-file of its own is refused"):equals(false)
+end)
+]])
+  local r = run(ws, "proofs/own.prova.lua")
+  t:expect(r.code, "green:\n" .. r.stdout):equals(0)
+  local artifact = fs.exists(ws .. "/artifact.txt") and fs.read(ws .. "/artifact.txt") or ""
+  -- Where the build's target is, as the run said it (prova may move an unregistered checkout's target off the tree).
+  local target = r.stdout:match("holding the target dir's lease at (.-)/%.space%-lease") or (ws .. "/target")
+  t:expect(artifact, "in the run's own directory"):contains(target .. "/prova-own/pid-")
+  t:expect(fs.exists(target .. "/nextest/prova/junit.xml"), "nextest's default store is untouched"):equals(false)
+end)
+
 --- run_dir's removal, read where it is decided: the directories are listed before the process table is read, so a
 --- process the table holds keeps its directory, and only one it no longer holds is gone (a run starting after the
 --- listing has no directory in it, and so nothing to lose).
