@@ -818,7 +818,7 @@ fn a_row_that_only_reads_an_account_is_unjudged_where_the_build_broke() {
                   prova.test(\"reads its account\", opts, function(t)\n  local r = junit.load(cargo.account(t))\n  \
                   t:expect(r.passed):equals(2)\nend)\n\
                   prova.test(\"reads the file\", opts, function(t)\n  pcall(function() cargo.account(t) end)\n  \
-                  local r = junit.load(prova.root .. \"/../target/prova-cargo/a.xml\")\n  t:expect(r.passed):equals(2)\nend)\n";
+                  local r = junit.load(prova.root .. \"/../target/prova-cargo/pid-\" .. prova.run_id:match(\"%-(%d+)$\") .. \"/a.xml\")\n  t:expect(r.passed):equals(2)\nend)\n";
     std::fs::write(repo.dir().join("a/proofs/reads_test.lua"), reader).unwrap();
     repo.git(&["add", "-A"]);
     repo.git(&["commit", "-q", "-m", "readers"]);

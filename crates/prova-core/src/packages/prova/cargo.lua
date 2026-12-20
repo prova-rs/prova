@@ -1123,16 +1123,42 @@ local function toolchain()
   return r.code == 0 and r.stdout or "rustc unknown"
 end
 
--- Where nextest writes its junit: its STORE, which is NOT the cargo target directory. nextest's
--- `store.dir` (default `target/nextest`) is relative to the WORKSPACE root, so a build under a
--- `CARGO_TARGET_DIR` elsewhere (Herald's gate) still writes its junit beside the workspace. A
--- `[store] dir` in .config/nextest.toml wins, absolute or workspace-relative.
-local function nextest_store(workspace_root)
+-- This process's own directory for its conducts, under the build's prova-cargo/: two prova processes in one checkout (a
+-- withdrawn sweep's prova that ran on beside the next, two agents in one tree) each have their own, so neither removes,
+-- nor reads, what the other wrote. One process's runs share it, one after another, as a plant's clean and planted runs
+-- do, which judge an account by its path. Named by the pid the run id carries; a sibling whose process is gone is
+-- removed, judged by the process table, never by a time read off the disk.
+local function run_dir(base)
+  local pid = (prova.run_id or ""):match("%-(%d+)$")
+  local own = pid and ("pid-" .. pid) or ("pid-unknown-" .. (tostring({}):match("0x(%x+)") or "0"))
+  local live = {}
+  local ps = shell.run({ "ps", "-axo", "pid=" }, { timeout = "10s" })
+  if ps.code == 0 then
+    for n in (ps.stdout or ""):gmatch("%d+") do live[n] = true end
+    for _, p in ipairs(fs.glob(base, "pid-*")) do
+      local other = p:match("/pid%-(%d+)$")
+      if other and not live[other] then fs.remove_all(p) end
+    end
+  end
+  return base .. "/" .. own
+end
+
+-- The nextest config this run conducts under: the workspace's own, its `[store]` replaced by one in the run's directory,
+-- so the junit nextest writes is at a path only this run names (`--config-file`, which nextest reads in place of
+-- .config/nextest.toml). A fixed store, shared by every run in the checkout, is how two conducts wrote one junit.xml and
+-- one of them parsed a torn file.
+local function own_store(workspace_root, dir)
   local cfg = workspace_root .. "/.config/nextest.toml"
-  local text = fs.exists(cfg) and fs.read(cfg) or ""
-  local dir = ("\n" .. text):match("\n%[store%][^%[]-\n%s*dir%s*=%s*\"([^\"]+)\"")
-  if not dir then return workspace_root .. "/target/nextest" end
-  return dir:sub(1, 1) == "/" and dir or (workspace_root .. "/" .. dir)
+  local kept, in_store = {}, false
+  for line in ((fs.exists(cfg) and fs.read(cfg) or "") .. "\n"):gmatch("([^\n]*)\n") do
+    if line:match("^%s*%[") then in_store = line:match("^%s*%[store%]%s*$") ~= nil end
+    if not in_store then kept[#kept + 1] = line end
+  end
+  kept[#kept + 1] = "[store]"
+  kept[#kept + 1] = string.format("dir = %q", dir .. "/nextest")
+  local path = dir .. "/nextest.toml"
+  fs.write(path, table.concat(kept, "\n") .. "\n")
+  return path, dir .. "/nextest"
 end
 
 -- THE run's accounts: one per module, conducted or served. Run-scoped, so every suite on every
@@ -1140,8 +1166,8 @@ end
 cargo.accounts = prova.fixture("prova.cargo.accounts", Scope.Run, function()
   local g, off = graph()
   -- A run-scoped value outlives every Lua state, so its files live in the tree: under the build's
-  -- own target directory, one directory per run (a lane and Herald never share a target).
-  local scratch = (g and g.target_dir or (prova.root .. "/target")) .. "/prova-cargo"
+  -- own target directory, in this run's own directory (run_dir), never one another run in this checkout also writes.
+  local scratch = run_dir((g and g.target_dir or (prova.root .. "/target")) .. "/prova-cargo")
   fs.remove_all(scratch)
   fs.mkdir(scratch)
   local tool = toolchain()
@@ -1192,7 +1218,10 @@ cargo.accounts = prova.fixture("prova.cargo.accounts", Scope.Run, function()
       end
     end
     for _, a in ipairs(settings.args) do argv[#argv + 1] = a end
-    local artifact = nextest_store(g and g.workspace_root or prova.root) .. "/" .. settings.profile .. "/" .. settings.junit
+    local config, store = own_store(g and g.workspace_root or prova.root, scratch)
+    table.insert(argv, 4, "--config-file")
+    table.insert(argv, 5, config)
+    local artifact = store .. "/" .. settings.profile .. "/" .. settings.junit
     fs.remove_all(artifact)
     local opts = { cwd = prova.root, idle_timeout = "600s" }
     for k, v in pairs(settings.run) do opts[k] = v end

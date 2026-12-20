@@ -188,7 +188,8 @@ prova.test("a failed nextest build is said in its own words, never the wrapper's
   -- so the row asserts what was said and kept, never where the host happens to build.
   local kept = said:match("the whole run's is (.-)%):")
   t:expect(kept, "the error names the whole output:\n" .. said):never():is_nil()
-  t:expect(kept, "the named output is nextest's own log"):contains("/prova-cargo/nextest-output.log")
+  t:expect(kept:match("/prova%-cargo/pid%-[^/]+/nextest%-output%.log$"), "the named output is nextest's own log, in the run's "
+    .. "own directory: " .. kept):never():is_nil()
   t:expect(fs.read(kept), "the whole output is kept, the post-check too"):contains("the post-check's rebuild, line 79")
 end)
 
@@ -220,6 +221,43 @@ prova.test("a build under a CARGO_TARGET_DIR elsewhere still finds nextest's jun
   local r, c = run(ws, "", { CARGO_TARGET_DIR = elsewhere })
   t:expect(r.code, "green with the build elsewhere:\n" .. r.stdout):equals(0)
   t:expect(c, "every module conducted"):equals(3)
+end)
+
+--- Two runs in one checkout never share a conduct's files (a withdrawn sweep's prova ran on beside the next one in its
+--- slot, and both nextests wrote target/nextest/prova/junit.xml, one reading the other's torn file): each run's accounts
+--- and nextest's junit are under its process's own directory, target/prova-cargo/pid-<pid>, and the workspace's own
+--- nextest store, shared by every run, is never written. A sibling's directory is kept while its process runs and
+--- removed once it is gone, judged by the process table.
+prova.test("a run's conduct writes only under its own directory, never a junit another run in the checkout shares", {
+  requires = { "cargo", "cargo-nextest", "git" },
+  covers = "docs/plans/module-proofs.md#3-cache-the-conduct-never-the-proof",
+  timeout = "1800s",
+}, function(t)
+  local ws = t:use(workspace)
+  -- The workspace names a store of its own: the run's replaces it, so it is never written either.
+  fs.write(ws .. "/.config/nextest.toml", fs.read(ws .. "/.config/nextest.toml") .. '\n[store]\ndir = "shared-store"\n')
+  local r, c = run(ws, "")
+  t:expect(r.code, "green:\n" .. r.stdout):equals(0)
+  t:expect(c, "every module conducted"):equals(3)
+  t:expect(fs.exists(ws .. "/target/nextest/prova/junit.xml"), "nextest's default store is untouched"):equals(false)
+  t:expect(fs.exists(ws .. "/shared-store/prova/junit.xml"), "the workspace's own store is untouched"):equals(false)
+  -- Where the build's target is, as the run said it (prova may move an unregistered checkout's target off the tree).
+  local target = r.stdout:match("holding the target dir's lease at (.-)/%.space%-lease") or (ws .. "/target")
+  local base = target .. "/prova-cargo"
+  local first = fs.glob(base, "pid-*")
+  t:expect(#first, "one run, one directory: " .. table.concat(first, ", ")):equals(1)
+  t:expect(fs.exists(first[1] .. "/nextest/prova/junit.xml"), "the run's junit is in its own directory"):equals(true)
+  -- A sibling whose process is gone (the first run's, now ended, and one planted with a pid no process has), and one
+  -- whose process still runs (this proof's own): the next run removes the two and keeps the live one.
+  local mine = base .. "/pid-" .. prova.run_id:match("%-(%d+)$")
+  fs.mkdir(mine)
+  fs.mkdir(base .. "/pid-999999999")
+  local r2 = run(ws, "--uncached")
+  t:expect(r2.code, "green again:\n" .. r2.stdout):equals(0)
+  t:expect(fs.exists(first[1]), "a gone run's directory is removed"):equals(false)
+  t:expect(fs.exists(base .. "/pid-999999999"), "a planted gone pid's is removed"):equals(false)
+  t:expect(fs.exists(mine), "a live process's is kept"):equals(true)
+  t:expect(#fs.glob(base, "pid-*"), "the second run's and the live one's: " .. table.concat(fs.glob(base, "pid-*"), ", ")):equals(2)
 end)
 
 --- A workspace cargo cannot read offline (Herald gates `--offline`) fails each proof with cargo's own
