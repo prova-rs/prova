@@ -215,11 +215,11 @@ pub use engine::{
     builtin_capability_names, collect_reminders, collect_switch_census, discover_path, discover_path_with,
     docker_runs_linux_containers, eval_snippet, evaluate_reminders, hold_topology, inspect_package,
     is_builtin_capability, list_topologies, load_project_config, obligations_for_suite, qualify_leaf_path,
-    resolve_capabilities, run_path, run_path_with, sweep_attachments, unreferenced_snapshots, up, AttachedRegistry,
-    AttachedTopology, BuildModules, Capabilities, CapabilityExplanation, CapabilityFactory, CapabilityRegistration,
-    CommandProbe, DeclKind, Endpoint, HeldTopology, InternedHandle, ListNode, LocalRenderRegistry, LocalRenders,
-    Module, PackageReport, PackageShape, PortMode, ProofObligation, RequiresMode, RunConfig, Selection,
-    SnapshotRegistry, Stream, TopologyPool, TopologyRegistration, UndeclaredPolicy, VersionQuery,
+    resolve_capabilities, run_path, run_path_with, sweep_attachments, unreferenced_snapshots, up, up_until,
+    AttachedRegistry, AttachedTopology, BuildModules, Capabilities, CapabilityExplanation, CapabilityFactory,
+    CapabilityRegistration, CommandProbe, DeclKind, Endpoint, HeldTopology, InternedHandle, ListNode,
+    LocalRenderRegistry, LocalRenders, Module, PackageReport, PackageShape, PortMode, ProofObligation, RequiresMode,
+    RunConfig, Selection, SnapshotRegistry, Stream, TopologyPool, TopologyRegistration, UndeclaredPolicy, VersionQuery,
 };
 pub use lanes::{Lane, LANES};
 pub use layout::{RootedSystemLayout, SystemLayout, XdgSystemLayout};
