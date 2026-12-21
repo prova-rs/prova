@@ -726,12 +726,14 @@ fn stop_holder(child: &mut std::process::Child, name: &str, relay: &mut LogRelay
 /// record showed up, so probably nothing more is coming", which loses whatever the holder wrote in
 /// the poll interval before it (in practice the final `— done in 8.3s`, the one line a reader is
 /// most likely to be waiting for). Relaying only COMPLETE lines is what makes the marker reliable:
-/// a boundary can never fall inside it.
+/// a boundary can never fall inside a line. The marker is that line alone, matched at a line's
+/// start, never with the blank line before it: the masked writer passes the blank line on first,
+/// alone, so a look can fall between the two (and the endpoints were then relayed and printed).
 struct LogRelay {
     path: PathBuf,
     /// How far into the log we have already echoed.
     pos: u64,
-    /// The first line of `print_endpoints`' block, with its leading blank line — the boundary
+    /// The first line of `print_endpoints`' block, without the blank line before it — the boundary
     /// between "the holder is working" (ours to echo) and "the holder is up" (`start`'s to print).
     ready_marker: Vec<u8>,
     /// Set once the marker is seen: everything after it belongs to the ready block.
@@ -740,7 +742,7 @@ struct LogRelay {
 
 impl LogRelay {
     fn new(path: PathBuf, name: &str) -> LogRelay {
-        LogRelay { path, pos: 0, ready_marker: format!("\n  {name} — up:").into_bytes(), stopped: false }
+        LogRelay { path, pos: 0, ready_marker: format!("  {name} — up:").into_bytes(), stopped: false }
     }
 
     /// A relay that echoes only what the holder writes from now on — `down`'s view of a log that
@@ -786,7 +788,7 @@ impl LogRelay {
         if buf.is_empty() {
             return;
         }
-        match find(&buf, &self.ready_marker) {
+        match line_starting(&buf, &self.ready_marker) {
             Some(cut) => {
                 self.write(&buf[..cut]);
                 self.stopped = true;
@@ -837,13 +839,25 @@ impl LogRelay {
     }
 }
 
-/// The first index at which `needle` occurs in `haystack`. Small and local: the only search this
-/// file needs is one short marker against one poll's worth of lines.
+/// The first index at which `needle` occurs in `haystack`: `clean_teardown`'s search, over a tail
+/// it reads once, whole.
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || haystack.len() < needle.len() {
         return None;
     }
     (0..=haystack.len() - needle.len()).find(|&i| &haystack[i..i + needle.len()] == needle)
+}
+
+/// The start of the first line of `lines` that begins with `marker`. `lines` begins at a line's
+/// start (the relay reads whole lines), so its first byte is one. Small and local: the only search
+/// this file needs is one short marker against one poll's worth of lines.
+fn line_starting(lines: &[u8], marker: &[u8]) -> Option<usize> {
+    if marker.is_empty() {
+        return None;
+    }
+    std::iter::once(0)
+        .chain(lines.iter().enumerate().filter(|(_, b)| **b == b'\n').map(|(i, _)| i + 1))
+        .find(|&at| lines[at..].starts_with(marker))
 }
 
 /// `prova start <topology>` — stand up a topology **detached**: spawn `prova up <topology>` in its
@@ -1281,6 +1295,60 @@ mod tests {
         assert!(topology_flags("down", "usage", 1, args(&["a", "b"])).is_err(), "over the cap");
         assert!(topology_flags("up", "usage", 2, args(&["--bogus"])).is_err(), "unknown flag");
         assert!(topology_flags("up", "usage", 2, args(&["--help"])).is_err(), "help exits early");
+    }
+
+    /// A log the relay reads, under the system's temp dir, removed when dropped.
+    struct Log(PathBuf);
+
+    impl Log {
+        fn new(tag: &str) -> Log {
+            let path = std::env::temp_dir().join(format!("prova-relay-{tag}-{}.log", std::process::id()));
+            let _ = std::fs::remove_file(&path);
+            Log(path)
+        }
+
+        fn append(&self, bytes: &str) {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&self.0).expect("the log opens");
+            f.write_all(bytes.as_bytes()).expect("the log takes the bytes");
+        }
+    }
+
+    impl Drop for Log {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    /// The ready block reaches the log in two writes: `outln!("\n  {name} — up:")` goes through a
+    /// masked writer that passes each complete line on as it comes, so its leading blank line lands
+    /// first, alone. A look between the two reads that blank line as a line of its own, and the
+    /// next look starts at `  narrated — up:`. The relay still stops there, at a line's start, and
+    /// leaves the block unread for `start` to print once. Red when the marker carried its blank line.
+    #[test]
+    fn the_relay_stops_at_the_ready_block_when_its_blank_line_was_read_alone() {
+        let log = Log::new("split");
+        log.append("prova: sleep 2 — done in 2.0s\n\n");
+        let mut relay = LogRelay::new(log.0.clone(), "narrated");
+        relay.pump();
+        assert!(!relay.stopped, "only the holder's work so far");
+        let before_block = relay.pos;
+        log.append("  narrated — up:\n    svc  http://127.0.0.1:19997\n");
+        relay.pump();
+        assert!(relay.stopped, "the block begins a line, so the relay stops at it");
+        assert_eq!(relay.pos, before_block, "the block is left unread: start prints it, once");
+    }
+
+    /// The block in one look, as it usually lands, and a line that only mentions the marker's
+    /// words mid-line is the holder's, never the block.
+    #[test]
+    fn the_relay_stops_at_a_block_read_whole_and_never_mid_line() {
+        let log = Log::new("whole");
+        log.append("said:   narrated — up: soon\nprova: done\n\n  narrated — up:\n    svc  http://x\n");
+        let mut relay = LogRelay::new(log.0.clone(), "narrated");
+        relay.pump();
+        assert!(relay.stopped);
+        assert_eq!(relay.pos, "said:   narrated — up: soon\nprova: done\n\n".len() as u64);
     }
 
     /// start/down's wrapper: exactly one name, required.
