@@ -566,16 +566,22 @@ pub(super) enum Supervised {
     Idle {
         stdout: Vec<u8>,
         stderr: Vec<u8>,
+        /// Where the tree was when the bound fired, read before the kill ([`sampler::at_kill`]).
+        seen: String,
     },
     /// The wall clock fired — the unconditional outer bound, killed as a GROUP like every
     /// controlled kill (docs/design/verifiers.md#conduct-process-group-reaping).
     Wall {
         stdout: Vec<u8>,
         stderr: Vec<u8>,
+        seen: String,
     },
     /// The first-byte clock fired: the tool said NOTHING on either stream, so it never started.
-    /// Carries no tails — there are none, and that absence is the whole finding.
-    Mute,
+    /// Carries no tails — there are none, and that absence is the whole finding — only where it
+    /// was waiting when the bound fired.
+    Mute {
+        seen: String,
+    },
 }
 
 /// How often a supervised conduct tells its activity what moved: well inside the renderer's still-line period.
@@ -659,25 +665,22 @@ pub(super) async fn run_supervised(
             // kill only when both are absent (bytes OR work is the heartbeat).
             () = tokio::time::sleep(tick) => {
                 if idle.is_some() && !cpu_advanced(pid, &mut last_cpu) {
-                    crate::lease::kill_group(pid);
-                    child.kill().await.ok();
-                    return Ok(Supervised::Idle { stdout, stderr });
+                    let seen = killed(pid, &mut child).await;
+                    return Ok(Supervised::Idle { stdout, stderr, seen });
                 }
             }
             // The wall clock: fires regardless of how healthy the heartbeat is — the two bounds
             // answer different questions (is it dead? / may it keep going?).
             () = tokio::time::sleep_until(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => {
-                crate::lease::kill_group(pid);
-                child.kill().await.ok();
-                return Ok(Supervised::Wall { stdout, stderr });
+                let seen = killed(pid, &mut child).await;
+                return Ok(Supervised::Wall { stdout, stderr, seen });
             }
             // The first-byte clock: a third question — did it ever START? Unlike the idle clock it
             // ignores CPU entirely, because a tool wedged on a hung daemon burns none and one that
             // is merely slow to speak has still said nothing a caller can act on.
             () = tokio::time::sleep_until(mute_until.unwrap_or_else(tokio::time::Instant::now)), if mute_until.is_some() => {
-                crate::lease::kill_group(pid);
-                child.kill().await.ok();
-                return Ok(Supervised::Mute);
+                let seen = killed(pid, &mut child).await;
+                return Ok(Supervised::Mute { seen });
             }
             // The sampler's look: evidence only, it never ends the conduct.
             () = tokio::time::sleep_until(sampling.at()), if sampling.armed(pid) => sampling.look(pid).await,
@@ -702,42 +705,52 @@ pub(super) async fn run_supervised(
             Err(_) => {
                 let wall_fired = deadline.is_some_and(|d| tokio::time::Instant::now() >= d);
                 if wall_fired {
-                    crate::lease::kill_group(pid);
-                    child.kill().await.ok();
-                    return Ok(Supervised::Wall { stdout, stderr });
+                    let seen = killed(pid, &mut child).await;
+                    return Ok(Supervised::Wall { stdout, stderr, seen });
                 }
                 if idle.is_some() && !cpu_advanced(pid, &mut last_cpu) {
-                    crate::lease::kill_group(pid);
-                    child.kill().await.ok();
-                    return Ok(Supervised::Idle { stdout, stderr });
+                    let seen = killed(pid, &mut child).await;
+                    return Ok(Supervised::Idle { stdout, stderr, seen });
                 }
             }
         }
     }
 }
 
+/// A bound fired: read where the conduct's tree was ([`sampler::at_kill`]), then kill it as a group.
+async fn killed(pid: Option<u32>, child: &mut tokio::process::Child) -> String {
+    let seen = sampler::at_kill(pid).await;
+    crate::lease::kill_group(pid);
+    child.kill().await.ok();
+    seen
+}
+
+/// The heading of a killed conduct's last section: its processes' states and stacks, read after the
+/// bound fired and before the kill, so a hang no one can reproduce still says where it waited.
+const WHERE_IT_WAS: &str = "--- where it was, before the kill ---\n";
+
 /// The output of a bounded command that finished, or the bound that ended it, as an error naming its kind.
 fn finished(supervised: Supervised, cmd: &CommandSpec, o: &RunOpts) -> mlua::Result<std::process::Output> {
     match supervised {
         Supervised::Finished(output) => Ok(output),
-        Supervised::Idle { stdout, stderr } => {
+        Supervised::Idle { stdout, stderr, seen } => {
             let idle = o.idle_timeout.unwrap_or_default();
             Err(crate::timed_out::past(
                 "idle_timeout",
                 format!(
                     "shell.run: no output and no CPU progress for {idle:?} (idle_timeout) — \
                      killed as dead: {cmd}\n\
-                     --- stderr tail ---\n{}\n--- stdout tail ---\n{}",
+                     --- stderr tail ---\n{}\n--- stdout tail ---\n{}\n{WHERE_IT_WAS}{seen}",
                     tail(&String::from_utf8_lossy(&stderr), 4096),
                     tail(&String::from_utf8_lossy(&stdout), 4096),
                 ),
             ))
         }
-        Supervised::Wall { stdout, stderr } => {
+        Supervised::Wall { stdout, stderr, seen } => {
             let budget = o.timeout.unwrap_or_default();
             Err(crate::timed_out::timeout(format!(
                 "shell.run timed out after {budget:?}: {cmd}\n\
-                 --- stderr tail ---\n{}\n--- stdout tail ---\n{}",
+                 --- stderr tail ---\n{}\n--- stdout tail ---\n{}\n{WHERE_IT_WAS}{seen}",
                 tail(&String::from_utf8_lossy(&stderr), 4096),
                 tail(&String::from_utf8_lossy(&stdout), 4096),
             )))
@@ -745,13 +758,13 @@ fn finished(supervised: Supervised, cmd: &CommandSpec, o: &RunOpts) -> mlua::Res
         // No tails to show, and their absence IS the report: this command never spoke, so it
         // never started. Said as a different sentence from a timeout on purpose — "slow" and
         // "never answered" send an operator to different places.
-        Supervised::Mute => {
+        Supervised::Mute { seen } => {
             let bound = o.first_byte.unwrap_or_default();
             Err(crate::timed_out::past(
                 "first_byte",
                 format!(
                     "shell.run: no output at all within {bound:?} (first_byte) — the command never \
-                     answered, so it never started: {cmd}"
+                     answered, so it never started: {cmd}\n{WHERE_IT_WAS}{seen}"
                 ),
             ))
         }

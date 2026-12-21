@@ -129,6 +129,154 @@ impl Watch {
     }
 }
 
+/// How long the look before a kill may take. It is its own bound, past the one that fired: a conduct
+/// killed for its bound lives this much longer at most, and only so the error can say where it was.
+pub(crate) const AT_KILL_WITHIN: Duration = Duration::from_secs(5);
+/// How many processes of the killed tree are read: the child, then its descendants as `ps` walks them.
+const AT_KILL_MOST: usize = 4;
+/// How many lines of a stack report each process keeps.
+const FRAMES: usize = 24;
+/// How wide a kept stack line may be (`sample` prints load addresses after each frame).
+const LINE_WIDTH: usize = 160;
+
+/// Where the tree at and below `root` was when a bound fired, read before the kill: each process's
+/// `ps` state and wait channel, and its stack (macOS `sample` for one second, Linux
+/// `/proc/<pid>/stack`). Evidence only: what can't be read is said as unread, with why, and the
+/// whole look is bounded by [`AT_KILL_WITHIN`].
+pub(crate) async fn at_kill(root: Option<u32>) -> String {
+    let Some(root) = root else { return "unread: the child had no pid".into() };
+    match tokio::time::timeout(AT_KILL_WITHIN, look_before_kill(root)).await {
+        Ok(text) => text,
+        Err(_) => format!("unread: the look passed its own {AT_KILL_WITHIN:?} bound"),
+    }
+}
+
+async fn look_before_kill(root: u32) -> String {
+    let rows = list().await;
+    let mut pids = vec![root];
+    pids.extend(descendants(&rows, root).iter().map(|p| p.pid));
+    let more = pids.len().saturating_sub(AT_KILL_MOST);
+    pids.truncate(AT_KILL_MOST);
+    let states = states(&pids).await;
+    let stacks = futures::future::join_all(pids.iter().map(|&pid| stack(pid))).await;
+    let mut text = String::new();
+    for (pid, stack) in pids.iter().zip(stacks) {
+        let command = rows.iter().find(|p| p.pid == *pid).map_or("(not listed)", |p| p.command.as_str());
+        let (stat, wchan) = states.get(pid).map_or(("?", "?"), |(s, w)| (s.as_str(), w.as_str()));
+        text.push_str(&format!("pid {pid} state {stat} wchan {wchan}: {}\n", clip(command)));
+        for line in stack.lines() {
+            text.push_str("  ");
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    if more > 0 {
+        text.push_str(&format!("({more} more processes below, not read)\n"));
+    }
+    text
+}
+
+/// `ps -o pid=,stat=,wchan=` read into each pid's state and wait channel.
+pub(crate) fn parse_states(text: &str) -> HashMap<u32, (String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let pid = parts.next()?.parse().ok()?;
+            let stat = parts.next()?.to_string();
+            Some((pid, (stat, parts.next().unwrap_or("-").to_string())))
+        })
+        .collect()
+}
+
+async fn states(pids: &[u32]) -> HashMap<u32, (String, String)> {
+    let list = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    match tokio::process::Command::new("/bin/ps").args(["-o", "pid=,stat=,wchan=", "-p", &list]).output().await {
+        Ok(out) => parse_states(&String::from_utf8_lossy(&out.stdout)),
+        Err(_) => HashMap::new(),
+    }
+}
+
+/// The kept part of a macOS `sample` report: the first [`FRAMES`] lines of its call graph, then
+/// its top-of-stack summary (each thread's innermost frames). `None` when the report has no call graph.
+pub(crate) fn call_graph(report: &str) -> Option<String> {
+    let section = |title: &str| -> Vec<&str> {
+        report.lines().skip_while(|l| !l.starts_with(title)).skip(1).take_while(|l| !l.trim().is_empty()).collect()
+    };
+    let graph = section("Call graph:");
+    if graph.is_empty() {
+        return None;
+    }
+    let mut kept = vec!["Call graph:".to_string()];
+    kept.extend(graph.iter().take(FRAMES).map(|l| clip(l.trim_end())));
+    if graph.len() > FRAMES {
+        kept.push(format!("    … {} more lines", graph.len() - FRAMES));
+    }
+    let top = section("Sort by top of stack");
+    if !top.is_empty() {
+        kept.push("Top of stack:".into());
+        kept.extend(top.iter().take(FRAMES).map(|l| clip(l.trim_end())));
+    }
+    Some(kept.join("\n"))
+}
+
+fn clip(line: &str) -> String {
+    match line.char_indices().nth(LINE_WIDTH) {
+        Some((at, _)) => format!("{}…", &line[..at]),
+        None => line.to_string(),
+    }
+}
+
+/// A file removed when dropped, so a look cut short by its bound leaves nothing behind.
+struct Removed(PathBuf);
+
+impl Drop for Removed {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// One process's stack, or why it is unread.
+async fn stack(pid: u32) -> String {
+    if cfg!(target_os = "macos") {
+        // `-file`: `sample` otherwise leaves its report in /tmp; `-mayDie`: the process is killed next.
+        let report = Removed(std::env::temp_dir().join(format!("prova-at-kill-{}-{pid}.txt", std::process::id())));
+        let out = tokio::process::Command::new("/usr/bin/sample")
+            .arg(pid.to_string())
+            .args(["1", "-mayDie", "-file"])
+            .arg(&report.0)
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output()
+            .await;
+        match out {
+            Ok(out) if out.status.success() => {
+                match std::fs::read_to_string(&report.0).ok().as_deref().and_then(call_graph) {
+                    Some(kept) => kept,
+                    None => "stack unread: sample wrote no call graph".into(),
+                }
+            }
+            Ok(out) => format!("stack unread: {}", last_line(&out.stderr)),
+            Err(e) => format!("stack unread: /usr/bin/sample could not run: {e}"),
+        }
+    } else if cfg!(target_os = "linux") {
+        match tokio::fs::read_to_string(format!("/proc/{pid}/stack")).await {
+            Ok(text) if !text.trim().is_empty() => {
+                let lines: Vec<String> = text.lines().take(FRAMES).map(clip).collect();
+                format!("kernel stack:\n{}", lines.join("\n"))
+            }
+            Ok(_) => "stack unread: /proc stack is empty".into(),
+            Err(e) => format!("stack unread: /proc/{pid}/stack: {e}"),
+        }
+    } else {
+        "stack unread: no stack reader on this platform".into()
+    }
+}
+
+fn last_line(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    clip(text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no reason given").trim())
+}
+
 /// The conduct's process listing, or nothing when `ps` cannot be read (sampling is evidence,
 /// never a reason to fail the conduct).
 pub(crate) async fn list() -> Vec<Proc> {
@@ -327,6 +475,73 @@ mod tests {
         // The same process, read a second short by etime's rounding, is not new.
         let steady = Proc { age: Duration::from_secs(11), ..first };
         assert_eq!(w.due(std::slice::from_ref(&steady), &opts(1), later + Duration::from_secs(3)), vec![]);
+    }
+
+    /// Real bytes: `sample <pid> 1` of a python3 asleep in `time.sleep`, its header cut short.
+    const SAMPLED: &str = "Analysis of sampling python3 (pid 37307) every 1 millisecond
+Process:         python3.13 [37307]
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+----
+
+Call graph:
+    867 Thread_1186362901   DispatchQueue_1: com.apple.main-thread  (serial)
+      867 start  (in dyld) + 6652  [0x195908d7c]
+        867 Py_BytesMain  (in libpython3.13.dylib) + 60  [0x104e35ac8]
+          867 time_sleep  (in libpython3.13.dylib) + 308  [0x104ec419c]
+            867 nanosleep  (in libsystem_c.dylib) + 220  [0x195a03054]
+              867 __semwait_signal  (in libsystem_kernel.dylib) + 8  [0x19599b308]
+
+Total number in stack (recursive counted multiple, when >=5):
+
+Sort by top of stack, same collapsed (when >= 5):
+        __semwait_signal  (in libsystem_kernel.dylib)        867
+
+Binary Images:
+       0x1041e8000 -        0x1041ebfff +python3.13 (0) <0CFE34CE-CF0F-3D31-A653-20DB80D326B8> /Volumes/*/python3.13
+";
+
+    #[test]
+    fn a_sample_report_keeps_its_call_graph_and_top_of_stack_and_nothing_else() {
+        let kept = call_graph(SAMPLED).expect("a call graph");
+        let lines: Vec<&str> = kept.lines().collect();
+        assert_eq!(lines[0], "Call graph:");
+        assert_eq!(lines[1], "    867 Thread_1186362901   DispatchQueue_1: com.apple.main-thread  (serial)");
+        assert_eq!(lines[6], "              867 __semwait_signal  (in libsystem_kernel.dylib) + 8  [0x19599b308]");
+        assert_eq!(lines[7], "Top of stack:");
+        assert_eq!(lines[8], "        __semwait_signal  (in libsystem_kernel.dylib)        867");
+        assert_eq!(lines.len(), 9, "the header, the totals and the binary images are left out");
+        assert_eq!(call_graph("sample cannot examine process 1 (launchd)"), None);
+    }
+
+    #[test]
+    fn a_long_call_graph_keeps_its_first_frames_and_says_how_many_more() {
+        let deep: String = (0..30).map(|i| format!("{}{i} frame\n", " ".repeat(4 + i))).collect();
+        let kept = call_graph(&format!("Call graph:\n{deep}\n")).expect("a call graph");
+        assert_eq!(kept.lines().count(), 1 + FRAMES + 1);
+        assert!(kept.ends_with("    … 6 more lines"), "{kept}");
+        let wide = format!("Call graph:\n{}\n", "x".repeat(400));
+        assert_eq!(
+            call_graph(&wide).expect("a call graph").lines().nth(1).map(|l| l.chars().count()),
+            Some(LINE_WIDTH + 1)
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_refused_stack_sample_is_said_as_unread_with_why() {
+        // launchd: `sample` is refused it without root, the same refusal a protected process gives.
+        let said = stack(1).await;
+        assert!(said.starts_with("stack unread: "), "{said}");
+        assert!(said.contains("privileges"), "the refusal's own words: {said}");
+    }
+
+    #[test]
+    fn a_state_listing_reads_each_pid_state_and_wait_channel() {
+        let states = parse_states("37307 SN   -\n  412 S+   pipe_read\nnot a row\n");
+        assert_eq!(states.get(&37307), Some(&("SN".to_string(), "-".to_string())));
+        assert_eq!(states.get(&412), Some(&("S+".to_string(), "pipe_read".to_string())));
+        assert_eq!(states.len(), 1 + 1);
     }
 
     #[test]
