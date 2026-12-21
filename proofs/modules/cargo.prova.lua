@@ -78,7 +78,10 @@ end)
 local function run(root, args, env)
   -- PROVA_HORAI=0, as reuse.prova.lua's sandboxes say it: a wrapped build waits for one of the host's build slots, and on
   -- a full host eight runs of a four-crate toy spent this file's 1800 s waiting, 300 s each.
-  local e = { PROVA_VAR_DIR = "", PROVA_HORAI = "0" }
+  -- PROVA_GATE_TMPDIR="": the host's gate scratch root is the conducting run's, not the toy's. Inherited, a stall on
+  -- that volume made the toy's own run end as tmpdir infra, and a row about cargo's words red (Studio, 12-21: AIML
+  -- didn't answer a write within 10 s under load).
+  local e = { PROVA_VAR_DIR = "", PROVA_HORAI = "0", PROVA_GATE_TMPDIR = "" }
   for k, v in pairs(env or {}) do e[k] = v end
   local r = shell.run(prova.bin .. " " .. (args or ""), {
     cwd = root, env = e, merge_stderr = true, idle_timeout = "600s",
@@ -1315,8 +1318,6 @@ prova.test("a hold for named groups: " .. case.case, {
   local old, live
   if case.markers then
     env.TMPDIR = dir .. "/tmp"
-    -- A gate's host names its own scratch root, which the nested run would take as its TMPDIR over this one.
-    env.PROVA_GATE_TMPDIR = ""
     old = string.format("%s/prova-hold-%d-1-dead", env.TMPDIR, os.time() - 2 * 24 * 3600)
     live = string.format("%s/prova-hold-%d-1-live", env.TMPDIR, os.time() - 600)
     fs.write(old, "1\n")
