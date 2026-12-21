@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod claim;
 mod ps;
 pub(crate) use ps::ps_subcommand;
 
@@ -121,7 +122,9 @@ pub(crate) fn up_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> Ex
 
     let state_home = home.clone();
     let state_name = name.clone();
-    let result = prova_core::up(&files, &name, &config, |endpoints, snapshot| {
+    let (claim_home, claim_name) = (home.clone(), name.clone());
+    let released = move |clock: &prova_clock::Clock| claim::released(clock.clone(), claim_home, claim_name);
+    let on_ready = |endpoints: &[prova_core::Endpoint], snapshot: &serde_json::Value| {
         // Log before act (E m/14575): the endpoint block reaches the log, flushed, BEFORE the
         // record flips to ready. `start` returns on ready and names this log as the whole record,
         // so a reader the instant it exits must find the block there; written after, `start` could
@@ -149,7 +152,8 @@ pub(crate) fn up_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> Ex
         if let Err(e) = runstate::write(&state_home, &record) {
             prova_core::errln!("prova up: could not record run-state: {e}");
         }
-    });
+    };
+    let result = prova_core::up_until(&files, &name, &config, on_ready, released);
     // Clean teardown completed (or provisioning failed) — drop our record.
     runstate::remove(&home, &name);
     match result {
