@@ -26,6 +26,20 @@ pub fn up(
     config: &RunConfig,
     on_ready: impl FnOnce(&[Endpoint], &serde_json::Value),
 ) -> mlua::Result<()> {
+    up_until(files, name, config, on_ready, |_| std::future::pending())
+}
+
+/// [`up`], which also tears down when `released` (made inside the holder's runtime) resolves: the
+/// holder's claim is gone, and it says why. A holder that only a signal could stop outlived every
+/// starter killed before its own teardown ran (a test's drop guard never runs in a killed process),
+/// holding its topology with its project deleted and nothing left to signal it.
+pub fn up_until<F: std::future::Future<Output = String>>(
+    files: &[PathBuf],
+    name: &str,
+    config: &RunConfig,
+    on_ready: impl FnOnce(&[Endpoint], &serde_json::Value),
+    released: impl FnOnce(&prova_clock::Clock) -> F,
+) -> mlua::Result<()> {
     let (lua, _col, state, id) = load_topology(files, name, config)?;
 
     let rt = new_runtime()?;
@@ -43,9 +57,14 @@ pub fn up(
         // its first steps (created a resource) with no listener, and a SIGTERM in that window killed
         // the holder by default disposition, its release never run.
         let mut shutdown = Shutdown::listen();
+        let released = released(config.clock());
         let result = tokio::select! {
             r = provision_and_hold(&lua, &state, id, name, on_ready) => r,
             () = shutdown.wait() => Ok(()),
+            why = released => {
+                crate::errln!("prova up: {name:?} released: {why}; tearing down");
+                Ok(())
+            }
         };
         // Always tear down whatever got provisioned — a clean signal, a mid-provision failure, or
         // an interrupt part-way through. A teardown that failed is the outcome, not a footnote to a

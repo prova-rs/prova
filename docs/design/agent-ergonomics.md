@@ -1914,6 +1914,15 @@ name, streams the holder's output, and stops at the ready block. Pointing a seco
 child handle — so "join as spectator" is a small increment on shipped machinery, not a new
 subsystem.
 
+<!-- claim: a-holder-leaves-with-its-claim recorded=2026-12-21 -->
+**A holder leaves with its claim.** A detached holder stopped only on a signal, and its starter is often a test whose
+drop guard runs `prova down`. A test killed at its bound runs no drop, so the holder was reparented to launchd and held
+its topology with nothing left to signal it: two were found on one host, 34 hours and four days old, each in a project
+directory deleted under it. The run record is the claim, so the holder reads it every 5 s on the run's clock. Once it
+has seen its own record, a record gone or one naming another pid releases it: it says why in its log and tears down as
+a signal would. An unreadable record keeps it holding (the fail-open reading every guard here takes), and a claim whose
+write failed, never seen, never releases.
+
 ## 39. A wait's timeout could only be told by its words
 
 <!-- claim: a-timeout-is-told-by-kind recorded=2026-12-12 -->
