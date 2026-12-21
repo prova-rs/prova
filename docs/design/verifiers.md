@@ -381,6 +381,16 @@ re-group themselves, which today's shared-group accident never did. Windows keep
 direct-child kills until the windows lane lands job objects — stated, not silent. Composes
 with timeout-reaps-the-conduct (the direct-child half).
 
+<!-- claim: a-kill-says-where-it-was recorded=2026-12-21 -->
+**A conduct killed at a bound says where it was.** When the wall, idle or first-byte bound fires, prova reads the
+conduct's tree before the kill: each process's `ps` state and wait channel, and its stack (macOS `sample` for one
+second, written to a temp file prova removes; Linux `/proc/<pid>/stack`), for the child and up to three descendants.
+They follow the tails in the error, under `--- where it was, before the kill ---`. A stall that never reproduces
+otherwise leaves only "timed out", and a process killed is a process no longer there to read. The look is evidence,
+never a verdict: a stack that can't be read (`sample` is refused a process it may not examine, launchd among them; Linux keeps
+`/proc/<pid>/stack` to root) is said as unread with why, and the whole look is held to its own 5 s, past the bound
+that fired, so a conduct dies at most that much later.
+
 <!-- claim: conduct-lease-survives-prova-death recorded=2026-08-13 -->
 **A conduct's right to run is a lease enforced by something that survives prova's worst death.** Cleanup code cannot be the mechanism — the deaths that matter (SIGKILL, OOM, a panic, CI's SIGTERM) run no destructors — so the lease is held outside the dying process: on unix a reaper sidecar (`prova reap`, the same static binary) holds the read end of a pipe whose write end lives and dies with prova, keeps the registered conduct process groups, and on pipe EOF — delivered by the kernel for every death, Ctrl-C through kill -9 — sweeps them and exits; on Windows the native spelling is a job object with KILL_ON_JOB_CLOSE (the windows lane's business — until it lands, Windows keeps today's direct-child behavior, stated, not silent). Ctrl-C gets stronger, never broken: the reaper sits in its own group so the terminal's SIGINT cannot kill the janitor before it sweeps.
 

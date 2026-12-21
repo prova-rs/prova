@@ -468,7 +468,7 @@ async fn build(spec: BuildSpec) -> mlua::Result<String> {
     let output =
         match super::shell::run_supervised(cmd, None, None, None, spec.first_byte, None, None).await.map_err(derr)? {
             super::shell::Supervised::Finished(output) => output,
-            super::shell::Supervised::Mute => {
+            super::shell::Supervised::Mute { seen } => {
                 let bound = spec.first_byte.unwrap_or(DEFAULT_BUILD_FIRST_BYTE);
                 return Err(crate::timed_out::past(
                     "first_byte",
@@ -478,7 +478,8 @@ async fn build(spec: BuildSpec) -> mlua::Result<String> {
                  wedged builder, not a slow build. Restart it (Docker Desktop: restart the app or \
                  `docker buildx rm`), then re-run. Other daemon ops (`docker pull`, `docker ps`) \
                  can stay healthy while buildkitd is wedged, so a green capability probe does not \
-                 clear it. Pass `first_byte = \"0s\"` to build unbounded."
+                 clear it. Pass `first_byte = \"0s\"` to build unbounded.\n\
+                 --- where it was, before the kill ---\n{seen}"
                     ),
                 ));
             }
