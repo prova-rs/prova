@@ -17,6 +17,17 @@ prova.test("a gate's TMPDIR is its own dir inside the host's named root", {
   t:expect(r.stdout:sub(1, #root), "TMPDIR sits inside the named root:\n" .. r.stdout):equals(root)
 end)
 
+prova.test("a run probes the root once: its children take its TMPDIR and never the root again", {
+  proves = "a child of a gated run, a nested prova above all, is handed TMPDIR inside the root and no PROVA_GATE_TMPDIR, so one stall of the host's volume can't end every nested run in a proof as tmpdir infra",
+}, function(t)
+  local root = t:tempdir("gate-tmp-once")
+  local r = eval_with(root,
+    'return shell.run("printf %s/%s \\"${PROVA_GATE_TMPDIR-unset}\\" \\"$TMPDIR\\"").stdout')
+  t:expect(r.code, r.stderr):equals(0)
+  t:expect(r.stdout:sub(1, 6), "the child is handed no root to probe:\n" .. r.stdout):equals("unset/")
+  t:expect(r.stdout:sub(7, 6 + #root), "and its TMPDIR inside the root:\n" .. r.stdout):equals(root)
+end)
+
 prova.test("a run's gate dir is removed when the run ends", {
   proves = "the per-run dir is the run's own and goes with it, so a host's root never fills with every gate's leavings",
 }, function(t)

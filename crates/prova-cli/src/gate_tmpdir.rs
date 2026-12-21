@@ -8,7 +8,8 @@
 //! Before anything runs, the dir is probed by a write and an fsync with its own deadline ([`PROBE`]). A root that
 //! isn't there or doesn't answer (AIML unmounted, or a TCC prompt stalling every open) ends the run as host infra,
 //! naming the variable, the path and its fix, never a silent fallback to `/var/folders`. The dir is removed when the
-//! run ends, and a dead run's dir is reaped by the next run on the same root.
+//! run ends, and a dead run's dir is reaped by the next run on the same root. The root is probed once per gate: the
+//! run hands its children the TMPDIR inside it, and `PROVA_GATE_TMPDIR` no more.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -57,6 +58,11 @@ pub(crate) fn settle() -> Result<Option<GateDir>, String> {
     }
     // Before any thread of the run's own: the probe's thread has answered, and nothing else has started.
     std::env::set_var("TMPDIR", format!("{}/", dir.display()));
+    // The root is probed once, by the run the host started. A child (a nested prova above all) takes the TMPDIR it is
+    // handed, inside the root, and never probes the root again: on a loaded host one stall of the volume otherwise made
+    // every nested run in a proof end as tmpdir infra, and its row red on the host rather than its subject (Studio,
+    // 12-21: three rows of one sweep). A child that names a root of its own in its env still settles on it.
+    std::env::remove_var(ENV);
     Ok(Some(GateDir(dir)))
 }
 
