@@ -142,30 +142,47 @@ const LINE_WIDTH: usize = 160;
 /// Where the tree at and below `root` was when a bound fired, read before the kill: each process's
 /// `ps` state and wait channel, and its stack (macOS `sample` for one second, Linux
 /// `/proc/<pid>/stack`). Evidence only: what can't be read is said as unread, with why. The look
-/// is bounded by [`AT_KILL_WITHIN`] as one deadline that each part keeps to on its own, so a part
+/// is bounded by [`AT_KILL_WITHIN`] as one bound that each part keeps to on its own, so a part
 /// past it is said unread while what came back in time is kept: the cheap `ps` state of each
 /// process survives a slow stack (seen: `sample` on a loaded host took the whole bound, and the
-/// one timeout around everything dropped the state lines with it).
+/// one timeout around everything dropped the state lines with it). The bound is a wait on the
+/// system's [`prova_clock::Clock`], never a direct read of the time.
 pub(crate) async fn at_kill(root: Option<u32>) -> String {
+    use futures::FutureExt as _;
     let Some(root) = root else { return "unread: the child had no pid".into() };
-    look_before_kill(root, tokio::time::Instant::now() + AT_KILL_WITHIN, stack).await
+    look_before_kill(root, prova_clock::Clock::system().sleep_async(AT_KILL_WITHIN).map(|_| ()), stack).await
 }
 
-async fn look_before_kill<F, Fut>(root: u32, by: tokio::time::Instant, stack_of: F) -> String
+/// `part`, or `None` once `bound` has passed first. A part ready together with the bound is kept.
+async fn within<T, B>(bound: B, part: impl std::future::Future<Output = T>) -> Option<T>
+where
+    B: std::future::Future<Output = ()> + Unpin,
+{
+    match futures::future::select(std::pin::pin!(part), bound).await {
+        futures::future::Either::Left((done, _)) => Some(done),
+        futures::future::Either::Right(_) => None,
+    }
+}
+
+async fn look_before_kill<F, Fut, B>(root: u32, bound: B, stack_of: F) -> String
 where
     F: Fn(u32) -> Fut,
     Fut: std::future::Future<Output = String>,
+    B: std::future::Future<Output = ()>,
 {
+    use futures::FutureExt as _;
+    let bound = Box::pin(bound).shared();
     let passed = |what: &str| format!("{what} unread: the look passed its own {AT_KILL_WITHIN:?} bound");
-    let Ok(rows) = tokio::time::timeout_at(by, list()).await else { return passed("the tree") };
+    let Some(rows) = within(bound.clone(), list()).await else { return passed("the tree") };
     let mut pids = vec![root];
     pids.extend(descendants(&rows, root).iter().map(|p| p.pid));
     let more = pids.len().saturating_sub(AT_KILL_MOST);
     pids.truncate(AT_KILL_MOST);
-    let states = tokio::time::timeout_at(by, states(&pids)).await.unwrap_or_default();
+    let states = within(bound.clone(), states(&pids)).await.unwrap_or_default();
     let stacks = futures::future::join_all(pids.iter().map(|&pid| {
         let read = stack_of(pid);
-        async move { tokio::time::timeout_at(by, read).await.unwrap_or_else(|_| passed("stack")) }
+        let bound = bound.clone();
+        async move { within(bound, read).await.unwrap_or_else(|| passed("stack")) }
     }))
     .await;
     let mut text = String::new();
@@ -407,15 +424,25 @@ mod tests {
 
     /// A stack slower than the look's bound costs only that stack: each process's `ps` state is
     /// kept. Red when one timeout wrapped the whole look (the state lines went with the stack).
+    /// The bound passes by an event, once the stacks are being read, never by the time: a 3 s
+    /// deadline on the wall clock passed before `ps` answered on a loaded host (sweep of 323c5adf).
     #[tokio::test]
     async fn a_stack_past_the_bound_keeps_each_process_state() {
         let me = std::process::id();
-        let by = tokio::time::Instant::now() + Duration::from_secs(3);
-        let slow = |_pid: u32| async {
-            tokio::time::sleep(Duration::from_secs(30)).await;
-            String::from("never")
+        let passes = std::sync::Arc::new(tokio::sync::Notify::new());
+        let bound = {
+            let passes = passes.clone();
+            async move { passes.notified().await }
         };
-        let seen = look_before_kill(me, by, slow).await;
+        let slow = |_pid: u32| {
+            let passes = passes.clone();
+            async move {
+                passes.notify_one();
+                futures::future::pending::<()>().await;
+                String::from("never")
+            }
+        };
+        let seen = look_before_kill(me, bound, slow).await;
         let first = seen.lines().next().unwrap_or_default();
         assert!(first.starts_with(&format!("pid {me} state ")), "the state line is kept: {seen}");
         assert!(!first.contains("state ? "), "and read by ps: {seen}");
