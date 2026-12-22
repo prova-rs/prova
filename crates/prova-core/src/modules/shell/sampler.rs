@@ -141,24 +141,33 @@ const LINE_WIDTH: usize = 160;
 
 /// Where the tree at and below `root` was when a bound fired, read before the kill: each process's
 /// `ps` state and wait channel, and its stack (macOS `sample` for one second, Linux
-/// `/proc/<pid>/stack`). Evidence only: what can't be read is said as unread, with why, and the
-/// whole look is bounded by [`AT_KILL_WITHIN`].
+/// `/proc/<pid>/stack`). Evidence only: what can't be read is said as unread, with why. The look
+/// is bounded by [`AT_KILL_WITHIN`] as one deadline that each part keeps to on its own, so a part
+/// past it is said unread while what came back in time is kept: the cheap `ps` state of each
+/// process survives a slow stack (seen: `sample` on a loaded host took the whole bound, and the
+/// one timeout around everything dropped the state lines with it).
 pub(crate) async fn at_kill(root: Option<u32>) -> String {
     let Some(root) = root else { return "unread: the child had no pid".into() };
-    match tokio::time::timeout(AT_KILL_WITHIN, look_before_kill(root)).await {
-        Ok(text) => text,
-        Err(_) => format!("unread: the look passed its own {AT_KILL_WITHIN:?} bound"),
-    }
+    look_before_kill(root, tokio::time::Instant::now() + AT_KILL_WITHIN, stack).await
 }
 
-async fn look_before_kill(root: u32) -> String {
-    let rows = list().await;
+async fn look_before_kill<F, Fut>(root: u32, by: tokio::time::Instant, stack_of: F) -> String
+where
+    F: Fn(u32) -> Fut,
+    Fut: std::future::Future<Output = String>,
+{
+    let passed = |what: &str| format!("{what} unread: the look passed its own {AT_KILL_WITHIN:?} bound");
+    let Ok(rows) = tokio::time::timeout_at(by, list()).await else { return passed("the tree") };
     let mut pids = vec![root];
     pids.extend(descendants(&rows, root).iter().map(|p| p.pid));
     let more = pids.len().saturating_sub(AT_KILL_MOST);
     pids.truncate(AT_KILL_MOST);
-    let states = states(&pids).await;
-    let stacks = futures::future::join_all(pids.iter().map(|&pid| stack(pid))).await;
+    let states = tokio::time::timeout_at(by, states(&pids)).await.unwrap_or_default();
+    let stacks = futures::future::join_all(pids.iter().map(|&pid| {
+        let read = stack_of(pid);
+        async move { tokio::time::timeout_at(by, read).await.unwrap_or_else(|_| passed("stack")) }
+    }))
+    .await;
     let mut text = String::new();
     for (pid, stack) in pids.iter().zip(stacks) {
         let command = rows.iter().find(|p| p.pid == *pid).map_or("(not listed)", |p| p.command.as_str());
@@ -394,6 +403,24 @@ mod tests {
 
     fn opts(after: u64) -> SampleOpts {
         SampleOpts { after: Duration::from_secs(after), matching: "/deps/".into(), into: PathBuf::from("/tmp") }
+    }
+
+    /// A stack slower than the look's bound costs only that stack: each process's `ps` state is
+    /// kept. Red when one timeout wrapped the whole look (the state lines went with the stack).
+    #[tokio::test]
+    async fn a_stack_past_the_bound_keeps_each_process_state() {
+        let me = std::process::id();
+        let by = tokio::time::Instant::now() + Duration::from_secs(3);
+        let slow = |_pid: u32| async {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            String::from("never")
+        };
+        let seen = look_before_kill(me, by, slow).await;
+        let first = seen.lines().next().unwrap_or_default();
+        assert!(first.starts_with(&format!("pid {me} state ")), "the state line is kept: {seen}");
+        assert!(!first.contains("state ? "), "and read by ps: {seen}");
+        assert!(seen.contains("stack unread: the look passed its own 5s bound"), "the stack says why: {seen}");
+        assert!(!seen.contains("never"), "{seen}");
     }
 
     #[test]
