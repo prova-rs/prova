@@ -218,8 +218,9 @@ pub use engine::{
     resolve_capabilities, run_path, run_path_with, sweep_attachments, unreferenced_snapshots, up, up_until,
     AttachedRegistry, AttachedTopology, BuildModules, Capabilities, CapabilityExplanation, CapabilityFactory,
     CapabilityRegistration, CommandProbe, DeclKind, Endpoint, HeldTopology, InternedHandle, ListNode,
-    LocalRenderRegistry, LocalRenders, Module, PackageReport, PackageShape, PortMode, ProofObligation, RequiresMode,
-    RunConfig, Selection, SnapshotRegistry, Stream, TopologyPool, TopologyRegistration, UndeclaredPolicy, VersionQuery,
+    LocalRenderRegistry, LocalRenders, Module, PackageReport, PackageShape, PortMode, ProofObligation, Released,
+    RequiresMode, RunConfig, Selection, SnapshotRegistry, Stream, TopologyPool, TopologyRegistration, UndeclaredPolicy,
+    VersionQuery,
 };
 pub use lanes::{Lane, LANES};
 pub use layout::{RootedSystemLayout, SystemLayout, XdgSystemLayout};

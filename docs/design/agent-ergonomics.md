@@ -1919,9 +1919,12 @@ subsystem.
 drop guard runs `prova down`. A test killed at its bound runs no drop, so the holder was reparented to launchd and held
 its topology with nothing left to signal it: two were found on one host, 34 hours and four days old, each in a project
 directory deleted under it. The run record is the claim, so the holder reads it every 5 s on the run's clock. Once it
-has seen its own record, a record gone or one naming another pid releases it: it says why in its log and tears down as
-a signal would. An unreadable record keeps it holding (the fail-open reading every guard here takes), and a claim whose
-write failed, never seen, never releases.
+has seen its own record, a record gone releases it: it says why in its log and tears down as a signal would. A record
+naming another pid means another holder holds the name now, so this one leaves without tearing down: a factory names
+what it makes after its topology, and its teardown could take what the new holder stands on. On leaving, a holder
+removes its record only while it still names its own pid, never another holder's (which that holder would read as its
+own claim gone). An unreadable record keeps it holding (the fail-open reading every guard here takes), and a claim
+whose write failed, never seen, never releases.
 
 ## 39. A wait's timeout could only be told by its words
 
