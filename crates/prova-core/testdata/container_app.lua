@@ -95,11 +95,14 @@ prova.test("a containerized SUT, built from its own Dockerfile, serves the host 
   -- could only have obtained by resolving `postgres` on the topology network and querying it.
   -- Readiness is the published port taking a connection, and Docker's port proxy takes one before socat listens in the
   -- container, so the first request can be cut (red 12-21: "received unexpected message from connection"). The SUT is
-  -- ready when it answers: wait for that answer, bounded, then judge it.
+  -- ready when it answers: wait for that answer, bounded, then judge it. An attempt in flight is never cut by retry, so
+  -- each get carries its own shorter bound. A failed attempt raises, and retry says the last one at its bound, so an
+  -- answer that never reads 200 says the status it read.
   local res = prova.retry(function()
-    local ok, r = pcall(http.get, e.app.url .. "/")
-    return ok and r.status == 200 and r
-  end, { timeout = "30s", message = "the containerized SUT never answered its first request" })
+    local r = http.get(e.app.url .. "/", { timeout = "5s" })
+    if r.status ~= 200 then error("answered status " .. tostring(r.status)) end
+    return r
+  end, { timeout = "30s", message = "the containerized SUT never answered 200 to its first request" })
   t:expect(res.status):equals(200)
   t:expect(res.body):equals("0")
 
