@@ -56,7 +56,7 @@ pub(crate) fn ps_subcommand(args: Vec<String>) -> ExitCode {
             runstate::Held::Record(rec) => {
                 let alive = runstate::is_alive(rec.pid);
                 if !alive {
-                    runstate::remove(&home, &rec.name);
+                    runstate::remove_if(&home, &rec.name, rec.pid);
                 }
                 rows.push((*rec, alive));
             }

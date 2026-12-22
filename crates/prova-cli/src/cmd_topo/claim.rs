@@ -66,13 +66,6 @@ pub(super) async fn released(clock: prova_clock::Clock, home: Home, name: String
     }
 }
 
-/// Whether the record at `held` is this holder's, so its leaving may remove it: only one naming `ours`.
-/// Another holder's is left, or its next read finds its claim gone and it leaves too; an unreadable one
-/// is left as every guard here leaves it. Pure.
-pub(super) fn ours_to_remove(held: &Held, ours: u32) -> bool {
-    matches!(held, Held::Record(rec) if rec.pid == ours)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,16 +94,6 @@ mod tests {
         let mut claim = Claim::default();
         assert_eq!(claim.read(&rec(7), 7), Step::Hold);
         assert_eq!(claim.read(&rec(9), 7), Step::Yield("its run record now names pid 9".into()));
-    }
-
-    /// A holder leaving removes only its own record: another holder's, removed, would read as its claim
-    /// gone and take it down too. Red with an unconditional remove.
-    #[test]
-    fn a_holder_removes_only_its_own_record() {
-        assert!(ours_to_remove(&rec(7), 7));
-        assert!(!ours_to_remove(&rec(9), 7), "another holder's record stays");
-        assert!(!ours_to_remove(&Held::Absent, 7));
-        assert!(!ours_to_remove(&Held::Unreadable("torn".into()), 7), "an unreadable one is left");
     }
 
     #[test]
