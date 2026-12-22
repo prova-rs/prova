@@ -154,11 +154,23 @@ pub(crate) fn up_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> Ex
         }
     };
     let result = prova_core::up_until(&files, &name, &config, on_ready, released);
-    // Clean teardown completed (or provisioning failed) — drop our record.
-    runstate::remove(&home, &name);
+    // Clean teardown completed (or provisioning failed) — drop our record, and only ours: another
+    // holder's, removed, reads to it as its claim gone, and it would leave too.
+    let held = runstate::read(&home, &name);
+    let ours = claim::ours_to_remove(&held, std::process::id());
+    if ours {
+        runstate::remove(&home, &name);
+    }
     match result {
         Ok(()) => {
-            prova_core::outln!("\n  torn down.");
+            match held {
+                runstate::Held::Record(rec) if !ours => {
+                    prova_core::outln!("\n  left to pid {}, which holds {name:?} now.", rec.pid);
+                }
+                runstate::Held::Record(_) | runstate::Held::Absent | runstate::Held::Unreadable(_) => {
+                    prova_core::outln!("\n  torn down.");
+                }
+            }
             ExitCode::SUCCESS
         }
         Err(err) => {

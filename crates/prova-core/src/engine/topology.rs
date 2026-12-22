@@ -29,11 +29,22 @@ pub fn up(
     up_until(files, name, config, on_ready, |_| std::future::pending())
 }
 
-/// [`up`], which also tears down when `released` (made inside the holder's runtime) resolves: the
-/// holder's claim is gone, and it says why. A holder that only a signal could stop outlived every
-/// starter killed before its own teardown ran (a test's drop guard never runs in a killed process),
-/// holding its topology with its project deleted and nothing left to signal it.
-pub fn up_until<F: std::future::Future<Output = String>>(
+/// Why a holder's claim ended, and whether its teardown is still its own to run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Released {
+    /// Said in the holder's log.
+    pub why: String,
+    /// False when another holder now holds the name: a factory names its resources after its topology, so
+    /// tearing them down could take what that holder stands on. The holder leaves them to it.
+    pub teardown: bool,
+}
+
+/// [`up`], which also ends when `released` (made inside the holder's runtime) resolves: the holder's
+/// claim is gone, and it says why. A holder that only a signal could stop outlived every starter killed
+/// before its own teardown ran (a test's drop guard never runs in a killed process), holding its topology
+/// with its project deleted and nothing left to signal it. It tears down as a signal would, unless the
+/// release says the name is another holder's now.
+pub fn up_until<F: std::future::Future<Output = Released>>(
     files: &[PathBuf],
     name: &str,
     config: &RunConfig,
@@ -61,8 +72,12 @@ pub fn up_until<F: std::future::Future<Output = String>>(
         let result = tokio::select! {
             r = provision_and_hold(&lua, &state, id, name, on_ready) => r,
             () = shutdown.wait() => Ok(()),
-            why = released => {
-                crate::errln!("prova up: {name:?} released: {why}; tearing down");
+            released = released => {
+                if !released.teardown {
+                    crate::errln!("prova up: {name:?} released: {}; left to it, not torn down", released.why);
+                    return Ok(());
+                }
+                crate::errln!("prova up: {name:?} released: {}; tearing down", released.why);
                 Ok(())
             }
         };
