@@ -345,7 +345,7 @@ fn guard_detached_holder(home: &crate::home::Home, name: &str) -> Result<(), Str
     // The one thing this verb writes to run-state, and it is a reap rather than a claim: the
     // record is a dead holder's litter, and leaving it would keep refusing forever. A warm hold
     // still mints no record of its own (docs/design/mcp-mode.md#held-visible-via-status-not-ps).
-    crate::runstate::remove(home, name);
+    crate::runstate::remove_if(home, name, rec.pid);
     Ok(())
 }
 

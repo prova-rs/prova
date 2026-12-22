@@ -1926,6 +1926,14 @@ removes its record only while it still names its own pid, never another holder's
 own claim gone). An unreadable record keeps it holding (the fail-open reading every guard here takes), and a claim
 whose write failed, never seen, never releases.
 
+Every remover does the same, since a removed record is now a holder's cue to leave: the holder leaving, `prova down`,
+`prova ps` and the start guard clearing a dead holder's record, a start whose child exited, and the MCP server's reap.
+Each names the pid it decided on, and the read and the unlink are one step under the name's lock (`.<name>.lock`
+beside the record). Judged on one read and done on a later unlink, a remove could delete a claim it never read:
+another remover clears the same record, a start claims the name, and the unlink takes that start's record and its
+holder with it. A claim takes no lock, because it creates only where nothing is. A lock not free within 2 s leaves the
+record, and says so.
+
 ## 39. A wait's timeout could only be told by its words
 
 <!-- claim: a-timeout-is-told-by-kind recorded=2026-12-12 -->

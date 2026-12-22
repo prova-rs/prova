@@ -156,15 +156,12 @@ pub(crate) fn up_subcommand(args: Vec<String>, clock: &prova_clock::Clock) -> Ex
     let result = prova_core::up_until(&files, &name, &config, on_ready, released);
     // Clean teardown completed (or provisioning failed) — drop our record, and only ours: another
     // holder's, removed, reads to it as its claim gone, and it would leave too.
-    let held = runstate::read(&home, &name);
-    let ours = claim::ours_to_remove(&held, std::process::id());
-    if ours {
-        runstate::remove(&home, &name);
-    }
+    let ours = std::process::id();
+    let held = runstate::remove_if(&home, &name, ours);
     match result {
         Ok(()) => {
             match held {
-                runstate::Held::Record(rec) if !ours => {
+                runstate::Held::Record(rec) if rec.pid != ours => {
                     prova_core::outln!("\n  left to pid {}, which holds {name:?} now.", rec.pid);
                 }
                 runstate::Held::Record(_) | runstate::Held::Absent | runstate::Held::Unreadable(_) => {
@@ -291,7 +288,7 @@ fn guard_double_provision(verb: &str, home: &Home, name: &str) -> Result<(), Exi
             rec.pid
         );
     }
-    runstate::remove(home, name);
+    runstate::remove_if(home, name, rec.pid);
     Ok(())
 }
 
@@ -974,7 +971,7 @@ pub(crate) fn start_subcommand(args: Vec<String>) -> ExitCode {
 /// it here would erase the one signal that tells the next attempt its collision is residue.
 fn forget_if_gone(child: &mut std::process::Child, home: &home::Home, name: &str) {
     if matches!(child.try_wait(), Ok(Some(_))) {
-        runstate::remove(home, name);
+        runstate::remove_if(home, name, child.id());
     }
 }
 
@@ -1031,7 +1028,7 @@ fn await_registration(child: &mut std::process::Child, home: &home::Home, name: 
                         prova_core::errln!("--- {name} log (tail) ---\n{tail}");
                     }
                 }
-                runstate::remove(home, name);
+                runstate::remove_if(home, name, child.id());
                 return crate::exit::host();
             }
             Ok(None) => {}
@@ -1088,7 +1085,7 @@ pub(crate) fn down_subcommand(args: Vec<String>) -> ExitCode {
     };
 
     if !runstate::is_alive(rec.pid) {
-        runstate::remove(&home, &name);
+        runstate::remove_if(&home, &name, rec.pid);
         prova_core::outln!("topology {name:?} was not running (stale record cleaned)");
         return ExitCode::SUCCESS;
     }
@@ -1135,7 +1132,7 @@ pub(crate) fn down_subcommand(args: Vec<String>) -> ExitCode {
         std::thread::sleep(Duration::from_millis(200));
     }
     relay.pump_remaining();
-    runstate::remove(&home, &name);
+    runstate::remove_if(&home, &name, rec.pid);
     if clean_teardown(&log, since) != Some(false) {
         prova_core::outln!("torn down {name}.");
         ExitCode::SUCCESS

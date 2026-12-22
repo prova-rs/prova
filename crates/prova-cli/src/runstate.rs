@@ -16,7 +16,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -217,9 +217,62 @@ pub fn read(home: &Home, name: &str) -> Held {
     }
 }
 
-/// Remove a topology's record (ignored if absent).
-pub fn remove(home: &Home, name: &str) {
-    let _ = std::fs::remove_file(path(home, name));
+/// How long a remove waits for another remover of the same name. Each holds the name's lock across one read and one
+/// unlink and never across a wait, and the kernel drops it with a dead holder, so it's free in microseconds.
+const REMOVE_WAIT: Duration = Duration::from_secs(2);
+/// How often a waiting remove looks again.
+const REMOVE_POLL: Duration = Duration::from_millis(5);
+
+/// Remove `name`'s record only while it still names `pid`, and say what was there.
+///
+/// A record is a holder's claim, and a holder reads its record gone as its claim gone
+/// (docs/design/agent-ergonomics.md#a-holder-leaves-with-its-claim). So a remove judged on one read and done on a later
+/// unlink can take a claim it never read: between the two, another remover clears the same record and a start claims
+/// the name, and the unlink then deletes that start's record, which takes its holder down with it. So every remover
+/// names the pid it decided on, and the read and the unlink are one step under the name's lock (`.<name>.lock`, beside
+/// the record). Claims need no lock: `claim` creates only where nothing is, and while a remover holds the lock nothing
+/// else removes the record it read.
+///
+/// The record stays if it names another pid, can't be read (the fail-closed reading every guard here takes), or the
+/// lock isn't free within [`REMOVE_WAIT`], said as unreadable.
+pub fn remove_if(home: &Home, name: &str, pid: u32) -> Held {
+    remove_if_within(home, name, pid, REMOVE_WAIT)
+}
+
+/// [`remove_if`] with its bound handed in, so a row can prove the wait ends.
+fn remove_if_within(home: &Home, name: &str, pid: u32, wait: Duration) -> Held {
+    let _lock = match lock_removes(home, name, wait) {
+        Ok(lock) => lock,
+        Err(why) => return Held::Unreadable(why),
+    };
+    let held = read(home, name);
+    if matches!(&held, Held::Record(rec) if rec.pid == pid) {
+        let _ = std::fs::remove_file(path(home, name));
+    }
+    held
+}
+
+/// The lock removers of `name` share, held until dropped. The wait is bounded: a lock not free within `wait` is said
+/// by name, never waited on for good.
+fn lock_removes(home: &Home, name: &str, wait: Duration) -> Result<std::fs::File, String> {
+    let lock = dir(home).map_err(|e| format!("run-state dir: {e}"))?.join(format!(".{name}.lock"));
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock)
+        .map_err(|e| format!("{}: {e}", lock.display()))?;
+    // Counted in looks, one each REMOVE_POLL, so the bound reads no clock: `wait` is how many looks it allows.
+    let looks = wait.as_millis().div_ceil(REMOVE_POLL.as_millis()).max(1);
+    for look in 1..=looks {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) if look < looks => std::thread::sleep(REMOVE_POLL),
+            Err(std::fs::TryLockError::WouldBlock) => break,
+            Err(std::fs::TryLockError::Error(e)) => return Err(format!("{}: {e}", lock.display())),
+        }
+    }
+    Err(format!("{} is still held after {}ms; the record is left", lock.display(), wait.as_millis()))
 }
 
 /// One entry in the run-state directory. The name comes from the FILE NAME, which is legible even
@@ -446,8 +499,54 @@ mod tests {
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].name, "orders");
 
-        remove(&home, "orders");
+        remove_if(&home, "orders", 4242);
         assert!(read(&home, "orders").record().is_none());
+        assert_eq!(list(&home).len(), 0, "the removers' lock is never listed as a record");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    fn held_by(pid: u32) -> Record {
+        Record {
+            name: "orders".into(),
+            pid,
+            started_at: 100,
+            status: Status::Ready,
+            endpoints: vec![],
+            value: serde_json::Value::Null,
+            shown: serde_json::Value::Null,
+        }
+    }
+
+    /// A remove takes only the claim it decided on: a record naming another pid is another holder's claim, and
+    /// removing it would take that holder down. Red with an unconditional remove.
+    #[test]
+    fn a_remove_takes_only_the_pid_it_names() {
+        let (home, root) = tmp_home("remove-if");
+        write(&home, &held_by(9)).unwrap();
+        assert!(matches!(remove_if(&home, "orders", 7), Held::Record(rec) if rec.pid == 9));
+        assert_eq!(read(&home, "orders").record().map(|r| r.pid), Some(9), "another pid's record stays");
+        assert!(matches!(remove_if(&home, "orders", 9), Held::Record(rec) if rec.pid == 9));
+        assert!(matches!(read(&home, "orders"), Held::Absent), "the named pid's record goes");
+        assert!(matches!(remove_if(&home, "orders", 9), Held::Absent));
+        std::fs::write(path(&home, "orders"), "{").unwrap();
+        assert!(matches!(remove_if(&home, "orders", 9), Held::Unreadable(_)));
+        assert!(path(&home, "orders").exists(), "an unreadable record stays");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// The read and the unlink are one step: a remove waits on another remover of the name, and its wait ends at its
+    /// bound with the record left, said. Red without the lock (the record goes at once).
+    #[test]
+    fn a_remove_waits_on_another_remover_and_its_bound_leaves_the_record() {
+        let (home, root) = tmp_home("remove-lock");
+        write(&home, &held_by(9)).unwrap();
+        let other = lock_removes(&home, "orders", REMOVE_WAIT).unwrap();
+        let held = remove_if_within(&home, "orders", 9, Duration::from_millis(20));
+        assert!(matches!(&held, Held::Unreadable(why) if why.contains("still held")), "{held:?}");
+        assert!(path(&home, "orders").exists(), "the record stays while another remover holds the name");
+        drop(other);
+        assert!(matches!(remove_if(&home, "orders", 9), Held::Record(_)));
+        assert!(matches!(read(&home, "orders"), Held::Absent));
         std::fs::remove_dir_all(&root).ok();
     }
 
