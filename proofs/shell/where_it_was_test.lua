@@ -36,8 +36,14 @@ prova.test("a conduct killed at its wall bound says each process's state and sta
   t:expect(r.stdout, "the error has the section"):contains("--- where it was, before the kill ---")
   t:expect(r.stdout, "each process has its state and wait channel"):matches("pid %d+ state %S+ wchan %S+: ")
   if on_macos() then
-    t:expect(r.stdout, "the hung prova's stack, from sample"):contains("Call graph:")
-    t:expect(r.stdout, "…with its innermost frames"):contains("Top of stack:")
+    -- The stack is sample's, held to the look's own 5s: on a loaded host it can pass it, and then
+    -- the stack says so while the state line above stays (the sweep that found it: 1 in 1377 rows).
+    if r.stdout:find("stack unread: the look passed its own 5s bound", 1, true) then
+      t:expect(r.stdout, "a stack past the bound costs only the stack"):matches("pid %d+ state [^?%s]%S* wchan ")
+    else
+      t:expect(r.stdout, "the hung prova's stack, from sample"):contains("Call graph:")
+      t:expect(r.stdout, "…with its innermost frames"):contains("Top of stack:")
+    end
   end
 end)
 
