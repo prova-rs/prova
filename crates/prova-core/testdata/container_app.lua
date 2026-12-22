@@ -93,7 +93,13 @@ prova.test("a containerized SUT, built from its own Dockerfile, serves the host 
 
   -- THE PROOF, half one: the host runner drives the SUT over HTTP, and the SUT answers with data it
   -- could only have obtained by resolving `postgres` on the topology network and querying it.
-  local res = http.get(e.app.url .. "/")
+  -- Readiness is the published port taking a connection, and Docker's port proxy takes one before socat listens in the
+  -- container, so the first request can be cut (red 12-21: "received unexpected message from connection"). The SUT is
+  -- ready when it answers: wait for that answer, bounded, then judge it.
+  local res = prova.retry(function()
+    local ok, r = pcall(http.get, e.app.url .. "/")
+    return ok and r.status == 200 and r
+  end, { timeout = "30s", message = "the containerized SUT never answered its first request" })
   t:expect(res.status):equals(200)
   t:expect(res.body):equals("0")
 

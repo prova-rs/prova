@@ -125,6 +125,10 @@ prova.test("a silent SUT fails loud, naming stderr and the child's state", {
   shell.run({ "chmod", "+x", p })
 
   local sess = stdio.spawn(t, { cmd = { p }, framing = "line", codec = "json" })
+  -- stderr is drained by its own task, so a 700ms read can time out before the SUT's line has been taken off the
+  -- pipe (red on a loaded sweep host, 12-21: "-- stderr: (silent) --"). Wait for the line first, the event the
+  -- claim below rests on, as the row above does; the read's bound is then what this row proves.
+  t:expect(function() return sess:stderr() end):eventually():contains("FATAL: no config")
   local ok, e = pcall(function() return sess:recv({ timeout = "700ms" }) end)
 
   t:expect(ok, "a SUT that never answers must fail, not hang"):is_false()
