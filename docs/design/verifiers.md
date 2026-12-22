@@ -389,7 +389,10 @@ They follow the tails in the error, under `--- where it was, before the kill ---
 otherwise leaves only "timed out", and a process killed is a process no longer there to read. The look is evidence,
 never a verdict: a stack that can't be read (`sample` is refused a process it may not examine, launchd among them; Linux keeps
 `/proc/<pid>/stack` to root) is said as unread with why, and the whole look is held to its own 5 s, past the bound
-that fired, so a conduct dies at most that much later.
+that fired, so a conduct dies at most that much later. A caller nesting a `shell.run` timeout inside its own bound
+leaves that 5 s of headroom between the two: the inner bound is shorter by the look as well as by the run.
+A part the look's bound passed is said as passed (`state unread: the look passed its own 5s bound`), never as an
+unknown state, and each `ps` it starts is killed with it, so a loaded host is left nothing running.
 
 <!-- claim: conduct-lease-survives-prova-death recorded=2026-08-13 -->
 **A conduct's right to run is a lease enforced by something that survives prova's worst death.** Cleanup code cannot be the mechanism — the deaths that matter (SIGKILL, OOM, a panic, CI's SIGTERM) run no destructors — so the lease is held outside the dying process: on unix a reaper sidecar (`prova reap`, the same static binary) holds the read end of a pipe whose write end lives and dies with prova, keeps the registered conduct process groups, and on pipe EOF — delivered by the kernel for every death, Ctrl-C through kill -9 — sweeps them and exits; on Windows the native spelling is a job object with KILL_ON_JOB_CLOSE (the windows lane's business — until it lands, Windows keeps today's direct-child behavior, stated, not silent). Ctrl-C gets stronger, never broken: the reaper sits in its own group so the terminal's SIGINT cannot kill the janitor before it sweeps.

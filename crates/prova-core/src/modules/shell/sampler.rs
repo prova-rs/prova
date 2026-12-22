@@ -178,7 +178,8 @@ where
     pids.extend(descendants(&rows, root).iter().map(|p| p.pid));
     let more = pids.len().saturating_sub(AT_KILL_MOST);
     pids.truncate(AT_KILL_MOST);
-    let states = within(bound.clone(), states(&pids)).await.unwrap_or_default();
+    // None: the bound passed before `ps` answered, said as such on each line, never as an unknown state.
+    let states = within(bound.clone(), states(&pids)).await;
     let stacks = futures::future::join_all(pids.iter().map(|&pid| {
         let read = stack_of(pid);
         let bound = bound.clone();
@@ -188,8 +189,7 @@ where
     let mut text = String::new();
     for (pid, stack) in pids.iter().zip(stacks) {
         let command = rows.iter().find(|p| p.pid == *pid).map_or("(not listed)", |p| p.command.as_str());
-        let (stat, wchan) = states.get(pid).map_or(("?", "?"), |(s, w)| (s.as_str(), w.as_str()));
-        text.push_str(&format!("pid {pid} state {stat} wchan {wchan}: {}\n", clip(command)));
+        text.push_str(&format!("pid {pid} {}: {}\n", state_of(states.as_ref(), *pid), clip(command)));
         for line in stack.lines() {
             text.push_str("  ");
             text.push_str(line);
@@ -200,6 +200,16 @@ where
         text.push_str(&format!("({more} more processes below, not read)\n"));
     }
     text
+}
+
+/// One process's state as the look says it: its `ps` state and wait channel, or why they are unread.
+/// `None`: the look's bound passed before `ps` answered, said as passed, never as an unknown state.
+fn state_of(states: Option<&HashMap<u32, (String, String)>>, pid: u32) -> String {
+    match states.map(|states| states.get(&pid)) {
+        None => format!("state unread: the look passed its own {AT_KILL_WITHIN:?} bound"),
+        Some(Some((stat, wchan))) => format!("state {stat} wchan {wchan}"),
+        Some(None) => "state unread: ps did not list it".into(),
+    }
 }
 
 /// `ps -o pid=,stat=,wchan=` read into each pid's state and wait channel.
@@ -216,7 +226,10 @@ pub(crate) fn parse_states(text: &str) -> HashMap<u32, (String, String)> {
 
 async fn states(pids: &[u32]) -> HashMap<u32, (String, String)> {
     let list = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-    match tokio::process::Command::new("/bin/ps").args(["-o", "pid=,stat=,wchan=", "-p", &list]).output().await {
+    // kill_on_drop: a `ps` still running when the look's bound passes is killed, never left on a loaded host.
+    let mut ps = tokio::process::Command::new("/bin/ps");
+    ps.args(["-o", "pid=,stat=,wchan=", "-p", &list]).kill_on_drop(true);
+    match ps.output().await {
         Ok(out) => parse_states(&String::from_utf8_lossy(&out.stdout)),
         Err(_) => HashMap::new(),
     }
@@ -306,7 +319,10 @@ fn last_line(bytes: &[u8]) -> String {
 /// The conduct's process listing, or nothing when `ps` cannot be read (sampling is evidence,
 /// never a reason to fail the conduct).
 pub(crate) async fn list() -> Vec<Proc> {
-    match tokio::process::Command::new("/bin/ps").args(["-A", "-o", "pid=,ppid=,etime=,command="]).output().await {
+    // kill_on_drop: a listing cut short by the look's bound takes its `ps` with it.
+    let mut ps = tokio::process::Command::new("/bin/ps");
+    ps.args(["-A", "-o", "pid=,ppid=,etime=,command="]).kill_on_drop(true);
+    match ps.output().await {
         Ok(out) if out.status.success() => parse_ps(&String::from_utf8_lossy(&out.stdout)),
         _ => Vec::new(),
     }
@@ -445,9 +461,19 @@ mod tests {
         let seen = look_before_kill(me, bound, slow).await;
         let first = seen.lines().next().unwrap_or_default();
         assert!(first.starts_with(&format!("pid {me} state ")), "the state line is kept: {seen}");
-        assert!(!first.contains("state ? "), "and read by ps: {seen}");
+        assert!(!first.contains("state unread"), "and read by ps: {seen}");
         assert!(seen.contains("stack unread: the look passed its own 5s bound"), "the stack says why: {seen}");
         assert!(!seen.contains("never"), "{seen}");
+    }
+
+    /// A state the look's bound passed before `ps` answered read `state ? wchan ?`,
+    /// as if `ps` had said so. It is said as passed, and a pid `ps` didn't list is said as that.
+    #[test]
+    fn a_state_unread_says_why() {
+        let read = HashMap::from([(7, ("S".to_string(), "-".to_string()))]);
+        assert_eq!(state_of(Some(&read), 7), "state S wchan -");
+        assert_eq!(state_of(Some(&read), 8), "state unread: ps did not list it");
+        assert_eq!(state_of(None, 7), "state unread: the look passed its own 5s bound");
     }
 
     #[test]
