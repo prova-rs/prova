@@ -33,7 +33,10 @@ end
 M.nextest = prova.fixture("nextest-junit", Scope.Run, function()
   local artifact = prova.root .. "/target/nextest/prova/junit.xml"
   fs.remove_all(artifact)
-  local cmd = { "cargo", "nextest", "run", "--workspace", "--profile", "prova" }
+  -- The `prova` profile ships in .prova/nextest.toml and reaches nextest as TOOL config, under the
+  -- workspace's own .config/nextest.toml (its test groups) and never colliding with it.
+  local cmd = { "cargo", "nextest", "run", "--workspace", "--profile", "prova",
+    "--tool-config-file", "prova:" .. prova.root .. "/.prova/nextest.toml" }
   -- Pushdown (verifiers.md#selection-pushdown-into-conducts): the run's `-k` keywords narrow
   -- the conduct to matching case names — one selection vocabulary across granularities, on the
   -- convention that the keyword appears in both the reader proof's name and the deputed case's.
