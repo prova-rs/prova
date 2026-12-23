@@ -174,3 +174,44 @@ end)
   t:expect(r.stderr, "what it does is said:\n" .. r.stderr):contains("describe-instances the-one-we-want")
   t:expect(r.stderr, "the options are not:\n" .. r.stderr):never():contains("a-long-profile-name")
 end)
+
+-- ── a wait the child names ───────────────────────────────────────────────────────────────────
+
+--- A sandbox whose one proof runs `script` through an UNBOUNDED shell.run (no timeout, no idle bound): the path a
+--- suite's plain `cargo test` takes.
+local function waits(t, script)
+  local dir = t:tempdir()
+  fs.mkdir(dir .. "/proofs")
+  fs.write(dir .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(dir .. "/proofs/wait_test.lua", ([[
+prova.test("a leg behind a lock", function(t)
+  shell.run({ "sh", "-c", %q }, { check = true })
+end)
+]]):format(script))
+  return run(dir, "--progress always")
+end
+
+prova.test("a command cargo holds on a file lock says the lock, while it waits", {
+  proves = "a cargo leg blocked on the package cache said only its start line, so a sweep watched by its output read \
+the wait as silence and cut it; cargo's own 'Blocking waiting for file lock on …' line is said on stderr, naming the lock",
+}, function(t)
+  local r = waits(t, "echo '    Blocking waiting for file lock on package cache' >&2; sleep 1")
+  t:expect(r.code, r.stdout .. r.stderr):equals(0)
+  t:expect(r.stderr, "the lock is named:\n" .. r.stderr)
+    :contains("waits: Blocking waiting for file lock on package cache")
+  t:expect(r.stdout, "never on the reporter's stream"):never():contains("Blocking waiting")
+end)
+
+prova.test("a lock the command meets after its start line is said when it is met", function(t)
+  local r = waits(t, "sleep 1; echo '    Blocking waiting for file lock on build directory' >&2; sleep 1")
+  t:expect(r.code, r.stdout .. r.stderr):equals(0)
+  local start = r.stderr:find("prova: running sh", 1, true)
+  local said = r.stderr:find("waits: Blocking waiting for file lock on build directory", 1, true)
+  t:expect(start ~= nil and said ~= nil and said > start, "said after its start line:\n" .. r.stderr):equals(true)
+end)
+
+prova.test("a fast command's lock wait stays under the threshold, unsaid", function(t)
+  local r = waits(t, "echo '    Blocking waiting for file lock on package cache' >&2")
+  t:expect(r.code, r.stdout .. r.stderr):equals(0)
+  t:expect(r.stderr, "a fast leg leaves no trace:\n" .. r.stderr):never():contains("Blocking waiting")
+end)
