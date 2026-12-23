@@ -82,7 +82,8 @@ fn the_shared_compile_server_and_all_it_forked_are_never_the_runs_and_a_client_i
     known.groups.insert(70, None);
     let named = |pid, parent, command: &str| Proc { command: command.into(), ..proc(pid, parent, 70) };
     // The server, born in the run's group; its compile for another build, and that compile's own child.
-    let (server, compile, deeper) = (named(71, 1070, "/opt/bin/sccache"), named(72, 1071, "rustc --crate-name tonic"), named(73, 1072, "cc"));
+    let (server, compile, deeper) =
+        (named(71, 1070, "/opt/bin/sccache"), named(72, 1071, "rustc --crate-name tonic"), named(73, 1072, "cc"));
     // The run's own client, which names the compiler after it, and a compiler it started.
     let (client, its_rustc) = (named(74, 1070, "sccache rustc --crate-name mine"), named(75, 1074, "rustc"));
     let procs = [proc(70, 1, 70), server, compile, deeper, client, its_rustc];
