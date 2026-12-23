@@ -138,6 +138,31 @@ pub struct ListNode {
     pub package: Option<String>,
     /// The leaf's `covers` addresses as declared, for a listing that shows what backs it.
     pub covers: Vec<String>,
+    /// What the leaf says its verdict reads: the field a standards rule counts undeclared leaves by.
+    pub declared: Declared,
+}
+
+/// What a leaf says its verdict reads (docs/plans/resume.md#phase-2, "Declared or live").
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Declared {
+    /// It, or a group around it, declares `inputs`: it may be keyed and carried.
+    Inputs,
+    /// It, or a group around it, says `inputs = { live = "<why>" }`: never carried. Holds the why.
+    Live(String),
+    /// Nothing on its path says what it reads: it always runs.
+    Undeclared,
+}
+
+impl Declared {
+    /// The listing's word for it: `declared`, `live` or `undeclared`.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Declared::Inputs => "declared",
+            Declared::Live(_) => "live",
+            Declared::Undeclared => "undeclared",
+        }
+    }
 }
 
 /// The shared tail of discovery: build the plan (validations included), honor selection and the
@@ -154,12 +179,14 @@ pub(super) fn list_plan(col: &Collector, config: &RunConfig) -> mlua::Result<Vec
             let backed = leaf.covers.iter().any(|c| crate::ledger::claims::unknown_scheme(c).is_none());
             let package = leaf.package.clone();
             let covers = leaf.covers.clone();
+            let declared = leaf.declaration();
             leaf.unit.leaf_paths().into_iter().map(move |p| ListNode {
                 path: p.to_string(),
                 promised,
                 backed,
                 package: package.clone(),
                 covers: covers.clone(),
+                declared: declared.clone(),
             })
         })
         .collect())
