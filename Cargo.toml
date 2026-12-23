@@ -8,7 +8,7 @@ description = "A programmable, language-agnostic black box acceptance-test runne
 documentation = "https://prova-rs.github.io"
 edition = "2021"
 homepage = "https://prova-rs.github.io"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/prova-rs/prova"
 version = "0.30.45"
 
