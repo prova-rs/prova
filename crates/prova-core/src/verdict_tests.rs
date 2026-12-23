@@ -17,6 +17,7 @@ fn green() -> Verdict {
         live: false,
         why_ran: None,
         writer: Some("product:horai".into()),
+        signature: None,
     }
 }
 
@@ -88,4 +89,23 @@ fn the_record_reads_back_by_value() {
     }
     let back: Verdict = serde_json::from_str(&text).unwrap();
     assert_eq!(back, v);
+}
+
+/// The signed bytes are the record without its signature: signing it, or signing it again, never
+/// moves them, and any other field does.
+#[test]
+fn the_signature_covers_the_record_minus_itself() {
+    let v = green();
+    let signed = Verdict { signature: Some("sig-1".into()), ..green() };
+    let resigned = Verdict { signature: Some("sig-2".into()), ..green() };
+    assert_eq!(v.signed_bytes(), signed.signed_bytes());
+    assert_eq!(signed.signed_bytes(), resigned.signed_bytes());
+    assert!(!String::from_utf8(signed.signed_bytes()).unwrap().contains("signature"));
+    assert_ne!(
+        v.signed_bytes(),
+        Verdict { outcome: Outcome::Failed, ..green() }.signed_bytes(),
+        "a red is other bytes"
+    );
+    let back: Verdict = serde_json::from_str(&serde_json::to_string(&signed).unwrap()).unwrap();
+    assert_eq!(back.signature.as_deref(), Some("sig-1"), "the signature travels with the record");
 }

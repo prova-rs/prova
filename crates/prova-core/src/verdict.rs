@@ -7,6 +7,10 @@
 //! when it executed although a green existed, why. The tree it was earned on is recorded, never
 //! keyed: a rebase that leaves the key alone still carries.
 //!
+//! The store attests the writer and signs the record as it appends ([`Verdict::signature`]); Prova
+//! verifies neither, trusting its authenticated channel to its own host's store, and only a landing
+//! checks the signature (D m/115471).
+//!
 //! [`carryable`] is the reader's rule, pure: only a green that executed, from a leaf that is not
 //! live, written by a principal the reader takes, under the key it asked for. Everything else is
 //! refused by name, so a red is never carried and nothing forged lands code.
@@ -113,6 +117,22 @@ pub struct Verdict {
     /// The principal that wrote it, as the store attested it, never as the writer claimed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub writer: Option<String>,
+    /// The store's signature over [`Verdict::signed_bytes`], made as it appends with its own product
+    /// principal. Prova never makes or checks it: the one check is where a carried verdict would land
+    /// code (a gate or a release), so a green appended to the log behind the store's back never lands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+}
+
+impl Verdict {
+    /// The bytes the store signs: the record encoded without its signature, its fields in their
+    /// declared order, so every encoder of this schema gives the same bytes.
+    #[must_use]
+    pub fn signed_bytes(&self) -> Vec<u8> {
+        let unsigned = Verdict { signature: None, ..self.clone() };
+        // A struct of strings, numbers and enums always encodes.
+        serde_json::to_vec(&unsigned).unwrap_or_default()
+    }
 }
 
 /// Why a verdict is not carried: each a reason of its own, said by name.
