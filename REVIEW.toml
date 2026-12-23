@@ -12,16 +12,16 @@ glob = "**"
 reviewers = ["L", "H"]
 
 # The architecture-class paths in prova (repo/review-architecture; the floor's lease* and holder* and every repository's
-# distributed plan): prova's own cross-process leases and lock holders decide who holds a package lock. L, the pair
-# that reviews prova's trains, approves each head that changes them, beside the steward.
+# distributed plan): prova's own cross-process leases and lock holders decide who holds a package lock. M, E's
+# partner on the map (as the archetype seats it), approves each head that changes them, beside the steward.
 [[paths]]
 glob = "docs/plans/INIT-DISTRIBUTED.md"
-required = ["L"]
+required = ["M"]
 
 [[paths]]
 glob = "**/lease*.rs"
-required = ["L"]
+required = ["M"]
 
 [[paths]]
 glob = "**/holder*.rs"
-required = ["L"]
+required = ["M"]
