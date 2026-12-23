@@ -61,7 +61,7 @@ jobs:
           tool: cargo-nextest
 
       # The unit-test leg, through prova: `prova run ut` conducts nextest once (fail-fast off in
-      # .config/nextest.toml, so one conduct reports EVERY failing binary — the same property the
+      # .prova/nextest.toml, so one conduct reports EVERY failing binary — the same property the
       # old `--no-fail-fast` bought), adopts all cases into the account as deputed rows, and the
       # claim-bound readers hold the alignment invariants. The Build step produced the binary;
       # the manifest's [runner] guarantees identity either way.

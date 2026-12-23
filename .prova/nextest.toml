@@ -1,0 +1,22 @@
+# The nextest profile the `prova run ut` gate conducts (proofs/ut/nextest.prova.lua, through the
+# shared `deputies` package): its junit artifact (target/nextest/prova/junit.xml) is what
+# `junit.verify` adopts into the account, per the conduct-once-read-many pattern
+# (docs/design/verifiers.md#conduct-once-read-many).
+#
+# It lives HERE, in the .prova/ nook beside the manifest, and reaches nextest as tool config
+# (`--tool-config-file prova:<this file>`): the workspace's own .config/nextest.toml keeps its test
+# groups and default-profile overrides, takes precedence over this file, and is never edited to
+# carry the gate's profile.
+#
+# fail-fast is OFF so one conduct adopts the COMPLETE picture: each conduct costs a workspace
+# compilation, so an agent burning down red cases must see every failure per run, not the first
+# one followed by cancelled (and therefore unattested) cases.
+[profile.prova]
+fail-fast = false
+# How long a finished test's inherited pipes may stay open before nextest calls it a leak.
+# leak timeout (project-standards): begin
+leak-timeout = "1s"
+# leak timeout (project-standards): end
+
+[profile.prova.junit]
+path = "junit.xml"
