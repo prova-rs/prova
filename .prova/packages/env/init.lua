@@ -1,11 +1,11 @@
--- Prova's own capability predicates, reached from `.prova.toml`'s `[capabilities]`.
+-- Prova's own capability predicates, reached from `.prova/prova.toml`'s `[capabilities]`.
 --
 -- This package is the dogfood half of docs/design/capabilities.md: the predicate that used to live
 -- in the `.prova/config.lua` companion (`runtime.capability("prova_selftest", ...)`) lives here
 -- instead, as an ordinary exported function. Two things follow, and the second is the whole point of
 -- the move:
 --
---   1. `.prova.toml` names it, so the vocabulary is readable in the one file a reader consults.
+--   1. `.prova/prova.toml` names it, so the vocabulary is readable in the one file a reader consults.
 --   2. A PROOF can call it directly — `require("env").capabilities.selftest()` — which a function
 --      inside a file the runtime loaded for itself could never offer.
 --
