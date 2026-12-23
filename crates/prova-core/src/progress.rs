@@ -107,6 +107,12 @@ impl Activity {
         self.progress.moved(self.kind, &self.subject, bytes, working);
     }
 
+    /// Report that the activity waits on something its process named (cargo's "Blocking waiting for file lock on …"):
+    /// a renderer says it once it is worth a line, so a stall reads as a wait on a named thing and not as silence.
+    pub fn waits(&self, on: &str) {
+        self.progress.waits(self.kind, &self.subject, on);
+    }
+
     /// How long this activity has been running — for a caller that wants to threshold on its own.
     pub fn elapsed(&self) -> Duration {
         self.started.elapsed()
@@ -138,6 +144,10 @@ pub trait Progress: Send + Sync {
     /// The running activity moved: `bytes` of output since its last report, and whether its process did `working`
     /// (CPU advanced). Only a conduct that watches its child reports it; a renderer never says movement it wasn't told.
     fn moved(&self, _kind: Kind, _subject: &str, _bytes: u64, _working: bool) {}
+
+    /// The running activity waits on what its process named (`on`, the process's own line). Said once per distinct
+    /// wait, and only for an activity past the threshold.
+    fn waits(&self, _kind: Kind, _subject: &str, _on: &str) {}
 
     /// The region ended, having taken `elapsed`.
     fn finish(&self, kind: Kind, subject: &str, elapsed: Duration, note: Option<&str>);
