@@ -1,0 +1,186 @@
+//! One verdict, as the swarm's verdict store keeps it (docs/plans/resume.md, "The verdict store"),
+//! and the one rule a reader applies before carrying it.
+//!
+//! A verdict says what a leaf answered under one key ([`crate::reuse::key::Key`]): where it was
+//! earned (the repo, the stage, the host, the job), whether it executed or was carried and from
+//! which job, its outcome, when it started and how long it took, whether the leaf is live, and,
+//! when it executed although a green existed, why. The tree it was earned on is recorded, never
+//! keyed: a rebase that leaves the key alone still carries.
+//!
+//! [`carryable`] is the reader's rule, pure: only a green that executed, from a leaf that is not
+//! live, written by a principal the reader takes, under the key it asked for. Everything else is
+//! refused by name, so a red is never carried and nothing forged lands code.
+
+use serde::{Deserialize, Serialize};
+
+/// The record's schema. A reader refuses a higher one by name.
+pub const SCHEMA: u32 = 1;
+
+/// Where in the swarm's flow a verdict was earned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum Stage {
+    /// A run on a person's or an agent's own checkout.
+    Local,
+    /// A review's sweep.
+    Sweep,
+    /// A train's gate.
+    Gate,
+    /// A release's verify.
+    Release,
+}
+
+/// Whether the leaf executed, or its verdict was carried from an earlier one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "how", rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum Earned {
+    /// It ran here.
+    Executed,
+    /// It was carried: "reused from <job>@<host>".
+    Carried {
+        /// The job that executed it.
+        job: String,
+        /// The host that job ran on.
+        host: String,
+    },
+}
+
+/// What the leaf answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum Outcome {
+    /// Green.
+    Passed,
+    /// Red.
+    Failed,
+    /// It did not run to an answer (a skip, a timeout before it began).
+    Skipped,
+}
+
+/// Why a leaf executed although a green existed for its key: the count of reruns says each apart.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "why", rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum WhyRan {
+    /// The store didn't answer within its bound, so whether a green existed is unknown: the leaf
+    /// ran and its verdict was written locally.
+    NoStoreAnswer,
+    /// The run did not ask to carry (no `--reuse`).
+    NotAsked,
+    /// The green came from a writer this reader does not take (another host, under the cross-host
+    /// switch off, or a principal not in its list).
+    NotTaken {
+        /// The refusal, as [`Refusal::say`] gives it.
+        refusal: String,
+    },
+}
+
+/// One verdict.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Verdict {
+    /// [`SCHEMA`].
+    pub schema: u32,
+    /// The leaf's file-qualified path.
+    pub leaf: String,
+    /// Its verdict key.
+    pub key: String,
+    /// The repository, by name.
+    pub repo: String,
+    /// Where it was earned.
+    pub stage: Stage,
+    /// The job that wrote it (a run id, a sweep's or gate's job).
+    pub job: String,
+    /// The host it was earned on.
+    pub host: String,
+    /// The tree it was earned on: recorded, never keyed.
+    pub tree: String,
+    /// Executed here, or carried, from which job.
+    pub earned: Earned,
+    /// What it answered.
+    pub outcome: Outcome,
+    /// When it started, RFC 3339.
+    pub started: String,
+    /// How long it took, in milliseconds.
+    pub duration_ms: u64,
+    /// Whether the leaf is live (`inputs = { live = … }`): a live verdict is recorded, never carried.
+    pub live: bool,
+    /// Why it executed although a green existed, when one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why_ran: Option<WhyRan>,
+    /// The principal that wrote it, as the store attested it, never as the writer claimed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer: Option<String>,
+}
+
+/// Why a verdict is not carried: each a reason of its own, said by name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Refusal {
+    /// A schema newer than this reader's.
+    Schema(u32),
+    /// Asked for one key, the record is another's (a collision, a hand edit).
+    OtherKey,
+    /// A red, or a skip: only a green is ever carried.
+    NotGreen(Outcome),
+    /// The leaf is live.
+    Live,
+    /// Itself carried: a carry is taken only from the verdict that executed.
+    Carried,
+    /// No writer was attested.
+    Unattested,
+    /// The writer is not one this reader takes.
+    NotTaken(String),
+}
+
+impl Refusal {
+    /// The refusal, as a run says it.
+    #[must_use]
+    pub fn say(&self) -> String {
+        match self {
+            Refusal::Schema(n) => format!("its schema {n} is newer than this prova's {SCHEMA}: update prova"),
+            Refusal::OtherKey => "it is filed under another key".to_string(),
+            Refusal::NotGreen(o) => format!("it is {o:?}, and only a green is carried"),
+            Refusal::Live => "its leaf is live, and a live verdict is never carried".to_string(),
+            Refusal::Carried => "it was itself carried: only the verdict that executed is".to_string(),
+            Refusal::Unattested => "no writer was attested for it".to_string(),
+            Refusal::NotTaken(w) => format!("its writer {w} is not one this run takes"),
+        }
+    }
+}
+
+/// May `v`, read for `key`, be carried by a reader that takes the writers `takes` admits?
+pub fn carryable(v: &Verdict, key: &str, takes: &dyn Fn(&str) -> bool) -> Result<(), Refusal> {
+    if v.schema > SCHEMA {
+        return Err(Refusal::Schema(v.schema));
+    }
+    if v.key != key {
+        return Err(Refusal::OtherKey);
+    }
+    if v.outcome != Outcome::Passed {
+        return Err(Refusal::NotGreen(v.outcome));
+    }
+    if v.live {
+        return Err(Refusal::Live);
+    }
+    if v.earned != Earned::Executed {
+        return Err(Refusal::Carried);
+    }
+    let Some(writer) = v.writer.as_deref() else { return Err(Refusal::Unattested) };
+    if !takes(writer) {
+        return Err(Refusal::NotTaken(writer.to_string()));
+    }
+    Ok(())
+}
+
+/// What a carried verdict says of its source.
+#[must_use]
+pub fn reused_from(v: &Verdict) -> String {
+    format!("reused from {}@{}", v.job, v.host)
+}
+
+#[cfg(test)]
+#[path = "verdict_tests.rs"]
+mod tests;
