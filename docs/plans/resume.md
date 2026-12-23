@@ -129,6 +129,14 @@ any prior green whose key matches is reused, even though the tree around it chan
   killed past it. A tool that fails to start, exits non-zero or doesn't answer keys nothing: its
   leaves execute, and the run says `--reuse: tool "<cmd>" <why>: its leaves execute, never
   carried` once per reason. Never an empty answer keyed as if it were a version.
+- **Declared or live** (2026-12-23). A leaf declares `inputs`, or says its verdict reads what no
+  glob can name, with why: `inputs = { live = "it boots the daemon" }` (a live system, the clock,
+  the network). A bare `inputs = "live"` is refused: live says why. A live leaf is never keyed or
+  carried, and a live group makes every leaf in it live, whatever globs it or they declare; a
+  leaf's own why wins over its group's. The listing (`prova --list --format json`) says each
+  leaf's declaration as `inputs`: `declared`, `live` (with `live`, its why) or
+  `undeclared`, so a standards rule can ratchet the undeclared leaves of a suite down to none.
+  Proven by `proofs/resume/declared.prova.lua`.
 - **`cargo:dep-info`** (2026-12-01; ergon:E/prova-inputs-from-dep-info, `crate::cargo_deps`). A
   reserved `inputs` entry for a leaf that runs cargo. Its pass is filed with what its OWN run read,
   as cargo recorded it right after the run: every path in every dep-info `.d` file under the build
