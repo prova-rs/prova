@@ -26,7 +26,7 @@ and process group. Cases whose copies both passed and failed are FLAKY and go to
   --node ID           keep exactly the case `<binary-id> <name>` (repeatable)
   -E FILTERSET        a nextest filterset, handed to `cargo nextest list`
   --copies N          copies of each case (default 8)
-  --par P             copies running at once (default: available parallelism)
+  --par P             copies running at once (default: available parallelism, or the slot's share in ANEMNEZ_SLOT_JOBS)
   --burners M         CPU burners (`yes > /dev/null`) beside the copies (default 0)
   --timeout S         seconds before a copy is killed and counted failed (default 240)
   --include-excluded  also run cases the nextest profile's default-filter excludes
@@ -54,7 +54,10 @@ struct Args {
 fn parse(argv: Vec<String>) -> Result<Args, ExitCode> {
     let mut a = Args {
         copies: 8,
-        par: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
+        par: crate::slot_jobs::width(
+            std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
+            crate::slot_jobs::parse(std::env::var(crate::slot_jobs::SLOT_JOBS_ENV).ok().as_deref()),
+        ),
         timeout_secs: 240,
         ..Args::default()
     };

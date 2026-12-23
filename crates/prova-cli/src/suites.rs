@@ -849,7 +849,11 @@ pub(crate) fn resolve_from_manifest(
     let packages_resolved = resolve_manifest_packages(&resolved, home, layout, force_update, offline)?;
     let capabilities = resolve_capabilities(config_override, &resolved, home, &packages_resolved, clock)?;
     check_must_run(profile.as_deref(), &resolved, &capabilities)?;
-    let jobs = cli_jobs.or(resolved.jobs).unwrap_or(1);
+    let slot = crate::slot_jobs::parse(std::env::var(crate::slot_jobs::SLOT_JOBS_ENV).ok().as_deref());
+    let (jobs, said) = crate::slot_jobs::resolve(cli_jobs, resolved.jobs, slot);
+    if let Some(line) = said {
+        prova_core::errln!("{line}");
+    }
     let (format, color, progress, github) = parse_output_modes(cli_format, &resolved)?;
 
     Ok(ManifestRun {

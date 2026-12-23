@@ -56,6 +56,7 @@ mod relay;
 mod report;
 mod runstate;
 mod seen;
+mod slot_jobs;
 mod spec_sources;
 mod tree;
 mod var;

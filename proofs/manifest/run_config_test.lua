@@ -153,3 +153,22 @@ prova.test("a selection that matches nothing is exit 2 — and --allow-empty is 
   t:expect(allowed.code, "selecting nothing on purpose is fine"):equals(0)
   t:expect(allowed.stdout, "still says what was deselected"):contains("deselected")
 end)
+
+-- ── a machine slot's share of the cores bounds the run's workers ─────────────────────────────
+
+prova.test("inside a machine slot, a run's workers keep to the slot's share",
+  { proves = "a host that hands out build slots sets ANEMNEZ_SLOT_JOBS on each child; a profile's jobs wider than that share is narrowed to it and said, an explicit --jobs is kept and said as wider, and with no slot the declared jobs stand" }, function(t)
+  local dir = t:use(package_with)('[run]\nproofs = ["proofs"]\njobs = 8\n')
+
+  local slotted = run(dir, nil, { ANEMNEZ_SLOT_JOBS = "2" })
+  t:expect(slotted.code):equals(0)
+  t:expect(slotted.stdout, "narrowed to the slot, and said"):contains("jobs 8 → 2, its slot's share")
+
+  local asked = run(dir, "--jobs 12", { ANEMNEZ_SLOT_JOBS = "2" })
+  t:expect(asked.code):equals(0)
+  t:expect(asked.stdout, "an explicit --jobs is kept, and said"):contains("--jobs 12 is wider than its slot's share of 2")
+
+  local free = run(dir, nil, { ANEMNEZ_SLOT_JOBS = "" })
+  t:expect(free.code):equals(0)
+  t:expect(free.stdout, "no slot, nothing to say"):never():contains("its slot's share")
+end)
