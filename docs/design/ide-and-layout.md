@@ -119,7 +119,12 @@ as `PROVA_VAR_DIR`: it is a host's fact, never a project's. Four rules, proven i
    doesn't answer (an unmounted volume, or a TCC prompt stalling every open) ends the run as host infra (exit 2),
    naming the variable, the path and the fix. It never falls back to `/var/folders` silently.
 3. **The run's dir is the run's own.** It is removed when the run ends. A killed run's dir is reaped by the next run
-   on that root, by its pid being gone.
+   on that root, by its pid being gone. The reap is never inside the probe's deadline: the probe only claims a dead
+   run's dir, by renaming it to `prova-<its own pid hex>.reap-<n>`, and the claimed dirs are removed off the run's
+   thread after the probe has answered. A run's end waits on that removal for at most 2 s, and what is left is the
+   next run's, since its claimer's pid is gone by then. A claim is its claimer's while it lives, so two runs never
+   remove the same dir (the Studio, 2026-12-23: one dead run's 29,142 files took the probe's 10 s on 13 gates at
+   load 40).
 4. **Location only.** Durability rows still flush for real there, so their timings are that volume's. A cost model
    takes its numbers from the live measurement, never from gate rows.
 
