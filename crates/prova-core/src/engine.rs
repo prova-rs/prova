@@ -338,6 +338,10 @@ pub struct RunConfig {
     /// Input-keyed reuse (docs/plans/resume.md#phase-2): where passes are filed by input key and
     /// whether this run may carry them (`--reuse`). `None`: no store, so no keys are computed.
     pub input_reuse: Option<crate::reuse::InputReuse>,
+    /// `--touched <path>` (docs/plans/resume.md, "Touched"): run only the leaves the change's paths
+    /// reach by what they declare they read, and every leaf that declares nothing or is live.
+    /// Package-root-relative unless absolute. `None`: no narrowing.
+    pub touched: Option<Vec<std::path::PathBuf>>,
     /// The conduct cache (docs/plans/module-proofs.md#3-cache-the-conduct-never-the-proof): where
     /// adapters file a module's all-green account, whether this run is served from it (`--uncached`
     /// is not), and why it may not file. `None` without a package home: nothing is served or filed.
@@ -483,6 +487,7 @@ impl Default for RunConfig {
             planted: false,
             reuse: BTreeMap::new(),
             input_reuse: None,
+            touched: None,
             conduct_cache: None,
             build_modules: BuildModules::default(),
             module_dirs: std::collections::BTreeMap::new(),
@@ -631,6 +636,12 @@ impl RunConfig {
     /// File passes of input-declaring leaves in `store`, and — `carry` — reuse matching ones (`--reuse`).
     pub fn with_input_reuse(mut self, input_reuse: Option<crate::reuse::InputReuse>) -> Self {
         self.input_reuse = input_reuse;
+        self
+    }
+
+    /// Run only what `paths` reach (`--touched`); `None` narrows nothing.
+    pub fn with_touched(mut self, paths: Option<Vec<std::path::PathBuf>>) -> Self {
+        self.touched = paths;
         self
     }
 
@@ -1124,8 +1135,9 @@ fn execute_collected(
         let (plan, mut deselected, mut dropped) = apply_selection(plan, &config.selection);
         let (plan, falsify_deselected, falsify_dropped) = apply_falsify_filter(plan, config.falsify_narrows());
         let (plan, spec_deselected, spec_dropped) = apply_specs_filter(plan, config.promises_only, config.proofs_only);
-        deselected += switch_deselected + falsify_deselected + spec_deselected;
-        dropped.extend(switch_dropped.into_iter().chain(falsify_dropped).chain(spec_dropped));
+        let (plan, touched_deselected, touched_dropped, touched) = apply_touched_filter(plan, config, &col.file_paths);
+        deselected += switch_deselected + falsify_deselected + spec_deselected + touched_deselected;
+        dropped.extend(switch_dropped.into_iter().chain(falsify_dropped).chain(spec_dropped).chain(touched_dropped));
         let dropped = qualify_all(dropped, &col.file_paths);
         let claims_held_back = claims_of(&whole, &dropped);
         // Last, over exactly what would otherwise execute: a reused leaf is one this run was going
@@ -1182,14 +1194,14 @@ fn execute_collected(
             plan,
             deselected,
             dropped,
-            (reused, reused_inputs, input_keys),
+            (reused, reused_inputs, input_keys, touched),
             (switched_off, switched_off_paths),
             pulled_in,
             state,
         )
     };
     let (switched_off, switched_off_paths) = switched_off;
-    let (reused, reused_inputs, input_keys) = reused;
+    let (reused, reused_inputs, input_keys, touched) = reused;
 
     seed_attached(lua, col, &state, config)?;
 
@@ -1203,6 +1215,7 @@ fn execute_collected(
         reused_paths: reused,
         reused_inputs,
         input_keys,
+        touched,
         switched_off,
         switched_off_paths,
         reminders_declared: col.borrow().reminders.len(),

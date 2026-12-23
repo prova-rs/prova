@@ -519,7 +519,24 @@ pub(super) fn settle(
         .collect();
     let run_id = plan.map(|p| p.header.run_id.clone()).unwrap_or_else(|| reporter.flakes.run_id.clone());
     file_input_passes(cli, config, summary, &executed, (&run_id, &reporter.flakes));
+    say_touched(summary);
     Settled { run_id, tree, executed, reused_from, reused_inputs, deputed_elsewhere }
+}
+
+/// Under `--touched`, say in one line what the change's paths made of the run: how many tests met
+/// them, how many ran regardless, and how many it left (each named in the record's deselected), or
+/// why every test ran. A narrow green is never read as a whole one.
+fn say_touched(summary: &prova_core::Summary) {
+    let Some(t) = summary.touched.as_ref() else { return };
+    match &t.whole {
+        Some(why) => prova_core::errln!("prova: --touched: {why}: every selected test runs"),
+        None => prova_core::errln!(
+            "prova: --touched: {} met the paths, {} ran regardless (undeclared, live or cargo:dep-info), {} left (named among the record's deselected)",
+            t.met,
+            t.regardless,
+            t.left
+        ),
+    }
 }
 
 /// File this run's EXECUTED passes of input-declaring leaves (docs/plans/resume.md#phase-2), and

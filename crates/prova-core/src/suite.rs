@@ -325,6 +325,7 @@ fn run_sequential(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunCon
                 summary.reused_paths.extend(s.reused_paths);
                 summary.reused_inputs.extend(s.reused_inputs);
                 summary.input_keys.extend(s.input_keys);
+                crate::model::TouchedAccount::absorb(&mut summary.touched, s.touched);
                 if summary.dep_info_elsewhere.is_none() {
                     summary.dep_info_elsewhere = s.dep_info_elsewhere;
                 }
@@ -378,6 +379,7 @@ fn run_pooled(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunConfig)
                             reused_paths: s.reused_paths,
                             reused_inputs: s.reused_inputs,
                             input_keys: s.input_keys,
+                            touched: s.touched,
                             switched_off: s.switched_off,
                             reminders_declared: s.reminders_declared,
                             dep_info_elsewhere: s.dep_info_elsewhere,
@@ -427,6 +429,7 @@ fn run_pooled(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunConfig)
         summary.reused_paths.extend(facts.reused_paths);
         summary.reused_inputs.extend(facts.reused_inputs);
         summary.input_keys.extend(facts.input_keys);
+        crate::model::TouchedAccount::absorb(&mut summary.touched, facts.touched);
         if summary.dep_info_elsewhere.is_none() {
             summary.dep_info_elsewhere = facts.dep_info_elsewhere;
         }
@@ -462,6 +465,7 @@ struct PlanFacts {
     /// Which of those input-keyed reuse carried (path → origin run), and every computed input key.
     reused_inputs: std::collections::BTreeMap<String, String>,
     input_keys: std::collections::BTreeMap<String, String>,
+    touched: Option<crate::model::TouchedAccount>,
     switched_off: std::collections::BTreeMap<String, usize>,
     reminders_declared: usize,
     dep_info_elsewhere: Option<String>,

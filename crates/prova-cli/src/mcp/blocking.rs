@@ -74,7 +74,8 @@ pub(super) fn run_blocking(env: &McpEnv, req: RunRequest) -> Result<(serde_json:
             // CLI's `-s` performs (docs/design/manifest.md#switches-not-env-capabilities).
             .with_switches(call.switches.iter().cloned().chain(req.selection.switches.clone().unwrap_or_default()))
             .with_due(req.due.unwrap_or(false))
-            .with_requires(requires);
+            .with_requires(requires)
+            .with_touched(req.touched.as_ref().map(|t| t.iter().map(std::path::PathBuf::from).collect()));
     config.selection = selection;
 
     let mut reporter = FailureCollector::default();
@@ -107,6 +108,9 @@ pub(super) fn run_blocking(env: &McpEnv, req: RunRequest) -> Result<(serde_json:
         "duration_ms": summary.duration.as_millis() as u64,
         "failures": failures,
     });
+    if let Some(t) = summary.touched.as_ref() {
+        result["touched"] = json!({ "met": t.met, "regardless": t.regardless, "left": t.left, "whole": t.whole });
+    }
     // The seen account, as the CLI keeps it: a note, never a verdict, so it marks nothing an error.
     let falsify = req.selection.falsify.unwrap_or(false);
     let seen =
