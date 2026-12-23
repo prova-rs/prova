@@ -26,7 +26,7 @@ fn prova_acceptance_tests_itself() {
     // throwaway XDG home, so `cargo test` never writes to the developer's real `~/.cache/prova`.
     // Safe to isolate because nothing in the selftest's package environment declares a git plugin:
     // selftest/prova.toml is the hermeticity barrier that keeps explicit-path package discovery
-    // from walking up to the repo root's .prova.toml (whose pinned git plugins would otherwise be
+    // from walking up to the repo root's .prova/prova.toml (whose pinned git plugins would otherwise be
     // fetched over the network — flaky offline, and outright broken on Windows runners).
     let sandbox = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("selftest-xdg");
     // No `PROVA_BIN` here: the suites read `prova.bin`, which the runtime derives from the running

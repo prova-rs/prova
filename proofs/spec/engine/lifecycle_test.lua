@@ -110,7 +110,7 @@ prova.test("prova declares claims over its own design docs and owes against them
   proves = "the exemplar argument, held as a regression guard. Deleting prova's own [specs] section would silently retire every anchor in its design docs, and the first sign would be a ledger that had quietly gone empty",
 }, function(t)
   -- prova.root is this repository: the subject here is prova's own manifest, deliberately.
-  local manifest = fs.read(prova.root .. "/.prova.toml")
+  local manifest = fs.read(prova.root .. "/.prova/prova.toml")
   t:expect(manifest, "the opt-in is declared"):contains("[[specs.source]]")
   t:expect(manifest):contains("docs/design")
 
