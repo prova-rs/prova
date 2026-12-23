@@ -8,7 +8,7 @@ prova.test("core matchers behave", function(t)
   t:expect("x"):never():equals("y")
 end)
 
--- The marker capability: this test RUNS only because `.prova.toml`'s `[capabilities]` resolved
+-- The marker capability: this test RUNS only because `.prova/prova.toml`'s `[capabilities]` resolved
 -- `prova_selftest` through the `env` package's predicate. A vocabulary that stopped resolving turns
 -- this into a skip, which is visible — rather than into nothing, which is not.
 prova.test("gated on the declared marker capability", { requires = { "prova_selftest" } }, function(t)
