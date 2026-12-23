@@ -60,7 +60,11 @@ impl Ending {
 
     fn gone(&self, found: &[Survivor]) -> Vec<Survivor> {
         let still: BTreeSet<u64> = found.iter().map(|s| s.id).collect();
-        self.order.iter().filter(|id| !still.contains(id)).filter_map(|id| Some(self.asked.get(id)?.0.clone())).collect()
+        self.order
+            .iter()
+            .filter(|id| !still.contains(id))
+            .filter_map(|id| Some(self.asked.get(id)?.0.clone()))
+            .collect()
     }
 
     /// Decide from `found`, the line as the host read it now.

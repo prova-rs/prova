@@ -126,7 +126,14 @@ mod imp {
         let mut mib = [libc::CTL_KERN, libc::KERN_BOOTTIME];
         // SAFETY: `mib` is two ints and `tv` is `size` writable bytes of a plain C struct.
         let rc = unsafe {
-            libc::sysctl(mib.as_mut_ptr(), 2, std::ptr::from_mut(&mut tv).cast::<c_void>(), &raw mut size, std::ptr::null_mut(), 0)
+            libc::sysctl(
+                mib.as_mut_ptr(),
+                2,
+                std::ptr::from_mut(&mut tv).cast::<c_void>(),
+                &raw mut size,
+                std::ptr::null_mut(),
+                0,
+            )
         };
         (rc == 0 && size == std::mem::size_of::<libc::timeval>()).then(|| u64::try_from(tv.tv_sec).ok()).flatten()
     }
