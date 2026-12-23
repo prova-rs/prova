@@ -657,6 +657,9 @@ pub(super) async fn run_supervised(
                     mute_until = None;
                     moved_bytes += n as u64;
                     stderr.extend_from_slice(&buf_e[..n]);
+                    if let Some(on) = activity.and_then(|_| named_wait(&stderr, n)) {
+                        activity.into_iter().for_each(|a| a.waits(&on));
+                    }
                 }
             },
             // Recreated each iteration, so every chunk read above re-arms the clock. Silence on
@@ -715,6 +718,18 @@ pub(super) async fn run_supervised(
             }
         }
     }
+}
+
+/// What a process says when it waits on another's lock: cargo's own line, printed whatever its stderr is.
+const WAIT_MARKERS: &[&str] = &["Blocking waiting for file lock"];
+
+/// The wait the stream's newest `n` bytes name, as its line, or none: the last line holding a [`WAIT_MARKERS`]
+/// marker, read from those bytes and the line they finish (a read can split a line). Pure.
+fn named_wait(stream: &[u8], n: usize) -> Option<String> {
+    let new_from = stream.len().saturating_sub(n);
+    let line_from = stream[..new_from].iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+    let text = String::from_utf8_lossy(&stream[line_from..]);
+    text.lines().rfind(|l| WAIT_MARKERS.iter().any(|m| l.contains(m))).map(|l| l.trim().to_string())
 }
 
 /// A bound fired: read where the conduct's tree was ([`sampler::at_kill`]), then kill it as a group.
@@ -802,47 +817,21 @@ async fn run_command(cmd: &CommandSpec, o: &RunOpts, progress: &Arc<dyn Progress
     // group (docs/design/verifiers.md#conduct-process-group-reaping). kill_on_drop stays as the
     // last-resort child-only kill for an externally-cancelled future.
     command.kill_on_drop(true);
-    let output = if o.idle_timeout.is_some() || o.timeout.is_some() || o.first_byte.is_some() || o.sample.is_some() {
-        let supervised = run_supervised(
-            command,
-            o.stdin.clone(),
-            o.idle_timeout,
-            o.timeout,
-            o.first_byte,
-            o.sample.clone(),
-            Some(&activity),
-        )
-        .await
-        .map_err(|e| spawn_failed(cmd, &e, o.cwd.as_deref()))?;
-        finished(supervised, cmd, o)?
-    } else {
-        // Unbounded: the buffered wait, isolated and leased like every conduct, so prova's own
-        // death still sweeps the group even though no bound will ever fire here.
-        isolate_group(&mut command);
-        let run = async {
-            if let Some(input) = &o.stdin {
-                use tokio::io::AsyncWriteExt;
-                command
-                    .stdin(std::process::Stdio::piped())
-                    .stdout(std::process::Stdio::piped())
-                    .stderr(std::process::Stdio::piped());
-                let mut child = command.spawn()?;
-                let _lease = crate::lease::Lease::register(&command, child.id());
-                if let Some(mut si) = child.stdin.take() {
-                    si.write_all(input.as_bytes()).await?;
-                    si.shutdown().await?; // close so the child sees EOF
-                }
-                child.wait_with_output().await
-            } else {
-                command.stdin(std::process::Stdio::null());
-                command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
-                let child = command.spawn()?;
-                let _lease = crate::lease::Lease::register(&command, child.id());
-                child.wait_with_output().await
-            }
-        };
-        run.await.map_err(|e| spawn_failed(cmd, &e, o.cwd.as_deref()))?
-    };
+    // Every run, bounded or not, is read by the supervisor: an unbounded one has no bound to fire, but its movement and
+    // the waits it names still reach its activity, so a plain `cargo test` leg says "still running" and the lock it
+    // waits on like any other.
+    let supervised = run_supervised(
+        command,
+        o.stdin.clone(),
+        o.idle_timeout,
+        o.timeout,
+        o.first_byte,
+        o.sample.clone(),
+        Some(&activity),
+    )
+    .await
+    .map_err(|e| spawn_failed(cmd, &e, o.cwd.as_deref()))?;
+    let output = finished(supervised, cmd, o)?;
 
     let mut stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -1477,5 +1466,30 @@ mod double_spawn_tests {
         assert_eq!(set("cargo +nightly nextest r").as_deref(), Some("0"));
         assert_eq!(set("cargo build --workspace"), None);
         assert_eq!(set("cargo nextest list"), None);
+    }
+}
+
+#[cfg(test)]
+mod named_wait_tests {
+    use super::named_wait;
+
+    const LOCK: &str = "    Blocking waiting for file lock on package cache";
+
+    /// The wait is read from the bytes just read and the line they finish: a lock line already said is not
+    /// read again from older output, and a line split across two reads is read whole once its end arrives.
+    #[test]
+    fn a_wait_is_the_newest_marked_line_among_the_bytes_just_read() {
+        let first = format!("   Compiling a v0.1.0\n{LOCK}\n");
+        assert_eq!(named_wait(first.as_bytes(), first.len()).as_deref(), Some(LOCK.trim()));
+        let more = format!("{first}   Compiling b v0.1.0\n");
+        assert_eq!(named_wait(more.as_bytes(), more.len() - first.len()), None, "an old wait is not read again");
+        let (head, tail) = LOCK.split_at(12);
+        let split = format!("{head}{tail}\n");
+        assert_eq!(
+            named_wait(split.as_bytes(), tail.len() + 1).as_deref(),
+            Some(LOCK.trim()),
+            "a line split across reads"
+        );
+        assert_eq!(named_wait(b"warning: unused\n", 16), None, "an unmarked line is no wait");
     }
 }
