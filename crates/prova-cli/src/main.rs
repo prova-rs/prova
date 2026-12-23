@@ -43,6 +43,7 @@ mod learn;
 mod llms;
 mod manifest;
 mod mcp;
+mod package_digest;
 mod packages;
 mod pinned;
 mod placement;

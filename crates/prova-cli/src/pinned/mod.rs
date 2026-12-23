@@ -6,7 +6,7 @@
 //! place is next and what an answer means.
 
 mod kept;
-mod kernel;
+pub(crate) mod kernel;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -104,7 +104,7 @@ fn pins(root: &Path, rel: &str) -> Result<Vec<Pin>, Unread> {
     Ok(out)
 }
 
-fn is_sha256(s: &str) -> bool {
+pub(crate) fn is_sha256(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -293,8 +293,18 @@ fn run(command: &[String], pin: &Pin, root: &Path, within: Duration) -> Result<V
 /// What `command` answers within `within`, `pin`'s words in its arguments. No shell reads them.
 fn ask(command: &[String], pin: &Pin, root: &Path, within: Duration) -> Result<Vec<u8>, Failed> {
     let (page, version) = pin.version.clone().unwrap_or_default();
-    let fill =
-        |arg: &String| arg.replace("{sha256}", &pin.sha256).replace("{page}", &page).replace("{version}", &version);
+    ask_filled(command, &[("{sha256}", &pin.sha256), ("{page}", &page), ("{version}", &version)], root, within)
+}
+
+/// What `command` answers within `within`, each word of `fills` replaced in its arguments: the one way a store is
+/// asked for bytes by what names them, a pinned page's or a package's. No shell reads them.
+pub(crate) fn ask_filled(
+    command: &[String],
+    fills: &[(&str, &str)],
+    root: &Path,
+    within: Duration,
+) -> Result<Vec<u8>, Failed> {
+    let fill = |arg: &String| fills.iter().fold(arg.clone(), |arg, (word, value)| arg.replace(word, value));
     let mut args = command.iter().map(fill);
     let program = args.next().ok_or_else(|| "it names no program".to_string())?;
     let bytes = crate::bounded::answer(Command::new(program).args(args).current_dir(root), None, within)?;
@@ -304,27 +314,33 @@ fn ask(command: &[String], pin: &Pin, root: &Path, within: Duration) -> Result<V
     Ok(bytes)
 }
 
-/// Pages by digest, shared by every checkout on this machine (`<cache>/specs/<sha256>`).
-struct Cache {
-    dir: PathBuf,
+/// Bytes by digest, shared by every checkout on this machine (`<cache>/<kind>/<sha256>`): pinned pages under
+/// `specs`, package archives under `packages-by-digest`.
+pub(crate) struct Cache {
+    pub(crate) dir: PathBuf,
 }
 
 impl Cache {
     fn of_this_host() -> Result<Cache, Unread> {
         let layout = prova_core::layout::XdgSystemLayout::new().map_err(|e| Unread::infra(e.to_string()))?;
-        Ok(Cache { dir: layout.cache_dir().join("specs") })
+        Ok(Cache::under(&layout, "specs"))
     }
 
-    fn path(&self, sha256: &str) -> PathBuf {
+    /// The cache of `kind` under `layout`'s cache directory.
+    pub(crate) fn under(layout: &dyn SystemLayout, kind: &str) -> Cache {
+        Cache { dir: layout.cache_dir().join(kind) }
+    }
+
+    pub(crate) fn path(&self, sha256: &str) -> PathBuf {
         self.dir.join(sha256)
     }
 
     /// The bytes held for `sha256`: only ones that still have that digest. Others are fetched again over them.
-    fn get(&self, sha256: &str) -> Option<Vec<u8>> {
+    pub(crate) fn get(&self, sha256: &str) -> Option<Vec<u8>> {
         std::fs::read(self.path(sha256)).ok().filter(|bytes| sha256_hex(bytes) == sha256)
     }
 
-    fn put(&self, sha256: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    pub(crate) fn put(&self, sha256: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
         let path = self.path(sha256);
         write_whole(&path, &self.dir.join(format!("{sha256}.{}.tmp", std::process::id())), bytes, Some(0o444))?;
         Ok(path)

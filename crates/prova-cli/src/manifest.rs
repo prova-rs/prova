@@ -83,6 +83,9 @@ pub struct Manifest {
     /// `"acme:redis"` then expands via `acme` to `https://github.com/acme/redis`.
     #[serde(default)]
     pub sources: BTreeMap<String, String>,
+    /// `[fetch]`: the commands asked for a package by version this machine doesn't hold, after the user's own.
+    #[serde(default)]
+    pub fetch: crate::package_digest::FetchSection,
     /// Named topologies (`[topologies]`) — each exposes a factory a package provides under its
     /// name, so `prova up <name>` (and any proof) can address it. Sugar for
     /// `prova.topology(<name>, require(<package>).<factory>)`. A property of the package, not a profile.
@@ -495,6 +498,7 @@ impl Heed {
 /// fixtures = { path = "./test-support" }                             # local dir (fixtures.lua / init.lua)
 /// rabbitmq = { git = "https://github.com/acme/prova-rabbitmq", tag = "v1.0.0" }
 /// nats     = { git = "https://github.com/acme/prova-nats", rev = "abc123", entry = "src/nats.lua" }
+/// standards = { version = "2.18.0", sha256 = "<64 hex>", entry = "standards.lua" }  # by version, by digest
 /// ```
 #[derive(Debug, Deserialize, Clone, PartialEq)]
 #[serde(untagged)]
@@ -524,6 +528,12 @@ pub struct PackageDetail {
     /// then `init.lua`, then `<name>.lua`. (Was `module`, renamed 2026-11-04 so "module" names a
     /// build tool's unit: docs/plans/module-proofs.md#decisions-user-2026-11-04.)
     pub entry: Option<String>,
+    /// The package's version, which a store keeping packages by version is asked for (`{version}`). Said with
+    /// `sha256`, and never with `path` or `git` (docs/design/package-system.md#package-by-version).
+    pub version: Option<String>,
+    /// The sha256 of the package's archive, which binds it: bytes with another digest are never used, wherever
+    /// they came from.
+    pub sha256: Option<String>,
 }
 
 /// A named topology (`[topologies] <name> = { package = "...", … }`). It names one of a package's
@@ -767,6 +777,8 @@ pub struct Resolved {
     pub dependencies: BTreeMap<String, PackageSource>,
     /// Registered source aliases (`[sources]`) for dependency shorthands.
     pub sources: BTreeMap<String, String>,
+    /// `[fetch]`: the package's own commands for a package by version, asked after the user's.
+    pub fetch: crate::package_digest::FetchSection,
     /// Named topologies (`[topologies]`) — name → the package factory it exposes.
     pub topologies: BTreeMap<String, TopologyDecl>,
     /// The resolved `[capabilities]` vocabulary — the registrations and the `"*"` fall-through
@@ -1105,6 +1117,7 @@ impl Manifest {
             suites: self.suites.clone(),
             dependencies,
             sources: self.sources.clone(),
+            fetch: self.fetch.clone(),
             topologies: self.topologies.clone(),
             capabilities: crate::capabilities::resolve(&self.capabilities)?,
             luals: self.luals.clone(),
@@ -1169,6 +1182,7 @@ proofs = ["tests/smoke"]
                 suites: BTreeMap::new(),
                 dependencies: BTreeMap::new(),
                 sources: BTreeMap::new(),
+                fetch: crate::package_digest::FetchSection::default(),
                 topologies: BTreeMap::new(),
                 capabilities: crate::capabilities::ResolvedCapabilities::default(),
                 luals: Luals::default(),

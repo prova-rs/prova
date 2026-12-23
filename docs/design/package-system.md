@@ -334,13 +334,54 @@ Wired now (the "easy to install" story):
     declared in `[dependencies]` and resolved privately per package, invisible to the consumer. See
     [package-composition.md](package-composition.md).
 
+<a id="package-by-version"></a>
+- **A package by version and digest** — `standards = { version = "2.18.0", sha256 = "<64 hex>", entry =
+  "standards.lua" }` names a package by its version and the sha256 of its archive, a gzipped tar with the
+  package's files at its root (what `git archive --format=tar.gz` writes). It says nothing of where the bytes
+  are: a store does, through a fetch line.
+
+  ```toml
+  [[fetch.packages]]
+  command = ["artichoke", "cat", "{sha256}", "--socket", "/path/to/artichoke.sock"]   # prints the archive
+  absent_code = 4                                                                      # its word for "I hold none"
+  ```
+
+  A line says `{sha256}` alone, and is asked by digest, or `{package}` and `{version}`, and is asked by version;
+  one that says neither is refused. It runs in the manifest's directory, no shell reading it, within 30 s. The
+  user's own `~/.config/prova/config.toml` may say the same `[[fetch.packages]]`, and its lines are asked before
+  the package's, so a machine reaches its own store first. The consumer's lines serve every package it pulls in.
+  Which line is asked next and what its answer means is the pinned pages' rule
+  ([pinned-specs.md](pinned-specs.md)), one implementation of it.
+
+  <!-- claim: package-by-version-is-judged-by-its-digest -->
+  - The digest binds the package: bytes with another digest are never used, wherever they came from. Bytes a
+    store gives for the version with another digest are a wrong pin, refused as the change's, naming both
+    digests. A store asked by digest that answers other bytes is damaged, said, and the next line is asked.
+
+  <!-- claim: package-by-version-cache-asks-nothing -->
+  - Each archive is kept by its digest in prova's cache (`<cache>/packages-by-digest/<sha256>`), beside the
+    tree it unpacks to, so a package this machine has read asks no store again and reads no config.
+
+  <!-- claim: package-by-version-user-lines-first -->
+  - The user's lines are asked before the package's own, in the order each file says them.
+
+  <!-- claim: package-by-version-no-command-refusal -->
+  - A package this machine lacks, with no fetch line anywhere, is refused, naming the package, its version, its
+    digest and both files a line can go in. A store down, or `--offline` on a miss, is the host's (exit 2),
+    saying nothing of the change; every line's own word that it holds none is the change's.
+
+  <!-- claim: package-by-version-hostile-archive-refused -->
+  - An archive is unpacked whole or not at all, and only its files and directories, each under the tree: a
+    link, a device, an absolute path or one that climbs out with `..` refuses the archive, naming the entry,
+    and nothing of it is used. One that unpacks past 256 MiB is refused too.
+
 Not yet wired, deliberately deferred:
 
 - **`prova.use(name)`** sugar — `require` + install as a global namespace, for packages that want
   first-party-style ergonomics.
 - **A `prova package add …` subcommand** — resolve + install into `data_dir/packages` from the CLI
   (today: edit `[dependencies]` or drop a file).
-- **Global `~/.config/prova` config** — the layout exposes `config_dir`; nothing reads it yet.
+- **Global `~/.config/prova` config** beyond `[[registries]]` and `[[fetch.packages]]`, the two sections read today.
 
 ## Safety
 

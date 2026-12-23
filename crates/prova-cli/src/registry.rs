@@ -119,6 +119,8 @@ fn registry_dir(
             branch: None,
             rev: None,
             entry: None,
+            version: None,
+            sha256: None,
         };
         let (dir, lease) = match crate::packages::fetch_git(&reg.source, &detail, layout, git_opts) {
             Ok(found) => found,
@@ -688,7 +690,8 @@ pub fn run(args: Vec<String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let git_opts = GitFetchOptions { force, offline, interval: Duration::from_secs(24 * 60 * 60) };
+    let git_opts =
+        GitFetchOptions { force, offline, interval: Duration::from_secs(24 * 60 * 60), package_fetch: Vec::new() };
     let loaded = match load_all(&layout, &git_opts) {
         Ok(loaded) => loaded,
         Err(e) => {

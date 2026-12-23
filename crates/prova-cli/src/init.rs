@@ -242,6 +242,7 @@ fn resolve_entry(
         force: cli.update,
         offline: cli.offline,
         interval: std::time::Duration::ZERO,
+        package_fetch: Vec::new(),
     };
     let mut warnings = Vec::new();
     let entry = match crate::catalog::resolve(&catalog, &key, sys_layout, &git_opts, &mut warnings) {

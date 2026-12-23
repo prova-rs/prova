@@ -33,6 +33,10 @@ inquire = "0.9"
 # Claim pinning: a short digest of a claim's normalized text, so an edit to prose the proof
 # discharges is reported instead of passing silently.
 sha2 = "0.10"
+# A package named by version and digest arrives as a gzipped tar (`git archive`), unpacked here. Both are already in
+# Cargo.lock.
+tar = "0.4"
+flate2 = "1"
 hex = "0.4"
 # The capture date on `capture`-tool anchors (RFC3339 prefix = YYYY-MM-DD) — same zero-dep
 # crate prova-core stamps JUnit timestamps with.

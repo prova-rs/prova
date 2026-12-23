@@ -529,6 +529,7 @@ fn resolve_manifest_packages(
             prova_core::errln!("prova: {e}");
             crate::exit::config()
         })?,
+        package_fetch: resolved.fetch.packages.clone(),
     };
 
     // Resolve declared plugins relative to the home directory (git sources fetched into cache).

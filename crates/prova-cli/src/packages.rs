@@ -31,11 +31,18 @@ pub struct GitFetchOptions {
     pub offline: bool,
     /// TTL window — within it a cached checkout is reused with no network at all.
     pub interval: Duration,
+    /// The consumer's own `[[fetch.packages]]` lines, asked for a package by version after the user's.
+    pub package_fetch: Vec<crate::package_digest::FetchLine>,
 }
 
 impl Default for GitFetchOptions {
     fn default() -> Self {
-        GitFetchOptions { force: false, offline: false, interval: crate::manifest::UpdatesSection::DEFAULT_INTERVAL }
+        GitFetchOptions {
+            force: false,
+            offline: false,
+            interval: crate::manifest::UpdatesSection::DEFAULT_INTERVAL,
+            package_fetch: Vec::new(),
+        }
     }
 }
 
@@ -133,7 +140,7 @@ pub struct PackageError {
 }
 
 impl PackageError {
-    fn host(msg: String) -> Self {
+    pub(crate) fn host(msg: String) -> Self {
         PackageError { host: true, msg }
     }
 
@@ -474,7 +481,9 @@ fn resolve_one(
     prova_version: &str,
     git_opts: &GitFetchOptions,
 ) -> Result<ResolvedOne, PackageError> {
+    let by_version = detail.version.is_some() || detail.sha256.is_some();
     let (root, lease) = match (&detail.path, &detail.git) {
+        _ if by_version => (by_version_tree(detail, name, base_dir, layout, git_opts)?, None),
         (Some(_), Some(_)) => return Err(String::from("set either `path` or `git`, not both").into()),
         (Some(path), None) => (resolve_relative(base_dir, path), None),
         (None, Some(git)) => {
@@ -512,6 +521,34 @@ fn resolve_one(
     let (advertised, deps) = manifest.map(|m| (m.package.topologies, m.dependencies)).unwrap_or_default();
 
     Ok(ResolvedOne { entry, canonical, root: plugin_root, advertised, lease, deps, manifest_dir })
+}
+
+/// The tree of a package named by `version` and `sha256`, which name it whole: never with a `path`, a `git` source
+/// or its refs.
+fn by_version_tree(
+    detail: &PackageDetail,
+    name: &str,
+    base_dir: &Path,
+    layout: &dyn SystemLayout,
+    git_opts: &GitFetchOptions,
+) -> Result<PathBuf, PackageError> {
+    let others = [
+        ("path", &detail.path),
+        ("git", &detail.git),
+        ("tag", &detail.tag),
+        ("branch", &detail.branch),
+        ("rev", &detail.rev),
+    ];
+    if let Some((key, _)) = others.iter().find(|(_, v)| v.is_some()) {
+        return Err(format!("`version` and `sha256` name a package by themselves: drop `{key}`, or them").into());
+    }
+    match (&detail.version, &detail.sha256) {
+        (Some(version), Some(sha256)) => crate::package_digest::tree(name, version, sha256, base_dir, layout, git_opts),
+        (Some(_), None) => {
+            Err(String::from("`version` needs `sha256`, the digest of its archive, which binds it").into())
+        }
+        _ => Err(String::from("`sha256` needs `version`, the version its archive is").into()),
+    }
 }
 
 /// The plugin namespace for a standalone entry file (`prova plugin lint <file>`): its canonical name
