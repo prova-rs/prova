@@ -755,7 +755,7 @@ Three things now make that impossible to repeat, and they generalize past covera
 
 Re-measured after the fix: blackbox 45.47% → **73.04%**, merged 79.96% → **86.37%**, unit unchanged
 at 73.47%. No coverage had been lost; all three floors were being held all along. The floors were
-then re-banked with bands (see `proofs/coverage/coverage_test.lua`), because the thing that made
+then re-banked with bands (see `proofs/coverage/coverage.prova.lua`), because the thing that made
 this expensive was never the measurement alone — it was a peak-banked ratchet that made a wrong
 number look like a real regression.
 
@@ -1433,7 +1433,7 @@ run's "regression" is not one, and a re-bank taken today would enshrine whatever
 happened to be this afternoon. **The move is NOT to re-bank.** `--update-baseline` refusing to
 loosen is the guard working correctly; the value it protects is the problem.
 
-Not a new failure mode, which is the worrying part. `coverage_test.lua` already carries a
+Not a new failure mode, which is the worrying part. `coverage.prova.lua` already carries a
 stale-generation guard (wipe `COV_DIR` when the version stamp moves), a recursion guard (≥20 suite
 profraws — 795 were produced, so the black-box layer measured the whole suite honestly), and a
 comment recording a previous instance: "the 0.19.0 bump left 0.18.0 objects behind and both layers
