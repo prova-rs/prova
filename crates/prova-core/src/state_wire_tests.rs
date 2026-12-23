@@ -479,6 +479,42 @@ fn a_flake_append_is_keyed_by_its_write_time() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A verdict is appended to the file store's log and sent to the service as an append of its own
+/// kind, and what the service holds reads back as the record that was written.
+#[test]
+fn a_verdict_is_appended_locally_and_sent_and_reads_back_by_value() {
+    let (fake, address) = serve();
+    let dir = temp("verdict-append");
+    let (store, _time) = manual_store(&dir, &address);
+    let v = crate::verdict::Verdict {
+        schema: crate::verdict::SCHEMA,
+        leaf: "widget › keyed".into(),
+        key: "k1".into(),
+        repo: "prova".into(),
+        stage: crate::verdict::Stage::Local,
+        job: "run-1-n-1".into(),
+        host: "h".into(),
+        tree: "t".into(),
+        earned: crate::verdict::Earned::Executed,
+        outcome: crate::verdict::Outcome::Passed,
+        started: "2026-12-23T10:00:00Z".into(),
+        duration_ms: 3,
+        live: false,
+        why_ran: None,
+        writer: None,
+        signature: None,
+    };
+    crate::verdict::append(&store, &v).unwrap();
+    store.flush(Duration::from_secs(10)).unwrap();
+    let local = std::fs::read(dir.join("var").join(crate::state_store::VERDICTS_LOG)).unwrap();
+    assert_eq!(crate::verdict::read_log(&local), vec![v.clone()], "the file store's own copy");
+    assert!(outbox(&dir).is_empty(), "nothing owed");
+    let (key, bytes) = fake.with(|d| d.logs[&(proto::Kind::Verdicts as i32)][0].clone());
+    assert!(key.starts_with("verdict-1764000000000-"), "{key}");
+    assert_eq!(crate::verdict::read_log(&bytes), vec![v], "the service's copy is the record");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Readers first: an envelope an older prova left owed, keyed by a bare uuid, is read back and sent
 /// under that key unchanged, beside one keyed `flake-<ms>-<uuid>`.
 #[test]

@@ -10,8 +10,9 @@
 //! serve. Each write the service is owed also leaves an envelope in the outbox ([`Kind::Outbox`],
 //! `<var>/state-outbox/`) until it is confirmed there, so an outage never gaps the swarm-wide record.
 //!
-//! What reaches the service in this step: the flake ledger's appends ([`Kind::Flakes`], `Append`) and
-//! run records by run id ([`Kind::Runs`], `Put`). The reuse store never does, and is never read from
+//! What reaches the service in this step: the flake ledger's appends ([`Kind::Flakes`], `Append`),
+//! verdicts ([`Kind::Verdicts`], `Append`, keyed `verdict-<ms>-<uuid>`) and run records by run id
+//! ([`Kind::Runs`], `Put`). The reuse store never does, and is never read from
 //! it (D's ruling 2: cross-host reuse is a trust decision, off by default); the latest-run record and
 //! the outbox are this host's own.
 //!
@@ -47,13 +48,14 @@ pub fn wire_kind(kind: Kind) -> Option<proto::Kind> {
         Kind::Flakes => Some(proto::Kind::Flakes),
         Kind::Runs => Some(proto::Kind::Runs),
         Kind::Last => Some(proto::Kind::Last),
+        Kind::Verdicts => Some(proto::Kind::Verdicts),
         Kind::Outbox => None,
     }
 }
 
 /// Whether writes of `kind` go to the service in this step (flakes and run records only).
 pub fn sent_to_service(kind: Kind) -> bool {
-    matches!(kind, Kind::Flakes | Kind::Runs)
+    matches!(kind, Kind::Flakes | Kind::Runs | Kind::Verdicts)
 }
 
 /// One owed write, as its outbox envelope holds it (`<var>/state-outbox/<id>.json`).
@@ -394,7 +396,7 @@ impl Host {
         };
         let Some(kind) = env.store_kind().and_then(wire_kind) else { return Event::Appended { ok: false } };
         let bytes = env.raw();
-        let sent = if kind == proto::Kind::Flakes {
+        let sent = if matches!(kind, proto::Kind::Flakes | proto::Kind::Verdicts) {
             self.within(async { wire.append(kind, &env.key, &bytes).await.map(|_| ()) })
         } else {
             self.within(wire.put(kind, &env.key, &bytes))
@@ -786,8 +788,10 @@ impl StateStore for ServiceStore {
 
     fn append(&self, kind: Kind, lines: &[u8]) -> StateResult<()> {
         self.files.append(kind, lines)?;
-        if kind == Kind::Flakes {
-            self.owe(kind, crate::run_id::new_flake_key(self.time.wall_ms()), lines);
+        match kind {
+            Kind::Flakes => self.owe(kind, crate::run_id::new_flake_key(self.time.wall_ms()), lines),
+            Kind::Verdicts => self.owe(kind, crate::run_id::new_verdict_key(self.time.wall_ms()), lines),
+            _ => {}
         }
         Ok(())
     }

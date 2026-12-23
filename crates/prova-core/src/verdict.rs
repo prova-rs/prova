@@ -195,6 +195,20 @@ pub fn carryable(v: &Verdict, key: &str, takes: &dyn Fn(&str) -> bool) -> Result
     Ok(())
 }
 
+/// Append `v` to the store's verdicts, one JSON line: the file store keeps it, and a store with a
+/// service also owes it there, read back by value, never lost to an outage.
+pub fn append(store: &dyn crate::state_store::StateStore, v: &Verdict) -> crate::state_store::StateResult<()> {
+    let mut line = serde_json::to_vec(v).map_err(std::io::Error::other)?;
+    line.push(b'\n');
+    store.append(crate::state_store::Kind::Verdicts, &line)
+}
+
+/// Every verdict a log holds, oldest first: a line this reader can't read is skipped, never a record.
+#[must_use]
+pub fn read_log(bytes: &[u8]) -> Vec<Verdict> {
+    bytes.split(|b| *b == b'\n').filter_map(|line| serde_json::from_slice(line).ok()).collect()
+}
+
 /// What a carried verdict says of its source.
 #[must_use]
 pub fn reused_from(v: &Verdict) -> String {
