@@ -37,4 +37,4 @@ says which ones the last run proved. Start with [foundations.md](../design/found
 
 ## 4. Licence
 
-MIT.
+MIT OR Apache-2.0, at your option: `LICENSE-MIT` and `LICENSE-APACHE`. Copyright Anemnez.
