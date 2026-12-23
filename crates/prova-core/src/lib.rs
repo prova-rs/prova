@@ -217,7 +217,7 @@ pub use engine::{
     is_builtin_capability, list_topologies, load_project_config, obligations_for_suite, qualify_leaf_path,
     resolve_capabilities, run_path, run_path_with, sweep_attachments, unreferenced_snapshots, up, up_until,
     AttachedRegistry, AttachedTopology, BuildModules, Capabilities, CapabilityExplanation, CapabilityFactory,
-    CapabilityRegistration, CommandProbe, DeclKind, Endpoint, HeldTopology, InternedHandle, ListNode,
+    CapabilityRegistration, CommandProbe, DeclKind, Declared, Endpoint, HeldTopology, InternedHandle, ListNode,
     LocalRenderRegistry, LocalRenders, Module, PackageReport, PackageShape, PortMode, ProofObligation, Released,
     RequiresMode, RunConfig, Selection, SnapshotRegistry, Stream, TopologyPool, TopologyRegistration, UndeclaredPolicy,
     VersionQuery,

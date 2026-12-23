@@ -336,7 +336,7 @@ pub(super) fn parse_opts(t: &mlua::Table) -> mlua::Result<UnitOpts> {
         other => other,
     };
     let covers = parse_covers_opt(&t.get::<Value>("covers")?)?;
-    let inputs = parse_inputs_opt(&t.get::<Value>("inputs")?)?;
+    let (inputs, live) = parse_inputs_opt(&t.get::<Value>("inputs")?)?;
     let tools = parse_tools_opt(&t.get::<Value>("tools")?)?;
     let promises = parse_promises_opt(&t.get::<Value>("promises")?)?;
     let proves = parse_proves_opt(&t.get::<Value>("proves")?)?;
@@ -358,20 +358,37 @@ pub(super) fn parse_opts(t: &mlua::Table) -> mlua::Result<UnitOpts> {
         proves,
         covers,
         inputs,
+        live,
         tools,
     })
 }
 
+/// What `inputs` teaches when it is misdeclared: both of its forms.
+const INPUTS_TEACH: &str = "inputs lists the package-relative paths/globs this verdict reads — \
+     `inputs = { \"src/**\", \"Cargo.lock\" }` (a list of non-empty strings) — or says the verdict \
+     is live and why: `inputs = { live = \"it boots the daemon\" }` (it reads a live system, the \
+     clock or the network, and is never carried)";
+
 /// The `inputs` opt (docs/plans/resume.md#phase-2): a LIST of package-root-relative paths or globs —
-/// everything this unit's verdict reads. Refused when misdeclared rather than dropped: an `inputs`
-/// quietly ignored is a unit that silently never reuses, and one half-read is a key that misses an
-/// input — a green carried across bytes that changed.
-pub(super) fn parse_inputs_opt(v: &Value) -> mlua::Result<Vec<String>> {
-    parse_string_list_opt(
-        v,
-        "inputs lists the package-relative paths/globs this verdict reads — \
-         `inputs = { \"src/**\", \"Cargo.lock\" }` (a list of non-empty strings)",
-    )
+/// everything this unit's verdict reads — or `{ live = "<why>" }`, a verdict that reads what no glob
+/// names. Refused when misdeclared rather than dropped: an `inputs` quietly ignored is a unit that
+/// silently never reuses, and one half-read is a key that misses an input — a green carried across
+/// bytes that changed. A bare `"live"` is refused too: live says why.
+pub(super) fn parse_inputs_opt(v: &Value) -> mlua::Result<(Vec<String>, Option<String>)> {
+    if let Value::Table(t) = v {
+        let live = t.get::<Value>("live")?;
+        if !matches!(live, Value::Nil) {
+            return match live {
+                Value::String(s)
+                    if !s.to_string_lossy().trim().is_empty() && t.pairs::<Value, Value>().count() == 1 =>
+                {
+                    Ok((Vec::new(), Some(s.to_string_lossy().trim().to_string())))
+                }
+                _ => Err(mlua::Error::RuntimeError(INPUTS_TEACH.into())),
+            };
+        }
+    }
+    Ok((parse_string_list_opt(v, INPUTS_TEACH)?, None))
 }
 
 /// The `tools` opt: a LIST of command lines whose stdout joins the reuse key — the inputs that live

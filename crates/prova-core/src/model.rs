@@ -124,6 +124,10 @@ pub struct UnitOpts {
     /// byte-identical is carried forward even though the tree around it changed. Inherits down from
     /// groups. Empty means the default, sound behavior: always execute.
     pub inputs: Vec<String>,
+    /// `inputs = { live = "<why>" }`: the verdict reads what no glob can name (it boots a live
+    /// system, or reads the clock or the network), said with why. A live unit is never carried, and
+    /// a live group makes every leaf in it live, whatever inputs it or they declare.
+    pub live: Option<String>,
     /// `tools` — command lines whose stdout joins the reuse key: inputs that live outside the tree
     /// (a toolchain's version: `rustc -vV`). Without them, a pass carried by `inputs` could be
     /// another compiler's verdict. Inherits down from groups; meaningful only beside `inputs`.
