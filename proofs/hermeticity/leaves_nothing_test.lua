@@ -40,7 +40,8 @@ prova.group("a run leaves nothing running", {
 		t:expect(r.stdout, "the run's own leaf is no node to rerun"):never():contains("--node \"run")
 		t:expect(r.stdout, "the process, by its command line"):matches("pid %d+: sleep " .. token:gsub("%.", "%%."))
 		t:expect(r.stdout, "what started it"):contains("started by `sleep " .. token)
-		t:expect(strays.alive("sleep", token), "prova named it and signalled nothing"):equals(true)
+		t:expect(r.stdout, "and what it then ended"):contains("The run then ended its line")
+		t:expect(strays.alive("sleep", token), "prova ended it once it was named"):equals(false)
 	end)
 
 	g:test("one that moved to a group of its own, its parent gone, is still found by the run's mark", function(t)
@@ -83,14 +84,73 @@ prova.group("a run leaves nothing running", {
 		t:expect(r.stdout, "nothing ran"):never():contains("starts it")
 	end)
 
-	g:test("a project that doesn't ask is told nothing, and its children carry no mark", function(t)
+	g:test("a project that doesn't ask has no row and isn't red, and what its run left is still ended", function(t)
 		local token = leftover(t)
-		local command = "sleep " .. token .. ' >/dev/null 2>&1 & printf "%s" "$PROVA_RUN_MARKS" > marks.txt'
-		local proof = ("prova.test(\"starts it\", function(t)\n  shell.run(%q, { cwd = prova.root })\nend)\n"):format(command)
-		local proj = scaffold.package(t, { name = "unasked", manifest = '[run]\nproofs = ["proofs"]\n', proofs = { ["probe_test.lua"] = proof } })
-		local r = shell.run({ prova.bin }, { cwd = proj, merge_stderr = true, timeout = "60s", env = { PROVA_RUN_MARKS = "" } })
+		local r = run(t, "unasked", "", "sleep " .. token .. " >/dev/null 2>&1 &")
 		t:expect(r.code, r.stdout):equals(0)
 		t:expect(r.stdout):never():contains(ROW)
-		t:expect(fs.read(proj .. "/marks.txt")):equals("")
+		t:expect(r.stdout, "what it ended is said"):contains("The run then ended its line")
+		t:expect(strays.alive("sleep", token), "ended at the run's end"):equals(false)
+	end)
+end)
+
+prova.group("a run ends every group its run led", {
+	requires = { "unix" },
+	covers = "docs/design/manifest.md#a-run-ends-every-group-it-led",
+	tags = { "claim:manifest/a-run-ends-every-group-it-led" },
+}, function(g)
+	--- A package whose one proof starts a sleeper leading a group of its own, then holds unbounded.
+	local function holding(t, token)
+		local start = ("perl -e 'setpgrp(0,0); exec \"sleep\", \"%s\"' >/dev/null 2>&1 & sleep 120"):format(token)
+		local proof = ('prova.test("holds", function(t)\n  shell.run(%q)\nend)\n'):format(start)
+		return scaffold.package(t, { name = "killed", manifest = '[run]\nproofs = ["proofs"]\n', proofs = { ["hold_test.lua"] = proof } })
+	end
+
+	g:test("kill -9 on prova mid-test still ends a child that leads its own group", function(t)
+		local token = leftover(t)
+		local inner = shell.spawn({ prova.bin }, { cwd = holding(t, token) })
+		t:defer(function() inner:wait() end)
+		local up = false
+		for _ = 1, 150 do
+			if strays.alive("sleep", token) then up = true break end
+			shell.run("sleep 0.1")
+		end
+		t:expect(up, "the sleeper is running in its own group"):is_true()
+		shell.run("kill -9 " .. inner.pid)
+		local gone = false
+		for _ = 1, 150 do
+			if not strays.alive("sleep", token) then gone = true break end
+			shell.run("sleep 0.1")
+		end
+		t:expect(gone, "the reaper ended the run's line, not only the groups it leased"):is_true()
+	end)
+
+	g:test("a run that left no one to end it is ended by the next run's start", function(t)
+		local token = leftover(t)
+		local boot = shell.run("sysctl -n kern.boottime 2>/dev/null | sed -E 's/^[{] sec = ([0-9]+),.*/\\1/'"
+			.. " || awk '/^btime/ {print $2}' /proc/stat").stdout:gsub("%s+", "")
+		t:expect(boot, "the host says when it booted"):matches("^%d+$")
+		-- The record of a run whose runner is gone, this boot, and a program of ours it left, marked as that run's.
+		local run = "zz" .. token:gsub("%.", "")
+		local data = t:tempdir("data")
+		fs.mkdir(data .. "/prova/runs")
+		fs.write(data .. "/prova/runs/" .. run .. ".toml",
+			('schema = 1\nrun = "%s"\nboot = %s\nrunner_pid = 999999\nrunner_id = 1\n'):format(run, boot))
+		local pidfile = t:tempdir("left") .. "/pid"
+		-- `$!` names the pipeline's last: `prova reap`, which waits on its stdin.
+		local left = ("sleep %s 2>/dev/null </dev/null | env %s=%s:0 %s reap >/dev/null 2>&1 & echo $! > %s"):format(
+			token, "PROVA_RUN_MARKS", run, prova.bin, pidfile)
+		shell.run({ "sh", "-c", left })
+		local pid = fs.read(pidfile):gsub("%s+", "")
+		local function running() return shell.run({ "ps", "-p", pid }, { check = false }).code == 0 end
+		t:defer(function() if running() then shell.run({ "kill", "-9", pid }, { check = false }) end end)
+		t:expect(running(), "what the lost run left runs"):is_true()
+
+		local proj = scaffold.package(t, { name = "next", proofs = { ["ok_test.lua"] = 'prova.test("ok", function() end)\n' } })
+		local r = shell.run({ prova.bin }, { cwd = proj, merge_stderr = true, timeout = "60s", env = { XDG_DATA_HOME = data } })
+		t:expect(r.code, r.stdout):equals(0)
+		t:expect(r.stdout, "it says whose it ended"):contains("run " .. run .. " ended before its end")
+		t:expect(running(), "the next start ended it"):is_false()
+		t:expect(fs.exists(data .. "/prova/runs/" .. run .. ".toml"), "and retired its record"):is_false()
 	end)
 end)

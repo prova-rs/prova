@@ -15,13 +15,22 @@
 //! - **its line of descent** from one of those, by the parent the kernel recorded at the fork (macOS), which a reparent
 //!   doesn't change.
 //!
-//! Prova names a survivor and never signals it. This module decides, from a listing handed in; [`host`] reads it.
+//! Where the project asks (`leaves_nothing`), a survivor is named, and the run is red. Whether it asks or not, the run
+//! then ends its line (docs/design/manifest.md#a-run-ends-what-it-started): each survivor is asked to stop, then ended,
+//! each signal sent only while its pid is still the process found ([`end`]). A shared server a build starts for the
+//! whole host (the compile cache's) is never of the line, and neither is what `[isolation.may_outlive]` names. A run
+//! killed before its end leaves its line to its reaper ([`crate::lease`]), and, if that was killed too, to the next run
+//! on this host, by its record ([`record`]).
+//!
+//! This module decides, from a listing handed in; [`host`] reads it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+pub(crate) mod end;
 mod host;
+pub(crate) mod record;
 #[cfg(test)]
 mod tests;
 
@@ -68,12 +77,16 @@ pub(crate) struct Known {
     groups: HashMap<i32, Option<Started>>,
     /// Those still in a child's group when the child ended, by [`Proc::id`].
     left: HashMap<u64, Option<Started>>,
+    /// The words of what may outlive the run, as its reaper is told them.
+    outlive: Vec<String>,
 }
 
 /// A process the run started that still runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Survivor {
     pub pid: i32,
+    /// Its [`Proc::id`], under which alone it is signalled.
+    pub id: u64,
     pub command: String,
     /// The command of the run's it came from, when a fact says.
     pub from: Option<String>,
@@ -110,15 +123,43 @@ impl Known {
             }
             ours.extend(born);
         }
+        // A shared server and all it forked: its children are other builds' compiles, and share the group it was born in.
+        let mut shared: HashSet<u64> = procs.iter().filter(|p| shared_server(&p.command)).map(|p| p.id).collect();
+        loop {
+            let born: Vec<u64> = procs
+                .iter()
+                .filter(|p| !shared.contains(&p.id) && p.parent.is_some_and(|parent| shared.contains(&parent)))
+                .map(|p| p.id)
+                .collect();
+            if born.is_empty() {
+                break;
+            }
+            shared.extend(born);
+        }
         procs
             .iter()
             .filter(|p| !leaves.may_outlive.keys().any(|words| p.command.contains(words.as_str())))
+            .filter(|p| !shared.contains(&p.id))
             .filter_map(|p| {
                 let from = ours.get(&p.id)?.and_then(|s| self.commands.get(s).cloned());
-                Some(Survivor { pid: p.pid, command: p.command.clone(), from })
+                Some(Survivor { pid: p.pid, id: p.id, command: p.command.clone(), from })
             })
             .collect()
     }
+}
+
+/// The programs a build may start for the whole host, and that outlive it by design: the compile cache's server, which
+/// the first wrapped rustc of a build with none running forks, so it descends from that build and is in its group. Every
+/// build on the host compiles through it, so it is never one run's to end.
+const SHARED_SERVERS: &[&str] = &["sccache"];
+
+/// Whether `command` is one of [`SHARED_SERVERS`], running as the server: the program alone, with no arguments (a
+/// client wrapping one compile names the compiler after it, and is the run's).
+fn shared_server(command: &str) -> bool {
+    let mut words = command.split_whitespace();
+    let program = words.next().unwrap_or_default();
+    let name = program.rsplit('/').next().unwrap_or(program);
+    words.next().is_none() && SHARED_SERVERS.contains(&name)
 }
 
 /// What a look at the host comes to.
@@ -162,8 +203,8 @@ pub(crate) fn said(left: &[Survivor]) -> String {
         lines.push(format!("  pid {}: {}{from}", s.pid, s.command));
     }
     lines.push(
-        "prova names them and signals none. Stop each in the fixture that starts it; one that outlives a run by right \
-         is named in [isolation.may_outlive], with why."
+        "Stop each in the fixture that starts it; one that outlives a run by right is named in [isolation.may_outlive], \
+         with why."
             .to_string(),
     );
     lines.join("\n")
@@ -184,32 +225,169 @@ fn with<T>(known: &Mutex<Known>, f: impl FnOnce(&mut Known) -> T) -> T {
 pub(crate) struct Watching {
     known: Arc<Mutex<Known>>,
     leaves: Leaves,
+    /// Whether the project asked (`leaves_nothing`): its survivors are then named, and the run is red.
+    report: bool,
+    /// This run's record ([`record`]), while it is written: removed at its end.
+    record: Option<std::path::PathBuf>,
 }
 
-/// Watch what a run starts from here on.
-pub(crate) fn watch(leaves: &Leaves) -> Watching {
+/// Where this host's run records are: prova's data dir, so a run in a checkout that is new each time still finds the
+/// last one's.
+fn records_dir() -> Option<std::path::PathBuf> {
+    use crate::layout::SystemLayout as _;
+    Some(crate::layout::XdgSystemLayout::new().ok()?.data_dir().join("runs"))
+}
+
+/// Watch what a run starts from here on, and end its line when it ends. `leaves`: what the project lets outlive the run
+/// when it asks that nothing else does (`leaves_nothing`); `None` when it doesn't ask, and the run's line is ended all
+/// the same, said on stderr. A detached run (`prova start`) is never watched, as outliving its invocation is its point.
+pub(crate) fn watch(leaves: Option<&Leaves>) -> Option<Watching> {
+    if crate::lease::detached() {
+        return leaves.map(|l| watching(l.clone(), true, None));
+    }
+    let dir = records_dir();
+    if let Some(dir) = &dir {
+        retire(dir);
+    }
+    let mut watching = watching(leaves.cloned().unwrap_or_default(), leaves.is_some(), None);
+    with(&watching.known, |k| k.outlive = watching.leaves.may_outlive.keys().cloned().collect());
+    watching.record = dir.and_then(|dir| write_record(&dir, &with(&watching.known, |k| k.run.clone())));
+    Some(watching)
+}
+
+fn watching(leaves: Leaves, report: bool, record: Option<std::path::PathBuf>) -> Watching {
     let known = Arc::new(Mutex::new(Known::new(uuid::Uuid::new_v4().simple().to_string())));
     *WATCHED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&known));
-    Watching { known, leaves: leaves.clone() }
+    Watching { known, leaves, report, record }
+}
+
+/// This run's record in `dir`, written whole: where it was written, or `None` (said) when it couldn't be, for then a
+/// killed run's line is its reaper's alone.
+fn write_record(dir: &std::path::Path, run: &str) -> Option<std::path::PathBuf> {
+    let runner_pid = i32::try_from(std::process::id()).ok()?;
+    let (boot, runner_id) = (host::boot()?, host::id_of(runner_pid)?);
+    let text = record::Record { run: run.to_string(), boot, runner_pid, runner_id }.text();
+    let (at, tmp) = (dir.join(format!("{run}.toml")), dir.join(format!(".{run}.toml.tmp")));
+    let written = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&tmp, text)).and_then(|()| std::fs::rename(&tmp, &at));
+    match written {
+        Ok(()) => Some(at),
+        Err(e) => {
+            crate::errln!("prova: this run's record wasn't written to {}: {e}; only its reaper ends what a kill leaves", dir.display());
+            None
+        }
+    }
+}
+
+/// End the line of each run in `dir` whose record says it never reached its end and whose runner is gone
+/// ([`record::prior`]), then remove its record. A record of another boot is removed; a live runner's is left; one that
+/// can't be read is said and left.
+fn retire(dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let boot = host::boot();
+    for path in entries.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|x| x == "toml")) {
+        let read = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| record::Record::parse(&t));
+        let read = match read {
+            Ok(read) => read,
+            Err(why) => {
+                crate::errln!("prova: a run record at {} isn't read, so it is left: {why}", path.display());
+                continue;
+            }
+        };
+        for key in &read.skipped {
+            crate::errln!("prova: a run record at {}: unknown key {key}, skipped", path.display());
+        }
+        let Some(boot) = boot else { return };
+        let r = read.record;
+        match record::prior(&r, boot, host::id_of(r.runner_pid)) {
+            record::Prior::Live => continue,
+            record::Prior::Gone => {}
+            record::Prior::Left => {
+                let known = Mutex::new(Known::new(r.run.clone()));
+                let said = end_line(&known, &Leaves::default());
+                if !said.is_empty() {
+                    crate::errln!("prova: run {} ended before its end; what it left:\n{said}", r.run);
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+/// End the line `known` finds, less what `leaves` lets outlive it: TERM, then KILL, each only while its pid is still
+/// the process found ([`end::Ending`]). What it came to, said one line each; empty when nothing was left.
+pub(crate) fn end_line(known: &Mutex<Known>, leaves: &Leaves) -> String {
+    // The host's own reading: the line ends on the system's time, in this process or the reaper's.
+    let clock = prova_clock::Clock::system();
+    let mut ending = end::Ending::new(clock.now_mono());
+    loop {
+        let found = host::processes().map_err(|e| e.to_string());
+        let found = found.map(|procs| with(known, |k| k.survivors(&procs, leaves)));
+        match ending.look(found, clock.now_mono()) {
+            end::Then::Signal(acts) => {
+                #[cfg(unix)]
+                for act in acts {
+                    let _ = match act {
+                        end::Act::Term { pid, id } => host::signal(pid, id, libc::SIGTERM),
+                        end::Act::Kill { pid, id } => host::signal(pid, id, libc::SIGKILL),
+                    };
+                }
+                #[cfg(not(unix))]
+                let _ = acts;
+                clock.sleep(LOOK_EVERY);
+            }
+            end::Then::Ended { ended } => return ended_said(&ended, &[], None),
+            end::Then::Left { ended, left } => return ended_said(&ended, &left, None),
+            end::Then::Unread { ended, why } => return ended_said(&ended, &[], Some(&why)),
+        }
+    }
+}
+
+fn ended_said(ended: &[Survivor], left: &[Survivor], unread: Option<&str>) -> String {
+    let line = |s: &Survivor| {
+        let from = s.from.as_ref().map(|f| format!(", started by `{f}`")).unwrap_or_default();
+        format!("pid {}: {}{from}", s.pid, s.command)
+    };
+    let mut lines: Vec<String> = ended.iter().map(|s| format!("  ended {}", line(s))).collect();
+    lines.extend(left.iter().map(|s| format!("  still running, past KILL: {}", line(s))));
+    if let Some(why) = unread {
+        lines.push(format!("  the host's processes couldn't be read again, so whether any is left isn't known: {why}"));
+    }
+    lines.join("\n")
 }
 
 impl Watching {
-    /// The run is over: wait, within a bound, for what it started to end. The message of its red, if it is one.
-    pub(crate) fn ended(self) -> Option<String> {
+    /// The run is over: wait, within a bound, for what it started to end, then end what is left of its line. The
+    /// message of the row's red where the project asked, else `None` (what was ended is said on stderr).
+    pub(crate) fn ended(mut self) -> Option<String> {
         let settling = Settling::new(Instant::now());
-        loop {
+        let named = loop {
             let found = host::processes().map_err(|e| e.to_string());
             let found = found.map(|procs| with(&self.known, |k| k.survivors(&procs, &self.leaves)));
             match settling.look(found, Instant::now()) {
                 Then::Look => std::thread::sleep(LOOK_EVERY),
-                Then::Nothing => return None,
-                Then::Left(left) => return Some(said(&left)),
+                Then::Nothing => break None,
+                Then::Left(left) => break Some(said(&left)),
                 Then::Unread(why) => {
-                    return Some(format!(
-                        "this host's processes couldn't be read, so what the run left isn't known: {why}"
-                    ));
+                    break Some(format!("this host's processes couldn't be read, so what the run left isn't known: {why}"));
                 }
             }
+        };
+        let ended = if named.is_some() && !crate::lease::detached() {
+            end_line(&self.known, &self.leaves)
+        } else {
+            String::new()
+        };
+        if let Some(record) = self.record.take() {
+            let _ = std::fs::remove_file(record);
+        }
+        let named = named.map(|n| if ended.is_empty() { n } else { format!("{n}\nThe run then ended its line:\n{ended}") });
+        if self.report {
+            named
+        } else {
+            if let Some(named) = named {
+                crate::errln!("prova: {named}");
+            }
+            None
         }
     }
 }
@@ -220,7 +398,26 @@ impl Drop for Watching {
         if at.as_ref().is_some_and(|k| Arc::ptr_eq(k, &self.known)) {
             *at = None;
         }
+        if let Some(record) = self.record.take() {
+            let _ = std::fs::remove_file(record);
+        }
     }
+}
+
+/// This run's mark and what it lets outlive it, while it is watched: what its reaper is told, so a kill that ends prova
+/// before its end still ends its line ([`crate::lease`]).
+pub(crate) fn watched_run() -> Option<(String, Vec<String>)> {
+    let known = watched()?;
+    Some(with(&known, |k| (k.run.clone(), k.outlive.clone())))
+}
+
+/// The reaper's end of a run prova didn't reach, after a kill: the line of `run`, its children's groups `groups`
+/// included, less the commands `outlive` names. What it came to, as [`end_line`] says it.
+pub(crate) fn reaper_end(run: &str, groups: impl IntoIterator<Item = i32>, outlive: &[String]) -> String {
+    let mut known = Known::new(run.to_string());
+    known.groups.extend(groups.into_iter().map(|g| (g, None)));
+    let leaves = Leaves { may_outlive: outlive.iter().map(|w| (w.clone(), String::new())).collect() };
+    end_line(&Mutex::new(known), &leaves)
 }
 
 /// The marks a child running `command` is given, when the run is watched.

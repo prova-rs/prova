@@ -119,6 +119,18 @@ mod imp {
         unique(pid).map(|u| u.id)
     }
 
+    /// The host's boot, as the seconds of `kern.boottime`: the same for every process of one boot.
+    pub(super) fn boot() -> Option<u64> {
+        let mut tv = libc::timeval { tv_sec: 0, tv_usec: 0 };
+        let mut size = std::mem::size_of::<libc::timeval>();
+        let mut mib = [libc::CTL_KERN, libc::KERN_BOOTTIME];
+        // SAFETY: `mib` is two ints and `tv` is `size` writable bytes of a plain C struct.
+        let rc = unsafe {
+            libc::sysctl(mib.as_mut_ptr(), 2, std::ptr::from_mut(&mut tv).cast::<c_void>(), &raw mut size, std::ptr::null_mut(), 0)
+        };
+        (rc == 0 && size == std::mem::size_of::<libc::timeval>()).then(|| u64::try_from(tv.tv_sec).ok()).flatten()
+    }
+
     pub(super) fn in_group(pgid: i32) -> Vec<(i32, u64)> {
         let mut pids = [0i32; 1024];
         let bytes = i32::try_from(std::mem::size_of_val(&pids)).unwrap_or(0);
@@ -191,6 +203,12 @@ mod imp {
         stat(pid).map(|(_, _, started)| id(pid, started))
     }
 
+    /// The host's boot, as `/proc/stat`'s `btime`: the same for every process of one boot.
+    pub(super) fn boot() -> Option<u64> {
+        let stat = std::fs::read_to_string("/proc/stat").ok()?;
+        stat.lines().find_map(|l| l.strip_prefix("btime ")?.trim().parse().ok())
+    }
+
     /// From each `stat` alone: asked once for every command a run starts.
     pub(super) fn in_group(pgid: i32) -> Vec<(i32, u64)> {
         let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
@@ -219,6 +237,10 @@ mod imp {
     pub(super) fn in_group(_pgid: i32) -> Vec<(i32, u64)> {
         Vec::new()
     }
+
+    pub(super) fn boot() -> Option<u64> {
+        None
+    }
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -239,6 +261,24 @@ pub(super) fn id_of(pid: i32) -> Option<u64> {
 /// The pid and the [`Proc::id`] of each process in the group `pgid`.
 pub(super) fn in_group(pgid: i32) -> Vec<(i32, u64)> {
     imp::in_group(pgid)
+}
+
+/// The host's boot: what tells a record of this boot from one of the boot before. `None` where it can't be read.
+pub(super) fn boot() -> Option<u64> {
+    imp::boot()
+}
+
+/// Send `signal` to `pid` only while it is the process `id` names: a pid given to another since is never signalled
+/// (rule 16). Whether it was sent. The check and the send are two calls, so a process that ends between them leaves its
+/// pid unsent to; only one whose pid is given out again within that instant could be reached, which the kernel's
+/// slow reuse of pids makes no matter.
+#[cfg(unix)]
+pub(super) fn signal(pid: i32, id: u64, signal: i32) -> bool {
+    if pid <= 1 || id_of(pid) != Some(id) {
+        return false;
+    }
+    // SAFETY: kill takes a pid and a signal, and touches no memory of ours.
+    unsafe { libc::kill(pid, signal) == 0 }
 }
 
 #[cfg(all(test, target_os = "macos"))]

@@ -324,7 +324,8 @@ teardown.** A leftover holds a port, memory or a file-event stream that nobody o
 of its own is enough to slip every group kill. The verdict is a leaf of the run's own, `run ⟶ leaves
 nothing running`, said when it passes too, so a green run shows it was asked. Red, it names each process by
 pid and command, and the command that started it. Prova waits up to 5 s for what is already ending, then
-names what is left; it signals none. `unless` doesn't turn this off. A run over MCP isn't held to it, as it
+names what is left, and then ends it ([a run ends every group it led](#a-run-ends-every-group-it-led)); the run
+is red all the same. `unless` doesn't turn this off. A run over MCP isn't held to it, as it
 is given none of `[isolation]`.
 
 ```toml
@@ -342,4 +343,22 @@ process group Prova made for its command, or its descent from one of those by th
 recorded (macOS). What none of them finds: a process that cleared its environment, or on macOS one of
 Apple's own programs (whose environment the kernel hides), that also left its group and whose parent ended
 before the run did. A listing the host refuses is a red saying so, never "nothing"; that includes Windows,
-where Prova can't read one yet. Off by default, since build daemons are meant to outlive a run.
+where Prova can't read one yet. The red is off by default; the ending below is not.
+
+<!-- claim: a-run-ends-every-group-it-led recorded=2026-12-23 -->
+**A run ends every process it started, in every group, however the run ends.** A test harness gives each
+test a process group of its own, so a group kill of the command Prova started never reaches a daemon a test
+left behind, or the tests of a runner that was killed. At its end Prova finds what the run started by the
+same three facts as above, asks each to stop (SIGTERM), and ends one still there after 5 s (SIGKILL), giving
+up at 8 s and saying what still runs. Each is signalled only while it is still that process: by pid and its
+start, so a pid the host gave again is never touched. It is said on stderr, or in the row above when the
+project asks for it.
+
+- **Killed:** if Prova itself dies, however it dies, its reaper ends the run's line before it ends the groups it
+  leased, while their members can still say whom they started.
+- **Lost:** a run that left nothing behind it to end it (a power loss, or its reaper killed too) is ended by
+  the next run on the host. Each run keeps a record under Prova's data directory while it runs, and the next
+  start retires a record whose run no longer runs, ending what it left.
+- **Spared:** what `may_outlive` excepts; the host's shared compile server (`sccache` with no argument: a
+  client wrapping one compile is the run's own) and everything it forked, since those are other builds'
+  compiles; and a run detached on purpose (`prova start`), whose services outlive it by design.

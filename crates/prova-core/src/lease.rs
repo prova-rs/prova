@@ -26,6 +26,11 @@ pub fn set_detached() {
     ENABLED.store(false, Ordering::Relaxed);
 }
 
+/// Whether this invocation is detached ([`set_detached`]): nothing it starts is ended at its end.
+pub(crate) fn detached() -> bool {
+    !ENABLED.load(Ordering::Relaxed)
+}
+
 #[cfg(unix)]
 mod imp {
     use std::io::Write;
@@ -57,9 +62,26 @@ mod imp {
         REAPER.get_or_init(spawn_reaper).as_ref()
     }
 
+    /// The run the reaper was last told of, so each run is told once.
+    static TOLD: Mutex<Option<String>> = Mutex::new(None);
+
     pub(super) fn send(line: &str) -> bool {
         let Some(tx) = reaper() else { return false };
         let mut tx = tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // The run watched now, and what it lets outlive it, before any of its groups: `=<run>`, then `~<words>`.
+        if let Some((run, outlive)) = crate::leaves::watched_run() {
+            let mut told = TOLD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if told.as_deref() != Some(run.as_str()) {
+                let mut lines = format!("={run}\n");
+                for words in outlive.iter().filter(|w| !w.contains('\n')) {
+                    lines.push_str(&format!("~{words}\n"));
+                }
+                if tx.write_all(lines.as_bytes()).is_err() {
+                    return false;
+                }
+                *told = Some(run);
+            }
+        }
         writeln!(tx, "{line}").and_then(|()| tx.flush()).is_ok()
     }
 }
@@ -133,16 +155,25 @@ pub(crate) fn kill_group(pid: Option<u32>) {
 }
 
 /// The sidecar's own loop (`prova reap`): read registrations until stdin closes — which the
-/// kernel does when the spawning prova dies, however it dies — then sweep what is still leased.
+/// kernel does when the spawning prova dies, however it dies — then end the run's line, and sweep what is still leased.
+///
+/// Its lines: `+<pgid>` and `-<pgid>` lease and release a conduct's group; `=<run>` names the run watched now, and
+/// `~<words>` what it lets outlive it, so a prova killed before its end has its line ended here
+/// ([`crate::leaves::reaper_end`]), each of its children's own groups and what they spawned among it.
 pub fn reaper_main() -> i32 {
     #[cfg(unix)]
     {
         use std::io::BufRead;
         let mut live: std::collections::HashSet<i32> = std::collections::HashSet::new();
+        let (mut run, mut outlive): (Option<String>, Vec<String>) = (None, Vec::new());
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
             let line = line.trim();
-            if let Some(p) = line.strip_prefix('+') {
+            if let Some(r) = line.strip_prefix('=') {
+                (run, outlive) = (Some(r.to_string()), Vec::new());
+            } else if let Some(words) = line.strip_prefix('~') {
+                outlive.push(words.to_string());
+            } else if let Some(p) = line.strip_prefix('+') {
                 if let Ok(p) = p.parse::<i32>() {
                     live.insert(p);
                 }
@@ -151,6 +182,11 @@ pub fn reaper_main() -> i32 {
                     live.remove(&p);
                 }
             }
+        }
+        // The line first, while the leased groups' members still run to say whom they started: once they are ended, a
+        // child of theirs in a group of its own is found only by its mark.
+        if let Some(run) = run.as_deref().filter(|_| !live.is_empty()) {
+            let _ = crate::leaves::reaper_end(run, live.iter().copied(), &outlive);
         }
         for pgid in live {
             // SAFETY: sweeping groups the (now dead) holder leased; ESRCH for the already-gone.
