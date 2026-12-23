@@ -78,6 +78,9 @@ struct Cli {
     resume: bool,
     // `--reuse` (docs/plans/resume.md#phase-2): carry a prior pass of a leaf that declares `inputs`.
     reuse: bool,
+    // `--touched <path>` / `--touched-from <file>` (docs/plans/resume.md, "Touched"): the change's
+    // paths; only the leaves they reach run, beside every leaf paths can't judge. `None`: no narrowing.
+    touched: Option<Vec<String>>,
     // `--uncached` (docs/plans/module-proofs.md): serve no conduct from the conduct cache, so every
     // module adapter conducts in full: the audit run. Its all-green conducts are still filed.
     uncached: bool,
@@ -149,6 +152,7 @@ impl Default for Cli {
             last_failed: false,
             resume: false,
             reuse: false,
+            touched: None,
             uncached: false,
             flakes_warn: None,
             never_seen_red_warn: false,
@@ -175,6 +179,32 @@ fn parse_cli(cli_args: Vec<String>) -> Result<Cli, ExitCode> {
 }
 
 impl Cli {
+    /// `--touched <path>` or `--touched-from <file>`, when `arg` is one: `None` when it isn't, else
+    /// whether its value was taken (a refusal is said, naming the fix).
+    fn touched_flag(&mut self, arg: &str, args: &mut impl Iterator<Item = String>) -> Option<Result<(), ExitCode>> {
+        let paths: Vec<String> = if let Some(v) = value_flag(arg, args, &["--touched"]) {
+            if v.trim().is_empty() {
+                prova_core::errln!("prova: --touched takes a path the change touches, e.g. --touched src/lib.rs (repeatable), or --touched-from <file> with one a line");
+                return Some(Err(crate::exit::config()));
+            }
+            vec![v.trim().to_string()]
+        } else if let Some(v) = value_flag(arg, args, &["--touched-from"]) {
+            match std::fs::read_to_string(&v) {
+                Ok(text) => text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect(),
+                Err(e) => {
+                    prova_core::errln!(
+                        "prova: --touched-from {v}: can't read it ({e}): name a file holding one touched path a line"
+                    );
+                    return Some(Err(crate::exit::config()));
+                }
+            }
+        } else {
+            return None;
+        };
+        self.touched.get_or_insert_with(Vec::new).extend(paths);
+        Some(Ok(()))
+    }
+
     /// The value flags that shape WHAT runs: selection axes, profile/manifest, packages, jobs,
     /// topology attach, the record path, and selective heed. Returns whether `arg` was consumed.
     fn run_flag(&mut self, arg: &str, args: &mut impl Iterator<Item = String>) -> Result<bool, ExitCode> {
@@ -210,6 +240,10 @@ impl Cli {
         // slice", docs/design/agent-ergonomics.md#claim-scoped-selection).
         } else if let Some(v) = value_flag(arg, args, &["--covering"]) {
             self.selection.covering.push(v);
+        // `--touched <path>` (repeatable) and `--touched-from <file>` (one path a line): run what
+        // the change's paths reach by each leaf's declared inputs (docs/plans/resume.md, "Touched").
+        } else if let Some(taken) = self.touched_flag(arg, args) {
+            taken?;
         // `-s class` / `--switch a,b` (repeatable): throw opt-in switches — authorize the named
         // classes for this run (docs/design/manifest.md#switches-not-env-capabilities). Unions
         // with `[run]`/profile `switches`; a throw authorizes, it never widens a profile's scope.
@@ -653,6 +687,7 @@ fn build_config(
     .with_due(cli.due)
     .with_leaves(leaves)
     .with_requires(resolve_requires(cli)?)
+    .with_touched(cli.touched.as_ref().map(|t| t.iter().map(std::path::PathBuf::from).collect()))
     .with_promises_only(cli.promises_only)
     .with_proofs_only(cli.proofs_only)
     .with_falsify(cli.falsify)

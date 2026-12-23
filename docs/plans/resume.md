@@ -137,6 +137,19 @@ any prior green whose key matches is reused, even though the tree around it chan
   leaf's declaration as `inputs`: `declared`, `live` (with `live`, its why) or
   `undeclared`, so a standards rule can ratchet the undeclared leaves of a suite down to none.
   Proven by `proofs/resume/declared.prova.lua`.
+- **Touched** (2026-12-23). `--touched <path>` (repeatable; `--touched-from <file>`, one a line;
+  MCP `run { touched = [...] }`) runs what a change reaches: each leaf whose declared `inputs` or
+  own proof file meet a touched path, and every leaf paths can't judge, which always runs: one
+  that declares nothing, is live, or keys on `cargo:dep-info` (what a build reads is no path list).
+  A path meets a glob by its spelling, the path or one of its directories matching (so a deleted
+  file meets the directory it was under), or by what the declared walk reaches, canonically (a
+  change behind a link). An absolute pattern always meets. Every leaf runs when the change touches
+  the manifest, `.prova/`, or Lua that is no proof file by its name (a `suite.lua`, a helper any
+  proof may `require`), and the run says why. Otherwise it says
+  `--touched: N met the paths, M ran regardless (…), K left`, and the record names each left leaf
+  among its `deselected`, so a narrow green is never read as a whole one. A tool's answer (`tools`)
+  isn't a path: a narrow run on another toolchain is the gate's to catch, which stays whole.
+  Proven by `proofs/resume/touched.prova.lua`.
 - **`cargo:dep-info`** (2026-12-01; ergon:E/prova-inputs-from-dep-info, `crate::cargo_deps`). A
   reserved `inputs` entry for a leaf that runs cargo. Its pass is filed with what its OWN run read,
   as cargo recorded it right after the run: every path in every dep-info `.d` file under the build

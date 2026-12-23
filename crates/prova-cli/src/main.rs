@@ -417,6 +417,11 @@ options:
       --reuse               carry forward a prior pass of every test declaring `inputs = {…}`
                             whose inputs, declaring file and prova version are byte-identical,
                             even across trees — recorded as reused (inputs unchanged)
+      --touched PATH        run only the tests a change reaches: each test whose declared `inputs`
+                            or own proof file meet a touched PATH (repeatable, package-root-
+                            relative), plus every test that declares none or is live, which
+                            always run; the record names the ones it left among deselected
+      --touched-from FILE   the same, one touched path a line
       --uncached            serve no module's account from the conduct cache: every module adapter
                             conducts in full (the audit run); what it conducts green is still filed
       --flakes fail|warn    a test that failed and passed on the same tree is FLAKY (a defect):

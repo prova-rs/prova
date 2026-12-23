@@ -560,7 +560,7 @@ fn make_str(lua: &Lua) -> mlua::Result<Table> {
 /// TOML-embedding, shell-quoting, and pattern-matching in proofs. Input accepts either separator
 /// (and the Windows verbatim `\\?\` prefix); output is always `/`-normalized, so the same
 /// assertions hold on every OS.
-fn path_norm_seps(p: &str) -> String {
+pub(crate) fn path_norm_seps(p: &str) -> String {
     p.strip_prefix(r"\\?\").unwrap_or(p).replace('\\', "/")
 }
 
@@ -596,7 +596,7 @@ fn path_root(p: &str) -> &str {
     }
 }
 
-fn path_is_absolute(p: &str) -> bool {
+pub(crate) fn path_is_absolute(p: &str) -> bool {
     !path_root(&path_norm_seps(p)).is_empty()
 }
 
@@ -760,7 +760,7 @@ pub(crate) fn digest_paths_relative(patterns: &[String], root: &Path) -> String 
         }
     }
     if !relative.is_empty() {
-        let (found, unmatched) = walk_relative(&relative, root);
+        let (found, unmatched) = walk_relative(&relative, root, true);
         files.extend(found);
         absent.extend(unmatched);
     }
@@ -850,7 +850,10 @@ fn path_of(error: &ignore::Error) -> Option<&Path> {
 /// A link is followed, and what it leads to is read under the link's own path: a verdict reads
 /// through links, so a file changed behind one is a changed input. One that can't be followed
 /// stands for where it points ([`unfollowed_link`]).
-fn walk_relative(patterns: &[String], root: &Path) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
+///
+/// `read` false leaves each file's bytes empty, for a caller asking only which files are reached
+/// (`--touched`, crate::touched).
+pub(crate) fn walk_relative(patterns: &[String], root: &Path, read: bool) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
     let matchers: Vec<(String, Option<globset::GlobMatcher>)> = patterns
         .iter()
         .map(|p| {
@@ -924,7 +927,10 @@ fn walk_relative(patterns: &[String], root: &Path) -> (Vec<(String, Vec<u8>)>, V
             }
         }
         if reached {
-            files.push((rel, link.unwrap_or_else(|| std::fs::read(path).unwrap_or_default())));
+            files.push((
+                rel,
+                if read { link.unwrap_or_else(|| std::fs::read(path).unwrap_or_default()) } else { Vec::new() },
+            ));
         }
     }
     let unmatched = matchers.iter().zip(&hit).filter(|(_, h)| !**h).map(|((p, _), _)| p.clone()).collect();
