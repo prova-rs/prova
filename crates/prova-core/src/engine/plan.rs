@@ -170,6 +170,20 @@ impl Leaf {
         !self.inputs.is_empty() && self.live.is_none()
     }
 
+    /// Its declared inputs that are paths or globs: neither `cargo:dep-info` nor an `env:` entry.
+    pub(super) fn path_inputs(&self) -> Vec<String> {
+        self.inputs
+            .iter()
+            .filter(|i| *i != crate::cargo_deps::DEP_INFO && !i.starts_with(crate::reuse::key::ENV_PREFIX))
+            .cloned()
+            .collect()
+    }
+
+    /// Whether its verdict reads what no path names: a build's reads (`cargo:dep-info`) or a variable.
+    fn reads_beyond_paths(&self) -> bool {
+        self.inputs.iter().any(|i| i == crate::cargo_deps::DEP_INFO || i.starts_with(crate::reuse::key::ENV_PREFIX))
+    }
+
     /// What this leaf says its verdict reads, as a listing says it.
     pub(super) fn declaration(&self) -> crate::engine::discover::Declared {
         use crate::engine::discover::Declared;
@@ -507,7 +521,7 @@ pub(super) fn apply_touched_filter(
         .leaves
         .iter()
         .map(|leaf| {
-            let judged = leaf.keyed() && !leaf.inputs.iter().any(|i| i == crate::cargo_deps::DEP_INFO);
+            let judged = leaf.keyed() && !leaf.reads_beyond_paths();
             if !judged {
                 account.regardless += 1;
                 return true;
@@ -517,7 +531,7 @@ pub(super) fn apply_touched_filter(
                 .items()
                 .iter()
                 .any(|item| file_paths.get(item.file).is_some_and(|f| touched.names(&root_relative(f, root))));
-            let met = own || touched.meets(&leaf.inputs);
+            let met = own || touched.meets(&leaf.path_inputs());
             if met {
                 account.met += 1;
             }
@@ -578,6 +592,19 @@ pub(super) fn plan_input_reuse(
                 .or_insert_with(|| crate::reuse::ask_tool(tool, root, crate::reuse::TOOL_WITHIN));
         }
     }
+    if !plan.leaves.iter().any(Leaf::keyed) {
+        return (keys, BTreeMap::new());
+    }
+    // The host's parts and the packages are the same for every leaf of the run: read once.
+    let host = match gather_host(root) {
+        Ok(h) => h,
+        Err(why) => {
+            crate::errln!("prova: --reuse: {why}: every leaf executes, never carried");
+            return (keys, BTreeMap::new());
+        }
+    };
+    let packages = crate::reuse::key::packages_digest(&config.key_packages());
+    let env = |v: &str| std::env::var(v).ok();
     let mut said: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for leaf in plan.leaves.iter().filter(|l| l.keyed()) {
         // A tool that gave no answer leaves the leaf unkeyed: it executes, never carried on a
@@ -596,8 +623,8 @@ pub(super) fn plan_input_reuse(
         // declares beside it, and the key says its kind, so the pass is filed with the reads this
         // leaf's own run left and carries only while they hold (reuse::carried; L m/60180).
         let reads = leaf.inputs.iter().any(|i| i == crate::cargo_deps::DEP_INFO);
-        let patterns: Vec<String> = leaf.inputs.iter().filter(|i| *i != crate::cargo_deps::DEP_INFO).cloned().collect();
-        let inputs = crate::reuse::inputs_digest(&patterns, root);
+        let inputs = crate::reuse::inputs_digest(&leaf.path_inputs(), root);
+        let named = crate::reuse::key::env_digest(&leaf.inputs, &env);
         for item in leaf.unit.items() {
             let file = file_paths.get(item.file).map(PathBuf::as_path);
             let (rel, digest) = files.entry(item.file).or_insert_with(|| match file {
@@ -605,7 +632,19 @@ pub(super) fn plan_input_reuse(
                 None => (String::new(), "unreadable".into()),
             });
             let path = qualify_leaf_path(&item.path, file);
-            let key = crate::reuse::leaf_key(&path, rel, digest, &inputs, &tools);
+            let key = crate::reuse::key::Key {
+                version: crate::reuse::KEY_VERSION,
+                leaf: &path,
+                file: rel,
+                definition: digest,
+                inputs: &inputs,
+                tools: &tools,
+                env: &named,
+                host: &host,
+                packages: &packages,
+                prova: env!("CARGO_PKG_VERSION"),
+            }
+            .digest();
             keys.insert(path, if reads { format!("{key}{}", crate::reuse::READS_SUFFIX) } else { key });
         }
     }
@@ -615,6 +654,24 @@ pub(super) fn plan_input_reuse(
         BTreeMap::new()
     };
     (keys, carried)
+}
+
+/// The host's parts of every key, read from this host: the compiler `root` resolves, asked bounded.
+fn gather_host(root: &Path) -> Result<crate::reuse::key::HostFacts, String> {
+    let env = |v: &str| std::env::var(v).ok();
+    let vars = || std::env::vars().collect();
+    let ask = |tool: &str| crate::reuse::ask_tool(tool, root, crate::reuse::TOOL_WITHIN);
+    let found = |program: &str| crate::reuse::key::on_path(program, std::env::var_os("PATH").as_deref());
+    let resolve = |p: &Path| std::fs::canonicalize(p).ok();
+    let read = |p: &Path| std::fs::read(p).ok();
+    crate::reuse::key::HostFacts::gather(&crate::reuse::key::HostReads {
+        env: &env,
+        vars: &vars,
+        ask: &ask,
+        found: &found,
+        resolve: &resolve,
+        read: &read,
+    })
 }
 
 /// A leaf's tools as its key reads them: what it declares, plus, for a `cargo:dep-info` leaf,

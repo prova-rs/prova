@@ -1413,7 +1413,7 @@ mod tests {
 }
 
 /// What `--touched` made of a run's plan (docs/plans/resume.md, "Touched"): how many leaves met
-/// the change's paths, how many ran regardless (live, undeclared or `cargo:dep-info`), and how
+/// the change's paths, how many ran regardless (live, undeclared, naming a variable or `cargo:dep-info`), and how
 /// many it left, each left one named among the record's deselected paths. `whole` says why every
 /// leaf ran instead, when the change touched what any proof may read. `outside` counts the paths
 /// that lie outside the package root, met only by what a link reaches, so a mistyped path is said.

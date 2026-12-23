@@ -537,7 +537,7 @@ fn say_touched(summary: &prova_core::Summary) {
     match &t.whole {
         Some(why) => prova_core::errln!("prova: --touched: {why}: every selected test runs"),
         None => prova_core::errln!(
-            "prova: --touched: {} met the paths, {} ran regardless (undeclared, live or cargo:dep-info), {} left (named among the record's deselected)",
+            "prova: --touched: {} met the paths, {} ran regardless (undeclared, live, naming a variable or cargo:dep-info), {} left (named among the record's deselected)",
             t.met,
             t.regardless,
             t.left

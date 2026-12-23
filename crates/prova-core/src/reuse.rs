@@ -2,11 +2,11 @@
 //! (docs/plans/resume.md#phase-2).
 //!
 //! `--resume` keys a verdict on the WHOLE tree, so any move of `main` re-runs every proof. A leaf
-//! that declares `inputs = { … }` narrows its own key to what it reads: the key is a digest of its
-//! declared inputs' bytes (root-relative, so two checkouts of the same bytes agree), its declaring
-//! file, its qualified path and the prova version. A PASS is filed under that key; under `--reuse`
-//! a later run whose key matches carries it forward as reused-by-inputs, naming the run that
-//! executed it.
+//! that declares `inputs = { … }` narrows its own key to what it reads: the key ([`key::Key`]) is a
+//! digest of its declared inputs' bytes (root-relative, so two checkouts of the same bytes agree), its
+//! declaring file, its qualified path, the host's toolchain and the prova and package versions. A
+//! PASS is filed under that key; under `--reuse` a later run whose key matches carries it forward
+//! as reused-by-inputs, naming the run that executed it.
 //!
 //! This is opt-in by construction — the line incremental-prova.md drew ("cache conducts, never
 //! proofs") still holds for every leaf that says nothing: an undeclared leaf always executes. The
@@ -25,13 +25,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::state_store::{Kind, StateResult, StateStore};
 
+pub mod key;
+
 /// The key's version tag: bump it whenever what a key covers changes, so no old entry can match.
 /// v3: a leaf's declared `tools` (their stdout) join the key.
 /// v4: a `cargo:dep-info` leaf's reads are the ones its own run left, stored with its pass and
 /// re-digested at lookup, never the build dir's at plan time (L m/60180, D m/60195).
 /// v5: a declared input reached through a link is read through it; it was left out, so a pass was
 /// carried over a change behind the link.
-pub const KEY_VERSION: &str = "inputs-v5";
+/// v6: the verdict key ([`key::Key`]): the toolchain, the Xcode, the Nix profiles, what cargo reads
+/// from the environment, the variables a leaf names and the run's packages join it.
+pub const KEY_VERSION: &str = "inputs-v6";
 
 /// Ends the key of a leaf whose reads are stored with its pass (`cargo:dep-info`): its entry
 /// carries only while those stored reads still digest as they did when it passed.
@@ -105,28 +109,6 @@ pub fn reads_digest(
     let mut parts = vec![files.as_str(), config.as_str()];
     parts.extend(lines.iter().map(String::as_str));
     crate::modules::digest_of_parts(&parts)
-}
-
-/// A leaf's reuse key: length-prefixed parts, so no two different questions share one byte stream.
-///
-/// The prova VERSION, not the binary fingerprint: the fingerprint carries the executable's path and
-/// mtime, so it would never match across machines or checkouts — which is the whole point here.
-pub fn leaf_key(
-    qualified_path: &str,
-    file_rel: &str,
-    file_digest: &str,
-    inputs_digest: &str,
-    tools_digest: &str,
-) -> String {
-    crate::modules::digest_of_parts(&[
-        KEY_VERSION,
-        qualified_path,
-        file_rel,
-        file_digest,
-        env!("CARGO_PKG_VERSION"),
-        inputs_digest,
-        tools_digest,
-    ])
 }
 
 /// What one declared tool answered: its stdout, or why it gave none (it failed to start, exited
@@ -362,6 +344,24 @@ mod tests {
             reads: None,
             adopted: 0,
         }
+    }
+
+    /// The key of a leaf whose host parts and packages are fixed: these rows move the leaf's own parts.
+    fn leaf_key(path: &str, rel: &str, definition: &str, inputs: &str, tools: &str) -> String {
+        let host = key::HostFacts::default();
+        let k = key::Key {
+            version: KEY_VERSION,
+            leaf: path,
+            file: rel,
+            definition,
+            inputs,
+            tools,
+            env: "no-env",
+            host: &host,
+            packages: "no-packages",
+            prova: env!("CARGO_PKG_VERSION"),
+        };
+        k.digest()
     }
 
     /// Every part of the key is part of the question: change any one and no stored pass matches.
