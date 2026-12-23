@@ -89,6 +89,9 @@ struct Live {
     /// What moved since its last line: output bytes, whether its process worked, whether its detail changed. A still
     /// line says only this, and with nothing moved says nothing (D's must still-says-progress-not-time).
     moved: Moved,
+    /// The last wait its process named ([`Progress::waits`]), and whether it has been said: one met before the
+    /// threshold is said with the start line, one met after it at once.
+    wait: Option<(String, bool)>,
 }
 
 /// What moved in an activity since its last line.
@@ -191,11 +194,29 @@ fn still_line(entry: &Live, elapsed: Duration) -> Option<String> {
     ))
 }
 
-/// Emit the retroactive start line for an activity that has proven slow enough to matter.
+/// Emit the retroactive start line for an activity that has proven slow enough to matter, and the wait it named
+/// before then, if any.
 fn announce(entry: &mut Live) {
     let detail = entry.detail.as_deref().map(|d| format!(" ({d})")).unwrap_or_default();
     let _ = writeln!(prova_core::console::stderr(), "prova: {} {}{}…", entry.kind.verb(), entry.subject, detail);
     entry.announced = true;
+    say_wait(entry);
+}
+
+/// Say the activity's named wait once, if it is announced and has one unsaid.
+fn say_wait(entry: &mut Live) {
+    if !entry.announced {
+        return;
+    }
+    if let Some((on, said)) = entry.wait.as_mut().filter(|(_, said)| !*said) {
+        let _ = writeln!(prova_core::console::stderr(), "{}", wait_line(entry.kind, &entry.subject, on));
+        *said = true;
+    }
+}
+
+/// The line that says an activity waits on what its process named.
+fn wait_line(kind: Kind, subject: &str, on: &str) -> String {
+    format!("prova: {} {} — waits: {on}", kind.verb(), subject)
 }
 
 impl Progress for StderrProgress {
@@ -213,6 +234,7 @@ impl Progress for StderrProgress {
                     detail: None,
                     said_at: Duration::ZERO,
                     moved: Moved::default(),
+                    wait: None,
                 },
             );
         }
@@ -248,6 +270,20 @@ impl Progress for StderrProgress {
         };
         entry.moved.bytes += bytes;
         entry.moved.working |= working;
+    }
+
+    fn waits(&self, kind: Kind, subject: &str, on: &str) {
+        let Ok(mut live) = self.live.lock() else {
+            return;
+        };
+        let Some(entry) = Self::find(&mut live, kind, subject).and_then(|id| live.get_mut(&id)) else {
+            return;
+        };
+        if entry.wait.as_ref().is_some_and(|(was, _)| was == on) {
+            return; // the same wait, already held: said at most once
+        }
+        entry.wait = Some((on.to_string(), false));
+        say_wait(entry);
     }
 
     fn finish(&self, kind: Kind, subject: &str, elapsed: Duration, note: Option<&str>) {
@@ -356,6 +392,7 @@ mod tests {
             detail: None,
             said_at: Duration::ZERO,
             moved: Moved { bytes: 4096, ..Moved::default() },
+            wait: None,
         };
         let min = Duration::from_secs(60);
         assert_eq!(still_line(&entry, 30 * min), None, "an unannounced activity says nothing yet");
