@@ -71,6 +71,7 @@ pub type StateResult<T> = Result<T, StateError>;
 /// Which state a record or log belongs to. A kind is either keyed (whole records by key) or a log
 /// (lines appended in order); [`Kind::is_log`] says which.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum Kind {
     /// Input-keyed passes ([`crate::reuse::Entry`]), one record per reuse key.
     Reuse,
@@ -86,15 +87,18 @@ pub enum Kind {
     /// Local to this host and never on the wire: it is how an append made while the service does not
     /// answer reaches the service later, so the swarm-wide record never gaps over an outage.
     Outbox,
+    /// Verdicts ([`crate::verdict::Verdict`]): a log, one JSON line per verdict, appended by every run
+    /// that keys its leaves, so the swarm's store counts each execution and each carry.
+    Verdicts,
 }
 
 impl Kind {
     /// Every kind, in a fixed order.
-    pub const ALL: [Kind; 5] = [Kind::Reuse, Kind::Flakes, Kind::Runs, Kind::Last, Kind::Outbox];
+    pub const ALL: [Kind; 6] = [Kind::Reuse, Kind::Flakes, Kind::Runs, Kind::Last, Kind::Outbox, Kind::Verdicts];
 
     /// Whether this kind is a log (append and read whole) rather than keyed records.
     pub fn is_log(self) -> bool {
-        matches!(self, Kind::Flakes)
+        matches!(self, Kind::Flakes | Kind::Verdicts)
     }
 
     /// The kind's name, for messages and a future wire.
@@ -105,9 +109,13 @@ impl Kind {
             Kind::Runs => "runs",
             Kind::Last => "last",
             Kind::Outbox => "outbox",
+            Kind::Verdicts => "verdicts",
         }
     }
 }
+
+/// The [`Kind::Verdicts`] log's basename under `var/`.
+pub const VERDICTS_LOG: &str = "verdicts.jsonl";
 
 /// The [`Kind::Last`] key of the last run's record.
 pub const LAST_RUN_KEY: &str = "run";
@@ -191,6 +199,7 @@ impl FileStore {
             Kind::Runs => self.var.join(RUNS_DIR),
             Kind::Last => self.var.clone(),
             Kind::Outbox => self.var.join(OUTBOX_DIR),
+            Kind::Verdicts => self.var.join(VERDICTS_LOG),
         }
     }
 

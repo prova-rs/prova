@@ -173,6 +173,17 @@ any prior green whose key matches is reused, even though the tree around it chan
   inside the root is the tree's, judged by the leaf's own inputs. The tree is not a part: a rebase
   that leaves every part alone carries. Proven by `proofs/resume/verdict_key.prova.lua` and
   `reuse::key`'s rows.
+- **The verdict store's record** (2026-12-23; D m/115296, m/115471; G m/115301; `crate::verdict`).
+  One verdict per leaf a run keys: the leaf, its key, the repo, the stage (local, sweep, gate,
+  release), the job and host, the tree (recorded, never keyed), executed or carried and from which
+  job, the outcome, start and duration, the live flag, why it ran when a green existed, the writer
+  as the store attested it, and the store's signature over the record minus itself. Verdicts are
+  a log kind of their own (`Kind::Verdicts`, `KIND_VERDICTS` on `prova.state.v1`), appended to
+  `var/verdicts.jsonl` and owed to `[state] service` as appends keyed `verdict-<ms>-<uuid>`. A
+  reader carries one only by `verdict::carryable`: a green that executed, from a leaf that isn't
+  live, under the key it asked for, written by a writer it takes; everything else is refused by
+  name, a red first. Prova makes and checks no signature: prova-state attests the writer and signs
+  as it appends, and only a landing checks the signature.
 - **`cargo:dep-info`** (2026-12-01; ergon:E/prova-inputs-from-dep-info, `crate::cargo_deps`). A
   reserved `inputs` entry for a leaf that runs cargo. Its pass is filed with what its OWN run read,
   as cargo recorded it right after the run: every path in every dep-info `.d` file under the build

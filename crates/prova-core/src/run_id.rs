@@ -71,6 +71,11 @@ pub fn new_flake_key(ms: u64) -> String {
     format!("flake-{ms}-{}", uuid::Uuid::new_v4())
 }
 
+/// A new verdict append key, `verdict-<ms>-<uuid>`, for an append written at `ms`.
+pub fn new_verdict_key(ms: u64) -> String {
+    format!("verdict-{ms}-{}", uuid::Uuid::new_v4())
+}
+
 /// A run id, as parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunId<'a> {

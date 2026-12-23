@@ -33,6 +33,9 @@ enum Kind {
   KIND_RUNS = 3;
   // The latest record of a subject, by the subject's name.
   KIND_LAST = 4;
+  // Verdicts: a log, one record per leaf a run keyed, executed or carried. The service attests
+  // each writer and signs each record as it appends.
+  KIND_VERDICTS = 5;
 }
 
 service State {
