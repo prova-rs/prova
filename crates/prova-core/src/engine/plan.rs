@@ -129,6 +129,9 @@ pub(super) struct Leaf {
     /// Effective `inputs` (own + every enclosing group's): what the verdict reads, and so the
     /// opt-in to input-keyed reuse (docs/plans/resume.md#phase-2). Empty: never reused by inputs.
     pub(super) inputs: Vec<String>,
+    /// `Some(why)` when the leaf or an enclosing group says its verdict is live
+    /// (`inputs = { live = "<why>" }`), the nearest saying's why: never keyed, never carried.
+    pub(super) live: Option<String>,
     /// Effective `tools` (own + every enclosing group's): command lines whose stdout joins the key.
     pub(super) tools: Vec<String>,
     /// The dependency package that declared this leaf (see `Node::package`); `None` for the
@@ -150,6 +153,8 @@ pub(super) struct Inherited {
     pub(super) switches: Vec<String>,
     /// `inputs` declared on enclosing groups: a group's declared reads are read by every leaf in it.
     pub(super) inputs: Vec<String>,
+    /// The nearest enclosing group's `inputs = { live = … }`: every leaf in a live group is live.
+    pub(super) live: Option<String>,
     /// `tools` declared on enclosing groups, inherited as `inputs` are.
     pub(super) tools: Vec<String>,
     /// The nearest enclosing group's or flow's `timeout` / `idle_timeout`: the bound a leaf (a test, or
@@ -157,6 +162,23 @@ pub(super) struct Inherited {
     /// container's is honoured rather than dropped.
     pub(super) timeout: Option<Duration>,
     pub(super) idle_timeout: Option<Duration>,
+}
+
+impl Leaf {
+    /// Whether input-keyed reuse keys this leaf: it declares inputs and nothing on its path says live.
+    pub(super) fn keyed(&self) -> bool {
+        !self.inputs.is_empty() && self.live.is_none()
+    }
+
+    /// What this leaf says its verdict reads, as a listing says it.
+    pub(super) fn declaration(&self) -> crate::engine::discover::Declared {
+        use crate::engine::discover::Declared;
+        match (&self.live, self.inputs.is_empty()) {
+            (Some(why), _) => Declared::Live(why.clone()),
+            (None, false) => Declared::Inputs,
+            (None, true) => Declared::Undeclared,
+        }
+    }
 }
 
 /// The executable plan: a flat list of leaves plus the leaf-level dependency DAG.
@@ -191,6 +213,7 @@ pub(super) fn collect_leaves(
             child_inherited.tags.extend(node.opts.tags.iter().cloned());
             child_inherited.switches.extend(node.opts.switch.iter().cloned());
             child_inherited.inputs.extend(node.opts.inputs.iter().cloned());
+            child_inherited.live = node.opts.live.clone().or_else(|| inherited.live.clone());
             child_inherited.tools.extend(node.opts.tools.iter().cloned());
             child_inherited.timeout = node.opts.timeout.or(inherited.timeout);
             child_inherited.idle_timeout = node.opts.idle_timeout.or(inherited.idle_timeout);
@@ -273,6 +296,7 @@ pub(super) fn push_leaf(leaves: &mut Vec<Leaf>, unit: PlanUnit, node: &Node, inh
         covers: node.opts.covers.clone(),
         promises: node.opts.promises.clone(),
         inputs,
+        live: node.opts.live.clone().or_else(|| inherited.live.clone()),
         tools,
         package: node.package.clone(),
     });
@@ -482,7 +506,7 @@ pub(super) fn plan_input_reuse(
     let mut files: HashMap<usize, (String, String)> = HashMap::new();
     // Each declared tool is asked once per run, whichever leaves name it.
     let mut answers: BTreeMap<String, crate::reuse::ToolAnswer> = BTreeMap::new();
-    for leaf in plan.leaves.iter().filter(|l| !l.inputs.is_empty()) {
+    for leaf in plan.leaves.iter().filter(|l| l.keyed()) {
         for tool in &leaf_tools(leaf) {
             answers
                 .entry(tool.clone())
@@ -490,7 +514,7 @@ pub(super) fn plan_input_reuse(
         }
     }
     let mut said: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    for leaf in plan.leaves.iter().filter(|l| !l.inputs.is_empty()) {
+    for leaf in plan.leaves.iter().filter(|l| l.keyed()) {
         // A tool that gave no answer leaves the leaf unkeyed: it executes, never carried on a
         // version nobody read (said once per reason, on the run's own stderr).
         let tools = match crate::reuse::tools_digest(&leaf_tools(leaf), &answers) {

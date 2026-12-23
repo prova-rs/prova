@@ -911,15 +911,22 @@ fn backfill_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig
 /// name). `--list-tagged` state-tags each node with its side of the promise⇄proof duality;
 /// plain `--list` stays bare paths (stable, machine-friendly).
 ///
-/// `--format json` answers `{ nodes: [{ path, state, covers }] }` — the MCP `tests` tool's rows,
-/// with each leaf's state (`proof` or `promise`) and the `covers` addresses it declares.
+/// `--format json` answers `{ nodes: [{ path, state, covers, inputs, live? }] }`: each leaf's state
+/// (`proof` or `promise`), the `covers` addresses it declares, and what it says its verdict reads:
+/// `inputs` is `declared`, `live` (with `live`, its why) or `undeclared`.
 fn nodes_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig, tagged: bool, json: bool) -> ExitCode {
     let mut rows: Vec<serde_json::Value> = Vec::new();
     for suite in suites {
         match discover_suite(suite, config) {
             Ok(nodes) if json => rows.extend(nodes.iter().map(|n| {
                 let state = if n.promised { "promise" } else { "proof" };
-                serde_json::json!({ "path": n.path, "state": state, "covers": n.covers })
+                let mut row = serde_json::json!({
+                    "path": n.path, "state": state, "covers": n.covers, "inputs": n.declared.word(),
+                });
+                if let prova_core::Declared::Live(why) = &n.declared {
+                    row["live"] = serde_json::Value::from(why.as_str());
+                }
+                row
             })),
             Ok(nodes) if tagged => nodes.iter().for_each(|n| {
                 let tag = if n.promised { "PROMISE" } else { "PROOF" };
