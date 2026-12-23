@@ -285,7 +285,7 @@ pub fn run_suite(files: &[PathBuf], reporter: &mut dyn Reporter, config: &RunCon
 pub fn run_suites(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunConfig) -> mlua::Result<Summary> {
     let started = Instant::now();
     reporter.event(&Event::RunStarted);
-    let watching = config.leaves.as_ref().map(crate::leaves::watch);
+    let watching = crate::leaves::watch(config.leaves.as_ref());
 
     let mut summary = if config.concurrency <= 1 || suites.len() <= 1 {
         run_sequential(suites, reporter, config)
@@ -295,10 +295,11 @@ pub fn run_suites(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunCon
 
     // Every suite is torn down: what this run started must have ended with it ([`crate::leaves`]).
     // Said when it holds too, so a green run shows it was asked; a run that ran nothing has nothing to say it of.
+    // Where the project doesn't ask, its line is still ended, and only said ([`crate::leaves::Watching::ended`]).
     if let Some(watching) = watching {
-        let asked = Instant::now();
+        let (asked, report) = (Instant::now(), config.leaves.is_some());
         let left = watching.ended();
-        if left.is_some() || summary.passed + summary.failed > 0 {
+        if report && (left.is_some() || summary.passed + summary.failed > 0) {
             report_leaf(reporter, &mut summary, crate::leaves::ROW, None, left.as_deref(), asked.elapsed());
         }
     }
