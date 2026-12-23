@@ -171,4 +171,11 @@ prova.test("inside a machine slot, a run's workers keep to the slot's share",
   local free = run(dir, nil, { ANEMNEZ_SLOT_JOBS = "" })
   t:expect(free.code):equals(0)
   t:expect(free.stdout, "no slot, nothing to say"):never():contains("its slot's share")
+
+  local misspelt = run(dir, nil, { ANEMNEZ_SLOT_JOBS = "two" })
+  t:expect(misspelt.code):equals(0)
+  t:expect(misspelt.stdout, "a set value that is no share is said, once"):contains("ANEMNEZ_SLOT_JOBS=two is no slot's share")
+  local _, said = misspelt.stdout:gsub("is no slot's share", "")
+  t:expect(said, "said once"):equals(1)
+  t:expect(misspelt.stdout, "and the declared jobs stand"):never():contains("jobs 8 →")
 end)
