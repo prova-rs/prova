@@ -56,10 +56,7 @@ fn a_host_that_wont_say_is_never_nothing_left() {
     let t0 = prova_clock::ManualClock::new().now();
     let mut e = Ending::new(t0);
     let _ = e.look(Ok(vec![s(10, 1)]), t0);
-    assert_eq!(
-        e.look(Err("no listing".into()), t0),
-        Then::Unread { ended: vec![s(10, 1)], why: "no listing".into() }
-    );
+    assert_eq!(e.look(Err("no listing".into()), t0), Then::Unread { ended: vec![s(10, 1)], why: "no listing".into() });
 }
 
 #[test]

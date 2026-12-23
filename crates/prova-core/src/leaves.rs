@@ -268,11 +268,16 @@ fn write_record(dir: &std::path::Path, run: &str) -> Option<std::path::PathBuf> 
     let (boot, runner_id) = (host::boot()?, host::id_of(runner_pid)?);
     let text = record::Record { run: run.to_string(), boot, runner_pid, runner_id }.text();
     let (at, tmp) = (dir.join(format!("{run}.toml")), dir.join(format!(".{run}.toml.tmp")));
-    let written = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&tmp, text)).and_then(|()| std::fs::rename(&tmp, &at));
+    let written = std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::write(&tmp, text))
+        .and_then(|()| std::fs::rename(&tmp, &at));
     match written {
         Ok(()) => Some(at),
         Err(e) => {
-            crate::errln!("prova: this run's record wasn't written to {}: {e}; only its reaper ends what a kill leaves", dir.display());
+            crate::errln!(
+                "prova: this run's record wasn't written to {}: {e}; only its reaper ends what a kill leaves",
+                dir.display()
+            );
             None
         }
     }
@@ -368,7 +373,9 @@ impl Watching {
                 Then::Nothing => break None,
                 Then::Left(left) => break Some(said(&left)),
                 Then::Unread(why) => {
-                    break Some(format!("this host's processes couldn't be read, so what the run left isn't known: {why}"));
+                    break Some(format!(
+                        "this host's processes couldn't be read, so what the run left isn't known: {why}"
+                    ));
                 }
             }
         };
@@ -380,7 +387,8 @@ impl Watching {
         if let Some(record) = self.record.take() {
             let _ = std::fs::remove_file(record);
         }
-        let named = named.map(|n| if ended.is_empty() { n } else { format!("{n}\nThe run then ended its line:\n{ended}") });
+        let named =
+            named.map(|n| if ended.is_empty() { n } else { format!("{n}\nThe run then ended its line:\n{ended}") });
         if self.report {
             named
         } else {
