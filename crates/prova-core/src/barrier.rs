@@ -208,11 +208,13 @@ mod tests {
     use super::*;
 
     /// One party is already everyone: the barrier must not block waiting for a second.
+    ///
+    /// Judged by its bound, never by a clock: with no time to wait, one that had to wait fails, however busy the host.
     #[test]
     fn a_single_party_passes_immediately() {
-        let a = arrive("solo", 1, Duration::from_secs(5)).unwrap();
+        assert!(join("solo-met", 1).unwrap().met(), "met as it joins");
+        let a = arrive("solo", 1, Duration::ZERO).unwrap();
         assert_eq!(a.position, 1);
-        assert!(a.waited < Duration::from_secs(1));
     }
 
     /// The failure that matters: nobody else came. The message has to distinguish the two reasons
