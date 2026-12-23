@@ -464,6 +464,66 @@ pub(super) fn apply_reuse_filter(
     narrow_plan(plan, keep)
 }
 
+/// `--touched` (crate::touched): keep each leaf a change's paths reach by what it declares it
+/// reads, or by its own proof file, and every leaf that can't be judged by paths (undeclared, live,
+/// `cargo:dep-info`), with the dependency closure of each as any selection keeps it. Every leaf
+/// stays when the change touches what any proof may read (the manifest, `.prova/`, a Lua helper),
+/// or when the run has no package root to read the paths against. Left leaves come back as
+/// dropped paths, so the record names them among what the run deselected.
+pub(super) fn apply_touched_filter(
+    plan: Plan,
+    config: &RunConfig,
+    file_paths: &[PathBuf],
+) -> (Plan, usize, Vec<(String, usize)>, Option<crate::model::TouchedAccount>) {
+    let (Some(paths), root) = (config.touched.as_deref(), config.project_dir.as_deref()) else {
+        return (plan, 0, Vec::new(), None);
+    };
+    let n = plan.leaves.len();
+    let Some(root) = root else {
+        let whole = Some("the run has no package root to read the paths against".to_string());
+        return (
+            plan,
+            0,
+            Vec::new(),
+            Some(crate::model::TouchedAccount { regardless: n, whole, ..Default::default() }),
+        );
+    };
+    let touched = crate::touched::Touched::new(paths, root);
+    if let Some(why) = touched.whole() {
+        return (
+            plan,
+            0,
+            Vec::new(),
+            Some(crate::model::TouchedAccount { regardless: n, whole: Some(why), ..Default::default() }),
+        );
+    }
+    let mut account = crate::model::TouchedAccount::default();
+    let keep: Vec<bool> = plan
+        .leaves
+        .iter()
+        .map(|leaf| {
+            let judged = leaf.keyed() && !leaf.inputs.iter().any(|i| i == crate::cargo_deps::DEP_INFO);
+            if !judged {
+                account.regardless += 1;
+                return true;
+            }
+            let own = leaf
+                .unit
+                .items()
+                .iter()
+                .any(|item| file_paths.get(item.file).is_some_and(|f| touched.names(&root_relative(f, root))));
+            let met = own || touched.meets(&leaf.inputs);
+            if met {
+                account.met += 1;
+            }
+            met
+        })
+        .collect();
+    let (plan, deselected, dropped) = narrow_plan(plan, keep);
+    account.left = dropped.len();
+    (plan, deselected, dropped, Some(account))
+}
+
 /// What a carried leaf's event says of it: [`narrow_plan`] hands back only paths, and a carried leaf never runs.
 pub(super) struct CarriedLeaf {
     pub(super) path: String,
