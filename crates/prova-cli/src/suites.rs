@@ -849,7 +849,11 @@ pub(crate) fn resolve_from_manifest(
     let packages_resolved = resolve_manifest_packages(&resolved, home, layout, force_update, offline)?;
     let capabilities = resolve_capabilities(config_override, &resolved, home, &packages_resolved, clock)?;
     check_must_run(profile.as_deref(), &resolved, &capabilities)?;
-    let slot = crate::slot_jobs::parse(std::env::var(crate::slot_jobs::SLOT_JOBS_ENV).ok().as_deref());
+    let slot_raw = std::env::var(crate::slot_jobs::SLOT_JOBS_ENV).ok();
+    if let Some(line) = crate::slot_jobs::unread(slot_raw.as_deref()) {
+        prova_core::errln!("{line}");
+    }
+    let slot = crate::slot_jobs::parse(slot_raw.as_deref());
     let (jobs, said) = crate::slot_jobs::resolve(cli_jobs, resolved.jobs, slot);
     if let Some(line) = said {
         prova_core::errln!("{line}");

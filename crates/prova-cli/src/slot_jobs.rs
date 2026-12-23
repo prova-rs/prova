@@ -1,7 +1,7 @@
 //! A run's worker count inside a machine slot.
 //!
 //! A host that hands its build work out in slots tells each child how many cores its slot owns,
-//! in `ANEMNEZ_SLOT_JOBS`, beside `CARGO_BUILD_JOBS` and `NEXTEST_TEST_THREADS`. A prova run inside
+//! in `ANEMNEZ_SLOT_JOBS`, beside `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS` and `RUST_TEST_THREADS`. A prova run inside
 //! such a slot keeps to that share: a profile's `jobs = 8` in a two-core slot would otherwise put
 //! eight workers on cores another slot owns. An explicit `--jobs` is kept as asked, and the run
 //! says that it is wider than its slot.
@@ -10,9 +10,22 @@
 pub const SLOT_JOBS_ENV: &str = "ANEMNEZ_SLOT_JOBS";
 
 /// The slot's share, when the variable holds a whole number of at least one. Anything else
-/// (unset, empty, zero, not a number) is no slot, and is said by [`resolve`]'s caller only when set.
+/// (unset, empty, zero, not a number) is no slot; one that is set and not empty is said by
+/// [`unread`].
 pub fn parse(raw: Option<&str>) -> Option<usize> {
     raw.and_then(|v| v.trim().parse::<usize>().ok()).filter(|&n| n >= 1)
+}
+
+/// The line that says a set value is no slot's share, so a host that misspells it learns why its
+/// slot is not kept. Unset or empty is no slot and says nothing.
+pub fn unread(raw: Option<&str>) -> Option<String> {
+    let value = raw?.trim();
+    if value.is_empty() || parse(Some(value)).is_some() {
+        return None;
+    }
+    Some(format!(
+        "prova: {SLOT_JOBS_ENV}={value} is no slot's share (a whole number of at least one), so the run keeps its own jobs"
+    ))
 }
 
 /// The run's jobs and, when the slot changed or was overridden, the line that says so.
@@ -78,6 +91,18 @@ mod tests {
         assert_eq!(parse(Some(" 4\n")), Some(4));
         for bad in [None, Some(""), Some("0"), Some("-2"), Some("two"), Some("1.5")] {
             assert_eq!(parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_set_value_that_is_no_slot_is_said() {
+        assert_eq!(
+            unread(Some("two")).as_deref(),
+            Some("prova: ANEMNEZ_SLOT_JOBS=two is no slot's share (a whole number of at least one), so the run keeps its own jobs")
+        );
+        assert!(unread(Some("0")).is_some());
+        for quiet in [None, Some(""), Some("  "), Some("3")] {
+            assert_eq!(unread(quiet), None, "{quiet:?}");
         }
     }
 
