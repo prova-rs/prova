@@ -10,10 +10,20 @@
 //! naming the variable, the path and its fix, never a silent fallback to `/var/folders`. The dir is removed when the
 //! run ends, and a dead run's dir is reaped by the next run on the same root. The root is probed once per gate: the
 //! run hands its children the TMPDIR inside it, and `PROVA_GATE_TMPDIR` no more.
+//!
+//! The reap is never inside the probe's bound. The probe only claims a dead run's dir, by renaming it to a name of its
+//! own run's, as cheap as its own write. The claimed dirs are removed off the run's thread once the probe has answered,
+//! so a big one can't fail every gate on its host (the Studio, 2026-12-23: a dead run's 29,142 files took the probe's
+//! 10 s on 13 gates at once, at load 40 on 28 cores). A dir another run has claimed is its own until that run is gone,
+//! so two runs never remove the same one.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
+
+#[cfg(test)]
+#[path = "gate_tmpdir_tests.rs"]
+mod tests;
 
 pub(crate) const ENV: &str = "PROVA_GATE_TMPDIR";
 
@@ -21,12 +31,42 @@ pub(crate) const ENV: &str = "PROVA_GATE_TMPDIR";
 /// (a TCC prompt) never does, so the gate is told within this rather than at its conduct bound.
 const PROBE: Duration = Duration::from_secs(10);
 
-/// The run's gate dir, removed when dropped (when `main_body` returns).
-pub(crate) struct GateDir(PathBuf);
+/// How long a run's end waits on its reap before leaving what is left to the next run on the root: a reap is never a
+/// reason for a run to linger, and what it hasn't removed is still claimed by a pid that is gone once the run is.
+const REAP_AT_END: Duration = Duration::from_secs(2);
+
+/// How a claimed dir is removed: `std::fs::remove_dir_all`, its error dropped, in the run; a stalled one in a test.
+type Remove = Box<dyn Fn(&Path) + Send>;
+
+/// The run's gate dir, removed when dropped (when `main_body` returns), and the reap of the dead runs' dirs it claimed.
+pub(crate) struct GateDir {
+    dir: PathBuf,
+    reaped: Option<mpsc::Receiver<()>>,
+}
+
+impl GateDir {
+    /// The dir, with `claimed` removed by `remove` off this thread: the reap answers on `reaped` when it is done.
+    fn reaping(dir: PathBuf, claimed: Vec<PathBuf>, remove: Remove) -> GateDir {
+        if claimed.is_empty() {
+            return GateDir { dir, reaped: None };
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for path in &claimed {
+                remove(path);
+            }
+            let _ = tx.send(());
+        });
+        GateDir { dir, reaped: Some(rx) }
+    }
+}
 
 impl Drop for GateDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(&self.dir);
+        if let Some(reaped) = self.reaped.take() {
+            let _ = reaped.recv_timeout(REAP_AT_END);
+        }
     }
 }
 
@@ -36,6 +76,20 @@ pub(crate) fn settle() -> Result<Option<GateDir>, String> {
     let Some(root) = std::env::var_os(ENV).filter(|v| !v.is_empty()).map(PathBuf::from) else {
         return Ok(None);
     };
+    let (dir, claimed) = probed(&root, PROBE)?;
+    // Before any thread of the run's own: the probe's thread has answered, and nothing else has started. The reap's
+    // thread starts after, below.
+    std::env::set_var("TMPDIR", format!("{}/", dir.display()));
+    // The root is probed once, by the run the host started. A child (a nested prova above all) takes the TMPDIR it is
+    // handed, inside the root, and never probes the root again: on a loaded host one stall of the volume otherwise made
+    // every nested run in a proof end as tmpdir infra, and its row red on the host rather than its subject (Studio,
+    // 12-21: three rows of one sweep). A child that names a root of its own in its env still settles on it.
+    std::env::remove_var(ENV);
+    Ok(Some(GateDir::reaping(dir, claimed, Box::new(|path| drop(std::fs::remove_dir_all(path))))))
+}
+
+/// The run's dir in `root`, probed within `within`, and the dead runs' dirs it claimed for its reap.
+fn probed(root: &Path, within: Duration) -> Result<(PathBuf, Vec<PathBuf>), String> {
     let fix = "mount the volume (and answer any access prompt on the host), or unset it in the host's gate env";
     if !root.is_absolute() {
         return Err(format!(
@@ -43,36 +97,26 @@ pub(crate) fn settle() -> Result<Option<GateDir>, String> {
             root.display()
         ));
     }
-    let dir = root.join(format!("{PREFIX}{:x}", std::process::id()));
+    let me = std::process::id();
+    let dir = root.join(format!("{PREFIX}{me:x}"));
     let (tx, rx) = mpsc::channel();
-    let (probe_root, probe_dir) = (root.clone(), dir.clone());
+    let (probe_root, probe_dir) = (root.to_path_buf(), dir.clone());
     std::thread::spawn(move || {
-        let _ = tx.send(probe(&probe_root, &probe_dir));
+        let _ = tx.send(probe(&probe_root, &probe_dir, me));
     });
-    match rx.recv_timeout(PROBE) {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => return Err(format!("{ENV}={} isn't usable: {e}; {fix}", root.display())),
-        Err(_) => {
-            return Err(format!("{ENV}={} didn't answer a write within {}s; {fix}", root.display(), PROBE.as_secs()))
-        }
+    match rx.recv_timeout(within) {
+        Ok(Ok(claimed)) => Ok((dir, claimed)),
+        Ok(Err(e)) => Err(format!("{ENV}={} isn't usable: {e}; {fix}", root.display())),
+        Err(_) => Err(format!("{ENV}={} didn't answer a write within {}s; {fix}", root.display(), within.as_secs())),
     }
-    // Before any thread of the run's own: the probe's thread has answered, and nothing else has started.
-    std::env::set_var("TMPDIR", format!("{}/", dir.display()));
-    // The root is probed once, by the run the host started. A child (a nested prova above all) takes the TMPDIR it is
-    // handed, inside the root, and never probes the root again: on a loaded host one stall of the volume otherwise made
-    // every nested run in a proof end as tmpdir infra, and its row red on the host rather than its subject (Studio,
-    // 12-21: three rows of one sweep). A child that names a root of its own in its env still settles on it.
-    std::env::remove_var(ENV);
-    Ok(Some(GateDir(dir)))
 }
 
-fn probe(root: &Path, dir: &Path) -> std::io::Result<()> {
+/// Claim the dead runs' dirs, then make the run's own and write to it: what was claimed, for the reap.
+fn probe(root: &Path, dir: &Path, me: u32) -> std::io::Result<Vec<PathBuf>> {
     if !root.is_dir() {
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no such directory (is its volume mounted?)"));
     }
-    reap_dead(root);
-    // A dead run with our pid: its leavings are no one's.
-    let _ = std::fs::remove_dir_all(dir);
+    let claimed = claim_dead(root, me, gone);
     // 0700 whatever the umask: under 0277 a plain create is 0500 and the probe's own write is refused.
     prova_core::scratch::private_dir(dir)?;
     let file = dir.join(".probe");
@@ -82,32 +126,65 @@ fn probe(root: &Path, dir: &Path) -> std::io::Result<()> {
         f.write_all(b"prova")?;
         f.sync_all()?;
     }
-    std::fs::remove_file(&file)
+    std::fs::remove_file(&file)?;
+    Ok(claimed)
 }
 
 /// What every run's dir is named by before its pid: the reap takes only these, so nothing else in the root ("cafe", a
 /// hash) is ever read as a dead run's (L's should reap-root-is-host-local-and-prova's).
 const PREFIX: &str = "prova-";
 
-/// Remove the dirs of runs that are gone (named by a pid no process holds now), so a killed gate's dir is reaped. Only
-/// on a root this host alone writes: another host's live run reads gone here (L's should). A pid reused by a live
-/// process keeps a dead run's dir until that process ends too, the safe side (D's nit; a start time in the name would
-/// tell them apart, owed only if stale dirs pile up).
-fn reap_dead(root: &Path) {
-    let Ok(entries) = std::fs::read_dir(root) else { return };
+/// What a claimed dir's name says after its claimer's pid: `prova-<pid hex>.reap-<n>`.
+const CLAIMED: &str = ".reap-";
+
+/// The pid a dir of the root's is named by: `prova-<pid hex>` for a run's own, `prova-<pid hex>.reap-<n>` for one it
+/// claimed. None for any name prova didn't give.
+fn named_pid(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix(PREFIX)?;
+    let hex = rest.split_once(CLAIMED).map_or(rest, |(hex, n)| if n.parse::<u64>().is_ok() { hex } else { "" });
+    u32::from_str_radix(hex, 16).ok()
+}
+
+/// Rename the dirs of runs that are gone (named by a pid no process holds now) to claims of `me`'s, so this run alone
+/// removes them, and take back a claim of a dead run that held `me`'s pid. Only on a root this host alone writes:
+/// another host's live run reads gone here (L's should). A pid reused by a live process keeps a dead run's dir until
+/// that process ends too, the safe side (D's nit; a start time in the name would tell them apart, owed only if stale
+/// dirs pile up). A dir another run renamed first is its, and is passed over.
+fn claim_dead(root: &Path, me: u32, gone: impl Fn(u32) -> bool) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
+    let mine = format!("{PREFIX}{me:x}{CLAIMED}");
+    let (mut claimed, mut n) = (Vec::new(), 0_u64);
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let pid = name.to_str().and_then(|n| n.strip_prefix(PREFIX)).and_then(|n| i32::from_str_radix(n, 16).ok());
-        let Some(pid) = pid else { continue };
-        if gone(pid) {
-            let _ = std::fs::remove_dir_all(entry.path());
+        let Some(name) = name.to_str() else { continue };
+        let Some(pid) = named_pid(name) else { continue };
+        if name.starts_with(&mine) {
+            // Claimed by a dead run that held this pid: this run's now.
+            claimed.push(entry.path());
+            continue;
+        }
+        // A run's own dir with this pid is a dead run's too: this run makes its own afresh.
+        if pid != me && !gone(pid) {
+            continue;
+        }
+        let to = loop {
+            let to = root.join(format!("{mine}{n}"));
+            n += 1;
+            if !to.exists() {
+                break to;
+            }
+        };
+        if std::fs::rename(entry.path(), &to).is_ok() {
+            claimed.push(to);
         }
     }
+    claimed
 }
 
 /// Whether no process holds `pid`: signal 0 is refused with ESRCH. Any other answer keeps the dir.
 #[cfg(unix)]
-fn gone(pid: i32) -> bool {
+fn gone(pid: u32) -> bool {
+    let Ok(pid) = i32::try_from(pid) else { return false };
     // SAFETY: kill with signal 0 only asks whether the pid exists; nothing is sent.
     let refused = unsafe { libc::kill(pid, 0) } != 0;
     refused && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
@@ -116,6 +193,6 @@ fn gone(pid: i32) -> bool {
 /// Off unix (Windows is parked) no pid is checked, so no run's dir is ever read as gone: the reap takes nothing, the
 /// safe side, as `build_lease::holder` trusts no line there.
 #[cfg(not(unix))]
-fn gone(_: i32) -> bool {
+fn gone(_: u32) -> bool {
     false
 }
