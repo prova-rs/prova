@@ -25,3 +25,9 @@ required = ["M"]
 [[paths]]
 glob = "**/holder*.rs"
 required = ["M"]
+
+# The build volume's shared flock (<build dir>/.space-lease), which the sweep reads across processes, is named itself:
+# `**/*lease*.rs` would seat xtask/src/release.rs too.
+[[paths]]
+glob = "crates/prova-cli/src/build_lease.rs"
+required = ["M"]
