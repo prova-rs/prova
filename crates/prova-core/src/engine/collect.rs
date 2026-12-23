@@ -376,10 +376,11 @@ pub(super) fn parse_opts(t: &mlua::Table) -> mlua::Result<UnitOpts> {
 }
 
 /// What `inputs` teaches when it is misdeclared: both of its forms.
-const INPUTS_TEACH: &str = "inputs lists the package-relative paths/globs this verdict reads — \
-     `inputs = { \"src/**\", \"Cargo.lock\" }` (a list of non-empty strings) — or says the verdict \
-     is live and why: `inputs = { live = \"it boots the daemon\" }` (it reads a live system, the \
-     clock or the network, and is never carried)";
+const INPUTS_TEACH: &str = "inputs lists the package-relative paths/globs this verdict reads, and \
+     the variables it reads as `env:<NAME>` — `inputs = { \"src/**\", \"Cargo.lock\", \"env:RUSTFLAGS\" }` \
+     (a list of non-empty strings) — or says the verdict is live and why: \
+     `inputs = { live = \"it boots the daemon\" }` (it reads a live system, the clock or the \
+     network, and is never carried)";
 
 /// The `inputs` opt (docs/plans/resume.md#phase-2): a LIST of package-root-relative paths or globs —
 /// everything this unit's verdict reads — or `{ live = "<why>" }`, a verdict that reads what no glob
@@ -400,7 +401,16 @@ pub(super) fn parse_inputs_opt(v: &Value) -> mlua::Result<(Vec<String>, Option<S
             };
         }
     }
-    Ok((parse_string_list_opt(v, INPUTS_TEACH)?, None))
+    let inputs = parse_string_list_opt(v, INPUTS_TEACH)?;
+    // A misspelled variable keys on a name nothing sets: its leaf would carry across the change it meant to catch.
+    if let Some(bad) = inputs
+        .iter()
+        .filter_map(|i| i.strip_prefix(crate::reuse::key::ENV_PREFIX))
+        .find(|n| !crate::reuse::key::is_env_name(n))
+    {
+        return Err(mlua::Error::RuntimeError(format!("`env:{bad}` names no variable: {INPUTS_TEACH}")));
+    }
+    Ok((inputs, None))
 }
 
 /// The `tools` opt: a LIST of command lines whose stdout joins the reuse key — the inputs that live

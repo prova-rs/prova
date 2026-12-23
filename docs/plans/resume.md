@@ -140,7 +140,8 @@ any prior green whose key matches is reused, even though the tree around it chan
 - **Touched** (2026-12-23). `--touched <path>` (repeatable; `--touched-from <file>`, one a line;
   MCP `run { touched = [...] }`) runs what a change reaches: each leaf whose declared `inputs` or
   own proof file meet a touched path, and every leaf paths can't judge, which always runs: one
-  that declares nothing, is live, or keys on `cargo:dep-info` (what a build reads is no path list).
+  that declares nothing, is live, names a variable (`env:<NAME>`), or keys on `cargo:dep-info`
+  (what a build reads, or a variable's value, is no path list).
   A path meets a glob by its spelling, the path or one of its directories matching (so a deleted
   file meets the directory it was under), or by what the declared walk reaches, canonically (a
   change behind a link). An absolute pattern always meets. A touched directory stands for all
@@ -153,6 +154,25 @@ any prior green whose key matches is reused, even though the tree around it chan
   among its `deselected`, so a narrow green is never read as a whole one. A tool's answer (`tools`)
   isn't a path: a narrow run on another toolchain is the gate's to catch, which stays whole.
   Proven by `proofs/resume/touched.prova.lua`.
+- **The verdict key** (2026-12-23, `inputs-v6`; D's terms, m/115259 and m/115296;
+  `crate::reuse::key`). A pure digest over named parts, each of which moves it alone: the leaf's
+  file-qualified path and proof file, its definition (the proof file's digest), its declared
+  inputs' contents, its tools' answers, the variables it names, the host's parts, the run's
+  packages and the Prova version. A variable is declared as an `inputs` entry, `env:<NAME>`, and
+  keys on its value (`<unset>` when unset); a name that is no variable name is refused at load.
+  The host's parts are read once a run: `rustc -vV` as the package root resolves it (the target is
+  in it, or in `CARGO_BUILD_TARGET`), the selected Xcode (`DEVELOPER_DIR` or xcode-select's link,
+  and its version.plist's bytes, read as files, never by running Xcode), the system's and the
+  user's Nix profiles by the store paths they resolve to, and what cargo reads from the
+  environment that changes a build (`RUSTFLAGS` and kin, `RUSTC`, `CARGO_BUILD_*`,
+  `CARGO_PROFILE_*`, `CARGO_TARGET_*`). Where a build is put and how many jobs build it are left
+  out, so a verdict isn't tied to one checkout or slot. Each part a host lacks is `absent`, a value
+  of its own; a compiler that is there and doesn't answer keys nothing, and every leaf executes. The
+  profile and features a leaf's command names are its definition. A package kept outside the
+  project root joins by its content (the standards among them, so a changed rule reruns); one
+  inside the root is the tree's, judged by the leaf's own inputs. The tree is not a part: a rebase
+  that leaves every part alone carries. Proven by `proofs/resume/verdict_key.prova.lua` and
+  `reuse::key`'s rows.
 - **`cargo:dep-info`** (2026-12-01; ergon:E/prova-inputs-from-dep-info, `crate::cargo_deps`). A
   reserved `inputs` entry for a leaf that runs cargo. Its pass is filed with what its OWN run read,
   as cargo recorded it right after the run: every path in every dep-info `.d` file under the build

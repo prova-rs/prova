@@ -853,6 +853,25 @@ impl RunConfig {
         self
     }
 
+    /// The run's packages as the verdict key reads them: each namespace by its module root, and each
+    /// named package with none by its one file (crate::reuse::key::packages_digest). A package kept
+    /// inside the project root is the tree's, judged by the leaf's own inputs and definition: keyed
+    /// whole, any edit to the tree would move every key of a package's own suite.
+    pub(crate) fn key_packages(&self) -> Vec<(String, std::path::PathBuf, bool)> {
+        let root = self.project_dir.as_deref().and_then(|r| std::fs::canonicalize(r).ok());
+        let outside = |p: &std::path::Path| {
+            let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+            root.as_deref().is_none_or(|r| !p.starts_with(r))
+        };
+        let dirs = self.package_namespaces.iter().map(|(n, d)| (n.clone(), d.clone(), true));
+        let files = self
+            .named_packages
+            .iter()
+            .filter(|(n, _)| !self.package_namespaces.contains_key(*n))
+            .map(|(n, f)| (n.clone(), f.clone(), false));
+        dirs.chain(files).filter(|(_, p, _)| outside(p)).collect()
+    }
+
     /// A resolved plugin's root dir, whose `library/*.lua` stubs feed `prova.help()` — the same
     /// files the IDE links, so a plugin documents itself once and both sinks answer.
     pub fn with_help_root(mut self, dir: impl Into<std::path::PathBuf>) -> Self {

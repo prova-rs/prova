@@ -56,7 +56,7 @@ prova.test("a touched input runs its leaves and the ones paths can't judge, and 
   t:expect(left["on docs"], "the record names a left leaf"):is_true()
   t:expect(left["via link"]):is_true()
   t:expect(left["other"]):is_true()
-  t:expect(r.stdout):contains("--touched: 2 met the paths, 2 ran regardless (undeclared, live or cargo:dep-info), 3 left")
+  t:expect(r.stdout):contains("--touched: 2 met the paths, 2 ran regardless (undeclared, live, naming a variable or cargo:dep-info), 3 left")
 end)
 
 prova.test("a deleted file meets the directory it was under", function(t)
