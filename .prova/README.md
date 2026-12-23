@@ -16,6 +16,10 @@ against it. Run `prova` from anywhere in the repository.
 - `CONTEXT.md` — the house rules for capturing and writing in this repository.
 - `var/` — prova's generated state; it ignores itself and is never committed.
 
+A proof file is spelled `*.prova.lua`: a new one, or one a change moves. The older `*_test.lua`
+files under `proofs/` are read the same way and are renamed as they are touched, never in one
+sweep.
+
 ## The bar
 
 ```bash
