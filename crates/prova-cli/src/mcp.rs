@@ -383,6 +383,10 @@ struct RunRequest {
     /// (the default; it skips, naming why) or `"strict"` (a gate's mode: an infra failure of kind
     /// `requires-unmet`, never a skip that reads as a pass).
     requires: Option<String>,
+    /// The paths a change touches (CLI `--touched`), package-root-relative unless absolute: run each
+    /// test whose declared `inputs` or own proof file meet one, and every test that declares none or
+    /// is live. The answer's `touched` says how many met, ran regardless and were left.
+    touched: Option<Vec<String>>,
     /// Run up to N suites concurrently (CLI `--jobs N`). Ignored for warm runs (one held state).
     jobs: Option<u32>,
     /// Run WARM against a topology held by a prior `up`: `t:use(<topology>)` resolves the held

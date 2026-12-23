@@ -49,6 +49,7 @@ pub mod state_wire;
 pub mod suggest;
 mod suite;
 mod timed_out;
+mod touched;
 
 /// The reserved-name registry (api-freeze §2): every bundled namespace name, including kernel
 /// transports that are designed but not yet shipped — reserving ahead of the implementation is
@@ -228,7 +229,7 @@ pub use model::{
     flaky_summary_segment, reuse_summary_segment, spec_summary_segment, AccountsRead, ConsoleReporter, DeputedCase,
     DeputedRegistry, Direction, Event, JUnitReporter, JsonReporter, Measurement, MeasurementRegistry, MultiReporter,
     NullReporter, Outcome, ReminderAccount, ReminderListing, ReminderOutcome, ReminderState, Report, ReportForm,
-    ReportRegistry, Reporter, SpecItem, Summary, TapReporter,
+    ReportRegistry, Reporter, SpecItem, Summary, TapReporter, TouchedAccount,
 };
 pub use progress::{Activity, Kind as ActivityKind, NullProgress, Progress};
 pub use state_store::{FileStore, Kind as StateKind, StateError, StateStore};

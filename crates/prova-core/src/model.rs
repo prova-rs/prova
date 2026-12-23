@@ -399,6 +399,8 @@ pub struct Summary {
     /// Every leaf in this run's plan that declares `inputs`: path → its reuse key. The caller records
     /// the ones that PASSED here, so a plain run seeds what a later `--reuse` may carry.
     pub input_keys: std::collections::BTreeMap<String, String>,
+    /// `--touched`'s account, when the run was asked to run only what a change reaches.
+    pub touched: Option<TouchedAccount>,
     /// How many `prova.remind` declarations the run collected. Plumbing, not a tally: reminders are
     /// not tests and never enter the counts above — this exists so the caller knows whether an
     /// attention-account pass (`evaluate_reminders`) has anything to evaluate, without paying a
@@ -1231,6 +1233,7 @@ mod tests {
             reused_paths: Vec::new(),
             reused_inputs: std::collections::BTreeMap::new(),
             input_keys: std::collections::BTreeMap::new(),
+            touched: None,
             switched_off: std::collections::BTreeMap::new(),
             switched_off_paths: std::collections::BTreeMap::new(),
             reminders_declared: 0,
@@ -1406,5 +1409,31 @@ mod tests {
         assert_eq!(parse_duration("7"), Some(Duration::from_secs(7)), "bare numbers are seconds");
         assert_eq!(parse_duration("fast"), None);
         assert_eq!(parse_duration(""), None);
+    }
+}
+
+/// What `--touched` made of a run's plan (docs/plans/resume.md, "Touched"): how many leaves met
+/// the change's paths, how many ran regardless (live, undeclared or `cargo:dep-info`), and how
+/// many it left, each left one named among the record's deselected paths. `whole` says why every
+/// leaf ran instead, when the change touched what any proof may read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TouchedAccount {
+    pub met: usize,
+    pub regardless: usize,
+    pub left: usize,
+    pub whole: Option<String>,
+}
+
+impl TouchedAccount {
+    /// Join another suite's account to this run's.
+    pub fn absorb(this: &mut Option<TouchedAccount>, other: Option<TouchedAccount>) {
+        let Some(other) = other else { return };
+        let into = this.get_or_insert_with(TouchedAccount::default);
+        into.met += other.met;
+        into.regardless += other.regardless;
+        into.left += other.left;
+        if into.whole.is_none() {
+            into.whole = other.whole;
+        }
     }
 }
