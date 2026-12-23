@@ -528,6 +528,12 @@ pub(super) fn settle(
 /// why every test ran. A narrow green is never read as a whole one.
 fn say_touched(summary: &prova_core::Summary) {
     let Some(t) = summary.touched.as_ref() else { return };
+    if t.outside > 0 {
+        prova_core::errln!(
+            "prova: --touched: {} path(s) outside the package root, judged only by what a link from inside reaches",
+            t.outside
+        );
+    }
     match &t.whole {
         Some(why) => prova_core::errln!("prova: --touched: {why}: every selected test runs"),
         None => prova_core::errln!(

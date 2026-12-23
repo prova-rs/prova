@@ -1415,13 +1415,15 @@ mod tests {
 /// What `--touched` made of a run's plan (docs/plans/resume.md, "Touched"): how many leaves met
 /// the change's paths, how many ran regardless (live, undeclared or `cargo:dep-info`), and how
 /// many it left, each left one named among the record's deselected paths. `whole` says why every
-/// leaf ran instead, when the change touched what any proof may read.
+/// leaf ran instead, when the change touched what any proof may read. `outside` counts the paths
+/// that lie outside the package root, met only by what a link reaches, so a mistyped path is said.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TouchedAccount {
     pub met: usize,
     pub regardless: usize,
     pub left: usize,
     pub whole: Option<String>,
+    pub outside: usize,
 }
 
 impl TouchedAccount {
@@ -1432,6 +1434,7 @@ impl TouchedAccount {
         into.met += other.met;
         into.regardless += other.regardless;
         into.left += other.left;
+        into.outside = into.outside.max(other.outside);
         if into.whole.is_none() {
             into.whole = other.whole;
         }

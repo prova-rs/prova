@@ -494,10 +494,15 @@ pub(super) fn apply_touched_filter(
             plan,
             0,
             Vec::new(),
-            Some(crate::model::TouchedAccount { regardless: n, whole: Some(why), ..Default::default() }),
+            Some(crate::model::TouchedAccount {
+                regardless: n,
+                whole: Some(why),
+                outside: touched.outside(),
+                ..Default::default()
+            }),
         );
     }
-    let mut account = crate::model::TouchedAccount::default();
+    let mut account = crate::model::TouchedAccount { outside: touched.outside(), ..Default::default() };
     let keep: Vec<bool> = plan
         .leaves
         .iter()
