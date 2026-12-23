@@ -143,7 +143,10 @@ any prior green whose key matches is reused, even though the tree around it chan
   that declares nothing, is live, or keys on `cargo:dep-info` (what a build reads is no path list).
   A path meets a glob by its spelling, the path or one of its directories matching (so a deleted
   file meets the directory it was under), or by what the declared walk reaches, canonically (a
-  change behind a link). An absolute pattern always meets. Every leaf runs when the change touches
+  change behind a link). An absolute pattern always meets. A touched directory stands for all
+  under it: it meets any pattern that may reach inside it and names the proof files under it, and
+  every leaf runs when it is the root, holds `.prova/` or a Lua helper, or can't be read. A path
+  outside the root is met only through a link, and the run says how many there were. Every leaf runs when the change touches
   the manifest, `.prova/`, or Lua that is no proof file by its name (a `suite.lua`, a helper any
   proof may `require`), and the run says why. Otherwise it says
   `--touched: N met the paths, M ran regardless (…), K left`, and the record names each left leaf
