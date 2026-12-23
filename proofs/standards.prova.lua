@@ -6,16 +6,22 @@
 ---
 ---   prova -P project-standards=<path or git source> proofs/standards.prova.lua
 ---
---- Without one, the file says so as a skip rather than vanishing.
+--- Without one, the file says so as a skip rather than vanishing. A package handed in that fails to
+--- load is red with its error, never that skip: only "not found" means none was handed in.
 
 local ok, standards = pcall(require, "project-standards")
+local absent = not ok and tostring(standards):find("module 'project-standards' not found", 1, true) ~= nil
 
 if ok then
   -- Profiles are detected from what is on disk. A deliberate exception is a waiver with its
   -- reason (`except = { ["<rule>"] = "why" }`), reported as a skip rather than vanishing.
   standards.check {}
-else
+elseif absent then
   prova.test("the project standards hold", function(t)
     t:skip("no project-standards package in this run: hand one in with -P project-standards=<source>")
+  end)
+else
+  prova.test("the project standards hold", function()
+    error("the project-standards package handed in doesn't load: " .. tostring(standards), 0)
   end)
 end
