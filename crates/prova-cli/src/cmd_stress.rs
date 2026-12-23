@@ -52,11 +52,15 @@ struct Args {
 }
 
 fn parse(argv: Vec<String>) -> Result<Args, ExitCode> {
+    let slot_raw = std::env::var(crate::slot_jobs::SLOT_JOBS_ENV).ok();
+    if let Some(line) = crate::slot_jobs::unread(slot_raw.as_deref()) {
+        prova_core::errln!("{line}");
+    }
     let mut a = Args {
         copies: 8,
         par: crate::slot_jobs::width(
             std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
-            crate::slot_jobs::parse(std::env::var(crate::slot_jobs::SLOT_JOBS_ENV).ok().as_deref()),
+            crate::slot_jobs::parse(slot_raw.as_deref()),
         ),
         timeout_secs: 240,
         ..Args::default()
