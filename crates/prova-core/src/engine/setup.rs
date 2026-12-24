@@ -998,6 +998,7 @@ pub(super) fn build_lua(root_name: String, config: &RunConfig) -> mlua::Result<(
     install_registration(&lua, &prova, &col)?;
     install_fixtures(&lua, &prova, &col)?;
     install_remind(&lua, &prova, &col)?;
+    install_capacity_hold(&lua, &prova, &col)?;
     install_utilities(&lua, &prova, config.clock())?;
     install_resources(&lua, &prova)?;
     install_run_facts(&lua, &prova, config)?;

@@ -946,28 +946,44 @@ fn backfill_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig
 /// name). `--list-tagged` state-tags each node with its side of the promise⇄proof duality;
 /// plain `--list` stays bare paths (stable, machine-friendly).
 ///
-/// `--format json` answers `{ nodes: [{ path, state, covers, inputs, live? }] }`: each leaf's state
-/// (`proof` or `promise`), the `covers` addresses it declares, and what it says its verdict reads:
-/// `inputs` is `declared`, `live` (with `live`, its why) or `undeclared`.
-fn nodes_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig, tagged: bool, json: bool) -> ExitCode {
+/// `--format json` answers `{ nodes: [{ path, state, covers, inputs, live? }], holds: [{ file, argv,
+/// groups }] }`: each leaf's state (`proof` or `promise`), the `covers` addresses it declares, and
+/// what it says its verdict reads (`inputs` is `declared`, `live` (with `live`, its why) or
+/// `undeclared`); and the capacity hold each file with a selected leaf asks, its file from the
+/// package root (docs/design/verifiers.md#a-listing-says-its-holds).
+fn nodes_listing(
+    suites: &[prova_core::Suite],
+    config: &prova_core::RunConfig,
+    home: &Option<Home>,
+    tagged: bool,
+    json: bool,
+) -> ExitCode {
     let mut rows: Vec<serde_json::Value> = Vec::new();
+    let mut holds: Vec<serde_json::Value> = Vec::new();
+    let root = home.as_ref().map(|h| h.dir.clone()).or_else(|| std::env::current_dir().ok());
     for suite in suites {
-        match discover_suite(suite, config) {
-            Ok(nodes) if json => rows.extend(nodes.iter().map(|n| {
-                let state = if n.promised { "promise" } else { "proof" };
-                let mut row = serde_json::json!({
-                    "path": n.path, "state": state, "covers": n.covers, "inputs": n.declared.word(),
-                });
-                if let prova_core::Declared::Live(why) = &n.declared {
-                    row["live"] = serde_json::Value::from(why.as_str());
-                }
-                row
-            })),
-            Ok(nodes) if tagged => nodes.iter().for_each(|n| {
+        match prova_core::list_suite(suite, config) {
+            Ok(listing) if json => {
+                rows.extend(listing.nodes.iter().map(|n| {
+                    let state = if n.promised { "promise" } else { "proof" };
+                    let mut row = serde_json::json!({
+                        "path": n.path, "state": state, "covers": n.covers, "inputs": n.declared.word(),
+                    });
+                    if let prova_core::Declared::Live(why) = &n.declared {
+                        row["live"] = serde_json::Value::from(why.as_str());
+                    }
+                    row
+                }));
+                holds.extend(listing.holds.iter().map(|h| {
+                    let file = root.as_deref().and_then(|r| h.file.strip_prefix(r).ok()).unwrap_or(&h.file);
+                    serde_json::json!({ "file": file.to_string_lossy(), "argv": h.argv, "groups": h.groups })
+                }));
+            }
+            Ok(prova_core::Listing { nodes, .. }) if tagged => nodes.iter().for_each(|n| {
                 let tag = if n.promised { "PROMISE" } else { "PROOF" };
                 prova_core::outln!("  {tag:<8} {}", n.path);
             }),
-            Ok(nodes) => nodes.iter().for_each(|n| prova_core::outln!("{}", n.path)),
+            Ok(prova_core::Listing { nodes, .. }) => nodes.iter().for_each(|n| prova_core::outln!("{}", n.path)),
             Err(err) => {
                 prova_core::errln!("prova: {}: {err}", suite.name);
                 return crate::exit::red();
@@ -975,7 +991,7 @@ fn nodes_listing(suites: &[prova_core::Suite], config: &prova_core::RunConfig, t
         }
     }
     if json {
-        prova_core::outln!("{}", serde_json::json!({ "nodes": rows }));
+        prova_core::outln!("{}", serde_json::json!({ "nodes": rows, "holds": holds }));
     }
     ExitCode::SUCCESS
 }
@@ -1262,7 +1278,7 @@ fn answer_query(
         return Some(backfill_listing(suites, config, matches!(cli.format, Some(Format::Json))));
     }
     if cli.list {
-        return Some(nodes_listing(suites, config, cli.list_tagged, matches!(cli.format, Some(Format::Json))));
+        return Some(nodes_listing(suites, config, home, cli.list_tagged, matches!(cli.format, Some(Format::Json))));
     }
     None
 }

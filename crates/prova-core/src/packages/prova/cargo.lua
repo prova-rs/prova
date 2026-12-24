@@ -96,6 +96,8 @@ function cargo.configure(opts)
     end
     settings[k] = v
   end
+  -- Said at load, so a listing answers the hold before anything runs (docs/design/verifiers.md#a-listing-says-its-holds).
+  if prova.capacity_hold then prova.capacity_hold(settings.hold, settings.hold_groups) end
 end
 
 local function run(argv)
