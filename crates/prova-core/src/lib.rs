@@ -218,10 +218,10 @@ pub use engine::{
     is_builtin_capability, list_topologies, load_project_config, obligations_for_suite, qualify_leaf_path,
     resolve_capabilities, run_path, run_path_with, sweep_attachments, unreferenced_snapshots, up, up_until,
     AttachedRegistry, AttachedTopology, BuildModules, Capabilities, CapabilityExplanation, CapabilityFactory,
-    CapabilityRegistration, CommandProbe, DeclKind, Declared, Endpoint, HeldTopology, InternedHandle, ListNode,
-    LocalRenderRegistry, LocalRenders, Module, PackageReport, PackageShape, PortMode, ProofObligation, Released,
-    RequiresMode, RunConfig, Selection, SnapshotRegistry, Stream, TopologyPool, TopologyRegistration, UndeclaredPolicy,
-    VersionQuery,
+    CapabilityRegistration, CommandProbe, DeclKind, Declared, Endpoint, HeldTopology, InternedHandle, ListHold,
+    ListNode, Listing, LocalRenderRegistry, LocalRenders, Module, PackageReport, PackageShape, PortMode,
+    ProofObligation, Released, RequiresMode, RunConfig, Selection, SnapshotRegistry, Stream, TopologyPool,
+    TopologyRegistration, UndeclaredPolicy, VersionQuery,
 };
 pub use lanes::{Lane, LANES};
 pub use layout::{RootedSystemLayout, SystemLayout, XdgSystemLayout};
@@ -233,7 +233,9 @@ pub use model::{
 };
 pub use progress::{Activity, Kind as ActivityKind, NullProgress, Progress};
 pub use state_store::{FileStore, Kind as StateKind, StateError, StateStore};
-pub use suite::{discover_files, discover_suite, discover_suites, is_test_file, run_suite, run_suites, Suite};
+pub use suite::{
+    discover_files, discover_suite, discover_suites, is_test_file, list_suite, run_suite, run_suites, Suite,
+};
 
 /// The one separator convention for every path prova emits — `/`-normalized on Windows,
 /// byte-exact elsewhere. Public because the run record is a path-PRODUCING surface too: agents read

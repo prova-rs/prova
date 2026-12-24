@@ -149,6 +149,18 @@ Cheap deputies do not need the split — pytest with `--junitxml` conducts fine 
 fixture; Python and .NET conduct directly. Choosing the shape is part of instrumenting a project,
 and the manifest profile that runs the gate names the choice.
 
+<!-- claim: a-listing-says-its-holds -->
+**A listing says the capacity holds its selection asks, before anything runs.** A conduct held
+under a host's capacity hold (`prova.cargo.configure{ hold = argv, hold_groups = … }`) is asked
+for at load, so `prova run <profile> --list --format json` answers it beside the nodes: a
+top-level `holds`, one entry per file with a selected leaf, `{ file, argv, groups }`, the file
+relative to the package root. Whatever runs the suite (a sweep asking a swarm-wide slot as well as
+its machine's) reads that before the run, never by running it. The hold is the suite's, as
+cargo's settings are: the last `configure` in a suite's state is what every file in it conducts
+under, a `hold = {}` takes it back, and a file with no selected leaf asks nothing. An empty
+`holds: []` means no file asks one; a suite that fails to load is the listing's own error, never
+an absent field read as none.
+
 <!-- claim: exclusive-quality-interface -->
 **Prova is this repo's exclusive quality interface; build tooling keeps only artifacts.** Every
 verdict-producing invocation is a profile — `prova run ut` (nextest deputed via the conduct-once
