@@ -1027,6 +1027,15 @@ impl CommandSpec {
     }
 
     pub(super) fn build(&self) -> tokio::process::Command {
+        // What it starts, for a project that keeps the record (crate::spawns): the program itself, never the horai
+        // or shell it is started through.
+        let first = match self {
+            Self::Shell(s) => crate::spawns::of_shell_line(s),
+            Self::Argv(argv) => argv.first().cloned(),
+        };
+        if let Some(first) = first {
+            crate::spawns::saw(&first, crate::engine::spawn_owner());
+        }
         let mut c = match self {
             Self::Shell(s) => shell_command(s),
             Self::Argv(argv) => match horai_for(argv) {

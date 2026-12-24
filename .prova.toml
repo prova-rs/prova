@@ -30,6 +30,11 @@ leaves_nothing = true
 [isolation.may_outlive]
 sccache = "the compile cache's server: a real cargo under RUSTC_WRAPPER=sccache starts it when none is up, and every build on the host shares it"
 
+# What each proof starts of the swarm's daemons, kept in .prova/baselines/spawns.json for a reader with no run
+# of its own. Prova's proofs start none, so its record is empty. A conductor older than this key ignores it.
+[spawns]
+programs = ["fabricd"]
+
 # The `parallels` package now lives in its own repo, consumed here as a pinned git source — exactly
 # as any package would, which is the whole point of the extraction. It was incubated in-tree under
 # .prova/packages/parallels; that copy is retired. Pinned to the released `v1` tag.

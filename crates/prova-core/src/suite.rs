@@ -12,7 +12,7 @@
 //! else a worker pool draining a suite queue). The per-state loading + combined plan + per-file
 //! `Scope.File` reset + one suite teardown live in `engine::run_suite_files`.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
@@ -286,12 +286,23 @@ pub fn run_suites(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunCon
     let started = Instant::now();
     reporter.event(&Event::RunStarted);
     let watching = config.leaves.as_ref().map(crate::leaves::watch);
+    let spawning = config.spawns.as_ref().zip(config.project_dir()).map(|(s, root)| (crate::spawns::watch(s), root));
+    let mut tally = FileTally { inner: reporter, files: BTreeMap::new() };
 
     let mut summary = if config.concurrency <= 1 || suites.len() <= 1 {
-        run_sequential(suites, reporter, config)
+        run_sequential(suites, &mut tally, config)
     } else {
-        run_pooled(suites, reporter, config)
+        run_pooled(suites, &mut tally, config)
     };
+    let FileTally { inner: reporter, files } = tally;
+
+    // What each proof file started, against the committed record: judged only where the run answered for the file
+    // whole ([`crate::spawns`]).
+    if let Some((spawning, root)) = spawning {
+        let asked = Instant::now();
+        let red = spawning.ended(root, &files, &summary.partial_files);
+        report_leaf(reporter, &mut summary, crate::spawns::ROW, None, red.as_deref(), asked.elapsed());
+    }
 
     // Every suite is torn down: what this run started must have ended with it ([`crate::leaves`]).
     // Said when it holds too, so a green run shows it was asked; a run that ran nothing has nothing to say it of.
@@ -333,6 +344,7 @@ fn run_sequential(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunCon
                 }
                 summary.switched_off_paths.extend(s.switched_off_paths);
                 summary.reminders_declared += s.reminders_declared;
+                summary.partial_files.extend(s.partial_files);
             }
             Err(err) => report_suite_error(reporter, &mut summary, suite, &err.to_string()),
         }
@@ -381,6 +393,7 @@ fn run_pooled(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunConfig)
                             switched_off: s.switched_off,
                             reminders_declared: s.reminders_declared,
                             dep_info_elsewhere: s.dep_info_elsewhere,
+                            partial_files: s.partial_files,
                         });
                     }
                     Err(err) => {
@@ -435,6 +448,7 @@ fn run_pooled(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunConfig)
         }
         summary.switched_off_paths.extend(facts.switched_off_paths);
         summary.reminders_declared += facts.reminders_declared;
+        summary.partial_files.extend(facts.partial_files);
     }
     summary
 }
@@ -465,6 +479,7 @@ struct PlanFacts {
     switched_off: std::collections::BTreeMap<String, usize>,
     reminders_declared: usize,
     dep_info_elsewhere: Option<String>,
+    partial_files: std::collections::BTreeSet<String>,
 }
 
 /// Reconstruct an `Event` from an `OwnedEvent`, forward it to the reporter, and tally finishes.
@@ -553,4 +568,29 @@ fn report_leaf(
         infra: None,
         tags: &[],
     });
+}
+
+/// Each proof file's passes and other outcomes, as the run's rows are reported: what [`crate::spawns`] judges a file
+/// by. Every event goes on to the reporter unchanged.
+struct FileTally<'a> {
+    inner: &'a mut dyn Reporter,
+    files: BTreeMap<String, (usize, usize)>,
+}
+
+impl Reporter for FileTally<'_> {
+    fn event(&mut self, event: &Event) {
+        match event {
+            Event::NodeFinished { outcome, file: Some(file), .. } => {
+                let row = self.files.entry((*file).to_string()).or_default();
+                if *outcome == Outcome::Passed {
+                    row.0 += 1;
+                } else {
+                    row.1 += 1;
+                }
+            }
+            Event::NodeReused { file: Some(file), .. } => self.files.entry((*file).to_string()).or_default().1 += 1,
+            _ => {}
+        }
+        self.inner.event(event);
+    }
 }

@@ -548,6 +548,7 @@ fn resolve_env(cli: &mut Cli, home: &Option<Home>, layout: &XdgSystemLayout) -> 
                 heed: crate::manifest::Heed::None, // no manifest, nothing promised attention
                 budget: None,                      // no manifest, no lane to price
                 isolation: None,                   // no manifest, the host's own environment
+                spawns: None,                      // no manifest, nothing recorded
                 lane_tags: Vec::new(),             // no manifest, no lanes
                 switches: Vec::new(),              // no manifest, nothing thrown
                 resume_roots: Vec::new(),          // no manifest, no extra roots
@@ -652,6 +653,7 @@ fn build_config(
     .with_update_snapshots(cli.update_snapshots)
     .with_due(cli.due)
     .with_leaves(leaves)
+    .with_spawns(env.env.spawns.clone())
     .with_requires(resolve_requires(cli)?)
     .with_promises_only(cli.promises_only)
     .with_proofs_only(cli.proofs_only)

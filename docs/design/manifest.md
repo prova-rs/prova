@@ -343,3 +343,37 @@ recorded (macOS). What none of them finds: a process that cleared its environmen
 Apple's own programs (whose environment the kernel hides), that also left its group and whose parent ended
 before the run did. A listing the host refuses is a red saying so, never "nothing"; that includes Windows,
 where Prova can't read one yet. Off by default, since build daemons are meant to outlive a run.
+
+### `[spawns]`
+
+<!-- claim: spawns recorded=2026-12-24 -->
+**`[spawns] programs = ["fabricd"]`: a run keeps which of those programs each proof file starts, in
+`.prova/baselines/spawns.json`, and is red when what it saw differs from the committed file.** A reader that
+must know what a proof starts, such as a standard counting the proofs that boot a daemon of their own, reads
+the file at a checkout with no run of its own. The file is the run's own word, never a hand edit. The run
+writes it, and its leaf `run ⟶ spawns as committed` is red until the file it wrote is committed. Red, the leaf
+names each proof and program (`proofs/a.prova.lua starts fabricd`, `… no longer starts fabricd`, `… is no
+longer a proof here`), and the fix.
+
+```toml
+[spawns]
+programs = ["fabricd"]
+```
+
+```json
+{ "schema": 1, "files": { "proofs/live/registry.prova.lua": ["fabricd"] } }
+```
+
+What counts as a start is any `shell.run` or `shell.spawn`: by an argv's first word, or a shell line's
+first word past its assignments. Each is kept by basename less `.exe`, never through the `horai` or `sh`
+it runs inside. Only the listed names are kept, so the file never differs between hosts by their shells.
+A proof that starts none of them has no row, so an empty record means "none", and an absent file means
+"never recorded".
+
+A file is judged only when the run answered for the whole of it: every leaf ran, and every one passed. A
+file that a selection, a switch or reuse left partly unrun, or one holding a red or a skip, keeps its
+committed row, since part of a proof says nothing about what the whole starts. A file whose live cases sit
+behind a switch is therefore recorded by a run with that switch thrown. A `Scope.Suite` or `Scope.Run`
+fixture's starts are kept under `fixture <name>`, never under whichever file asked for it first. A program
+started by a program the proof started is not seen. Neither is one a shell line starts after its first
+word: a project that needs such a program seen starts it by argv.
