@@ -215,12 +215,7 @@ pub(super) async fn resolve_use(lua: &Lua, this: &Ctx, target: Value) -> mlua::R
         topology: def.is_topology,
     };
     let child_ud = lua.create_userdata(child)?;
-    let built = def.factory.call_async(child_ud);
-    let built = match def.scope {
-        ScopeKind::Suite => super::row_bound::shared(&def.name, built).await,
-        _ => built.await,
-    };
-    let value: Value = match built {
+    let value: Value = match build(&def, child_ud).await {
         Ok(v) => v,
         Err(e) => {
             ss.borrow_mut().poisoned.insert(id, (e.to_string(), super::setup::infra_cause(&e)));
@@ -404,6 +399,16 @@ async fn resolve_run_scoped(lua: &Lua, this: &Ctx, def: &FixtureDef) -> mlua::Re
     };
     settle.done = true;
     result
+}
+
+/// `def`'s factory called for `child_ud`: a suite fixture's build is said as the shared fixture's, so what it starts is
+/// that fixture's ([`super::row_bound::shared`]), never the row that first asked for it.
+async fn build(def: &FixtureDef, child_ud: mlua::AnyUserData) -> mlua::Result<Value> {
+    let built = def.factory.call_async(child_ud);
+    match def.scope {
+        ScopeKind::Suite => super::row_bound::shared(&def.name, built).await,
+        _ => built.await,
+    }
 }
 
 /// A run-scoped fixture's factory, run: its value as JSON (it crosses Lua states), or what it said with its
