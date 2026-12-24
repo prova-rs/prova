@@ -94,6 +94,17 @@ pub(super) struct Collector {
     /// The package the declaration being registered right now came from, set by `caller_line`
     /// and taken by the next `add`.
     pub(super) declaring_package: Option<String>,
+    /// The capacity hold this state's conducts run under, as last said (`prova.capacity_hold`), so
+    /// a listing can answer it before anything runs (docs/design/verifiers.md#a-listing-says-its-holds).
+    pub(super) capacity_hold: Option<CapacityHold>,
+}
+
+/// A conduct's capacity hold, as its package said it at load: the argv prefix it runs under and the
+/// nextest groups it is for (none: the whole conduct).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct CapacityHold {
+    pub(super) argv: Vec<String>,
+    pub(super) groups: Vec<String>,
 }
 
 impl Collector {
@@ -122,6 +133,7 @@ impl Collector {
             file_paths: Vec::new(),
             package_dirs: Vec::new(),
             declaring_package: None,
+            capacity_hold: None,
         }
     }
 

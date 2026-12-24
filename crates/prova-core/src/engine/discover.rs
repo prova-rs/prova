@@ -57,6 +57,10 @@ pub fn discover_path_with(path: &Path, config: &RunConfig) -> mlua::Result<Vec<S
 /// `Vec<String>` callers; the suite path keeps it. Shared so the single-file fast path in
 /// `discover_suite_files` and `discover_path_with` cannot diverge.
 pub(super) fn list_path_nodes(path: &Path, config: &RunConfig) -> mlua::Result<Vec<ListNode>> {
+    Ok(list_path(path, config)?.nodes)
+}
+
+fn list_path(path: &Path, config: &RunConfig) -> mlua::Result<Listing> {
     let (_lua, col) = read_and_collect(path, config)?;
     let col = col.borrow();
     list_plan(&col, config)
@@ -72,13 +76,45 @@ pub(crate) fn discover_suite_files(
     setup: Option<&Path>,
     files: &[PathBuf],
     config: &RunConfig,
-) -> mlua::Result<Vec<ListNode>> {
+) -> mlua::Result<Listing> {
     if setup.is_none() && files.len() == 1 {
-        return list_path_nodes(&files[0], config);
+        return list_path(&files[0], config);
     }
     let (_lua, col) = load_collection(name, setup, files, config)?;
     let col = col.borrow();
     list_plan(&col, config)
+}
+
+/// A suite's `--list`: the nodes a run would collect, and the capacity hold each file with a
+/// selected leaf asks (docs/design/verifiers.md#a-listing-says-its-holds).
+#[derive(Debug, Clone, Default)]
+pub struct Listing {
+    pub nodes: Vec<ListNode>,
+    pub holds: Vec<ListHold>,
+}
+
+/// One file's capacity hold, as its conduct will ask it: the argv prefix the run goes under and the
+/// nextest groups it is for (empty: the whole conduct).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListHold {
+    pub file: PathBuf,
+    pub argv: Vec<String>,
+    pub groups: Vec<String>,
+}
+
+/// `prova.capacity_hold(argv, groups?)`: a package says the capacity hold its conduct runs under,
+/// at load, so a listing answers it before anything runs. The state's last word is its hold (a
+/// conduct's settings are the state's), and an empty `argv` takes it back.
+pub(super) fn install_capacity_hold(lua: &Lua, prova: &Table, col: &SharedCollector) -> mlua::Result<()> {
+    let col = col.clone();
+    prova.set(
+        "capacity_hold",
+        lua.create_function(move |_, (argv, groups): (Vec<String>, Option<Vec<String>>)| {
+            col.borrow_mut().capacity_hold =
+                (!argv.is_empty()).then(|| CapacityHold { argv, groups: groups.unwrap_or_default() });
+            Ok(())
+        })?,
+    )
 }
 
 /// What a proof owes or discharges — collected WITHOUT running anything, because reconciling
@@ -142,11 +178,23 @@ pub struct ListNode {
 
 /// The shared tail of discovery: build the plan (validations included), honor selection and the
 /// `--specs`/`--proofs` state filter, and return the surviving leaves as `ListNode`s (path + state).
-pub(super) fn list_plan(col: &Collector, config: &RunConfig) -> mlua::Result<Vec<ListNode>> {
+pub(super) fn list_plan(col: &Collector, config: &RunConfig) -> mlua::Result<Listing> {
     let (plan, _deselected, _dropped) = apply_selection(build_plan(col, &config.capabilities)?, &config.selection);
     let (plan, _falsify_deselected, _) = apply_falsify_filter(plan, config.falsify_narrows());
     let (plan, _spec_deselected, _) = apply_specs_filter(plan, config.promises_only, config.proofs_only);
-    Ok(plan
+    // Every file with a selected leaf conducts under the state's hold; a file with none asks nothing.
+    let mut files: Vec<usize> = plan.leaves.iter().flat_map(|l| l.unit.items()).map(|i| i.file).collect();
+    files.sort_unstable();
+    files.dedup();
+    let holds = match &col.capacity_hold {
+        Some(h) => files
+            .into_iter()
+            .filter_map(|ix| col.file_paths.get(ix).filter(|p| !p.as_os_str().is_empty()))
+            .map(|file| ListHold { file: file.clone(), argv: h.argv.clone(), groups: h.groups.clone() })
+            .collect(),
+        None => Vec::new(),
+    };
+    let nodes = plan
         .leaves
         .iter()
         .flat_map(|leaf| {
@@ -162,7 +210,8 @@ pub(super) fn list_plan(col: &Collector, config: &RunConfig) -> mlua::Result<Vec
                 covers: covers.clone(),
             })
         })
-        .collect())
+        .collect();
+    Ok(Listing { nodes, holds })
 }
 
 /// A lint report for a plugin module: the grammar facets it exposes and any conformance issues.
