@@ -620,9 +620,9 @@ use cmd_attest::*;
 mod cmd_eval;
 use cmd_eval::*;
 
+mod cmd_strays;
 /// `prova stress`: N copies of each selected nextest case, beside burners (docs/design/flakes.md).
 mod cmd_stress;
-mod cmd_strays;
 
 mod cmd_topo;
 use cmd_topo::*;
