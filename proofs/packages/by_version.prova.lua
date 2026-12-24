@@ -80,6 +80,35 @@ prova.test("a package whose archive has its digest is used, and kept: the next r
   t:expect(c.calls(), "nothing was asked"):equals("")
 end)
 
+prova.test("a tree that is no longer its archive is never used: it is said, and unpacked again", {
+  requires = { "unix" }, covers = DOC .. "#package-by-version-tree-is-its-archive",
+}, function(t)
+  local c = consumer(t)
+  local first = c.prova()
+  t:expect(first.code, first.stdout):equals(0)
+  local trees = fs.glob(c.root .. "/cache", "**/" .. c.sha .. ".d/init.lua")
+  t:expect(#trees, "the archive was unpacked to its tree"):equals(1)
+  local entry = trees[1]
+  local tree = entry:sub(1, -#"/init.lua" - 1)
+  local r = shell.run({ "ls", "-l", entry })
+  t:expect(r.stdout, "its files are read-only"):contains("-r--r--r--")
+  local function edited(what, change)
+    shell.run({ "chmod", "-R", "u+w", tree })
+    change()
+    local again = c.prova()
+    t:expect(again.code, what .. ": " .. again.stdout):equals(0)
+    t:expect(again.stdout, what):contains("1 passed")
+    t:expect(again.stdout, what .. " is said"):contains("isn't its archive")
+    t:expect(fs.read(entry), what .. ": the tree is its archive again"):equals(ENTRY)
+  end
+  -- An edit made while debugging, a file a power cut left empty, a stray file: each is a tree with other bytes.
+  edited("an edited file", function() fs.write(entry, 'return { who = "edited" }\n') end)
+  edited("an emptied file", function() fs.write(entry, "") end)
+  edited("a stray file", function() fs.write(tree .. "/stray.lua", "return 1\n") end)
+  t:expect(fs.exists(tree .. "/stray.lua"), "the stray file is gone"):is_false()
+  t:expect(c.calls(), "the archive this machine holds served each, asking no store again"):equals("repo " .. c.sha .. "\n")
+end)
+
 prova.test("bytes with another digest are never used", {
   requires = { "unix" }, covers = DOC .. "#package-by-version-is-judged-by-its-digest",
 }, function(t)
