@@ -196,18 +196,16 @@ mod tests {
     /// until its time bound. Red with the output read to its end: the stream runs to the 10 s bound, said by time.
     #[test]
     fn an_answer_past_its_size_is_stopped_and_named() {
-        let started = Instant::now();
+        let clock = prova_clock::Clock::system();
+        let started = clock.now_mono();
         let err =
             answer_at_most(Command::new("sh").args(["-c", "exec cat /dev/zero"]), None, Duration::from_secs(10), 4096)
                 .err()
                 .map(|f| f.why)
                 .unwrap_or_default();
         assert!(err.contains("more than 4096 bytes"), "{err}");
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "stopped at its size, not its time: {:?}",
-            started.elapsed()
-        );
+        let took = clock.now_mono().saturating_since(started);
+        assert!(took < Duration::from_secs(5), "stopped at its size, not its time: {took:?}");
         let small = answer_at_most(Command::new("sh").args(["-c", "printf abc"]), None, Duration::from_secs(10), 3);
         assert_eq!(small.ok(), Some(b"abc".to_vec()), "an answer of exactly its size is kept");
     }

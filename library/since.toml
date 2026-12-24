@@ -121,6 +121,7 @@
 "prova.WatchVerdict.outcome" = "0.30.34"
 "prova.WatchVerdict.states" = "0.30.34"
 "prova.barrier" = "0.24.0"
+"prova.capacity_hold" = "next"
 "prova.cargo.account" = "0.30.8"
 "prova.cargo.build" = "0.30.16"
 "prova.cargo.conduct" = "0.30.16"
