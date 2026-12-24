@@ -142,6 +142,11 @@ pub(super) struct ScopeState {
     /// memoized verdict instead of re-paying the provision — nothing changes between attempts
     /// within one instance except the clock.
     pub(super) poisoned: HashMap<usize, (String, Option<crate::ledger::Infra>)>,
+    /// Fixtures whose factory is running in this scope instance now
+    /// (docs/design/lifecycle.md#a-fixture-is-built-once-however-many-ask). A row that asks while a build is in flight
+    /// waits on its signal and reads `cache` or `poisoned` again, never starting a second build. The entry goes, and its
+    /// waiters are woken, however the build ends: a row stopped mid-factory leaves its waiters to build it.
+    pub(super) building: HashMap<usize, Rc<super::context::Flight>>,
     pub(super) teardowns: Vec<Function>,
     /// `ctx:on_failure(fn)` handlers registered in this scope instance: each test that fails inside the scope calls
     /// them, with its own context, before its teardown ([`super::run::on_failure`]). Kept, not taken: a file's or a

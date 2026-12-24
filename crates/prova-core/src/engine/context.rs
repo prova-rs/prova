@@ -142,6 +142,7 @@ pub(super) async fn resolve_use(lua: &Lua, this: &Ctx, target: Value) -> mlua::R
     }
 
     let ss = this.scope_state(def.scope)?;
+    after_any_build(&ss, id).await;
     if let Some(v) = ss.borrow().cache.get(&id) {
         return Ok(v.clone());
     }
@@ -168,6 +169,10 @@ pub(super) async fn resolve_use(lua: &Lua, this: &Ctx, target: Value) -> mlua::R
             None => mlua::Error::RuntimeError(said),
         });
     }
+
+    // This row builds it. Every other asker in the scope instance waits on `_building` until it drops, however the
+    // build ends.
+    let _building = Building::start(&ss, id);
 
     // A run-wide topology (`[topologies] … scope = "run"`) resolves through the run's pool: one
     // instance for the whole run, provisioned by a holder that outlives every suite, and shared
@@ -219,6 +224,58 @@ pub(super) async fn resolve_use(lua: &Lua, this: &Ctx, target: Value) -> mlua::R
     };
     ss.borrow_mut().cache.insert(id, value.clone());
     Ok(value)
+}
+
+/// Waits out a build of fixture `id` in flight in this scope instance, if one is: rows under --jobs ask in the window
+/// a factory's await opens, and a second build is never started
+/// (docs/design/lifecycle.md#a-fixture-is-built-once-however-many-ask). The waiter's bound is its own row's.
+async fn after_any_build(ss: &Rc<RefCell<ScopeState>>, id: usize) {
+    loop {
+        let in_flight = ss.borrow().building.get(&id).cloned();
+        let Some(flight) = in_flight else { return };
+        if flight.ended.get() {
+            // Its drop couldn't take the entry out (the state was borrowed then); the build is over all the same.
+            ss.borrow_mut().building.remove(&id);
+            return;
+        }
+        // Made before the wait and with no await between the read and it, so a build ending now still wakes it.
+        let woken = flight.signal.notified();
+        woken.await;
+    }
+}
+
+/// A build in flight in one scope instance (docs/design/lifecycle.md#a-fixture-is-built-once-however-many-ask). Its
+/// drop ends the build, said or not: the entry goes and every waiter is woken, to read the outcome or, when the row
+/// building it was stopped, to build it itself.
+struct Building {
+    ss: Rc<RefCell<ScopeState>>,
+    id: usize,
+    flight: Rc<Flight>,
+}
+
+/// What a waiter holds of a build in flight: the signal its end gives, and whether it has ended.
+#[derive(Default)]
+pub(super) struct Flight {
+    signal: tokio::sync::Notify,
+    ended: std::cell::Cell<bool>,
+}
+
+impl Building {
+    fn start(ss: &Rc<RefCell<ScopeState>>, id: usize) -> Self {
+        let flight = Rc::new(Flight::default());
+        ss.borrow_mut().building.insert(id, flight.clone());
+        Building { ss: ss.clone(), id, flight }
+    }
+}
+
+impl Drop for Building {
+    fn drop(&mut self) {
+        self.flight.ended.set(true);
+        if let Ok(mut s) = self.ss.try_borrow_mut() {
+            s.building.remove(&self.id);
+        }
+        self.flight.signal.notify_waiters();
+    }
 }
 
 /// Resolve a `Scope.Run` fixture through the run-wide conduct store: lazy, blocking,
