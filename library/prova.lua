@@ -462,6 +462,17 @@ function prova.topology(name, scope, factory) end
 ---@param message string   # the instruction — what to do when this fires
 function prova.remind(name, opts, message) end
 
+--- Say the capacity hold this state's conducts run under, at load, so `--list --format json` answers it
+--- before anything runs (docs/design/verifiers.md#a-listing-says-its-holds). `prova.cargo.configure`
+--- says its own `hold`; a package with a conduct of its own calls this the same way. The state's last
+--- word is its hold, and an empty `argv` takes it back.
+---```lua
+---prova.capacity_hold({ "anemnez-swarm-slot", "hold", "--" }, { "swarm" })
+---```
+---@param argv string[]     # the argv prefix the conduct's run goes under, ending in its own `--`
+---@param groups? string[]  # the nextest test groups it is for (none: the whole conduct)
+function prova.capacity_hold(argv, groups) end
+
 --- The run's resolved selection (docs/design/verifiers.md#selection-pushdown-into-conducts):
 --- what `-k`/`--tags`/`--node` and the lane's baked tags resolved to, exposed so a deputy can
 --- narrow its conduct in its framework's own grammar. Plain data; mutating it changes nothing.
