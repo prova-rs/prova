@@ -362,6 +362,12 @@ Wired now (the "easy to install" story):
   - Each archive is kept by its digest in prova's cache (`<cache>/packages-by-digest/<sha256>`), beside the
     tree it unpacks to, so a package this machine has read asks no store again and reads no config.
 
+  <!-- claim: package-by-version-tree-is-its-archive -->
+  - The tree is used only while it is its archive: each run compares it with the archive, file by file, and a
+    tree that differs (a file edited, emptied, added or gone) is said, naming it, and unpacked again from the
+    archive before anything reads it. The tree's files are written read-only and fsynced before it is renamed
+    into place.
+
   <!-- claim: package-by-version-user-lines-first -->
   - The user's lines are asked before the package's own, in the order each file says them.
 
