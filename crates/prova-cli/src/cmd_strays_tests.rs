@@ -43,3 +43,35 @@ fn a_path_line_reads_with_or_without_its_id() {
     assert_eq!(registered_path("path:"), None);
     assert_eq!(registered_path("name:   x"), None);
 }
+
+#[test]
+fn a_path_with_a_dotdot_part_is_never_a_stray() {
+    let dump = "path: /private/tmp/x/../../Applications/Gone.app (0x1)\n";
+    assert!(strays(dump, |_| false).is_empty());
+}
+
+#[test]
+fn a_path_there_again_by_the_clear_is_kept_registered() {
+    let held = ["/private/tmp/a.app".to_owned(), "/private/tmp/b.app".to_owned(), "/private/tmp/c.app".to_owned()];
+    let asked = std::cell::RefCell::new(Vec::new());
+    let done = cleared(
+        &held,
+        |p| p == "/private/tmp/b.app",
+        |p| {
+            asked.borrow_mut().push(p.to_owned());
+            if p == "/private/tmp/c.app" {
+                Err("refused".into())
+            } else {
+                Ok(())
+            }
+        },
+    );
+    assert_eq!(done.gone, ["/private/tmp/a.app"]);
+    assert_eq!(done.kept, ["/private/tmp/b.app"]);
+    assert_eq!(done.failed, [("/private/tmp/c.app".to_owned(), "refused".to_owned())]);
+    assert_eq!(
+        *asked.borrow(),
+        ["/private/tmp/a.app", "/private/tmp/c.app"],
+        "a path there again is never unregistered"
+    );
+}

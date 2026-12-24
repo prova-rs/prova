@@ -38,13 +38,16 @@ const USAGE: &str = "usage: prova strays [--json]\n       prova strays clear\n\n
     Exits 1 when any is held (prova doctor's stray-bundles line reads the same).";
 
 /// The bundle paths `dump` (`lsregister -dump`) registers under a temp root that `exists` says are gone, each once,
-/// sorted. A path outside the temp roots is never a stray: the person's apps are theirs, gone or not. Whose bundle it
-/// was isn't asked: a gone path serves nothing, and a filter by identifier would be a house's, never prova's.
+/// sorted. A path outside the temp roots is never a stray: the person's apps are theirs, gone or not, and a path with a
+/// `..` part is taken for one outside, since it may start under a temp root and resolve elsewhere (lsregister writes
+/// canonical paths, so none is expected). Whose bundle it was isn't asked: a gone path serves nothing, and a filter by
+/// identifier would be a house's, never prova's.
 pub(crate) fn strays(dump: &str, exists: impl Fn(&str) -> bool) -> Vec<String> {
     let mut out: Vec<String> = dump
         .lines()
         .filter_map(registered_path)
         .filter(|p| p.ends_with(".app") && TEMP_ROOTS.iter().any(|root| p.starts_with(root)))
+        .filter(|p| !p.split('/').any(|part| part == ".."))
         .filter(|p| !exists(p))
         .map(str::to_owned)
         .collect();
@@ -127,20 +130,55 @@ pub(crate) fn strays_subcommand(args: Vec<String>) -> ExitCode {
     }
 }
 
-/// Unregisters each of `held`, one bounded call apiece, and says how many went; the first that didn't, by name.
-fn clear_all(held: &[String]) -> ExitCode {
-    let mut failed: Vec<(String, String)> = Vec::new();
+/// What one clear did with each path it was given.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Cleared {
+    /// Unregistered.
+    pub(crate) gone: Vec<String>,
+    /// There again when it came to it (a run placed a bundle at that path since the dump), so left registered.
+    pub(crate) kept: Vec<String>,
+    /// Not unregistered, and why.
+    pub(crate) failed: Vec<(String, String)>,
+}
+
+/// Unregisters each of `held` that `exists` still says is gone, asked again just before its own call: the dump that
+/// listed it was read up to its bound earlier, and a path a run has placed a bundle at since is that run's, live.
+pub(crate) fn cleared(
+    held: &[String],
+    exists: impl Fn(&str) -> bool,
+    unregister: impl Fn(&str) -> Result<(), String>,
+) -> Cleared {
+    let mut out = Cleared::default();
     for path in held {
-        if let Err(why) = crate::bounded::output(Command::new(LSREGISTER).args(["-u", path]), None, UNREGISTER_WITHIN) {
-            failed.push((path.clone(), why));
+        if exists(path) {
+            out.kept.push(path.clone());
+        } else {
+            match unregister(path) {
+                Ok(()) => out.gone.push(path.clone()),
+                Err(why) => out.failed.push((path.clone(), why)),
+            }
         }
     }
-    let gone = held.len() - failed.len();
-    prova_core::outln!("cleared {gone} of {}: LaunchServices no longer holds them", held.len());
-    match failed.first() {
+    out
+}
+
+/// Unregisters each of `held` still gone, one bounded call apiece, and says how many went, how many came back, and the
+/// first that didn't go, by name.
+fn clear_all(held: &[String]) -> ExitCode {
+    let done = cleared(
+        held,
+        |p| Path::new(p).exists(),
+        |p| crate::bounded::output(Command::new(LSREGISTER).args(["-u", p]), None, UNREGISTER_WITHIN).map(drop),
+    );
+    let back = match done.kept.len() {
+        0 => String::new(),
+        n => format!("; {n} kept, there again since the dump"),
+    };
+    prova_core::outln!("cleared {} of {}: LaunchServices no longer holds them{back}", done.gone.len(), held.len());
+    match done.failed.first() {
         None => ExitCode::SUCCESS,
         Some((path, why)) => {
-            prova_core::errln!("{} not cleared; the first, {path}: {why}", failed.len());
+            prova_core::errln!("{} not cleared; the first, {path}: {why}", done.failed.len());
             ExitCode::FAILURE
         }
     }
