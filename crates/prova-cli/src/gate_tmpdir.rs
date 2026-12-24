@@ -152,15 +152,17 @@ fn named_pid(name: &str) -> Option<u32> {
 /// dirs pile up). A dir another run renamed first is its, and is passed over.
 fn claim_dead(root: &Path, me: u32, gone: impl Fn(u32) -> bool) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
+    // Read whole before the first rename: a read still open may list the names the renames make (APFS does), and
+    // each would be claimed again (L's should).
+    let names: Vec<String> = entries.flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
     let mine = format!("{PREFIX}{me:x}{CLAIMED}");
     let (mut claimed, mut n) = (Vec::new(), 0_u64);
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else { continue };
+    for name in &names {
         let Some(pid) = named_pid(name) else { continue };
+        let path = root.join(name);
         if name.starts_with(&mine) {
             // Claimed by a dead run that held this pid: this run's now.
-            claimed.push(entry.path());
+            claimed.push(path);
             continue;
         }
         // A run's own dir with this pid is a dead run's too: this run makes its own afresh.
@@ -174,7 +176,7 @@ fn claim_dead(root: &Path, me: u32, gone: impl Fn(u32) -> bool) -> Vec<PathBuf> 
                 break to;
             }
         };
-        if std::fs::rename(entry.path(), &to).is_ok() {
+        if std::fs::rename(&path, &to).is_ok() {
             claimed.push(to);
         }
     }
