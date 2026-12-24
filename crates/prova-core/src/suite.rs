@@ -163,6 +163,12 @@ impl Reporter for ChannelReporter {
 /// Discover node paths for `suite`, loading its setup first — the `--list` view of exactly what a
 /// run of this suite would collect (same validations, same selection, same `--promises` filter).
 pub fn discover_suite(suite: &Suite, config: &RunConfig) -> mlua::Result<Vec<crate::engine::ListNode>> {
+    Ok(list_suite(suite, config)?.nodes)
+}
+
+/// [`discover_suite`], with the capacity hold each file with a selected leaf asks
+/// (docs/design/verifiers.md#a-listing-says-its-holds).
+pub fn list_suite(suite: &Suite, config: &RunConfig) -> mlua::Result<crate::engine::Listing> {
     crate::engine::discover_suite_files(&suite.name, suite.setup.as_deref(), &suite.files, config)
 }
 
