@@ -25,6 +25,18 @@ pub(crate) fn output(cmd: &mut Command, input: Option<Vec<u8>>, patience: Durati
 /// `cmd`'s stdout, `input` written to its stdin, within `patience`: past it the command, and whatever it started, is
 /// killed and the wait is an error naming the bound, never a hang. A nonzero exit is an error with its first stderr line.
 pub(crate) fn answer(cmd: &mut Command, input: Option<Vec<u8>>, patience: Duration) -> Result<Vec<u8>, Failed> {
+    answer_at_most(cmd, input, patience, u64::MAX)
+}
+
+/// [`answer`], keeping at most `at_most` bytes of its stdout: one past that, the command and whatever it started are
+/// killed at once and the answer is an error naming the size, so a command that streams is never held whole in memory
+/// until its time bound.
+pub(crate) fn answer_at_most(
+    cmd: &mut Command,
+    input: Option<Vec<u8>>,
+    patience: Duration,
+    at_most: u64,
+) -> Result<Vec<u8>, Failed> {
     cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -40,8 +52,8 @@ pub(crate) fn answer(cmd: &mut Command, input: Option<Vec<u8>>, patience: Durati
             let _ = stdin.write_all(&input);
         });
     }
-    let out = read_aside(child.stdout.take().ok_or_else(|| "no stdout".to_string())?);
-    let err = read_aside(child.stderr.take().ok_or_else(|| "no stderr".to_string())?);
+    let out = read_aside(child.stdout.take().ok_or_else(|| "no stdout".to_string())?, at_most);
+    let err = read_aside(child.stderr.take().ok_or_else(|| "no stderr".to_string())?, u64::MAX);
     let left = || deadline.saturating_duration_since(Instant::now());
     let stopped = |child: &mut Child| {
         kill_group(child);
@@ -49,6 +61,14 @@ pub(crate) fn answer(cmd: &mut Command, input: Option<Vec<u8>>, patience: Durati
         format!("gave no answer within {patience:?}, so it was stopped")
     };
     let Ok(read) = out.recv_timeout(left()) else { return Err(stopped(&mut child).into()) };
+    // Past its size the command is stopped now: it is still writing, so waiting for its end would wait out the bound.
+    if let Err(past) = &read {
+        if past.kind() == std::io::ErrorKind::FileTooLarge {
+            kill_group(&mut child);
+            let _ = child.wait();
+            return Err(format!("it answered {past}, so it was stopped").into());
+        }
+    }
     let Some(status) = ended_by(&mut child, deadline)? else { return Err(stopped(&mut child).into()) };
     let out = read.map_err(|e| format!("reading its output: {e}"))?;
     if status.success() {
@@ -60,12 +80,19 @@ pub(crate) fn answer(cmd: &mut Command, input: Option<Vec<u8>>, patience: Durati
     Err(Failed { why, code: status.code() })
 }
 
-/// Everything `from` gives, read to its end on a thread of its own.
-fn read_aside(mut from: impl Read + Send + 'static) -> Receiver<std::io::Result<Vec<u8>>> {
+/// Everything `from` gives, read to its end on a thread of its own, up to `at_most` bytes: one past them is an error of
+/// kind `FileTooLarge` naming the size, and the read stops there.
+fn read_aside(from: impl Read + Send + 'static, at_most: u64) -> Receiver<std::io::Result<Vec<u8>>> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let mut out = Vec::new();
-        let read = from.read_to_end(&mut out).map(|_| out);
+        let read = from.take(at_most.saturating_add(1)).read_to_end(&mut out).and_then(|_| {
+            if u64::try_from(out.len()).unwrap_or(u64::MAX) > at_most {
+                Err(std::io::Error::new(std::io::ErrorKind::FileTooLarge, format!("more than {at_most} bytes")))
+            } else {
+                Ok(out)
+            }
+        });
         // Unheard only once the asker has stopped waiting.
         let _ = tx.send(read);
     });
@@ -163,6 +190,26 @@ mod tests {
         std::thread::spawn(move || tx.send(std::io::Read::read_to_end(&mut read_end, &mut Vec::new()).map(|_| ())));
         assert!(held.recv_timeout(Duration::from_secs(10)).is_ok(), "the sleep it left holds the fifo open");
         let _ = std::fs::remove_file(&fifo);
+    }
+
+    /// A command that answers more than the bytes asked for is stopped at once and named by its cap, never held whole
+    /// until its time bound. Red with the output read to its end: the stream runs to the 10 s bound, said by time.
+    #[test]
+    fn an_answer_past_its_size_is_stopped_and_named() {
+        let started = Instant::now();
+        let err =
+            answer_at_most(Command::new("sh").args(["-c", "exec cat /dev/zero"]), None, Duration::from_secs(10), 4096)
+                .err()
+                .map(|f| f.why)
+                .unwrap_or_default();
+        assert!(err.contains("more than 4096 bytes"), "{err}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "stopped at its size, not its time: {:?}",
+            started.elapsed()
+        );
+        let small = answer_at_most(Command::new("sh").args(["-c", "printf abc"]), None, Duration::from_secs(10), 3);
+        assert_eq!(small.ok(), Some(b"abc".to_vec()), "an answer of exactly its size is kept");
     }
 
     /// A refusal carries the command's own first word on it.

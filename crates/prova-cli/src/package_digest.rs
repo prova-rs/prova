@@ -33,6 +33,10 @@ const KIND: &str = "packages-by-digest";
 const FETCH_WITHIN: Duration = Duration::from_secs(30);
 /// The most an archive may unpack to. An archive past it is refused: a package is source, never a disk's worth.
 const UNPACKED_AT_MOST: u64 = 256 * 1024 * 1024;
+/// The most bytes a store's answer may be: the archive of a tree at most [`UNPACKED_AT_MOST`], with room for the tar's
+/// own headers and padding. One past it, the fetch is stopped and refused by its size, never held whole in memory until
+/// [`FETCH_WITHIN`].
+const FETCHED_AT_MOST: u64 = UNPACKED_AT_MOST + UNPACKED_AT_MOST / 4;
 
 /// `[fetch]`: the commands asked for bytes this machine doesn't hold. The user's own `~/.config/prova/config.toml`
 /// may say the same table, and its lines are asked first.
@@ -133,7 +137,7 @@ fn fetched(
     loop {
         match step {
             Step::Ask(at) => {
-                let answer = match ask_filled(&lines[at].command, &fills, base_dir, FETCH_WITHIN) {
+                let answer = match ask_filled(&lines[at].command, &fills, base_dir, FETCH_WITHIN, FETCHED_AT_MOST) {
                     Ok(bytes) => {
                         let got = sha256_hex(&bytes);
                         if got == sha256 {
@@ -292,6 +296,8 @@ fn walk(archive: &[u8], visit: &mut dyn FnMut(Item) -> Result<(), String>) -> Re
 /// archive moves that one aside first, and removes it once the new one is in.
 fn unpack(archive: &[u8], tree: &Path, cache_dir: &Path, sha256: &str, replacing: bool) -> Result<(), String> {
     std::fs::create_dir_all(cache_dir).map_err(|e| format!("{}: {e}", cache_dir.display()))?;
+    // Per process: a run resolves its packages one at a time, so no two of its threads stage one digest. If resolve ever
+    // goes concurrent, this name takes the thread too.
     let staging = cache_dir.join(format!("{sha256}.d.{}.tmp", std::process::id()));
     let _ = std::fs::remove_dir_all(&staging);
     if let Err(why) = entries(archive, &staging) {
