@@ -414,6 +414,9 @@ pub struct Summary {
     /// an argv cargo build verb, crate::cargo_deps::unreadable), or one that built outside the dir the expansion reads
     /// (crate::cargo_deps::watched). The run's own fact, kept in its own Lua state, as `build_dir` is.
     pub dep_info_elsewhere: Option<String>,
+    /// Each proof file, as the run names it, that a selection, a switch or reuse left partly or wholly unrun: a part
+    /// of a proof says nothing of what the whole starts ([`crate::spawns`]).
+    pub partial_files: std::collections::BTreeSet<String>,
 }
 
 impl Summary {
@@ -1235,6 +1238,7 @@ mod tests {
             duration: Duration::from_millis(6),
             build_dir: None,
             dep_info_elsewhere: None,
+            partial_files: std::collections::BTreeSet::new(),
         };
         reporter.event(&Event::RunFinished { summary: &summary });
     }

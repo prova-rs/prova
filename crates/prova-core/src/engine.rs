@@ -373,6 +373,9 @@ pub struct RunConfig {
     /// `[isolation] leaves_nothing`: what this run may leave running, when its project holds it to that
     /// ([`crate::leaves`]). `None` watches nothing and marks no child.
     pub leaves: Option<crate::leaves::Leaves>,
+    /// `[spawns]`: the programs whose starts this run records by proof file and holds to the committed record
+    /// ([`crate::spawns`]), at the run's [`RunConfig::project_dir`]. `None` records nothing.
+    pub spawns: Option<crate::spawns::Spawns>,
     /// Where activity during a blocking pause is reported (see [`crate::progress`]). Deliberately
     /// here rather than on the reporter: activity is stderr-only and ephemeral, while the reporter
     /// carries durable results to stdout. Defaults to a silent sink, so a library consumer or a test
@@ -492,6 +495,7 @@ impl Default for RunConfig {
             var_dir: None,
             print_to_stderr: false,
             leaves: None,
+            spawns: None,
             switches: std::collections::BTreeSet::new(),
             conducts: ConductRegistry::default(),
             progress: std::sync::Arc::new(crate::progress::NullProgress),
@@ -577,6 +581,13 @@ impl RunConfig {
     /// Hold the run to leaving no process behind, less what `leaves` excepts ([`crate::leaves`]).
     pub fn with_leaves(mut self, leaves: Option<crate::leaves::Leaves>) -> Self {
         self.leaves = leaves;
+        self
+    }
+
+    /// Record which of `spawns`' programs each proof file starts, and hold the run to the committed record
+    /// ([`crate::spawns`]).
+    pub fn with_spawns(mut self, spawns: Option<crate::spawns::Spawns>) -> Self {
+        self.spawns = spawns;
         self
     }
 
@@ -885,6 +896,7 @@ pub fn sweep_attachments(var_dir: &std::path::Path, kept: &std::collections::BTr
     attach::sweep(&attach::root(Some(var_dir)), kept);
 }
 pub(crate) use row_bound::leaf as running_leaf;
+pub(crate) use row_bound::spawn_owner;
 mod run;
 use run::*;
 
@@ -1111,7 +1123,7 @@ fn execute_collected(
 ) -> mlua::Result<Summary> {
     // Where this run's commands build, watched in its own Lua state: never another run's in the same process.
     crate::cargo_deps::watch(lua, config.project_dir());
-    let (plan, deselected, (dropped, claims_held_back), reused, switched_off, pulled_in, state) = {
+    let (plan, deselected, (dropped, claims_held_back, partial_files), reused, switched_off, pulled_in, state) = {
         let col = col.borrow();
         let plan = build_plan(&col, &config.capabilities)?;
         // Read before any filter: a leaf held back is gone from the plan, and its tags with it.
@@ -1140,6 +1152,9 @@ fn execute_collected(
             carried_leaves(&plan, &col.file_paths)
         };
         let (plan, _reused_leaves, reused) = apply_reuse_filter(plan, &offered, &col.file_paths);
+        let ran = carried_leaves(&plan, &col.file_paths);
+        let partial_files: std::collections::BTreeSet<String> =
+            whole.iter().filter(|(path, _)| !ran.contains_key(*path)).filter_map(|(_, l)| l.file.clone()).collect();
         let reused = qualify_all(reused, &col.file_paths);
         for path in &reused {
             // Both are read from one plan, so a carried path is always one of its leaves (H m/87299).
@@ -1177,7 +1192,7 @@ fn execute_collected(
             attachments: attach::root(config.var_dir.as_deref()),
             interned: config.interned.clone(),
         });
-        let dropped = (dropped, claims_held_back);
+        let dropped = (dropped, claims_held_back, partial_files);
         (
             plan,
             deselected,
@@ -1206,6 +1221,7 @@ fn execute_collected(
         switched_off,
         switched_off_paths,
         reminders_declared: col.borrow().reminders.len(),
+        partial_files,
         ..Summary::default()
     };
     block_on_local(&rt, async {

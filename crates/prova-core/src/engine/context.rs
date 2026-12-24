@@ -210,7 +210,12 @@ pub(super) async fn resolve_use(lua: &Lua, this: &Ctx, target: Value) -> mlua::R
         topology: def.is_topology,
     };
     let child_ud = lua.create_userdata(child)?;
-    let value: Value = match def.factory.call_async(child_ud).await {
+    let built = def.factory.call_async(child_ud);
+    let built = match def.scope {
+        ScopeKind::Suite => super::row_bound::shared(&def.name, built).await,
+        _ => built.await,
+    };
+    let value: Value = match built {
         Ok(v) => v,
         Err(e) => {
             ss.borrow_mut().poisoned.insert(id, (e.to_string(), super::setup::infra_cause(&e)));
@@ -351,7 +356,7 @@ async fn run_factory(
     def: &FixtureDef,
     child_ud: mlua::AnyUserData,
 ) -> Result<serde_json::Value, (String, Option<crate::ledger::Infra>)> {
-    match def.factory.call_async::<Value>(child_ud).await {
+    match super::row_bound::shared(&def.name, def.factory.call_async::<Value>(child_ud)).await {
         Ok(value) => match crate::modules::formats::lua_value_to_json(lua, &value) {
             Ok(json) => Ok(json),
             Err(e) => Err((
