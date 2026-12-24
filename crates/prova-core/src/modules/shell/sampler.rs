@@ -147,10 +147,28 @@ const LINE_WIDTH: usize = 160;
 /// process survives a slow stack (seen: `sample` on a loaded host took the whole bound, and the
 /// one timeout around everything dropped the state lines with it). The bound is a wait on the
 /// system's [`prova_clock::Clock`], never a direct read of the time.
-pub(crate) async fn at_kill(root: Option<u32>) -> String {
+pub(crate) async fn at_kill(root: Option<u32>) -> Seen {
     use futures::FutureExt as _;
-    let Some(root) = root else { return "unread: the child had no pid".into() };
+    let Some(root) = root else { return Seen { text: "unread: the child had no pid".into(), stalled: false } };
     look_before_kill(root, prova_clock::Clock::system().sleep_async(AT_KILL_WITHIN).map(|_| ()), stack).await
+}
+
+/// Where a killed tree was ([`at_kill`]): the words it is said in, and whether its root was stalled on the host.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Seen {
+    /// Each process's state and stack, as the error says them.
+    pub text: String,
+    /// The root sat in an uninterruptible wait and gave up no stack ([`stalled`]).
+    pub stalled: bool,
+}
+
+/// Whether a process the look read was stalled on the host, never running its own code: its `ps` state is an
+/// uninterruptible wait (`U` on macOS, `D` on Linux) and its stack couldn't be read. Pure. A state unread, any other
+/// state, or a stack read is not a stall: the process is the product's to judge (github-extension's gate afbef79df274
+/// and horai's 02c22f098960, each a binary in state UN for 30 s that `sample` couldn't read).
+pub(crate) fn stalled(state: Option<&(String, String)>, stack: &str) -> bool {
+    let waiting = state.is_some_and(|(stat, _)| stat.starts_with('U') || stat.starts_with('D'));
+    waiting && stack.starts_with("stack unread")
 }
 
 /// `part`, or `None` once `bound` has passed first. A part ready together with the bound is kept.
@@ -164,7 +182,7 @@ where
     }
 }
 
-async fn look_before_kill<F, Fut, B>(root: u32, bound: B, stack_of: F) -> String
+async fn look_before_kill<F, Fut, B>(root: u32, bound: B, stack_of: F) -> Seen
 where
     F: Fn(u32) -> Fut,
     Fut: std::future::Future<Output = String>,
@@ -173,7 +191,9 @@ where
     use futures::FutureExt as _;
     let bound = Box::pin(bound).shared();
     let passed = |what: &str| format!("{what} unread: the look passed its own {AT_KILL_WITHIN:?} bound");
-    let Some(rows) = within(bound.clone(), list()).await else { return passed("the tree") };
+    let Some(rows) = within(bound.clone(), list()).await else {
+        return Seen { text: passed("the tree"), stalled: false };
+    };
     let mut pids = vec![root];
     pids.extend(descendants(&rows, root).iter().map(|p| p.pid));
     let more = pids.len().saturating_sub(AT_KILL_MOST);
@@ -186,6 +206,7 @@ where
         async move { within(bound, read).await.unwrap_or_else(|| passed("stack")) }
     }))
     .await;
+    let stalled = stacks.first().is_some_and(|stack| stalled(states.as_ref().and_then(|s| s.get(&root)), stack));
     let mut text = String::new();
     for (pid, stack) in pids.iter().zip(stacks) {
         let command = rows.iter().find(|p| p.pid == *pid).map_or("(not listed)", |p| p.command.as_str());
@@ -199,7 +220,7 @@ where
     if more > 0 {
         text.push_str(&format!("({more} more processes below, not read)\n"));
     }
-    text
+    Seen { text, stalled }
 }
 
 /// One process's state as the look says it: its `ps` state and wait channel, or why they are unread.
@@ -459,6 +480,8 @@ mod tests {
             }
         };
         let seen = look_before_kill(me, bound, slow).await;
+        assert!(!seen.stalled, "this test's own process runs: {seen:?}");
+        let seen = seen.text;
         let first = seen.lines().next().unwrap_or_default();
         assert!(first.starts_with(&format!("pid {me} state ")), "the state line is kept: {seen}");
         assert!(!first.contains("state unread"), "and read by ps: {seen}");
@@ -468,6 +491,20 @@ mod tests {
 
     /// A state the look's bound passed before `ps` answered read `state ? wchan ?`,
     /// as if `ps` had said so. It is said as passed, and a pid `ps` didn't list is said as that.
+    /// A process in an uninterruptible wait whose stack the look couldn't read is the host's stall; any other state, a
+    /// state unread or a stack read is the process's own (horai's gate 02c22f098960: `describe-cli` in UN for 30 s).
+    #[test]
+    fn a_stall_is_an_uninterruptible_wait_with_no_stack() {
+        let unread = "stack unread: the look passed its own 5s bound";
+        let state = |s: &str| (s.to_string(), "-".to_string());
+        assert!(stalled(Some(&state("UN")), unread), "macOS's U");
+        assert!(stalled(Some(&state("D+")), "stack unread: /proc stack is empty"), "Linux's D");
+        assert!(!stalled(Some(&state("UN")), "Call graph:\n  main"), "a stack read is its own");
+        assert!(!stalled(Some(&state("S+")), unread), "asleep is its own");
+        assert!(!stalled(Some(&state("R")), unread), "running is its own");
+        assert!(!stalled(None, unread), "a state unread is no stall");
+    }
+
     #[test]
     fn a_state_unread_says_why() {
         let read = HashMap::from([(7, ("S".to_string(), "-".to_string()))]);
