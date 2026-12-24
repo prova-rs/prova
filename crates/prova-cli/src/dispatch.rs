@@ -653,7 +653,9 @@ fn build_config(
     .with_update_snapshots(cli.update_snapshots)
     .with_due(cli.due)
     .with_leaves(leaves)
-    .with_spawns(env.env.spawns.clone())
+    // Every proof file only when neither the command line nor a profile named the paths: a narrower run can't say a
+    // shared fixture it never saw start a program no longer does.
+    .with_spawns(env.env.spawns.clone(), cli.explicit_paths.is_empty() && cli.profile.is_none())
     .with_requires(resolve_requires(cli)?)
     .with_promises_only(cli.promises_only)
     .with_proofs_only(cli.proofs_only)

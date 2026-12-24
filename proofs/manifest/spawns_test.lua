@@ -104,6 +104,35 @@ prova.test("uses it", function(t) t:use(swarm) end)
 		t:expect(files["proofs/a_test.lua"]):equals(nil)
 	end)
 
+	g:test("a run of every file says a fixture that no longer starts one; a run of some files keeps its row", function(t)
+		local shared = [[
+local swarm = prova.fixture("swarm", Scope.Suite, function(ctx)
+  shell.run({ prova.root .. "/bin/fabricd", "run" })
+  return true
+end)
+prova.test("uses it", function(t) t:use(swarm) end)
+]]
+		local proj = package(t, "fixture-stops", { ["a_test.lua"] = shared, ["b_test.lua"] = QUIET })
+		run(proj)
+		fs.write(proj .. "/proofs/a_test.lua", QUIET)
+		local some = run(proj, "proofs/b_test.lua")
+		t:expect(some.code, some.stdout):equals(0)
+		t:expect(record(proj).files["fixture swarm"], "kept by a run of some files"):equals({ "fabricd" })
+		local every = run(proj)
+		t:expect(every.code, every.stdout):equals(1)
+		t:expect(every.stdout):contains("fixture swarm no longer starts fabricd")
+		t:expect(record(proj).files["fixture swarm"], "dropped"):equals(nil)
+		t:expect(run(proj).code):equals(0)
+	end)
+
+	g:test("a shell line's env or exec is passed over to the program it starts", function(t)
+		local proj = package(t, "env-exec", {
+			["boot_test.lua"] = 'prova.test("boots one", function(t)\n  shell.run("env A=1 " .. prova.root .. "/bin/fabricd run")\nend)\n',
+		})
+		run(proj)
+		t:expect(record(proj).files["proofs/boot_test.lua"]):equals({ "fabricd" })
+	end)
+
 	g:test("a project that names no programs keeps no record and has no row", function(t)
 		local proj = package(t, "unasked", { ["boot_test.lua"] = BOOTS }, '[run]\nproofs = ["proofs"]\n')
 		local r = run(proj)
