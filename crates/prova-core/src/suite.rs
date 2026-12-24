@@ -299,9 +299,8 @@ pub fn run_suites(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunCon
     // What each proof file started, against the committed record: judged only where the run answered for the file
     // whole ([`crate::spawns`]).
     if let Some((spawning, root)) = spawning {
-        let asked = Instant::now();
         let red = spawning.ended(root, &files, &summary.partial_files);
-        report_leaf(reporter, &mut summary, crate::spawns::ROW, None, red.as_deref(), asked.elapsed());
+        report_leaf(reporter, &mut summary, crate::spawns::ROW, None, red.as_deref(), Duration::ZERO);
     }
 
     // Every suite is torn down: what this run started must have ended with it ([`crate::leaves`]).
