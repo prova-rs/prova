@@ -12,6 +12,9 @@
 //! under that fixture (`fixture <name>`), never under whichever file asked for it first. Only the names a project
 //! lists are recorded, so a host's shell (`sh`, `cmd`) never makes the file differ by platform.
 //!
+//! Only a proof's own starts are seen: a program a started program starts (a daemon a Rust row boots under cargo
+//! nextest) never is, so a file with no row started none directly, never "nothing here boots one".
+//!
 //! This module decides, from what is handed in; the watch the run feeds from [`crate::modules`]' one spawn path is
 //! at the bottom.
 
@@ -66,10 +69,11 @@ pub fn program(first: &str) -> String {
     base.strip_suffix(".exe").unwrap_or(base).to_string()
 }
 
-/// The program a shell command line starts first: its first word, by [`program`]. A pipeline or a `&&` after it is
-/// the shell's, unread: a project that must see such a program starts it by argv. Pure.
+/// The program a shell command line starts first: its first word past assignments and an `env` or `exec` before it,
+/// by [`program`]. A pipeline or a `&&` after it is the shell's, unread: a project that must see such a program starts
+/// it by argv. Pure.
 pub fn of_shell_line(line: &str) -> Option<String> {
-    line.split_whitespace().find(|w| !w.contains('=')).map(program)
+    line.split_whitespace().find(|w| !w.contains('=') && *w != "env" && *w != "exec").map(program)
 }
 
 /// The record a run leaves and what changed: `seen` for each judged file replaces its committed row (no programs,
@@ -103,6 +107,22 @@ pub fn judge(
     }
     changes.sort();
     (Record { schema: SCHEMA, files }, changes)
+}
+
+/// The shared fixtures a run judges: none while a file is left partly unrun, since no selection can say what it
+/// didn't need; each it saw start a listed program once none is; and, when the run named every proof file, each the
+/// committed record has a row for too, so a fixture that no longer starts one says so instead of keeping its row. Pure.
+pub fn fixtures_judged(
+    committed: &Record,
+    seen: &BTreeMap<String, BTreeSet<String>>,
+    every_file: bool,
+    partial: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    if !partial.is_empty() {
+        return BTreeSet::new();
+    }
+    let committed = committed.files.keys().filter(|_| every_file);
+    seen.keys().chain(committed).filter(|k| k.starts_with("fixture ")).cloned().collect()
 }
 
 /// The files a run answered for whole: each with a pass and nothing else, and none of its leaves left unrun. Pure.
@@ -192,13 +212,15 @@ static WATCHED: Mutex<Option<Arc<Mutex<Seen>>>> = Mutex::new(None);
 /// A run watched from its first spawn to [`Watching::ended`].
 pub struct Watching {
     seen: Arc<Mutex<Seen>>,
+    every_file: bool,
 }
 
-/// Watch what this run's proofs start from here on.
-pub fn watch(spawns: &Spawns) -> Watching {
+/// Watch what this run's proofs start from here on. `every_file`: the run names every proof file the package holds
+/// (no paths of its own, no profile's), so a shared fixture it never saw start a program is judged too.
+pub fn watch(spawns: &Spawns, every_file: bool) -> Watching {
     let seen = Arc::new(Mutex::new(Seen { programs: spawns.programs.clone(), files: BTreeMap::new() }));
     *WATCHED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&seen));
-    Watching { seen }
+    Watching { seen, every_file }
 }
 
 /// A command is about to start `first` (its argv's first word, or a shell line's): kept under `at` when this run is
@@ -237,20 +259,17 @@ impl Watching {
         };
         let partial: BTreeSet<String> = partial.iter().map(|f| relative(f, root)).collect();
         let mut judged = whole(&rel(outcomes), &partial);
-        let seen: BTreeMap<String, BTreeSet<String>> = seen
-            .into_iter()
-            .map(|(f, p)| (if f.starts_with("fixture ") { f } else { relative(&f, root) }, p))
-            .collect();
-        // A shared fixture is judged once the run answered for every file: no selection can say it didn't need it.
-        if partial.is_empty() {
-            judged.extend(seen.keys().filter(|k| k.starts_with("fixture ")).cloned());
-        }
         let committed = match load(root) {
             Ok(c) => c,
             Err(why) => return Some(why),
         };
         let was_there = committed.is_some();
         let committed = committed.unwrap_or_default();
+        let seen: BTreeMap<String, BTreeSet<String>> = seen
+            .into_iter()
+            .map(|(f, p)| (if f.starts_with("fixture ") { f } else { relative(&f, root) }, p))
+            .collect();
+        judged.extend(fixtures_judged(&committed, &seen, self.every_file, &partial));
         let (record, changes) = judge(&committed, &seen, &judged, |f| root.join(f).is_file());
         let red = said(&changes, was_there)?;
         match store(root, &record) {

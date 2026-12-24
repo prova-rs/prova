@@ -97,3 +97,27 @@ fn a_record_round_trips_and_a_later_schema_is_refused() -> Result<(), String> {
     assert!(why.contains("schema 2"), "{why}");
     std::fs::remove_dir_all(root).map_err(|e| e.to_string())
 }
+
+#[test]
+fn a_shell_line_skips_env_and_exec_before_its_program() {
+    assert_eq!(of_shell_line("env FOO=1 fabricd run").as_deref(), Some("fabricd"));
+    assert_eq!(of_shell_line("exec ./bin/fabricd").as_deref(), Some("fabricd"));
+    assert_eq!(of_shell_line("exec env A=b /opt/fabricd").as_deref(), Some("fabricd"));
+}
+
+#[test]
+fn a_committed_fixture_row_is_judged_only_by_a_run_of_every_file() {
+    let committed = record(&[("fixture swarm", &["fabricd"]), ("proofs/a.prova.lua", &["fabricd"])]);
+    let seen = BTreeMap::from([("fixture other".to_string(), set(&["fabricd"]))]);
+    // Every file, none partial: the fixture the run never saw start one is judged, and so says it no longer does.
+    assert_eq!(fixtures_judged(&committed, &seen, true, &BTreeSet::new()), set(&["fixture other", "fixture swarm"]));
+    // Some files named, or one left partly unrun: only the fixtures it saw are judged, and the rest keep their rows.
+    assert_eq!(fixtures_judged(&committed, &seen, false, &BTreeSet::new()), set(&["fixture other"]));
+    assert_eq!(fixtures_judged(&committed, &seen, true, &set(&["proofs/a.prova.lua"])), BTreeSet::new());
+    let judged = fixtures_judged(&committed, &seen, true, &BTreeSet::new());
+    let (_, changes) = judge(&committed, &seen, &judged, |_| true);
+    assert!(
+        changes.contains(&Change::NoLonger { file: "fixture swarm".into(), program: "fabricd".into() }),
+        "{changes:?}"
+    );
+}
