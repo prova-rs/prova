@@ -14,12 +14,34 @@ tokio::task_local! {
     static ENDS: Option<(Mono, Clock)>;
     /// The row's file-qualified path.
     static LEAF: String;
+    /// The proof file the row is declared in, as the run names it, when it has one.
+    static FILE: Option<String>;
+    /// The shared fixture (`Scope.Suite`, `Scope.Run`) whose factory is running, if one is: what it starts is its
+    /// own, never the row's that asked for it first ([`crate::spawns`]).
+    static SHARED: String;
 }
 
-/// Drive `body` as the row at `leaf`, whose wall bound is `wall`, counted from now on the run's `clock`.
-pub(super) async fn within<F: Future>(wall: Option<Duration>, leaf: String, clock: &Clock, body: F) -> F::Output {
+/// Drive `body` as the row at `leaf`, declared in `file`, whose wall bound is `wall`, counted from now on the run's
+/// `clock`.
+pub(super) async fn within<F: Future>(
+    wall: Option<Duration>,
+    (leaf, file): (String, Option<String>),
+    clock: &Clock,
+    body: F,
+) -> F::Output {
     let ends = wall.map(|w| (clock.now_mono() + w, clock.clone()));
-    LEAF.scope(leaf, ENDS.scope(ends, body)).await
+    LEAF.scope(leaf, FILE.scope(file, ENDS.scope(ends, body))).await
+}
+
+/// Drive a shared fixture's factory, so what it starts is said of the fixture by `name`.
+pub(super) async fn shared<F: Future>(name: &str, body: F) -> F::Output {
+    SHARED.scope(format!("fixture {name}"), body).await
+}
+
+/// Whom a process started now is said of ([`crate::spawns`]): the shared fixture being built, else the running
+/// row's proof file. `None` outside any row.
+pub(crate) fn spawn_owner() -> Option<String> {
+    SHARED.try_with(Clone::clone).ok().or_else(|| FILE.try_with(Clone::clone).ok().flatten())
 }
 
 /// The file-qualified path of the row running, or `None` when none is.

@@ -149,6 +149,10 @@ pub struct Manifest {
     /// `[isolation]` (docs/design/manifest.md#isolation, [`prova_core::isolation::Isolation`]).
     #[serde(default)]
     pub isolation: Option<prova_core::isolation::Isolation>,
+    /// `[spawns]` (docs/design/manifest.md#spawns, [`prova_core::spawns::Spawns`]): which programs each proof file
+    /// starts, recorded by the run and held to the committed `.prova/baselines/spawns.json`. A package property.
+    #[serde(default)]
+    pub spawns: Option<prova_core::spawns::Spawns>,
     /// `[state]` — where this package's shared state also goes (docs/plans/INIT-DISTRIBUTED.md step 3).
     /// A package property. Absent, Prova keeps its state in its files exactly as it always has.
     // State writes read the section on their own ([`StateSection::of_manifest_text`]); the field makes
