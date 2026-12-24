@@ -262,6 +262,16 @@ fixture still provisions per test, because each test is a fresh scope instance. 
 2026-08-11: a `Scope.File` nextest conduct hit its timeout and five dependent readers re-paid
 5 × 600s of cargo before the run ended.)
 
+<!-- claim: a-fixture-is-built-once-however-many-ask recorded=2026-12-24 -->
+**A fixture is built once however many ask at once.** Rows run side by side under `--jobs`, and a
+factory that awaits (a `shell.run`, an `http.wait_for`) leaves a window in which another row asks for
+the same fixture. That row waits for the build in flight and takes its outcome, a value or the
+recorded error. It never starts a second build. If the build ends without an outcome, because the
+row that started it was stopped by its own timeout, its waiters are woken, and the first of them to
+ask again builds it. A waiter's bound is its own row's. (Field report 2026-12-24, S: three rows under
+`--jobs 6` built one `Scope.File` fixture three times. Rows that shared a lock had hidden it, since
+they never asked at the same moment.)
+
 <!-- backlog: resumable-runs-incremental-verdicts -->
 **A failed sweep re-pays the whole world; runs should resume and verdicts should cache
 against their inputs.** A ~45-minute `run all` that dies at minute 40 (contention, timeout,
