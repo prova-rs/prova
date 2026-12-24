@@ -263,6 +263,8 @@ fn install_retry(lua: &Lua, prova: &Table) -> mlua::Result<()> {
             // No initializer: every arm of the match below that reaches the deadline check
             // assigns it, and rustc's definite-assignment analysis proves that.
             let mut last_err: Option<String>;
+            // Whether the last attempt's error was a wait stalled on the host: the deadline that follows says so by type.
+            let mut last_stalled: bool;
             loop {
                 match f.call_async::<Value>(()).await {
                     // A zero timeout asks for one look, whose answer is always past it.
@@ -281,8 +283,10 @@ fn install_retry(lua: &Lua, prova: &Table) -> mlua::Result<()> {
                     // thereafter reports that stale error at the deadline, describing a state that
                     // stopped being true long ago. (Measured in the wild: it sent a caller off
                     // "fixing" a system that was already correct.)
-                    Ok(_) => last_err = None,
-                    Err(e) => last_err = Some(e.to_string()),
+                    Ok(_) => (last_err, last_stalled) = (None, false),
+                    Err(e) => {
+                        (last_err, last_stalled) = (Some(e.to_string()), crate::timed_out::stalled_line(&e).is_some())
+                    }
                 }
                 // Never a whole `every` past the deadline, where an answer no longer counts: the looks close in on it,
                 // so a condition met just before it is still seen.
@@ -292,17 +296,23 @@ fn install_retry(lua: &Lua, prova: &Table) -> mlua::Result<()> {
                 }
                 if Instant::now() >= deadline {
                     let base = message.unwrap_or_else(|| format!("prova.retry: condition not met within {timeout:?}"));
-                    return Err(crate::timed_out::timeout(match last_err {
-                        Some(e) => format!("{base} (last error: {e})"),
-                        // Nothing raised, so the closure simply never returned anything truthy. Say
-                        // which of the two it was: "condition not met" alone reads as "the system
-                        // never got there", when the actual cause is often a closure that asserts and
-                        // forgets to return.
-                        None => format!(
-                            "{base} (the closure never returned a truthy value — `retry` waits for a \
+                    // A last attempt stalled on the host keeps its stall (horai's gate 02c22f098960, metron's
+                    // 5413e5a2be67): the condition was never judged, so the deadline is the host's too.
+                    return Err(crate::timed_out::past_stalled(
+                        "timeout",
+                        match last_err {
+                            Some(e) => format!("{base} (last error: {e})"),
+                            // Nothing raised, so the closure simply never returned anything truthy. Say
+                            // which of the two it was: "condition not met" alone reads as "the system
+                            // never got there", when the actual cause is often a closure that asserts and
+                            // forgets to return.
+                            None => format!(
+                                "{base} (the closure never returned a truthy value — `retry` waits for a \
                              TRUTHY RETURN, so a closure that only asserts must end with `return true`)"
-                        ),
-                    }));
+                            ),
+                        },
+                        last_stalled,
+                    ));
                 }
             }
         })?,
@@ -1411,6 +1421,10 @@ impl std::error::Error for InfraCause {}
 /// The infra cause's first line, when `err` is (or was raised through Lua as) `prova.infra`'s error:
 /// found by its type down the error's own chain, never in its text, with its kind when it named one.
 pub(crate) fn infra_cause(err: &mlua::Error) -> Option<crate::ledger::Infra> {
+    // A wait whose subject stalled on the host is infra of its own kind, a timeout still (crate::timed_out).
+    if let Some(line) = crate::timed_out::stalled_line(err) {
+        return Some(crate::ledger::Infra { line, kind: Some(crate::timed_out::HOST_STALL.to_owned()) });
+    }
     match err {
         mlua::Error::ExternalError(e) => e.downcast_ref::<InfraCause>().map(|c| crate::ledger::Infra {
             line: c.0.lines().next().unwrap_or_default().trim().to_owned(),
@@ -1435,5 +1449,46 @@ fn seconds(bound: &Value) -> Option<f64> {
             Err(_) => None,
         },
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    /// `prova.retry` past its deadline, its closure raising `raised` each try, as Lua would see it.
+    async fn retried(raised: fn() -> mlua::Error) -> mlua::Error {
+        let lua = Lua::new();
+        let prova = lua.create_table().unwrap();
+        install_retry(&lua, &prova).unwrap();
+        let attempt = lua.create_function(move |_, ()| -> mlua::Result<bool> { Err(raised()) }).unwrap();
+        let opts = lua.create_table().unwrap();
+        opts.set("timeout", "60ms").unwrap();
+        opts.set("every", "10ms").unwrap();
+        let retry: Function = prova.get("retry").unwrap();
+        retry.call_async::<Value>((attempt, opts)).await.unwrap_err()
+    }
+
+    /// A retry whose last attempt stalled on the host ends on that stall, infra of kind host-stall and a timeout
+    /// still (metron's gate 5413e5a2be67: `status --data` in state U inside a retry read as the change's red).
+    #[tokio::test]
+    async fn a_retry_whose_last_attempt_stalled_ends_on_the_hosts_stall() {
+        let raised =
+            retried(|| crate::timed_out::past_stalled("timeout", "shell.run timed out after 10s, stalled", true)).await;
+        assert_eq!(crate::timed_out::bound_of(&raised), Some("timeout"), "a timeout by type: {raised}");
+        let infra = infra_cause(&raised).expect("infra by type");
+        assert_eq!(infra.kind.as_deref(), Some(crate::timed_out::HOST_STALL));
+        assert!(
+            raised.to_string().contains("(last error: runtime error: shell.run timed out after 10s, stalled"),
+            "{raised}"
+        );
+    }
+
+    /// Any other last error leaves the retry's deadline a plain timeout, never infra.
+    #[tokio::test]
+    async fn a_retry_whose_last_attempt_timed_out_plainly_is_no_stall() {
+        let raised = retried(|| crate::timed_out::timeout("shell.run timed out after 10s")).await;
+        assert_eq!(crate::timed_out::bound_of(&raised), Some("timeout"));
+        assert!(infra_cause(&raised).is_none(), "no infra: {raised}");
     }
 }

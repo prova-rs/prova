@@ -479,7 +479,8 @@ async fn build(spec: BuildSpec) -> mlua::Result<String> {
                  `docker buildx rm`), then re-run. Other daemon ops (`docker pull`, `docker ps`) \
                  can stay healthy while buildkitd is wedged, so a green capability probe does not \
                  clear it. Pass `first_byte = \"0s\"` to build unbounded.\n\
-                 --- where it was, before the kill ---\n{seen}"
+                 --- where it was, before the kill ---\n{}",
+                        seen.text
                     ),
                 ));
             }

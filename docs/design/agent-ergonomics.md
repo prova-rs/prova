@@ -1950,6 +1950,18 @@ messages read as they did.
 It follows `prova.infra`: the type is the cause, so the value survives a re-raise (`error(e, 0)`) and its text
 (`tostring(e)`) doesn't. A docker container not ready in time stays `prova.infra`'s, kind `docker-not-ready`.
 
+**A wait whose command stalled on the host is infra, kind `host-stall`, and a timeout still.** At a `shell.run`
+bound (`timeout`, `idle_timeout`, `first_byte`), the look before the kill reads the command's `ps` state and stack.
+When it sat in an uninterruptible wait (`U` on macOS, `D` on Linux), gave up no stack, and said nothing on either
+stream, its code never ran to be judged: the host stalled it (horai's gate 02c22f098960 and metron's 5413e5a2be67,
+each a built binary in state UN on a loaded Mac). Its error is `prova.timed_out`'s bound as before, and also infra by
+type, so the node's `cause` is infra with kind `host-stall`, a kind no change can cause. A gate paces it and holds the
+queue at its count, saying it to the owners, never a red read as the change's. `prova.retry` keeps it: a deadline
+whose last attempt stalled ends on that stall. A word on stdout or stderr, a stack read, or any other state stays the
+command's own timeout, for the proof to judge. A process in an uninterruptible wait can't be made on demand, so its
+unit rows hold it (sampler's `a_stall_is_an_uninterruptible_wait_with_no_stack`, timed_out's
+`a_stalled_timeout_is_a_timeout_and_a_stall`, and setup's `retry_tests`), each seen red first.
+
 ## Backlog — per-case liveness for pure-Lua proofs
 
 <!-- backlog: pure-lua-case-liveness -->
