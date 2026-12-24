@@ -38,7 +38,7 @@ prova.test("a container that exits is reported at once, with its exit code and l
       ports = { 8080 },
       -- Deliberately generous. If the implementation waits this out, the proof fails on duration —
       -- which is the point: the budget is for slow starts, not for corpses.
-      wait = { port = 8080, timeout = "60s" },
+      wait = { port = 8080, timeout = "300s" },
     }
   end)
   local elapsed = now() - started
@@ -48,9 +48,11 @@ prova.test("a container that exits is reported at once, with its exit code and l
   -- The exit code is the single most useful fact, and the container's own output is the second.
   t:expect(msg, "names the exit code"):contains("exited with code 3")
   t:expect(msg, "carries the container's own stderr"):contains("fatal: config missing")
-  -- Well under the 60s budget. Loose enough not to be a benchmark, tight enough to catch a
-  -- regression back to "wait it out".
-  t:expect(elapsed < 20, "failed fast rather than waiting out the timeout"):equals(true)
+  -- The exit code and stderr above already prove the exit was noticed: a run that waited the budget out says "not
+  -- ready within". This bound only catches a regression back to waiting first, so it sits far below the 300s
+  -- budget and far above what a loaded host's docker takes to start and reap a container (over 20s, under a load of
+  -- 48: a duration that measured the daemon's speed, not the diagnosis).
+  t:expect(elapsed < 120, "failed fast rather than waiting out the timeout"):equals(true)
 end)
 
 prova.test("a live container that is merely slow is NOT failed early",
