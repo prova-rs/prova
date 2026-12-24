@@ -127,8 +127,14 @@ prova.group("a run ends every group its run led", {
 
 	g:test("a run that left no one to end it is ended by the next run's start", function(t)
 		local token = leftover(t)
-		local boot = shell.run("sysctl -n kern.boottime 2>/dev/null | sed -E 's/^[{] sec = ([0-9]+),.*/\\1/'"
-			.. " || awk '/^btime/ {print $2}' /proc/stat").stdout:gsub("%s+", "")
+		-- Linux keeps it in /proc/stat; a pipeline's status is its last command's, so `sysctl … | sed`
+		-- cannot fall through to it, and each host is asked its own way.
+		local boot
+		if fs.exists("/proc/stat") then
+			boot = fs.read("/proc/stat"):match("\nbtime (%d+)") or ""
+		else
+			boot = shell.run("sysctl -n kern.boottime | sed -E 's/^[{] sec = ([0-9]+),.*/\\1/'").stdout:gsub("%s+", "")
+		end
 		t:expect(boot, "the host says when it booted"):matches("^%d+$")
 		-- The record of a run whose runner is gone, this boot, and a program of ours it left, marked as that run's.
 		local run = "zz" .. token:gsub("%.", "")
