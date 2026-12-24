@@ -365,7 +365,7 @@ programs = ["fabricd"]
 ```
 
 What counts as a start is any `shell.run` or `shell.spawn`: by an argv's first word, or a shell line's
-first word past its assignments. Each is kept by basename less `.exe`, never through the `horai` or `sh`
+first word past its assignments and an `env` or `exec` (another wrapper, `nice` or `timeout`, is read as the program, so a project that needs one seen starts it by argv). Each is kept by basename less `.exe`, never through the `horai` or `sh`
 it runs inside. Only the listed names are kept, so the file never differs between hosts by their shells.
 A proof that starts none of them has no row, so an empty record means "none", and an absent file means
 "never recorded".
@@ -374,6 +374,14 @@ A file is judged only when the run answered for the whole of it: every leaf ran,
 file that a selection, a switch or reuse left partly unrun, or one holding a red or a skip, keeps its
 committed row, since part of a proof says nothing about what the whole starts. A file whose live cases sit
 behind a switch is therefore recorded by a run with that switch thrown. A `Scope.Suite` or `Scope.Run`
-fixture's starts are kept under `fixture <name>`, never under whichever file asked for it first. A program
-started by a program the proof started is not seen. Neither is one a shell line starts after its first
-word: a project that needs such a program seen starts it by argv.
+fixture's starts are kept under `fixture <name>`, never under whichever file asked for it first. A fixture is
+judged once no file was left partly unrun. A run that names every proof file (no paths of its own and no
+profile's) also judges each committed fixture row it never saw start a program, which then says `fixture
+<name> no longer starts fabricd`. A narrower run keeps such a row, since it can't say the fixture is unneeded.
+
+The record covers what a Lua proof starts itself, and no more. A program started by a program the proof
+started is not seen, and that includes a daemon a Rust row boots under `cargo nextest`: the proof started
+cargo. Neither is one a shell line starts after its first word: a project that needs such a program seen
+starts it by argv. So a file with no row means "this proof file started none of them directly", never
+"nothing here boots one". A reader counting the proofs that boot a daemon counts the Rust rows that do
+some other way.

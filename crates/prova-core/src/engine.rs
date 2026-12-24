@@ -376,6 +376,8 @@ pub struct RunConfig {
     /// `[spawns]`: the programs whose starts this run records by proof file and holds to the committed record
     /// ([`crate::spawns`]), at the run's [`RunConfig::project_dir`]. `None` records nothing.
     pub spawns: Option<crate::spawns::Spawns>,
+    /// Whether this run names every proof file its package holds, for [`crate::spawns::watch`].
+    pub spawns_every_file: bool,
     /// Where activity during a blocking pause is reported (see [`crate::progress`]). Deliberately
     /// here rather than on the reporter: activity is stderr-only and ephemeral, while the reporter
     /// carries durable results to stdout. Defaults to a silent sink, so a library consumer or a test
@@ -496,6 +498,7 @@ impl Default for RunConfig {
             print_to_stderr: false,
             leaves: None,
             spawns: None,
+            spawns_every_file: false,
             switches: std::collections::BTreeSet::new(),
             conducts: ConductRegistry::default(),
             progress: std::sync::Arc::new(crate::progress::NullProgress),
@@ -585,9 +588,10 @@ impl RunConfig {
     }
 
     /// Record which of `spawns`' programs each proof file starts, and hold the run to the committed record
-    /// ([`crate::spawns`]).
-    pub fn with_spawns(mut self, spawns: Option<crate::spawns::Spawns>) -> Self {
+    /// ([`crate::spawns`]). `every_file`: the run names every proof file the package holds.
+    pub fn with_spawns(mut self, spawns: Option<crate::spawns::Spawns>, every_file: bool) -> Self {
         self.spawns = spawns;
+        self.spawns_every_file = every_file;
         self
     }
 

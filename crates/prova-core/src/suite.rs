@@ -286,7 +286,11 @@ pub fn run_suites(suites: &[Suite], reporter: &mut dyn Reporter, config: &RunCon
     let started = Instant::now();
     reporter.event(&Event::RunStarted);
     let watching = config.leaves.as_ref().map(crate::leaves::watch);
-    let spawning = config.spawns.as_ref().zip(config.project_dir()).map(|(s, root)| (crate::spawns::watch(s), root));
+    let spawning = config
+        .spawns
+        .as_ref()
+        .zip(config.project_dir())
+        .map(|(s, root)| (crate::spawns::watch(s, config.spawns_every_file), root));
     let mut tally = FileTally { inner: reporter, files: BTreeMap::new() };
 
     let mut summary = if config.concurrency <= 1 || suites.len() <= 1 {
