@@ -1113,6 +1113,14 @@ fn seed_attached(lua: &Lua, col: &SharedCollector, state: &RunState, config: &Ru
     Ok(())
 }
 
+/// The proof files the run doesn't answer for whole: each holding a leaf of `whole` that isn't among those that `ran`.
+fn partial_files(
+    whole: &BTreeMap<String, CarriedLeaf>,
+    ran: &BTreeMap<String, CarriedLeaf>,
+) -> std::collections::BTreeSet<String> {
+    whole.iter().filter(|(path, _)| !ran.contains_key(*path)).filter_map(|(_, l)| l.file.clone()).collect()
+}
+
 /// Build plan → run → tear down (every file scope, then the suite). Shared by the single-file and
 /// multi-file loaders once the collector is populated.
 fn execute_collected(
@@ -1152,9 +1160,7 @@ fn execute_collected(
             carried_leaves(&plan, &col.file_paths)
         };
         let (plan, _reused_leaves, reused) = apply_reuse_filter(plan, &offered, &col.file_paths);
-        let ran = carried_leaves(&plan, &col.file_paths);
-        let partial_files: std::collections::BTreeSet<String> =
-            whole.iter().filter(|(path, _)| !ran.contains_key(*path)).filter_map(|(_, l)| l.file.clone()).collect();
+        let partial_files = partial_files(&whole, &carried_leaves(&plan, &col.file_paths));
         let reused = qualify_all(reused, &col.file_paths);
         for path in &reused {
             // Both are read from one plan, so a carried path is always one of its leaves (H m/87299).
