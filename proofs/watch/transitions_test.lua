@@ -93,11 +93,14 @@ prova.test("an invariant broken at one state is named with it", { covers = DOC .
 end)
 
 prova.test("no settle within the bound is not settled, naming the last state", { covers = DOC .. "#watch-judges-the-sequence" }, function(t)
-  local path = t:tempdir("w") .. "/status.json"
-  local w = watched(t, path)
-  local proc = drive(path, { phase("Pending"), phase("Running") })
-  t:defer(function() proc:stop() end)
-  proc:wait() -- every state written before judging: a loaded host's slow start never eats the bound
+  -- `within` counts from the watch's start, so a writer process that a loaded host starts late eats it: a scripted
+  -- source reaches Running by its third read, held by no process and no sleep.
+  local script = { watch.absent, "Pending", "Running" }
+  local n = 0
+  local w = watch.source(t, function()
+    n = math.min(n + 1, #script)
+    return script[n]
+  end, { every = "50ms" })
   local v = w:verdict({ expect = ORDER, within = "1500ms" })
   t:expect(v.outcome, v.message):equals("not settled")
   t:expect(v.message):contains('the last state seen was "Running"')
