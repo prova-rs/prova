@@ -135,9 +135,10 @@ pub(crate) fn boot() -> Option<ExitCode> {
 const REAPER_VERB: &str = "reap";
 
 /// The verbs that read no tree: teachings, the janitor, the topology records (`ps`, `down`; over MCP
-/// `status`, `down`), and `mcp`, which must start beside a plant to be asked what became of it: each of
-/// its tools that reads the tree holds it, and is refused, itself.
-const READS_NO_TREE: [&str; 8] = ["learn", "skill", "reap", "ps", "down", "job", "status", "mcp"];
+/// `status`, `down`), the host's own setup (`doctor`, `strays`), and `mcp`, which must start beside a
+/// plant to be asked what became of it: each of its tools that reads the tree holds it, and is
+/// refused, itself.
+const READS_NO_TREE: [&str; 10] = ["learn", "skill", "reap", "ps", "down", "job", "status", "mcp", "doctor", "strays"];
 
 /// Whether an invocation answers without judging any tree: one of those verbs, or help or version.
 fn reads_no_tree(args: &[String]) -> bool {

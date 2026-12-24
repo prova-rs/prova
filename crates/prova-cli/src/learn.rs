@@ -124,6 +124,9 @@ impl Topic {
         // Where a run's cargo builds land is taught with conduct, whose warm record lives there.
         ("dirs", Topic::Verifiers),
         ("reaper", Topic::Verifiers),
+        // What is wrong with this host's setup for prova is taught with the conduct janitor that sweeps up after it.
+        ("doctor", Topic::Verifiers),
+        ("strays", Topic::Verifiers),
         ("falsifiers", Topic::Falsify),
         ("falsified_by", Topic::Falsify),
         ("vacuous", Topic::Falsify),

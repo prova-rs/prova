@@ -236,6 +236,18 @@ const VERBS: &[Verb] = &[
         run: Run::Args(cmd_dirs::dirs_subcommand),
     },
     Verb {
+        name: "doctor",
+        help: "  prova doctor [--json]     what is wrong with this host's setup for prova: each line ok or warn,\n\
+               \x20                           a warn with its fix as it would be run and whose it is; changes nothing",
+        run: Run::Args(cmd_doctor::doctor_subcommand),
+    },
+    Verb {
+        name: "strays",
+        help: "  prova strays [clear]      app bundles gone from a temp root that LaunchServices still holds (what\n\
+               \x20                           a run that placed a signed .app left); `clear` unregisters them",
+        run: Run::Args(cmd_strays::strays_subcommand),
+    },
+    Verb {
         name: "capabilities",
         help: "  prova capabilities        what prova can detect on THIS host: the built-in capability\n\
                \x20                           vocabulary (docker, github, native clients…), each met or unmet",
@@ -599,6 +611,7 @@ use cmd_run::*;
 
 mod cmd_attest;
 mod cmd_dirs;
+mod cmd_doctor;
 mod cmd_flakes;
 mod cmd_reports;
 mod lint_floor;
@@ -609,6 +622,7 @@ use cmd_eval::*;
 
 /// `prova stress`: N copies of each selected nextest case, beside burners (docs/design/flakes.md).
 mod cmd_stress;
+mod cmd_strays;
 
 mod cmd_topo;
 use cmd_topo::*;

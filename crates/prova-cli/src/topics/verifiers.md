@@ -60,5 +60,11 @@ sweeps every still-leased conduct group and exits. It is spawned once per run th
 holds nothing else, and idles at zero cost. `prova start` provisions are deliberately
 unleased — outliving the invocation is that verb's purpose (`prova down` reaps those).
 
+**What a run leaves on the host: `prova doctor`.** One line per check, `ok` or `warn`; a warn says
+the fix as it would be run and whose it is, and doctor changes nothing (exit 1 on a warn). Its
+`stray-bundles` line counts app bundles gone from a temp root that macOS's LaunchServices still
+holds (a proof placing a signed `.app` under a fresh root leaves one each, Spotlight churn). `prova
+strays` lists them; `prova strays clear` unregisters them, no sudo. A gone path serves nothing.
+
 See also: `prova learn quality` (lanes, ratchets, standards) · `prova learn reports` (the artifact a conduct keeps) · `prova learn locks` · `prova learn running` (selection
 pushdown) · `prova learn record` (proving it actually ran)
