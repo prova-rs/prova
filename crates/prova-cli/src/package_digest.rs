@@ -9,6 +9,11 @@
 //! An archive is a gzipped tar with the package's files at its root, as `git archive` writes one. Only files and
 //! directories are unpacked, each under the tree: a link, a device, an absolute path or one that climbs out with
 //! `..` refuses the whole archive by name, and nothing of it is used.
+//!
+//! The tree is used only while it is its archive: each read compares the two, file by file, and a tree with other
+//! bytes (edited while debugging, a file a power cut left empty, one added or gone) is said and unpacked again, so no
+//! run reads bytes under a digest they no longer have. Its files are written read-only and fsynced before the tree is
+//! renamed into place.
 
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
@@ -66,16 +71,27 @@ pub(crate) fn tree(
     }
     let cache = Cache::under(layout, KIND);
     let tree = cache.dir.join(format!("{sha256}.d"));
-    if tree.is_dir() {
-        return Ok(tree);
-    }
+    // The archive is what the digest binds, so the tree is judged by it: read first, from this host's cache (checked
+    // by its digest) or a store.
     let archive = match cache.get(sha256) {
         Some(bytes) => bytes,
         None => fetched(name, version, sha256, base_dir, layout, opts, &cache)?,
     };
-    unpack(&archive, &tree, &cache.dir, sha256).map_err(|why| {
+    let refused = |why: String| {
         PackageError::from(format!("{version} (sha256 {}): its archive is refused: {why}", short(sha256)))
-    })?;
+    };
+    let stale = tree.exists();
+    if stale {
+        match differs(&archive, &tree).map_err(refused)? {
+            None => return Ok(tree),
+            Some(how) => prova_core::errln!(
+                "prova: package {name:?} {version}: its tree {} isn't its archive ({how}): unpacked again from the \
+                 archive",
+                tree.display()
+            ),
+        }
+    }
+    unpack(&archive, &tree, &cache.dir, sha256, stale).map_err(refused)?;
     Ok(tree)
 }
 
@@ -225,30 +241,17 @@ fn short(sha256: &str) -> &str {
     sha256.get(..12).unwrap_or(sha256)
 }
 
-/// Unpack `archive` to `tree`, whole or not at all: into a directory of its own under `cache_dir`, renamed into place
-/// once every entry is in.
-fn unpack(archive: &[u8], tree: &Path, cache_dir: &Path, sha256: &str) -> Result<(), String> {
-    std::fs::create_dir_all(cache_dir).map_err(|e| format!("{}: {e}", cache_dir.display()))?;
-    let staging = cache_dir.join(format!("{sha256}.d.{}.tmp", std::process::id()));
-    let _ = std::fs::remove_dir_all(&staging);
-    let unpacked = entries(archive, &staging);
-    if let Err(why) = unpacked {
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(why);
-    }
-    if let Err(e) = std::fs::rename(&staging, tree) {
-        let _ = std::fs::remove_dir_all(&staging);
-        // Another run unpacked the same bytes first: its tree is this one.
-        if !tree.is_dir() {
-            return Err(format!("{}: {e}", tree.display()));
-        }
-    }
-    Ok(())
+/// One entry of an archive, once it is judged to be a package's: a directory, or a file with its bytes.
+enum Item {
+    Dir(PathBuf),
+    File { rel: PathBuf, bytes: Vec<u8>, exec: bool },
 }
 
-fn entries(archive: &[u8], into: &Path) -> Result<(), String> {
+/// Each entry of `archive`, in its order, to `visit`: only files and directories, each under the tree, and at most
+/// [`UNPACKED_AT_MOST`] bytes of files. A link, a device, a path that is absolute or climbs out, or bytes that don't
+/// read as a gzipped tar refuse the archive by name. Unpacking and judging a tree read the archive by this one walk.
+fn walk(archive: &[u8], visit: &mut dyn FnMut(Item) -> Result<(), String>) -> Result<(), String> {
     use tar::EntryType;
-    std::fs::create_dir_all(into).map_err(|e| format!("{}: {e}", into.display()))?;
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));
     let mut total = 0u64;
     for entry in tar.entries().map_err(|e| format!("it isn't a gzipped tar: {e}"))? {
@@ -261,9 +264,8 @@ fn entries(archive: &[u8], into: &Path) -> Result<(), String> {
         let path = entry.path().map_err(|e| format!("an entry's path doesn't read: {e}"))?.into_owned();
         let shown = path.display().to_string();
         let rel = within(&path).ok_or_else(|| format!("the entry `{shown}` would be written outside the package"))?;
-        let at = into.join(&rel);
         match kind {
-            EntryType::Directory => std::fs::create_dir_all(&at).map_err(|e| format!("{shown}: {e}"))?,
+            EntryType::Directory => visit(Item::Dir(rel))?,
             EntryType::Regular | EntryType::Continuous => {
                 total = total.saturating_add(entry.size());
                 if total > UNPACKED_AT_MOST {
@@ -271,28 +273,145 @@ fn entries(archive: &[u8], into: &Path) -> Result<(), String> {
                 }
                 let mut bytes = Vec::new();
                 entry.read_to_end(&mut bytes).map_err(|e| format!("{shown}: {e}"))?;
-                if let Some(parent) = at.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| format!("{shown}: {e}"))?;
-                }
-                std::fs::write(&at, &bytes).map_err(|e| format!("{shown}: {e}"))?;
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt as _;
-                    let exec = entry.header().mode().is_ok_and(|m| m & 0o111 != 0);
-                    let mode = if exec { 0o755 } else { 0o644 };
-                    std::fs::set_permissions(&at, std::fs::Permissions::from_mode(mode))
-                        .map_err(|e| format!("{shown}: {e}"))?;
-                }
+                let exec = entry.header().mode().is_ok_and(|m| m & 0o111 != 0);
+                visit(Item::File { rel, bytes, exec })?;
             }
             EntryType::Symlink | EntryType::Link => {
                 return Err(format!("the entry `{shown}` is a link, and a package's archive holds only files"));
             }
             other => {
-                return Err(format!("the entry `{shown}` is a {other:?}, and a package's archive holds only files"))
+                return Err(format!("the entry `{shown}` is a {other:?}, and a package's archive holds only files"));
             }
         }
     }
     Ok(())
+}
+
+/// Unpack `archive` to `tree`, whole or not at all: into a directory of its own under `cache_dir`, every file and
+/// directory in it fsynced, then renamed into place and `cache_dir` fsynced. `replacing` a tree that isn't its
+/// archive moves that one aside first, and removes it once the new one is in.
+fn unpack(archive: &[u8], tree: &Path, cache_dir: &Path, sha256: &str, replacing: bool) -> Result<(), String> {
+    std::fs::create_dir_all(cache_dir).map_err(|e| format!("{}: {e}", cache_dir.display()))?;
+    let staging = cache_dir.join(format!("{sha256}.d.{}.tmp", std::process::id()));
+    let _ = std::fs::remove_dir_all(&staging);
+    if let Err(why) = entries(archive, &staging) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(why);
+    }
+    let aside = cache_dir.join(format!("{sha256}.d.{}.stale", std::process::id()));
+    // Another run may have moved it first: then there is nothing here to move.
+    let moved = replacing && std::fs::rename(tree, &aside).is_ok();
+    let placed = std::fs::rename(&staging, tree);
+    if moved {
+        let _ = std::fs::remove_dir_all(&aside);
+    }
+    if let Err(e) = placed {
+        let _ = std::fs::remove_dir_all(&staging);
+        // Another run unpacked the same bytes first: its tree is this one, and the next read judges it.
+        if !tree.is_dir() {
+            return Err(format!("{}: {e}", tree.display()));
+        }
+    }
+    sync_dir(cache_dir).map_err(|e| format!("{}: {e}", cache_dir.display()))
+}
+
+/// Write each entry of `archive` under `into`: each file read-only (and executable where the archive says so) and
+/// fsynced, then each directory fsynced, so the tree is on disk whole before it is renamed into place.
+fn entries(archive: &[u8], into: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(into).map_err(|e| format!("{}: {e}", into.display()))?;
+    let mut dirs = vec![into.to_path_buf()];
+    walk(archive, &mut |item| match item {
+        Item::Dir(rel) => {
+            let at = into.join(&rel);
+            std::fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", rel.display()))?;
+            dirs.push(at);
+            Ok(())
+        }
+        Item::File { rel, bytes, exec } => {
+            let at = into.join(&rel);
+            let fail = |e: std::io::Error| format!("{}: {e}", rel.display());
+            if let Some(parent) = at.parent() {
+                std::fs::create_dir_all(parent).map_err(fail)?;
+                dirs.push(parent.to_path_buf());
+            }
+            write_read_only(&at, &bytes, exec).map_err(fail)
+        }
+    })?;
+    dirs.sort();
+    dirs.dedup();
+    for dir in &dirs {
+        sync_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    Ok(())
+}
+
+/// `bytes` at `at`, a new file: fsynced, and read-only (`0444`, or `0555` when `exec`), so an edit to the tree is
+/// stopped before it is made.
+fn write_read_only(at: &Path, bytes: &[u8], exec: bool) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut file = std::fs::File::create(at)?;
+    file.write_all(bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        file.set_permissions(std::fs::Permissions::from_mode(if exec { 0o555 } else { 0o444 }))?;
+    }
+    #[cfg(not(unix))]
+    let _ = exec;
+    file.sync_all()
+}
+
+/// fsync `dir`, so the entries made or renamed in it are on disk.
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    std::fs::File::open(dir)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
+
+/// How `tree` differs from `archive`, the first difference found, or `None` when every file the archive holds is
+/// in the tree with its bytes and the tree holds nothing else. A tree is no archive's while anything in it differs.
+fn differs(archive: &[u8], tree: &Path) -> Result<Option<String>, String> {
+    let mut held = std::collections::BTreeSet::new();
+    let mut first = None;
+    walk(archive, &mut |item| {
+        let Item::File { rel, bytes, .. } = item else { return Ok(()) };
+        if first.is_none() {
+            first = match std::fs::read(tree.join(&rel)) {
+                Ok(there) if there == bytes => None,
+                Ok(_) => Some(format!("{} has other bytes", rel.display())),
+                Err(_) => Some(format!("{} is gone", rel.display())),
+            };
+        }
+        held.insert(rel);
+        Ok(())
+    })?;
+    if first.is_some() {
+        return Ok(first);
+    }
+    Ok(stray(tree, Path::new(""), &held))
+}
+
+/// The first thing under `tree` (from `rel`) that isn't one of the archive's `held` files: a file it doesn't hold, a
+/// link, or anything that doesn't read.
+fn stray(tree: &Path, rel: &Path, held: &std::collections::BTreeSet<PathBuf>) -> Option<String> {
+    let Ok(listed) = std::fs::read_dir(tree.join(rel)) else {
+        return Some(format!("{} doesn't read", tree.join(rel).display()));
+    };
+    for entry in listed {
+        let Ok(entry) = entry else { return Some(format!("{} doesn't read", tree.join(rel).display())) };
+        let at = rel.join(entry.file_name());
+        let Ok(kind) = entry.file_type() else { return Some(format!("{} doesn't read", at.display())) };
+        if kind.is_dir() {
+            if let Some(found) = stray(tree, &at, held) {
+                return Some(found);
+            }
+        } else if !kind.is_file() || !held.contains(&at) {
+            return Some(format!("{} isn't in it", at.display()));
+        }
+    }
+    None
 }
 
 /// `path` as a path under the tree, or `None` when it is absolute or climbs out of it.
