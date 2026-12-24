@@ -96,3 +96,19 @@ fn a_dir_is_named_by_its_runs_pid_or_by_none() {
         assert_eq!(named_pid(none), None, "{none}");
     }
 }
+
+/// L's should: the claims are renames into the dir being read, and POSIX leaves unsaid whether a read already open
+/// lists a name made after it began. The names are read whole first, so each dead run's dir is claimed once, however
+/// many there are.
+#[test]
+fn each_dead_runs_dir_is_claimed_once() {
+    let root = Root::new("once");
+    const DEAD: u32 = 2000;
+    for pid in 1..=DEAD {
+        std::fs::create_dir(root.path().join(format!("prova-{pid:x}"))).expect("a dead run's dir");
+    }
+    let claimed = claim_dead(root.path(), 0x9999, |_| true);
+    let unique: std::collections::BTreeSet<&PathBuf> = claimed.iter().collect();
+    assert_eq!(unique.len(), claimed.len(), "no claim is said twice");
+    assert_eq!(claimed.len(), usize::try_from(DEAD).expect("fits"), "each dead run's dir, once");
+}
