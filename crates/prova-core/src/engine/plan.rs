@@ -573,11 +573,7 @@ pub(super) fn carried_leaves(plan: &Plan, file_paths: &[PathBuf]) -> BTreeMap<St
 /// leaf that declares `inputs` (file-qualified path → key), and — under `--reuse` — the ones with a
 /// filed pass (path → the run that executed it). Keys are computed against the package root, so a
 /// run with no root, or no store, computes none and the default (always execute) holds.
-pub(super) fn plan_input_reuse(
-    plan: &Plan,
-    file_paths: &[PathBuf],
-    config: &RunConfig,
-) -> InputPlan {
+pub(super) fn plan_input_reuse(plan: &Plan, file_paths: &[PathBuf], config: &RunConfig) -> InputPlan {
     let mut keys = BTreeMap::new();
     let (Some(ir), Some(root)) = (&config.input_reuse, &config.project_dir) else {
         return InputPlan::default();

@@ -34,11 +34,14 @@ const TAKEN: &str = "lane:mini";
 #[test]
 fn a_taken_green_from_another_host_is_carried() {
     let found = [
-        ("ka".to_string(), vec![
-            Verdict { outcome: Outcome::Failed, ..green("ka", "job-red", TAKEN) },
-            green("ka", "job-other", "lane:stranger"),
-            green("ka", "job-good", TAKEN),
-        ]),
+        (
+            "ka".to_string(),
+            vec![
+                Verdict { outcome: Outcome::Failed, ..green("ka", "job-red", TAKEN) },
+                green("ka", "job-other", "lane:stranger"),
+                green("ka", "job-good", TAKEN),
+            ],
+        ),
         ("kb".to_string(), vec![green("kb", "job-b", "lane:stranger")]),
     ];
     let got = judged(&keys(&[("a", "ka"), ("b", "kb")]), VerdictsRead::Found(found.into()), &[TAKEN.to_string()]);

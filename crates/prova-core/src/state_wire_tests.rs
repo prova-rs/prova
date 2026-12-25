@@ -918,7 +918,11 @@ fn verdicts_are_asked_by_key_in_bounded_calls() {
     assert_eq!(jobs("k2"), Some(vec!["job-x".to_string()]));
     assert_eq!(found.len(), 2, "an unknown key answers nothing: {found:?}");
     let asked = fake.with(|d| d.asked.clone());
-    assert!(asked.iter().all(|a| a.len() <= VERDICT_KEYS_PER_CALL), "{:?}", asked.iter().map(Vec::len).collect::<Vec<_>>());
+    assert!(
+        asked.iter().all(|a| a.len() <= VERDICT_KEYS_PER_CALL),
+        "{:?}",
+        asked.iter().map(Vec::len).collect::<Vec<_>>()
+    );
     assert_eq!(asked.concat(), keys, "every key asked once, in order");
     let _ = std::fs::remove_dir_all(&dir);
 }

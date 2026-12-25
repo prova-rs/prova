@@ -635,7 +635,11 @@ fn write_verdicts(
             return;
         }
     };
-    let dir_name = config.project_dir().and_then(std::path::Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let dir_name = config
+        .project_dir()
+        .and_then(std::path::Path::file_name)
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let repo = std::env::var(REPO_ENV).ok().filter(|r| !r.trim().is_empty()).unwrap_or(dir_name);
     let now = config.clock().now_wall().to_system_time();
     let began = now.checked_sub(summary.duration).unwrap_or(now);
@@ -648,14 +652,13 @@ fn write_verdicts(
         tree,
         started: &started,
     };
-    let verdicts =
-        prova_core::verdict::of_run(
-            &at,
-            &summary.input_keys,
-            executed,
-            executed_ms,
-            (&summary.reused_inputs, &summary.unanswered_inputs),
-        );
+    let verdicts = prova_core::verdict::of_run(
+        &at,
+        &summary.input_keys,
+        executed,
+        executed_ms,
+        (&summary.reused_inputs, &summary.unanswered_inputs),
+    );
     for v in &verdicts {
         if let Err(e) = prova_core::verdict::append(ir.store.as_ref(), v) {
             let at = ir.store.location(prova_core::StateKind::Verdicts);

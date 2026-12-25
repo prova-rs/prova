@@ -532,8 +532,7 @@ impl Host {
                 return VerdictsRead::Unanswered;
             }
             let call = wire.verdicts(chunk, VERDICTS_PER_KEY);
-            let answered =
-                self.rt.block_on(async { tokio::time::timeout(Duration::from_millis(left), call).await });
+            let answered = self.rt.block_on(async { tokio::time::timeout(Duration::from_millis(left), call).await });
             let reply = match answered {
                 Ok(Ok(reply)) => reply,
                 Ok(Err(s)) if s.code() == tonic::Code::Unimplemented => return VerdictsRead::Unimplemented,

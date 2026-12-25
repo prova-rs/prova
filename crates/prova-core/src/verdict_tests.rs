@@ -204,7 +204,9 @@ fn a_leaf_the_store_did_not_answer_for_says_why_it_ran() {
 fn a_run_ids_node_is_read_back() {
     assert_eq!(crate::run_id::node_of("run-1798000000000-mac-mini-m1-4242"), Some("mac-mini-m1"));
     assert_eq!(crate::run_id::node_of("run-1798000000000-studio-7"), Some("studio"));
-    for other in ["1798000318382-565a814e1bdc", "run-x-studio-7", "run-17-7", "run--studio-7", "run-17-studio-x", "run-17--7"] {
+    for other in
+        ["1798000318382-565a814e1bdc", "run-x-studio-7", "run-17-7", "run--studio-7", "run-17-studio-x", "run-17--7"]
+    {
         assert_eq!(crate::run_id::node_of(other), None, "{other}");
     }
 }
