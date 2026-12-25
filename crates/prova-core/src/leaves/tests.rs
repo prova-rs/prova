@@ -57,6 +57,20 @@ fn a_group_whose_number_was_given_again_is_a_strangers() {
     assert_eq!(still_ours(40, None, &[(40, 9)]), [0u64; 0], "ours had ended before it was read, so this is another");
 }
 
+/// A reaper holds each leased group by who was still in it, never by its number (leaves.rs's header): a group a
+/// stranger leads now is the stranger's, with all it forked, and one still ours is held with its line. Red with the
+/// reaper holding the number.
+#[test]
+fn a_reaper_holds_a_leased_group_by_identity_never_by_its_number() {
+    // 70 was ours, led by 1070: a stranger, 1900, leads that number now and has forked 1901. 80 is ours still.
+    let stranger = Proc { id: 1900, ..proc(70, 1, 70) };
+    let forked = Proc { id: 1901, ..proc(72, 1900, 70) };
+    let procs = [stranger, forked, proc(80, 1, 80), proc(81, 1080, 90)];
+    let leased = [(70, Some(1070), vec![(70, 1900), (72, 1901)]), (80, Some(1080), vec![(80, 1080)])];
+    let known = Known::reaped("aa", leased);
+    assert_eq!(pids(&known, &procs, &Leaves::default()), [(80, None), (81, None)], "ours and its line, alone");
+}
+
 #[test]
 fn what_descends_from_a_survivor_is_one_however_deep_and_however_listed() {
     let mut known = known();

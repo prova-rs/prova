@@ -107,7 +107,11 @@ impl Lease {
         #[cfg(unix)]
         if ENABLED.load(Ordering::Relaxed) {
             if let Some(p) = pid {
-                if imp::send(&format!("+{p}")) {
+                // With its leader's identity, so the reaper holds the group by who leads it, never by its number.
+                let leader =
+                    group.as_ref().map_or_else(|| i32::try_from(p).ok().and_then(crate::leaves::id_of), |g| g.leader());
+                let line = leader.map_or_else(|| format!("+{p}"), |id| format!("+{p} {id}"));
+                if imp::send(&line) {
                     return Lease { pid: Some(p), _group: group };
                 }
             }
@@ -157,14 +161,15 @@ pub(crate) fn kill_group(pid: Option<u32>) {
 /// The sidecar's own loop (`prova reap`): read registrations until stdin closes — which the
 /// kernel does when the spawning prova dies, however it dies — then end the run's line, and sweep what is still leased.
 ///
-/// Its lines: `+<pgid>` and `-<pgid>` lease and release a conduct's group; `=<run>` names the run watched now, and
+/// Its lines: `+<pgid> <leader's id>` and `-<pgid>` lease and release a conduct's group (a `+<pgid>` with no id, when
+/// its leader couldn't be read, is held as [`crate::leaves::still_ours`] holds an unread leader); `=<run>` names the run watched now, and
 /// `~<words>` what it lets outlive it, so a prova killed before its end has its line ended here
 /// ([`crate::leaves::reaper_end`]), each of its children's own groups and what they spawned among it.
 pub fn reaper_main() -> i32 {
     #[cfg(unix)]
     {
         use std::io::BufRead;
-        let mut live: std::collections::HashSet<i32> = std::collections::HashSet::new();
+        let mut live: std::collections::HashMap<i32, Option<u64>> = std::collections::HashMap::new();
         let (mut run, mut outlive): (Option<String>, Vec<String>) = (None, Vec::new());
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
@@ -173,9 +178,10 @@ pub fn reaper_main() -> i32 {
                 (run, outlive) = (Some(r.to_string()), Vec::new());
             } else if let Some(words) = line.strip_prefix('~') {
                 outlive.push(words.to_string());
-            } else if let Some(p) = line.strip_prefix('+') {
+            } else if let Some(leased) = line.strip_prefix('+') {
+                let (p, leader) = leased.split_once(' ').unwrap_or((leased, ""));
                 if let Ok(p) = p.parse::<i32>() {
-                    live.insert(p);
+                    live.insert(p, leader.parse::<u64>().ok());
                 }
             } else if let Some(p) = line.strip_prefix('-') {
                 if let Ok(p) = p.parse::<i32>() {
@@ -186,9 +192,13 @@ pub fn reaper_main() -> i32 {
         // The line first, while the leased groups' members still run to say whom they started: once they are ended, a
         // child of theirs in a group of its own is found only by its mark.
         if let Some(run) = run.as_deref().filter(|_| !live.is_empty()) {
-            let _ = crate::leaves::reaper_end(run, live.iter().copied(), &outlive);
+            let _ = crate::leaves::reaper_end(run, live.iter().map(|(g, leader)| (*g, *leader)), &outlive);
         }
-        for pgid in live {
+        // Only a group still ours: one whose number a stranger leads now is the stranger's.
+        for (pgid, leader) in live {
+            if crate::leaves::ours_in_group(pgid, leader).is_empty() {
+                continue;
+            }
             // SAFETY: sweeping groups the (now dead) holder leased; ESRCH for the already-gone.
             unsafe {
                 libc::killpg(pgid, libc::SIGKILL);

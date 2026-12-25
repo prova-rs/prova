@@ -97,6 +97,17 @@ impl Known {
         Known { run, ..Known::default() }
     }
 
+    /// What a reaper knows of `run` once its holder is gone: each leased group as `(pgid, its leader's id, who is in it
+    /// now)`, held by who of them is still ours ([`still_ours`]), never by the group's number, which a stranger may lead
+    /// by now. Pure: the reading is the caller's.
+    fn reaped(run: &str, leased: impl IntoIterator<Item = (i32, Option<u64>, Vec<(i32, u64)>)>) -> Known {
+        let mut known = Known::new(run.to_string());
+        for (pgid, leader, found) in leased {
+            known.left.extend(still_ours(pgid, leader, &found).into_iter().map(|id| (id, None)));
+        }
+        known
+    }
+
     /// Which command `marks` says started it: `None` when this run isn't among them.
     fn marked(&self, marks: &str) -> Option<Started> {
         marks.split(',').find_map(|m| m.strip_prefix(&self.run)?.strip_prefix(':')?.parse().ok())
@@ -420,10 +431,14 @@ pub(crate) fn watched_run() -> Option<(String, Vec<String>)> {
 }
 
 /// The reaper's end of a run prova didn't reach, after a kill: the line of `run`, its children's groups `groups`
-/// included, less the commands `outlive` names. What it came to, as [`end_line`] says it.
-pub(crate) fn reaper_end(run: &str, groups: impl IntoIterator<Item = i32>, outlive: &[String]) -> String {
-    let mut known = Known::new(run.to_string());
-    known.groups.extend(groups.into_iter().map(|g| (g, None)));
+/// (each `(pgid, its leader's id)`) included by who in them is still ours, less the commands `outlive` names. What it
+/// came to, as [`end_line`] says it.
+pub(crate) fn reaper_end(
+    run: &str,
+    groups: impl IntoIterator<Item = (i32, Option<u64>)>,
+    outlive: &[String],
+) -> String {
+    let known = Known::reaped(run, groups.into_iter().map(|(g, leader)| (g, leader, host::in_group(g))));
     let leaves = Leaves { may_outlive: outlive.iter().map(|w| (w.clone(), String::new())).collect() };
     end_line(&Mutex::new(known), &leaves)
 }
@@ -458,6 +473,17 @@ pub(crate) fn group_pids(pgid: i32) -> Vec<i32> {
     host::in_group(pgid).into_iter().map(|(pid, _)| pid).collect()
 }
 
+/// The [`Proc::id`] of `pid`, read now: what a lease sends with a group, so its reaper holds it by identity.
+pub(crate) fn id_of(pid: i32) -> Option<u64> {
+    host::id_of(pid)
+}
+
+/// Who in group `pgid` is still the one `leader` led, read now ([`still_ours`]): empty for a group gone or a
+/// stranger's.
+pub(crate) fn ours_in_group(pgid: i32, leader: Option<u64>) -> Vec<u64> {
+    still_ours(pgid, leader, &host::in_group(pgid))
+}
+
 pub(crate) fn still_ours(pgid: i32, leader: Option<u64>, found: &[(i32, u64)]) -> Vec<u64> {
     if found.iter().any(|(pid, id)| *pid == pgid && Some(*id) != leader) {
         return Vec::new();
@@ -466,6 +492,11 @@ pub(crate) fn still_ours(pgid: i32, leader: Option<u64>, found: &[(i32, u64)]) -
 }
 
 impl Group {
+    /// The [`Proc::id`] of the child that leads it, as read when it was held.
+    pub(crate) fn leader(&self) -> Option<u64> {
+        self.leader
+    }
+
     /// Hold the group `pid` leads, when the run is watched. `marks` is what the child was given.
     pub(crate) fn hold(pid: Option<u32>, marks: Option<&str>) -> Option<Group> {
         let (known, pgid) = (watched()?, i32::try_from(pid?).ok()?);
