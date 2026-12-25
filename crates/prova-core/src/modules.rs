@@ -53,6 +53,8 @@ mod format_names {
 mod cassette;
 mod date;
 mod ingest;
+/// `io.open`, taken again when the open was interrupted (EINTR).
+mod io_retry;
 pub(crate) mod junit;
 mod measure;
 mod report;
@@ -180,6 +182,7 @@ pub(crate) fn install(
     reports: Option<crate::model::ReportRegistry>,
     report_custody: Option<std::path::PathBuf>,
 ) -> mlua::Result<()> {
+    io_retry::install(lua)?;
     lua.globals().set("shell", shell::make_shell(lua, progress)?)?;
     lua.globals().set("fs", make_fs(lua)?)?;
     lua.globals().set("path", make_path(lua)?)?;
