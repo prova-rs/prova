@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::state_store::{Kind, StateResult, StateStore};
 
+pub mod across;
 pub mod key;
 
 /// The key's version tag: bump it whenever what a key covers changes, so no old entry can match.
@@ -56,6 +57,9 @@ pub const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub struct InputReuse {
     pub store: std::sync::Arc<dyn StateStore>,
     pub carry: bool,
+    /// The writers whose greens other hosts earned this package takes ([`across`]): none, the
+    /// default, takes this host's passes alone and asks no one.
+    pub take_from: Vec<String>,
 }
 
 /// One filed pass.

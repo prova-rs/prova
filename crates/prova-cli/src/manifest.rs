@@ -172,6 +172,10 @@ pub struct Manifest {
 pub struct StateSection {
     #[serde(default)]
     pub service: Option<String>,
+    /// The writers, as the service attests them, whose greens other hosts earned `--reuse` carries
+    /// (prova_core::reuse::across). Absent or empty, the default: this host's own passes alone.
+    #[serde(default)]
+    pub take_verdicts_from: Vec<String>,
 }
 
 impl StateSection {

@@ -354,8 +354,12 @@ fn plan_input_reuse(
         prova_core::errln!("prova: --reuse: the store {} cannot be created", dir.display());
         return Err(crate::exit::host());
     }
-    let store = std::sync::Arc::new(store);
-    *config = std::mem::take(config).with_input_reuse(Some(prova_core::reuse::InputReuse { store, carry: cli.reuse }));
+    // The package's state as `[state]` asks: its files, and its verdicts also owed to a service it names.
+    let store: std::sync::Arc<dyn prova_core::StateStore> = std::sync::Arc::from(crate::var::state(h, config.clock()));
+    let text = std::fs::read_to_string(&h.manifest).unwrap_or_default();
+    let take_from = crate::manifest::StateSection::of_manifest_text(&text).take_verdicts_from;
+    let reuse = prova_core::reuse::InputReuse { store, carry: cli.reuse, take_from };
+    *config = std::mem::take(config).with_input_reuse(Some(reuse));
     Ok(())
 }
 

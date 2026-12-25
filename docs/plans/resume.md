@@ -193,6 +193,18 @@ any prior green whose key matches is reused, even though the tree around it chan
   name) and `PROVA_STAGE` (`local`, `sweep`, `gate` or `release`; else `local`). A stage this build
   can't read writes none and says so. `started` is the run's start; the duration is the leaf's.
   Proven by `proofs/resume/verdicts_written.prova.lua`.
+- **Reading other hosts' verdicts** (2026-12-25; D m/121821). The reuse store is the package's
+  `[state]` store, so a run's verdicts are owed to a service it names, as its run records are, and
+  sent from the outbox when one answers. `--reuse` carries this host's own passes first. Only when
+  `[state] take_verdicts_from` names writers (off by default) does it ask the service, by
+  `rpc Verdicts`, for the leaves it has no pass for, in calls of at most 64 keys and 8 records a
+  key, inside the reply bound. A leaf is carried by the newest record `verdict::carryable` takes from
+  a named writer, and a red or another writer's green is passed over. A `+reads` key is never asked:
+  another host can't say what this one's build read. If the service doesn't answer, the leaves asked
+  for execute and the run says how many. A service that predates the call, or no service at all, is
+  said by name, and the run carries from this host's passes alone (`reuse::across`; proven by
+  `proofs/state/verdicts_shared.prova.lua`). Not yet: a verdict written for a leaf the store didn't
+  answer says no `why_ran`.
 - **`cargo:dep-info`** (2026-12-01; ergon:E/prova-inputs-from-dep-info, `crate::cargo_deps`). A
   reserved `inputs` entry for a leaf that runs cargo. Its pass is filed with what its OWN run read,
   as cargo recorded it right after the run: every path in every dep-info `.d` file under the build

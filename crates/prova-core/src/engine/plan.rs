@@ -648,11 +648,18 @@ pub(super) fn plan_input_reuse(
             keys.insert(path, if reads { format!("{key}{}", crate::reuse::READS_SUFFIX) } else { key });
         }
     }
-    let carried = if ir.carry {
-        crate::reuse::carried(ir.store.as_ref(), root, &keys, &config.reuse.keys().cloned().collect())
-    } else {
-        BTreeMap::new()
-    };
+    if !ir.carry {
+        return (keys, BTreeMap::new());
+    }
+    let mut already: std::collections::BTreeSet<String> = config.reuse.keys().cloned().collect();
+    let mut carried = crate::reuse::carried(ir.store.as_ref(), root, &keys, &already);
+    // What this host filed carries first; only what it lacks is asked of other hosts' verdicts.
+    already.extend(carried.keys().cloned());
+    let across = crate::reuse::across::carried_across(ir.store.as_ref(), &keys, &already, &ir.take_from);
+    if let Some(said) = &across.said {
+        crate::errln!("{said}");
+    }
+    carried.extend(across.carried);
     (keys, carried)
 }
 
