@@ -230,14 +230,15 @@ pub struct RunAt<'a> {
 /// executed here is green; a leaf carried here names the run that executed it, and that run's node
 /// as its host; every other settling (a red, a flake, an open promise) is no green, so it is never
 /// carried. `carried` maps each leaf input-keyed reuse carried to its source run; a leaf with no
-/// key, or one carried by same-tree resume, writes none.
+/// key, or one carried by same-tree resume, writes none. A leaf in `unanswered` executed because
+/// the state service didn't answer for it, so its verdict says [`WhyRan::NoStoreAnswer`].
 #[must_use]
 pub fn of_run(
     at: &RunAt<'_>,
     keys: &std::collections::BTreeMap<String, String>,
     executed: &std::collections::BTreeMap<String, crate::ledger::Executed>,
     executed_ms: &std::collections::BTreeMap<String, u64>,
-    carried: &std::collections::BTreeMap<String, String>,
+    (carried, unanswered): (&std::collections::BTreeMap<String, String>, &std::collections::BTreeSet<String>),
 ) -> Vec<Verdict> {
     use crate::ledger::Executed as E;
     executed
@@ -253,6 +254,8 @@ pub fn of_run(
                 }
                 _ => (Outcome::Failed, Earned::Executed),
             };
+            let asked_unanswered = earned == Earned::Executed && unanswered.contains(leaf);
+            let why_ran = asked_unanswered.then_some(WhyRan::NoStoreAnswer);
             Some(Verdict {
                 schema: SCHEMA,
                 leaf: leaf.clone(),
@@ -267,7 +270,7 @@ pub fn of_run(
                 started: at.started.to_string(),
                 duration_ms: executed_ms.get(leaf).copied().unwrap_or(0),
                 live: false,
-                why_ran: None,
+                why_ran,
                 writer: None,
                 signature: None,
             })

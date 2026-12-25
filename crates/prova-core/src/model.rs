@@ -399,6 +399,9 @@ pub struct Summary {
     /// Every leaf in this run's plan that declares `inputs`: path → its reuse key. The caller records
     /// the ones that PASSED here, so a plain run seeds what a later `--reuse` may carry.
     pub input_keys: std::collections::BTreeMap<String, String>,
+    /// The keyed leaves the state service didn't answer for when `--reuse` asked other hosts'
+    /// verdicts: each executed, and its verdict says so.
+    pub unanswered_inputs: std::collections::BTreeSet<String>,
     /// `--touched`'s account, when the run was asked to run only what a change reaches.
     pub touched: Option<TouchedAccount>,
     /// How many `prova.remind` declarations the run collected. Plumbing, not a tally: reminders are
@@ -1233,6 +1236,7 @@ mod tests {
             reused_paths: Vec::new(),
             reused_inputs: std::collections::BTreeMap::new(),
             input_keys: std::collections::BTreeMap::new(),
+            unanswered_inputs: std::collections::BTreeSet::new(),
             touched: None,
             switched_off: std::collections::BTreeMap::new(),
             switched_off_paths: std::collections::BTreeMap::new(),

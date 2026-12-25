@@ -1131,6 +1131,31 @@ fn seed_attached(lua: &Lua, col: &SharedCollector, state: &RunState, config: &Ru
     Ok(())
 }
 
+/// Each carried leaf said as reused, naming the run that executed it and which kind carried it:
+/// `by_inputs` for input-keyed reuse, `resume` for same-tree resume.
+fn say_reused(
+    reporter: &mut dyn Reporter,
+    reused: &[String],
+    said: &BTreeMap<String, CarriedLeaf>,
+    (by_inputs, resume): (&BTreeMap<String, String>, &BTreeMap<String, String>),
+) {
+    for path in reused {
+        // Both are read from one plan, so a carried path is always one of its leaves (H m/87299).
+        debug_assert!(said.contains_key(path), "{path} is carried, and the plan has no such leaf to say it by");
+        let by_inputs = by_inputs.get(path);
+        if let (Some(leaf), Some(from)) = (said.get(path), by_inputs.or_else(|| resume.get(path))) {
+            reporter.event(&Event::NodeReused {
+                path: &leaf.path,
+                from,
+                by_inputs: by_inputs.is_some(),
+                file: leaf.file.as_deref(),
+                line: leaf.line,
+                tags: &leaf.tags,
+            });
+        }
+    }
+}
+
 /// Build plan → run → tear down (every file scope, then the suite). Shared by the single-file and
 /// multi-file loaders once the collector is populated.
 fn execute_collected(
@@ -1163,7 +1188,8 @@ fn execute_collected(
         // to run, so it never counts among what the selection left out.
         // Input-keyed reuse joins the same filter, so dependency closure and flow atomicity hold
         // for it exactly as for `--resume`; which kind carried a leaf is kept apart for the record.
-        let (input_keys, offered_by_inputs) = plan_input_reuse(&plan, &col.file_paths, config);
+        let plan::InputPlan { keys: input_keys, carried: offered_by_inputs, unanswered: unanswered_inputs } =
+            plan_input_reuse(&plan, &col.file_paths, config);
         let offered = config.reuse.keys().chain(offered_by_inputs.keys()).cloned().collect();
         let said = if config.reuse.is_empty() && offered_by_inputs.is_empty() {
             BTreeMap::new()
@@ -1172,21 +1198,7 @@ fn execute_collected(
         };
         let (plan, _reused_leaves, reused) = apply_reuse_filter(plan, &offered, &col.file_paths);
         let reused = qualify_all(reused, &col.file_paths);
-        for path in &reused {
-            // Both are read from one plan, so a carried path is always one of its leaves (H m/87299).
-            debug_assert!(said.contains_key(path), "{path} is carried, and the plan has no such leaf to say it by");
-            let by_inputs = offered_by_inputs.get(path);
-            if let (Some(leaf), Some(from)) = (said.get(path), by_inputs.or_else(|| config.reuse.get(path))) {
-                reporter.event(&Event::NodeReused {
-                    path: &leaf.path,
-                    from,
-                    by_inputs: by_inputs.is_some(),
-                    file: leaf.file.as_deref(),
-                    line: leaf.line,
-                    tags: &leaf.tags,
-                });
-            }
-        }
+        say_reused(reporter, &reused, &said, (&offered_by_inputs, &config.reuse));
         let pulled_in = qualify_all(pulled_in(&plan), &col.file_paths);
         let reused_inputs: BTreeMap<String, String> =
             reused.iter().filter_map(|p| offered_by_inputs.get(p).map(|from| (p.clone(), from.clone()))).collect();
@@ -1213,14 +1225,14 @@ fn execute_collected(
             plan,
             deselected,
             dropped,
-            (reused, reused_inputs, input_keys, touched),
+            (reused, reused_inputs, (input_keys, unanswered_inputs), touched),
             (switched_off, switched_off_paths),
             pulled_in,
             state,
         )
     };
     let (switched_off, switched_off_paths) = switched_off;
-    let (reused, reused_inputs, input_keys, touched) = reused;
+    let (reused, reused_inputs, (input_keys, unanswered_inputs), touched) = reused;
 
     seed_attached(lua, col, &state, config)?;
 
@@ -1234,6 +1246,7 @@ fn execute_collected(
         reused_paths: reused,
         reused_inputs,
         input_keys,
+        unanswered_inputs,
         touched,
         switched_off,
         switched_off_paths,

@@ -649,7 +649,13 @@ fn write_verdicts(
         started: &started,
     };
     let verdicts =
-        prova_core::verdict::of_run(&at, &summary.input_keys, executed, executed_ms, &summary.reused_inputs);
+        prova_core::verdict::of_run(
+            &at,
+            &summary.input_keys,
+            executed,
+            executed_ms,
+            (&summary.reused_inputs, &summary.unanswered_inputs),
+        );
     for v in &verdicts {
         if let Err(e) = prova_core::verdict::append(ir.store.as_ref(), v) {
             let at = ir.store.location(prova_core::StateKind::Verdicts);

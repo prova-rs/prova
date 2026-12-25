@@ -51,6 +51,18 @@ local function owed(sb, kind)
   return n
 end
 
+-- Every verdict owed in the outbox, decoded: an envelope's bytes are one or more JSON lines.
+local function owed_verdicts(sb)
+  local all = {}
+  for _, path in ipairs(fs.glob(sb.pkg .. "/.prova/var", "state-outbox/*.json")) do
+    local envelope = json.decode(fs.read(path))
+    if envelope.kind == "verdicts" then
+      for line in base64.decode(envelope.bytes):gmatch("[^\n]+") do table.insert(all, json.decode(line)) end
+    end
+  end
+  return all
+end
+
 prova.test("a run's verdicts are owed to a named state service, beside its record", {
   requires = { "git" },
 }, function(t)
@@ -73,6 +85,11 @@ prova.test("asked across hosts with no answer, the leaf executes and the run say
   t:expect(r.stdout, "the pass this host filed is carried"):contains("1 reused (inputs unchanged)")
   t:expect(r.stdout, "the red one is asked of the service, which didn't answer")
     :contains("did not answer for other hosts' verdicts: the leaves asked for execute (1)")
+  local said = {}
+  for _, v in ipairs(owed_verdicts(sb)) do
+    if v.why_ran then table.insert(said, v.leaf .. " " .. v.why_ran.why) end
+  end
+  t:expect(said, "only the leaf asked and not answered says why it ran"):equals({ "widget_test › flaky no-store-answer" })
 
   sb.manifest('take_verdicts_from = ["lane:mini"]\n')
   fs.write(sb.pkg .. "/src/b.txt", "edited again\n")

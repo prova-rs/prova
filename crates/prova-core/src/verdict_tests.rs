@@ -148,7 +148,7 @@ fn a_run_writes_one_verdict_per_keyed_leaf() {
         tree: "8c08448e",
         started: "2026-12-25T10:00:00Z",
     };
-    let got = of_run(&at, &keys, &executed, &ms, &carried);
+    let got = of_run(&at, &keys, &executed, &ms, (&carried, &std::collections::BTreeSet::new()));
     let said: Vec<(&str, &str, Outcome, &Earned, u64)> =
         got.iter().map(|v| (v.leaf.as_str(), v.key.as_str(), v.outcome, &v.earned, v.duration_ms)).collect();
     let carry = Earned::Carried { job: "run-1798000000000-mac-mini-m1-4242".into(), host: "mac-mini-m1".into() };
@@ -176,6 +176,26 @@ fn a_run_writes_one_verdict_per_keyed_leaf() {
         .map(|v| carryable(&v, &v.key.clone(), &taken).is_ok())
         .collect();
     assert_eq!(attested, vec![true, false, false, false, false]);
+}
+
+/// A leaf the state service didn't answer for executed without knowing whether a green existed
+/// elsewhere: its verdict says so, green or red, and every other leaf's says nothing.
+#[test]
+fn a_leaf_the_store_did_not_answer_for_says_why_it_ran() {
+    let (keys, executed, ms, carried) = run_facts();
+    let at = RunAt {
+        repo: "prova",
+        stage: Stage::Sweep,
+        job: "run-1798000999000-mac-studio-7",
+        host: "Jimmie-Mac-Studio",
+        tree: "8c08448e",
+        started: "2026-12-25T10:00:00Z",
+    };
+    let unanswered: std::collections::BTreeSet<String> = ["a".to_string(), "b".to_string()].into();
+    let got = of_run(&at, &keys, &executed, &ms, (&carried, &unanswered));
+    let why: Vec<(&str, Option<&WhyRan>)> = got.iter().map(|v| (v.leaf.as_str(), v.why_ran.as_ref())).collect();
+    let none = Some(&WhyRan::NoStoreAnswer);
+    assert_eq!(why, vec![("a", none), ("b", none), ("c", None), ("d", None), ("e", None)]);
 }
 
 /// The host a carried verdict names is its source run's node, read from the run id; an id of

@@ -63,11 +63,11 @@ fn an_unanswered_or_older_store_carries_nothing_and_says_why() {
     let ask = |answer| judged(&keys(&[("a", "ka"), ("b", "kb")]), answer, &[TAKEN.to_string()]);
     let unanswered = ask(VerdictsRead::Unanswered);
     assert!(unanswered.carried.is_empty());
-    assert_eq!(unanswered.unanswered, 2);
+    assert_eq!(unanswered.unanswered.len(), 2);
     let said = unanswered.said.unwrap_or_default();
     assert!(said.contains("the leaves asked for execute (2)"), "{said}");
     let older = ask(VerdictsRead::Unimplemented);
-    assert!(older.carried.is_empty() && older.unanswered == 0);
+    assert!(older.carried.is_empty() && older.unanswered.is_empty());
     assert!(older.said.as_deref().is_some_and(|s| s.contains("no verdicts read")), "{:?}", older.said);
     let none = ask(VerdictsRead::NoService);
     assert!(none.said.as_deref().is_some_and(|s| s.contains("no [state] service")), "{:?}", none.said);

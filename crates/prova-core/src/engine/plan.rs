@@ -577,10 +577,10 @@ pub(super) fn plan_input_reuse(
     plan: &Plan,
     file_paths: &[PathBuf],
     config: &RunConfig,
-) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+) -> InputPlan {
     let mut keys = BTreeMap::new();
     let (Some(ir), Some(root)) = (&config.input_reuse, &config.project_dir) else {
-        return (keys, BTreeMap::new());
+        return InputPlan::default();
     };
     let mut files: HashMap<usize, (String, String)> = HashMap::new();
     // Each declared tool is asked once per run, whichever leaves name it.
@@ -593,14 +593,14 @@ pub(super) fn plan_input_reuse(
         }
     }
     if !plan.leaves.iter().any(Leaf::keyed) {
-        return (keys, BTreeMap::new());
+        return InputPlan { keys, ..InputPlan::default() };
     }
     // The host's parts and the packages are the same for every leaf of the run: read once.
     let host = match gather_host(root) {
         Ok(h) => h,
         Err(why) => {
             crate::errln!("prova: --reuse: {why}: every leaf executes, never carried");
-            return (keys, BTreeMap::new());
+            return InputPlan { keys, ..InputPlan::default() };
         }
     };
     let packages = crate::reuse::key::packages_digest(&config.key_packages());
@@ -649,7 +649,7 @@ pub(super) fn plan_input_reuse(
         }
     }
     if !ir.carry {
-        return (keys, BTreeMap::new());
+        return InputPlan { keys, ..InputPlan::default() };
     }
     let mut already: std::collections::BTreeSet<String> = config.reuse.keys().cloned().collect();
     let mut carried = crate::reuse::carried(ir.store.as_ref(), root, &keys, &already);
@@ -660,7 +660,16 @@ pub(super) fn plan_input_reuse(
         crate::errln!("{said}");
     }
     carried.extend(across.carried);
-    (keys, carried)
+    InputPlan { keys, carried, unanswered: across.unanswered }
+}
+
+/// What input-keyed reuse planned: every leaf's key, the leaves carried (path → the run that
+/// executed the green), and the leaves the state service didn't answer for, which execute.
+#[derive(Debug, Default)]
+pub(super) struct InputPlan {
+    pub(super) keys: BTreeMap<String, String>,
+    pub(super) carried: BTreeMap<String, String>,
+    pub(super) unanswered: std::collections::BTreeSet<String>,
 }
 
 /// The host's parts of every key, read from this host: the compiler `root` resolves, asked bounded.

@@ -203,8 +203,8 @@ any prior green whose key matches is reused, even though the tree around it chan
   another host can't say what this one's build read. If the service doesn't answer, the leaves asked
   for execute and the run says how many. A service that predates the call, or no service at all, is
   said by name, and the run carries from this host's passes alone (`reuse::across`; proven by
-  `proofs/state/verdicts_shared.prova.lua`). Not yet: a verdict written for a leaf the store didn't
-  answer says no `why_ran`.
+  `proofs/state/verdicts_shared.prova.lua`). The verdict of a leaf the store didn't answer for says
+  `why_ran: no-store-answer`, green or red, so a count of reruns tells an outage apart.
 - **`cargo:dep-info`** (2026-12-01; ergon:E/prova-inputs-from-dep-info, `crate::cargo_deps`). A
   reserved `inputs` entry for a leaf that runs cargo. Its pass is filed with what its OWN run read,
   as cargo recorded it right after the run: every path in every dep-info `.d` file under the build

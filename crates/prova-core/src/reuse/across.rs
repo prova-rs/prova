@@ -15,8 +15,8 @@ use crate::state_store::{StateStore, VerdictsRead};
 pub struct Across {
     /// Each leaf carried: path → the job that executed its green.
     pub carried: BTreeMap<String, String>,
-    /// How many leaves were asked for and not answered: each executes.
-    pub unanswered: usize,
+    /// The leaves asked for and not answered: each executes, its verdict saying why.
+    pub unanswered: BTreeSet<String>,
     /// One line for the run's stderr, when the read came to less than an answer.
     pub said: Option<String>,
 }
@@ -71,7 +71,7 @@ pub fn judged(asked: &BTreeMap<String, String>, answer: VerdictsRead, take_from:
             }
         }
         VerdictsRead::Unanswered => {
-            across.unanswered = asked.len();
+            across.unanswered = asked.keys().cloned().collect();
             across.said = Some(format!(
                 "prova: --reuse: the state service did not answer for other hosts' verdicts: the leaves asked for execute ({})",
                 asked.len()
