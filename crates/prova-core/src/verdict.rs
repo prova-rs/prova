@@ -127,6 +127,12 @@ pub struct Verdict {
 impl Verdict {
     /// The bytes the store signs: the record encoded without its signature, its fields in their
     /// declared order, so every encoder of this schema gives the same bytes.
+    ///
+    /// They are a re-encoding, never the stored line (H m/0000000000121806): a reader that lacks a
+    /// field a writer set encodes other bytes, and a sound signature fails, closed. So a field added
+    /// to this schema is an `Option`, skipped when `None`, and set by no writer until every reader in
+    /// service knows it; a field every writer sets comes with a schema bump, which a reader refuses
+    /// by name ([`Refusal::Schema`]).
     #[must_use]
     pub fn signed_bytes(&self) -> Vec<u8> {
         let unsigned = Verdict { signature: None, ..self.clone() };

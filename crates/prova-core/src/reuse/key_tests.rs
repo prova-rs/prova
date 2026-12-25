@@ -104,6 +104,39 @@ fn cargo_env_keeps_what_changes_a_build() {
     );
 }
 
+/// What a build script's C toolchain reads changes what it builds (H m/0000000000121806 c-side-env): the
+/// compilers, their flags, the SDK and deployment target, and the cc crate's target and host forms of each.
+#[test]
+fn cargo_env_keeps_the_c_toolchains_variables() {
+    let given: Vec<(String, String)> = [
+        ("CC", "clang"),
+        ("CFLAGS", "-O3"),
+        ("CXX", "clang++"),
+        ("LDFLAGS", "-L/x"),
+        ("SDKROOT", "/sdk"),
+        ("MACOSX_DEPLOYMENT_TARGET", "14.0"),
+        ("DEVELOPER_DIR", "/Xcode.app"),
+        ("RUSTC_BOOTSTRAP", "1"),
+        ("CC_aarch64-apple-darwin", "cc2"),
+        ("CFLAGS_aarch64_apple_darwin", "-g"),
+        ("TARGET_CC", "cc3"),
+        ("HOST_CFLAGS", "-O1"),
+        ("PATH", "/bin"),
+        ("CCACHE_DIR", "/c"),
+        ("RUSTC_WRAPPER", "sccache"),
+    ]
+    .iter()
+    .map(|(n, v)| ((*n).to_string(), (*v).to_string()))
+    .collect();
+    assert_eq!(
+        cargo_env(given),
+        "CC=clang\nCC_aarch64-apple-darwin=cc2\nCFLAGS=-O3\nCFLAGS_aarch64_apple_darwin=-g\nCXX=clang++\n\
+         DEVELOPER_DIR=/Xcode.app\nHOST_CFLAGS=-O1\nLDFLAGS=-L/x\nMACOSX_DEPLOYMENT_TARGET=14.0\nRUSTC_BOOTSTRAP=1\n\
+         SDKROOT=/sdk\nTARGET_CC=cc3",
+        "a wrapper, a cache and PATH change no bytes, and stay out"
+    );
+}
+
 /// A named variable keys on its value, an unset one on its absence, and a leaf naming none keys as before.
 #[test]
 fn env_entries_key_on_their_values() {

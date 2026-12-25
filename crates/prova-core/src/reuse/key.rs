@@ -128,20 +128,40 @@ fn nix(r: &HostReads<'_>) -> String {
 }
 
 /// What cargo reads from the environment that changes what it builds, sorted, one `NAME=value` a
-/// line: the flags, the compiler, the build and profile settings, and each target's. Where a
+/// line: the flags, the compiler, the build and profile settings, and each target's; and what a
+/// build script's C toolchain reads: the compilers and their flags, in the cc crate's plain,
+/// `_<target>`, `TARGET_` and `HOST_` forms, the SDK, the deployment target and the Xcode in use.
+/// A wrapper (`RUSTC_WRAPPER`), a cache and `PATH` change no bytes, and stay out. Where a
 /// build is put (`CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`, `CARGO_BUILD_BUILD_DIR`) and how many
 /// jobs build it are left out: they change neither its bytes nor its verdict, and keying them would
 /// tie a verdict to one checkout. A profile and features a leaf's command names are its definition.
 #[must_use]
 pub fn cargo_env(vars: Vec<(String, String)>) -> String {
-    const NAMED: [&str; 5] =
-        ["RUSTFLAGS", "RUSTDOCFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_ENCODED_RUSTDOCFLAGS", "RUSTC"];
+    const NAMED: [&str; 10] = [
+        "RUSTFLAGS",
+        "RUSTDOCFLAGS",
+        "CARGO_ENCODED_RUSTFLAGS",
+        "CARGO_ENCODED_RUSTDOCFLAGS",
+        "RUSTC",
+        "RUSTC_BOOTSTRAP",
+        "SDKROOT",
+        "MACOSX_DEPLOYMENT_TARGET",
+        "IPHONEOS_DEPLOYMENT_TARGET",
+        "DEVELOPER_DIR",
+    ];
     const PREFIXES: [&str; 3] = ["CARGO_BUILD_", "CARGO_PROFILE_", "CARGO_TARGET_"];
+    // The cc crate's, each also read as `<NAME>_<target>`, `TARGET_<NAME>` and `HOST_<NAME>`.
+    const C_TOOLCHAIN: [&str; 9] =
+        ["CC", "CXX", "AR", "RANLIB", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "ARFLAGS", "LDFLAGS"];
+    let c_side = |n: &str| {
+        let bare = n.strip_prefix("TARGET_").or_else(|| n.strip_prefix("HOST_")).unwrap_or(n);
+        C_TOOLCHAIN.iter().any(|c| bare == *c || n.strip_prefix(c).is_some_and(|rest| rest.starts_with('_')))
+    };
     const WHERE: [&str; 4] =
         ["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "CARGO_BUILD_BUILD_DIR", "CARGO_BUILD_JOBS"];
     let mut lines: Vec<String> = vars
         .into_iter()
-        .filter(|(n, _)| NAMED.contains(&n.as_str()) || PREFIXES.iter().any(|p| n.starts_with(p)))
+        .filter(|(n, _)| NAMED.contains(&n.as_str()) || PREFIXES.iter().any(|p| n.starts_with(p)) || c_side(n))
         .filter(|(n, _)| !WHERE.contains(&n.as_str()))
         .map(|(n, v)| format!("{n}={v}"))
         .collect();
