@@ -301,11 +301,52 @@ local function profile_dir(argv)
   return triple and (triple .. "/" .. profile) or profile
 end
 
+--- A built file as a proof runs it: a copy kept under the hash of its bytes, beside the target dir's own profile dirs
+--- (`<target>/prova-bins/<hash>/<name>`). Every cargo call, a no-op build included, puts a new file at
+--- `<target>/debug/<name>` with the same bytes, and macOS examines each new file the first time it runs, for many seconds
+--- under a loaded gate. The kept copy is written once per set of bytes and never rewritten, so a proof that starts it
+--- meets that first look once per change, never once per run; two proofs that ask at once still run one file. A path
+--- that isn't there is handed back as it is, for its run to say so.
+---@param built string the path cargo wrote
+---@return string
+function cargo.kept(built)
+  if not fs.exists(built) then return built end
+  local name = built:match("([^/]+)$")
+  -- shasum, since fs.read takes text and a program isn't.
+  local sum = shell.run({ "shasum", "-a", "256", built }, { check = true, timeout = "60s" }).stdout:sub(1, 16)
+  local dir = built:gsub("/[^/]+/[^/]+$", "") .. "/prova-bins/" .. sum
+  local path = dir .. "/" .. name
+  if not fs.exists(path) then
+    fs.mkdir(dir)
+    local part = ("%s.part-%d-%d"):format(path, os.time(), math.random(1, 1000000000))
+    fs.copy(built, part)
+    -- Another proof may have kept the same bytes meanwhile: run its file, so nobody meets a second first look.
+    if fs.exists(path) then os.remove(part) else assert(os.rename(part, path)) end
+  end
+  return path
+end
+
+--- The kept copy (`cargo.kept`) of the program `name` that `cargo.build` made: under the run's target dir
+--- (`CARGO_TARGET_DIR` when set, else `<root>/target`) and the profile `opts.args` builds (`debug` unless they say
+--- `--release` or a profile). Pair it with a fixture that calls cargo.build, e.g. `shell.run({ cargo.bin("my-server") })`.
+---@param name string a [[bin]] target's name
+---@param opts? { args?: string[] } the build's args, as cargo.build took them
+---@return string
+function cargo.bin(name, opts)
+  opts = opts or {}
+  local target = target_of({}) or (prova.root .. "/target")
+  if target:sub(1, 1) ~= "/" then target = prova.root .. "/" .. target end
+  local argv = { "cargo", "build" }
+  for _, a in ipairs(opts.args or {}) do argv[#argv + 1] = a end
+  return cargo.kept(target .. "/" .. profile_dir(argv) .. "/" .. name)
+end
+
 --- Run each of `settings.first_run` once, from where the build `argv` put it, so the host's first look at a fresh
---- program is over before a test starts it. What the program answers is not judged: having run at all is the point,
---- and a broken one is its tests' to say. A name the build didn't make is an error, since nothing was readied; one that
---- outruns `first_run_within` is infra kind "host", after `on_host` when given.
-local function first_runs(argv, opts, on_host)
+--- program is over before a test starts it: the file itself for a test run, whose tests start it there, and its kept
+--- copy (`cargo.kept`) when `kept`, for cargo.build, whose proofs start that. What the program answers is not judged:
+--- having run at all is the point, and a broken one is its tests' to say. A name the build didn't make is an error,
+--- since nothing was readied; one that outruns `first_run_within` is infra kind "host", after `on_host` when given.
+local function first_runs(argv, opts, on_host, kept)
   if #settings.first_run == 0 then return end
   local target = target_of(opts)
   if not target then
@@ -320,6 +361,7 @@ local function first_runs(argv, opts, on_host)
       error(string.format("prova.cargo: first_run names %s, and the build made no %s. Name a [[bin]] of a package this "
         .. "build covers (for a nextest run, one with integration tests).", name, line[1]), 0)
     end
+    if kept then line[1] = cargo.kept(line[1]) end
     local ok, r = pcall(shell.run, line, { cwd = opts.cwd, env = opts.env, timeout = settings.first_run_within })
     if not ok then
       if prova.timed_out(r) ~= "timeout" then error(r, 0) end
@@ -944,7 +986,8 @@ end
 --- Build the workspace (`cargo build --workspace`, then `opts.args`), as a proof's boot surface does before it drives
 --- the built binaries. A failure whose output carries a host's sign fails as prova.infra kind "host", so a gate asks
 --- again rather than bouncing the change; any other failure is an error naming cargo's own last lines. `opts.timeout`
---- bounds it (default 1800s). Each of cargo.configure's `first_run` is then run once, as cargo.conduct does. Returns the
+--- bounds it (default 1800s). Each of cargo.configure's `first_run` is then run once, as cargo.conduct does, from its
+--- kept copy (`cargo.bin`), the file a proof starts. Returns the
 --- command's result.
 function cargo.build(opts)
   opts = opts or {}
@@ -952,7 +995,7 @@ function cargo.build(opts)
   for _, a in ipairs(opts.args or {}) do argv[#argv + 1] = a end
   local r = shell.run(argv, { cwd = prova.root, merge_stderr = false, timeout = opts.timeout or "1800s" })
   if r.code == 0 then
-    first_runs(argv, {})
+    first_runs(argv, {}, nil, true)
     return r
   end
   local said = (r.stdout or "") .. "\n" .. (r.stderr or "")

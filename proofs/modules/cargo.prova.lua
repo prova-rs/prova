@@ -780,6 +780,44 @@ prova.test("a freshly built program's first run: " .. case.case, {
 end)
 end
 
+-- What cargo.build readies is the file a proof starts: its kept copy, which a rebuild of the same bytes leaves as it is.
+-- Every cargo call puts a new file at target/debug, and macOS examines each new file at its first run, so a proof that
+-- started that file met the first look on every run. Seen red with first_run on target/debug and with no cargo.bin.
+prova.test("a built program is kept by its bytes: cargo.build readies the copy cargo.bin names", { requires = { "sh" }, timeout = "120s" }, function(t)
+  local root, bin = t:tempdir("leg"), t:tempdir("bin")
+  local log = bin .. "/order.log"
+  fs.mkdir(root .. "/proofs")
+  fs.write(root .. "/prova.toml", '[run]\nproofs = ["proofs"]\n')
+  fs.write(root .. "/proofs/boot_test.lua", [=[
+local cargo = require("prova.cargo")
+cargo.configure{ first_run = { "demod" } }
+local function inode(p) return shell.run({ "ls", "-i", p }, { check = true }).stdout:match("^%s*(%d+)") end
+prova.test("the boot", function(t)
+  t:expect(cargo.build().code):equals(0)
+  local first = cargo.bin("demod")
+  t:expect(first, "kept beside the target's own"):contains("/target/prova-bins/")
+  t:expect(shell.run({ first }).code, "and it runs"):equals(0)
+  local was = inode(first)
+  t:expect(cargo.build().code):equals(0)
+  t:expect(cargo.bin("demod"), "the same bytes, rebuilt: the same copy"):equals(first)
+  t:expect(inode(first), "never written again"):equals(was)
+  fs.write(os.getenv("PROVA_TEST_SRC"), "#!/bin/sh\necho \"demod2 $0\" >> " .. os.getenv("PROVA_TEST_LOG") .. "\n")
+  t:expect(cargo.build().code):equals(0)
+  t:expect(cargo.bin("demod") ~= first, "new bytes: a copy of their own"):equals(true)
+end)
+]=])
+  fs.write(bin .. "/demod", string.format('#!/bin/sh\necho "demod $0" >> %q\n', log))
+  fs.write(bin .. "/cargo", string.format('#!/bin/sh\n[ "$1" = build ] || exit 0\n'
+    .. 'd="${CARGO_TARGET_DIR:-target}/debug"\nmkdir -p "$d" && rm -f "$d/demod" && cp %q "$d/demod" && chmod +x "$d/demod"\n', bin .. "/demod"))
+  shell.run({ "chmod", "+x", bin .. "/cargo", bin .. "/demod" }, { check = true })
+  local r = run(root, "", { PATH = bin .. ":" .. os.getenv("PATH"), CARGO_TARGET_DIR = root .. "/target",
+    PROVA_TEST_SRC = bin .. "/demod", PROVA_TEST_LOG = log })
+  t:expect(r.code, "the boot passes:\n" .. r.stdout):equals(0)
+  local said = fs.read(log)
+  t:expect(said, "readied from the kept copy"):contains("/target/prova-bins/")
+  t:expect(said, "never from the file cargo replaces"):never():contains("/target/debug/demod")
+end)
+
 -- A proof that starts a built program itself builds through cargo.build, which readies it the same way.
 prova.test("a freshly built program's first run: cargo.build takes it too", { requires = { "sh" }, timeout = "120s" }, function(t)
   local root, bin = t:tempdir("leg"), t:tempdir("bin")

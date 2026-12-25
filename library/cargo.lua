@@ -61,6 +61,25 @@ function cargo.verify(t, opts) end
 ---@return prova.ShellResult
 function cargo.build(opts) end
 
+--- A built file as a proof runs it: a copy kept under the hash of its bytes (`<target>/prova-bins/<hash>/<name>`),
+--- written once per set of bytes. Every cargo call puts a new file at `target/debug/<name>`, and macOS examines each new
+--- file at its first run (many seconds under a loaded gate), so a proof starts the kept copy and meets that once per
+--- change. cargo.build's `first_run` readies this copy. A path that isn't there is handed back as it is.
+---@param built string the path cargo wrote
+---@return string
+function cargo.kept(built) end
+
+--- The kept copy (`cargo.kept`) of the program `name` that cargo.build made, under the run's target dir and the profile
+--- `opts.args` builds.
+--- ```lua
+--- local built = prova.fixture("built", Scope.File, function() cargo.build() end)
+--- prova.test("serves", function(t) t:use(built); shell.spawn({ cargo.bin("my-server"), "--port", "0" }) end)
+--- ```
+---@param name string a [[bin]] target's name
+---@param opts? { args?: string[] } the build's args, as cargo.build took them
+---@return string
+function cargo.bin(name, opts) end
+
 --- The host's sign in a failed command's output, or nil: the first of `infra_signs` that `stdout` or `stderr` carries.
 --- The one reader a build and a conduct share.
 ---@param stdout? string
