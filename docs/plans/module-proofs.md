@@ -180,7 +180,10 @@ came from or the first closure path that differs from the filed one
   The record carries `selection: off` with the adapter's error, the summary prints it, and the run's
   JSON names it, so a gate reports it as an infrastructure event (Herald notifies the gates lane),
   never as a silent slow run and never as a narrower one. The Cargo adapter reads with `--locked
-  --offline`, so reading the graph never needs the network.
+  --offline`. When that read fails, it fetches once, bounded (`cargo fetch --locked`, never a lock
+  update), and reads offline again: a host whose cargo never fetched what a newer lock names (a crate
+  version, a git checkout) is neither the change's fault nor the host's, and would otherwise lose its
+  first sweep of that lock. Only a read that fails after the fetch is said.
 - **The full run is the audit.** A run with the conduct cache off (`--uncached`, nightly, and before a
   release) conducts every module and is the ground truth. A cached account the audit turns red is a hole in a closure: a gate-reliability
   defect, fixed by class, never called a flake.

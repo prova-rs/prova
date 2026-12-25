@@ -1042,8 +1042,22 @@ local GLOBAL_INPUTS = { "Cargo.lock", "Cargo.toml", "rust-toolchain", "rust-tool
 -- The graph: every workspace member, its directory, and its closure's paths. `nil, why` when the
 -- graph cannot be read (docs/plans/module-proofs.md#honesty-rules-beside-phase-2s): the caller
 -- then conducts every module, and says so.
+local METADATA = { "cargo", "metadata", "--format-version", "1", "--locked", "--offline" }
+
+-- One fetch of what the lock names, when the offline read finds this host's cargo never had it (a crate version a
+-- newer lock names, a git checkout): bounded inside the graph's own wait, and never a lock update (--locked).
+cargo.GRAPH_FETCH_TIMEOUT = "300s"
+
 local function graph()
-  local meta = run({ "cargo", "metadata", "--format-version", "1", "--locked", "--offline" })
+  local meta = run(METADATA)
+  if meta.code ~= 0 then
+    -- Offline, cargo reads only its own cache: a host that never fetched what the lock names can't read the graph,
+    -- which is neither the change's fault nor the host's. Fetch once, then read offline again.
+    -- A fetch past its bound raises; caught, it is a fetch that didn't answer, and the read's own error is said.
+    local ok, fetched = pcall(shell.run, { "cargo", "fetch", "--locked" },
+      { cwd = prova.root, merge_stderr = false, timeout = cargo.GRAPH_FETCH_TIMEOUT })
+    if ok and fetched.code == 0 then meta = run(METADATA) end
+  end
   if meta.code ~= 0 then
     -- cargo's own `error:` line first, so whoever keys on a failure's first line reads cargo's words.
     local said = meta.stderr or meta.stdout or ""

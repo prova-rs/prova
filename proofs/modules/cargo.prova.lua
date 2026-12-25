@@ -345,6 +345,39 @@ prova.test("a workspace cargo cannot read says cargo's error, never that a modul
   t:expect(r.stdout, "never the misleading member error"):never():contains("is no workspace member's directory")
 end)
 
+--- A host whose cargo has never fetched what the lock names (a crate version, a git checkout) can't read the graph
+--- offline. That is no fault of the change, nor of the host: cargo fetches once, bounded, and the graph reads offline
+--- again. The dependency here is a git one on a local repository, so the fetch reaches no network, and the run's
+--- CARGO_HOME is empty, as a host's is before its first sweep of a new lock.
+prova.test("a lock naming what this host's cargo never fetched is fetched once, and the graph reads", {
+  requires = { "cargo", "cargo-nextest", "git" },
+  covers = "docs/plans/module-proofs.md#honesty-rules-beside-phase-2s",
+  timeout = "600s",
+}, function(t)
+  local ws = t:use(workspace)
+  local up = ws .. "/../upstream"
+  fs.mkdir(up .. "/src")
+  fs.write(up .. "/Cargo.toml", '[package]\nname = "up"\nversion = "0.1.0"\nedition = "2021"\n')
+  fs.write(up .. "/src/lib.rs", "pub fn up() {}\n")
+  for _, argv in ipairs({ { "git", "init", "-q" }, { "git", "add", "-A" },
+      { "git", "-c", "user.name=p", "-c", "user.email=p@example.invalid", "commit", "-qm", "up" } }) do
+    shell.run(argv, { cwd = up, check = true })
+  end
+  fs.write(ws .. "/c/Cargo.toml", fs.read(ws .. "/c/Cargo.toml") .. 'up = { git = "file://' .. up .. '" }\n')
+  -- The lock is made under one CARGO_HOME; the run reads under an empty one, which has no checkout of `up`.
+  local made, empty = ws .. "/../cargo-made", ws .. "/../cargo-empty"
+  fs.mkdir(made)
+  fs.mkdir(empty)
+  shell.run({ "cargo", "generate-lockfile" }, { cwd = ws, check = true, env = { CARGO_HOME = made } })
+  shell.run({ "git", "add", "-A" }, { cwd = ws, check = true })
+  local offline = shell.run({ "cargo", "metadata", "--format-version", "1", "--locked", "--offline" },
+    { cwd = ws, env = { CARGO_HOME = empty } })
+  t:expect(offline.code, "the empty home can't read it offline, as the sweep's host couldn't"):never():equals(0)
+  local r = run(ws, "--format json", { CARGO_HOME = empty })
+  t:expect(r.code, "fetched once, the graph reads and the run is green:\n" .. r.stdout):equals(0)
+  t:expect(r.stdout, "never the graph's failure"):never():contains("cargo metadata failed")
+end)
+
 --- A conduct that writes no junit because the host interrupted a call (ld's "errno=4 (Interrupted system call)" on a
 --- build volume, cargo's own getcwd) is the host's, said as infra kind "host", so a gate asks again rather than
 --- bouncing the change (ergon:E/prova-eintr-fixture-infra, L m/44686's packaging twin). Any other no-junit exit, a
