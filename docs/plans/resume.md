@@ -184,6 +184,15 @@ any prior green whose key matches is reused, even though the tree around it chan
   live, under the key it asked for, written by a writer it takes; everything else is refused by
   name, a red first. Prova makes and checks no signature: prova-state attests the writer and signs
   as it appends, and only a landing checks the signature.
+- **A run writes its verdicts** (2026-12-25; D m/121821). Wherever a pass is filed for `--reuse`
+  (a run with a tree, not planted, not updating snapshots, rendering nothing unpushed), the run
+  appends one verdict per leaf it keyed and settled (`verdict::of_run`): a pass executed here is
+  green, a carry names the run that executed it and that run's node, and a red, a flake or an open
+  promise is written as a red, so it is never carried. A leaf with no key writes none. The repo and
+  the stage are the conductor's to say, never inferred: `PROVA_REPO` (else the package directory's
+  name) and `PROVA_STAGE` (`local`, `sweep`, `gate` or `release`; else `local`). A stage this build
+  can't read writes none and says so. `started` is the run's start; the duration is the leaf's.
+  Proven by `proofs/resume/verdicts_written.prova.lua`.
 - **`cargo:dep-info`** (2026-12-01; ergon:E/prova-inputs-from-dep-info, `crate::cargo_deps`). A
   reserved `inputs` entry for a leaf that runs cargo. Its pass is filed with what its OWN run read,
   as cargo recorded it right after the run: every path in every dep-info `.d` file under the build

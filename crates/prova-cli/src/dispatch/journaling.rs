@@ -519,6 +519,7 @@ pub(super) fn settle(
         .collect();
     let run_id = plan.map(|p| p.header.run_id.clone()).unwrap_or_else(|| reporter.flakes.run_id.clone());
     file_input_passes(cli, config, summary, &executed, (&run_id, &reporter.flakes));
+    write_verdicts(cli, config, summary, (&executed, &reporter.executed_ms), (&run_id, tree.as_deref()));
     say_touched(summary);
     Settled { run_id, tree, executed, reused_from, reused_inputs, deputed_elsewhere }
 }
@@ -590,6 +591,67 @@ fn file_input_passes(
     ) {
         let at = ir.store.location(prova_core::StateKind::Reuse);
         prova_core::errln!("prova: --reuse store {at} could not be written ({e}); passes not filed");
+    }
+}
+
+/// The repository's name as the conductor says it (`PROVA_REPO`), else the package directory's.
+const REPO_ENV: &str = "PROVA_REPO";
+/// The stage the conductor says the run is (`PROVA_STAGE`: local, sweep, gate or release), else local.
+const STAGE_ENV: &str = "PROVA_STAGE";
+
+/// Append one verdict per keyed leaf this run settled to the store's verdicts
+/// (prova_core::verdict::of_run). Written only where a pass is filed for `--reuse`: a run with a
+/// tree, not planted, not updating snapshots and rendering nothing unpushed. The repo and stage are
+/// said by the conductor, never inferred; a stage this build can't read writes none and says why,
+/// never a record that names the wrong one.
+fn write_verdicts(
+    cli: &Cli,
+    config: &prova_core::RunConfig,
+    summary: &prova_core::Summary,
+    (executed, executed_ms): (&BTreeMap<String, record::Executed>, &BTreeMap<String, u64>),
+    (run_id, tree): (&str, Option<&str>),
+) {
+    let Some(ir) = config.input_reuse.as_ref() else { return };
+    let Some(tree) = tree else { return };
+    if cli.update_snapshots || config.planted || summary.input_keys.is_empty() {
+        return;
+    }
+    if !config.local_render_registry().lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty() {
+        return;
+    }
+    let stage = match std::env::var(STAGE_ENV).ok().as_deref().map(str::trim) {
+        None | Some("" | "local") => prova_core::verdict::Stage::Local,
+        Some("sweep") => prova_core::verdict::Stage::Sweep,
+        Some("gate") => prova_core::verdict::Stage::Gate,
+        Some("release") => prova_core::verdict::Stage::Release,
+        Some(other) => {
+            prova_core::errln!(
+                "prova: {STAGE_ENV}={other:?} is no stage (local, sweep, gate or release): this run's verdicts are not written"
+            );
+            return;
+        }
+    };
+    let dir_name = config.project_dir().and_then(std::path::Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let repo = std::env::var(REPO_ENV).ok().filter(|r| !r.trim().is_empty()).unwrap_or(dir_name);
+    let now = config.clock().now_wall().to_system_time();
+    let began = now.checked_sub(summary.duration).unwrap_or(now);
+    let started = humantime::format_rfc3339_seconds(began).to_string();
+    let at = prova_core::verdict::RunAt {
+        repo: &repo,
+        stage,
+        job: run_id,
+        host: prova_core::run_id::host_name(),
+        tree,
+        started: &started,
+    };
+    let verdicts =
+        prova_core::verdict::of_run(&at, &summary.input_keys, executed, executed_ms, &summary.reused_inputs);
+    for v in &verdicts {
+        if let Err(e) = prova_core::verdict::append(ir.store.as_ref(), v) {
+            let at = ir.store.location(prova_core::StateKind::Verdicts);
+            prova_core::errln!("prova: verdicts {at} could not be written ({e}); the rest are not written");
+            return;
+        }
     }
 }
 

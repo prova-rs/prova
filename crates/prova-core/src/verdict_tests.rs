@@ -1,4 +1,6 @@
 use super::*;
+use crate::ledger::Executed;
+use std::collections::BTreeMap;
 
 fn green() -> Verdict {
     Verdict {
@@ -108,4 +110,81 @@ fn the_signature_covers_the_record_minus_itself() {
     );
     let back: Verdict = serde_json::from_str(&serde_json::to_string(&signed).unwrap()).unwrap();
     assert_eq!(back.signature.as_deref(), Some("sig-1"), "the signature travels with the record");
+}
+
+type ByLeaf<T> = BTreeMap<String, T>;
+
+/// A run's keys, settlings, times and carries, by leaf.
+fn run_facts() -> (ByLeaf<String>, ByLeaf<Executed>, ByLeaf<u64>, ByLeaf<String>) {
+    let keys = [("a", "ka"), ("b", "kb"), ("c", "kc"), ("d", "kd"), ("e", "ke")]
+        .map(|(p, k)| (p.to_string(), k.to_string()))
+        .into();
+    let executed = [
+        ("a", Executed::Passed),
+        ("b", Executed::Failed),
+        ("c", Executed::Flaky),
+        ("d", Executed::Reused),
+        ("e", Executed::Promised),
+        ("unkeyed", Executed::Passed),
+    ]
+    .map(|(p, e)| (p.to_string(), e))
+    .into();
+    let ms = [("a", 7), ("b", 9), ("c", 11), ("e", 3), ("unkeyed", 1)].map(|(p, m)| (p.to_string(), m)).into();
+    let carried = [("d".to_string(), "run-1798000000000-mac-mini-m1-4242".to_string())].into();
+    (keys, executed, ms, carried)
+}
+
+/// A run writes one verdict per keyed leaf it settled, by what the leaf did here: a pass executed,
+/// a carry from the job and host that executed it, and every other settling (a red, a flake, an
+/// open promise) as no green, so none of them is ever carried. A leaf with no key writes none.
+#[test]
+fn a_run_writes_one_verdict_per_keyed_leaf() {
+    let (keys, executed, ms, carried) = run_facts();
+    let at = RunAt {
+        repo: "prova",
+        stage: Stage::Gate,
+        job: "run-1798000999000-mac-studio-7",
+        host: "Jimmie-Mac-Studio",
+        tree: "8c08448e",
+        started: "2026-12-25T10:00:00Z",
+    };
+    let got = of_run(&at, &keys, &executed, &ms, &carried);
+    let said: Vec<(&str, &str, Outcome, &Earned, u64)> =
+        got.iter().map(|v| (v.leaf.as_str(), v.key.as_str(), v.outcome, &v.earned, v.duration_ms)).collect();
+    let carry = Earned::Carried { job: "run-1798000000000-mac-mini-m1-4242".into(), host: "mac-mini-m1".into() };
+    assert_eq!(
+        said,
+        vec![
+            ("a", "ka", Outcome::Passed, &Earned::Executed, 7),
+            ("b", "kb", Outcome::Failed, &Earned::Executed, 9),
+            ("c", "kc", Outcome::Failed, &Earned::Executed, 11),
+            ("d", "kd", Outcome::Passed, &carry, 0),
+            ("e", "ke", Outcome::Failed, &Earned::Executed, 3),
+        ]
+    );
+    let a = &got[0];
+    assert_eq!(
+        (a.schema, a.repo.as_str(), a.stage, a.job.as_str(), a.host.as_str(), a.tree.as_str(), a.started.as_str()),
+        (SCHEMA, "prova", Stage::Gate, at.job, at.host, "8c08448e", "2026-12-25T10:00:00Z")
+    );
+    assert!(!a.live && a.why_ran.is_none() && a.writer.is_none() && a.signature.is_none(), "{a:?}");
+    // Only the executed green is carryable; the carry and every red are refused.
+    let taken = |_: &str| true;
+    let attested: Vec<bool> = got
+        .iter()
+        .map(|v| Verdict { writer: Some("product:prova-state".into()), ..v.clone() })
+        .map(|v| carryable(&v, &v.key.clone(), &taken).is_ok())
+        .collect();
+    assert_eq!(attested, vec![true, false, false, false, false]);
+}
+
+/// The host a carried verdict names is its source run's node, read from the run id; an id of
+/// another shape names none.
+#[test]
+fn a_run_ids_node_is_read_back() {
+    assert_eq!(crate::run_id::node_of("run-1798000000000-mac-mini-m1-4242"), Some("mac-mini-m1"));
+    assert_eq!(crate::run_id::node_of("run-1798000000000-studio-7"), Some("studio"));
+    for other in ["1798000318382-565a814e1bdc", "run-x-studio-7", "run-17-7", "run--studio-7", "run-17-studio-x", "run-17--7"] {
+        assert_eq!(crate::run_id::node_of(other), None, "{other}");
+    }
 }

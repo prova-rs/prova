@@ -61,6 +61,22 @@ fn hostname() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_default()
 }
 
+/// The node a run id names (`run-<ms>-<node>-<pid>`), or `None` for an id of another shape.
+#[must_use]
+pub fn node_of(run_id: &str) -> Option<&str> {
+    let rest = run_id.strip_prefix("run-")?;
+    let (ms, rest) = rest.split_once('-')?;
+    let (node, pid) = rest.rsplit_once('-')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (digits(ms) && digits(pid) && !node.is_empty()).then_some(node)
+}
+
+/// This host's name, read once per process: what a verdict says it was earned on.
+pub fn host_name() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(hostname)
+}
+
 /// A new run id, `run-<ms>-<node>-<pid>`, for a run that started at `ms`.
 pub fn new_run_id(ms: u64) -> String {
     format!("run-{ms}-{}-{}", node_label(), std::process::id())

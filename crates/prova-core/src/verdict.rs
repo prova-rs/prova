@@ -209,6 +209,72 @@ pub fn append(store: &dyn crate::state_store::StateStore, v: &Verdict) -> crate:
     store.append(crate::state_store::Kind::Verdicts, &line)
 }
 
+/// Where and when a run earned its verdicts: the fields every one of them shares.
+#[derive(Debug, Clone, Copy)]
+pub struct RunAt<'a> {
+    /// The repository, by the name the conductor said.
+    pub repo: &'a str,
+    /// The stage the conductor said.
+    pub stage: Stage,
+    /// The run's id.
+    pub job: &'a str,
+    /// This host's name.
+    pub host: &'a str,
+    /// The tree the run judged.
+    pub tree: &'a str,
+    /// When the run started, RFC 3339: a leaf's own start is not recorded, its duration is.
+    pub started: &'a str,
+}
+
+/// The verdicts a run writes, pure: one per leaf it settled that has a key, in path order. A pass
+/// executed here is green; a leaf carried here names the run that executed it, and that run's node
+/// as its host; every other settling (a red, a flake, an open promise) is no green, so it is never
+/// carried. `carried` maps each leaf input-keyed reuse carried to its source run; a leaf with no
+/// key, or one carried by same-tree resume, writes none.
+#[must_use]
+pub fn of_run(
+    at: &RunAt<'_>,
+    keys: &std::collections::BTreeMap<String, String>,
+    executed: &std::collections::BTreeMap<String, crate::ledger::Executed>,
+    executed_ms: &std::collections::BTreeMap<String, u64>,
+    carried: &std::collections::BTreeMap<String, String>,
+) -> Vec<Verdict> {
+    use crate::ledger::Executed as E;
+    executed
+        .iter()
+        .filter_map(|(leaf, how)| {
+            let key = keys.get(leaf)?;
+            let (outcome, earned) = match how {
+                E::Passed => (Outcome::Passed, Earned::Executed),
+                E::Reused => {
+                    let job = carried.get(leaf)?;
+                    let host = crate::run_id::node_of(job).unwrap_or_default().to_string();
+                    (Outcome::Passed, Earned::Carried { job: job.clone(), host })
+                }
+                _ => (Outcome::Failed, Earned::Executed),
+            };
+            Some(Verdict {
+                schema: SCHEMA,
+                leaf: leaf.clone(),
+                key: key.clone(),
+                repo: at.repo.to_string(),
+                stage: at.stage,
+                job: at.job.to_string(),
+                host: at.host.to_string(),
+                tree: at.tree.to_string(),
+                earned,
+                outcome,
+                started: at.started.to_string(),
+                duration_ms: executed_ms.get(leaf).copied().unwrap_or(0),
+                live: false,
+                why_ran: None,
+                writer: None,
+                signature: None,
+            })
+        })
+        .collect()
+}
+
 /// Every verdict a log holds, oldest first: a line this reader can't read is skipped, never a record.
 #[must_use]
 pub fn read_log(bytes: &[u8]) -> Vec<Verdict> {
