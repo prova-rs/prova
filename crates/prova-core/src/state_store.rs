@@ -166,6 +166,29 @@ pub trait StateStore: std::fmt::Debug + Send + Sync {
 
     /// Where this store keeps `kind`, spelled for a person reading a message.
     fn location(&self, kind: Kind) -> String;
+
+    /// The verdicts a shared store holds under each verdict key in `keys`, bounded both ways. A store
+    /// with no service to ask answers [`VerdictsRead::NoService`], and its reader reads its own files.
+    fn verdicts(&self, keys: &[String]) -> VerdictsRead {
+        let _ = keys;
+        VerdictsRead::NoService
+    }
+}
+
+/// What a store answered when asked for verdicts by key ([`StateStore::verdicts`]).
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum VerdictsRead {
+    /// The store has no service to ask: the reader reads its own files.
+    NoService,
+    /// The service predates the call (UNIMPLEMENTED): the reader reads its own files.
+    Unimplemented,
+    /// The service did not answer within the read's bound, or refused it: whether a green exists is
+    /// unknown, so every leaf runs.
+    Unanswered,
+    /// The verdicts held under each key asked, newest first, at most the bound per key. A key the
+    /// service holds nothing under is absent; a record this reader can't read is skipped.
+    Found(std::collections::BTreeMap<String, Vec<crate::verdict::Verdict>>),
 }
 
 /// The file store: Prova's state as files under its state directory (`var`), and the reuse store

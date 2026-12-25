@@ -233,7 +233,7 @@ pub use model::{
     ReportRegistry, Reporter, SpecItem, Summary, TapReporter, TouchedAccount,
 };
 pub use progress::{Activity, Kind as ActivityKind, NullProgress, Progress};
-pub use state_store::{FileStore, Kind as StateKind, StateError, StateStore};
+pub use state_store::{FileStore, Kind as StateKind, StateError, StateStore, VerdictsRead};
 pub use suite::{
     discover_files, discover_suite, discover_suites, is_test_file, list_suite, run_suite, run_suites, Suite,
 };

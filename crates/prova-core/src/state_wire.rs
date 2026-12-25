@@ -30,7 +30,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 use crate::state_client::{Action, Bounds, Event, Found, Id, Machine, Millis};
-use crate::state_store::{FileStore, Kind, StateError, StateResult, StateStore};
+use crate::state_store::{FileStore, Kind, StateError, StateResult, StateStore, VerdictsRead};
 use crate::state_time::{ClockTime, StateTime};
 
 /// The generated `prova.state.v1` messages and client (the server half exists for the rows' fake).
@@ -104,6 +104,12 @@ fn over_cap(status: &tonic::Status) -> bool {
     status.code() == tonic::Code::ResourceExhausted && status.message().starts_with(RECORD_OVER_CAP)
 }
 
+/// The most verdict keys one Verdicts call asks: a run with more asks in calls of this many.
+pub const VERDICT_KEYS_PER_CALL: usize = 64;
+
+/// The most verdicts read under one key: the newest, and a reader needs one green.
+pub const VERDICTS_PER_KEY: u32 = 8;
+
 /// Whether a status means the service did not answer (as opposed to answering no).
 fn unanswered(status: &tonic::Status) -> bool {
     use tonic::Code;
@@ -166,6 +172,12 @@ impl Wire {
     pub async fn get_reply(&self, kind: proto::Kind, key: &str) -> Result<proto::GetReply, tonic::Status> {
         let req = proto::GetRequest { kind: kind.into(), key: key.into() };
         Ok(self.client.clone().get(req).await?.into_inner())
+    }
+
+    /// The verdicts held under each of `keys`, at most `per_key` each, as the service answered them.
+    pub async fn verdicts(&self, keys: &[String], per_key: u32) -> Result<proto::VerdictsReply, tonic::Status> {
+        let req = proto::VerdictsRequest { keys: keys.to_vec(), max_per_key: per_key };
+        Ok(self.client.clone().verdicts(req).await?.into_inner())
     }
 
     /// Write the whole record `key`.
@@ -500,6 +512,58 @@ impl Host {
         }
     }
 
+    /// The verdicts held under `keys`, asked in calls of at most [`VERDICT_KEYS_PER_CALL`], each call
+    /// bounded by the reply bound and the whole read by two of them: with a first dial's one, inside the
+    /// store's patience of four. A
+    /// reply is cut to what was asked: keys never asked are dropped, and each key to
+    /// [`VERDICTS_PER_KEY`]. A down or backing-off service, a call past its bound or a refusal is
+    /// Unanswered; UNIMPLEMENTED is said apart, so the reader reads its own files.
+    fn verdicts(&mut self, keys: &[String]) -> VerdictsRead {
+        let Some(wire) = self.wire.clone() else { return VerdictsRead::Unanswered };
+        if self.machine.is_local() {
+            return VerdictsRead::Unanswered;
+        }
+        let end = self.now().saturating_add(self.bounds.reply.saturating_mul(2));
+        let per_key = usize::try_from(VERDICTS_PER_KEY).unwrap_or(usize::MAX);
+        let mut found: std::collections::BTreeMap<String, Vec<crate::verdict::Verdict>> = Default::default();
+        for chunk in keys.chunks(VERDICT_KEYS_PER_CALL) {
+            let left = end.saturating_sub(self.now()).min(self.bounds.reply);
+            if left == 0 {
+                return VerdictsRead::Unanswered;
+            }
+            let call = wire.verdicts(chunk, VERDICTS_PER_KEY);
+            let answered =
+                self.rt.block_on(async { tokio::time::timeout(Duration::from_millis(left), call).await });
+            let reply = match answered {
+                Ok(Ok(reply)) => reply,
+                Ok(Err(s)) if s.code() == tonic::Code::Unimplemented => return VerdictsRead::Unimplemented,
+                Ok(Err(s)) if !unanswered(&s) => {
+                    let line = format!(
+                        "prova: the state service {} refused a verdicts read ({}): every leaf runs",
+                        self.label,
+                        s.message()
+                    );
+                    self.said.say(line, false);
+                    return VerdictsRead::Unanswered;
+                }
+                _ => {
+                    self.drive(Event::ServiceDown);
+                    return VerdictsRead::Unanswered;
+                }
+            };
+            for kv in reply.keys.into_iter().filter(|kv| chunk.contains(&kv.key)) {
+                let held = found.entry(kv.key).or_default();
+                for record in kv.records {
+                    if held.len() < per_key {
+                        held.extend(crate::verdict::read_log(&record).into_iter().take(1));
+                    }
+                }
+            }
+        }
+        found.retain(|_, vs| !vs.is_empty());
+        VerdictsRead::Found(found)
+    }
+
     /// Drive until nothing is owed or `bound` passes. A flush asks now once ([`Event::AskNow`]: a quiet
     /// service is probed at once), then waits on the handed-in time for each of the machine's
     /// deadlines, so a down service is asked once per backoff, never in a hot loop.
@@ -532,6 +596,7 @@ impl Host {
 enum Cmd {
     Queue(Id, Envelope),
     Get(Kind, String, mpsc::Sender<Option<Vec<u8>>>),
+    Verdicts(Vec<String>, mpsc::Sender<VerdictsRead>),
     Flush(Duration, mpsc::Sender<StateResult<()>>),
 }
 
@@ -570,6 +635,9 @@ fn work(mut host: Host, earlier: Vec<Id>, rx: mpsc::Receiver<Cmd>) {
             }
             Cmd::Get(kind, key, reply) => {
                 let _ = reply.send(host.get(kind, &key));
+            }
+            Cmd::Verdicts(keys, reply) => {
+                let _ = reply.send(host.verdicts(&keys));
             }
             Cmd::Flush(bound, reply) => {
                 let _ = reply.send(host.flush(bound));
@@ -810,6 +878,19 @@ impl StateStore for ServiceStore {
 
     fn prune(&self, kind: Kind, max_age: Duration, now: SystemTime) {
         self.files.prune(kind, max_age, now)
+    }
+
+    fn verdicts(&self, keys: &[String]) -> VerdictsRead {
+        if keys.is_empty() {
+            return VerdictsRead::Found(Default::default());
+        }
+        let Some(w) = self.worker() else { return VerdictsRead::Unanswered };
+        let (tx, rx) = mpsc::channel();
+        if w.tx.send(Cmd::Verdicts(keys.to_vec(), tx)).is_err() {
+            return VerdictsRead::Unanswered;
+        }
+        // A first dial (one reply) and the host's read (two) end inside this wait's patience (four).
+        rx.recv_timeout(self.patience()).unwrap_or(VerdictsRead::Unanswered)
     }
 
     fn location(&self, kind: Kind) -> String {

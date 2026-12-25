@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use super::proto::state_server::{State, StateServer};
 use super::proto::{
-    self, AppendReply, AppendRequest, FollowRequest, GetReply, GetRequest, ListReply, ListRequest, PutReply,
-    PutRequest, Record,
+    self, AppendReply, AppendRequest, FollowRequest, GetReply, GetRequest, KeyVerdicts, ListReply, ListRequest,
+    PutReply, PutRequest, Record, VerdictsReply, VerdictsRequest,
 };
 use super::*;
 
@@ -40,6 +40,12 @@ struct Data {
     retained_from_ms: u64,
     /// The largest record a write may carry (0: no cap): a larger one is refused `record-over-cap`.
     cap: usize,
+    /// Answer Verdicts `UNIMPLEMENTED`: a service that predates the call.
+    no_verdicts: bool,
+    /// Answer Verdicts past what was asked: every record under a key, and a key never asked (`k9`).
+    overanswer: bool,
+    /// The keys each Verdicts call asked, in order.
+    asked: Vec<Vec<String>>,
 }
 
 #[derive(Clone, Default)]
@@ -187,6 +193,43 @@ impl State for Fake {
                 .collect()
         });
         Ok(tonic::Response::new(Box::pin(futures::stream::iter(records))))
+    }
+
+    /// Served as prova-state will: from the verdicts log, each record under its own verdict key, newest
+    /// first, at most `max_per_key` of them (every one, and a key never asked, under `overanswer`).
+    async fn verdicts(
+        &self,
+        r: tonic::Request<VerdictsRequest>,
+    ) -> Result<tonic::Response<VerdictsReply>, tonic::Status> {
+        let r = r.into_inner();
+        if self.with(|d| d.no_verdicts) {
+            return Err(tonic::Status::unimplemented("Verdicts"));
+        }
+        self.call(format!("verdicts {}", r.keys.len())).await?;
+        let keys = self.with(|d| {
+            d.asked.push(r.keys.clone());
+            let log = d.logs.get(&(proto::Kind::Verdicts as i32)).cloned().unwrap_or_default();
+            let max = if d.overanswer { usize::MAX } else { r.max_per_key as usize };
+            let mut asked = r.keys.clone();
+            if d.overanswer {
+                asked.push("k9".into());
+            }
+            asked
+                .iter()
+                .map(|k| KeyVerdicts {
+                    key: k.clone(),
+                    records: log
+                        .iter()
+                        .rev()
+                        .filter(|(_, b)| crate::verdict::read_log(b).first().is_some_and(|v| v.key == *k))
+                        .map(|(_, b)| b.clone())
+                        .take(max)
+                        .collect(),
+                })
+                .filter(|kv| !kv.records.is_empty())
+                .collect()
+        });
+        self.reply(VerdictsReply { keys })
     }
 }
 
@@ -822,5 +865,100 @@ fn drop_waits_for_a_send_in_flight() {
     assert!(began.elapsed() < patience, "drop waited past patience: {:?}", began.elapsed());
     let landed = fake.with(|d| d.logs.get(&(proto::Kind::Flakes as i32)).map_or(0, Vec::len));
     assert_eq!(landed, 1, "the send was waited for: {:?}", fake.with(|d| d.calls.clone()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn a_verdict(key: &str, job: &str) -> crate::verdict::Verdict {
+    crate::verdict::Verdict {
+        schema: crate::verdict::SCHEMA,
+        leaf: "widget › keyed".into(),
+        key: key.into(),
+        repo: "prova".into(),
+        stage: crate::verdict::Stage::Sweep,
+        job: job.into(),
+        host: "h".into(),
+        tree: "t".into(),
+        earned: crate::verdict::Earned::Executed,
+        outcome: crate::verdict::Outcome::Passed,
+        started: "2026-12-25T10:00:00Z".into(),
+        duration_ms: 3,
+        live: false,
+        why_ran: None,
+        writer: Some("product:prova-state".into()),
+        signature: None,
+    }
+}
+
+/// Hold `v` in the fake's verdicts log as another writer appended it.
+fn hold(fake: &Fake, v: &crate::verdict::Verdict) {
+    let mut line = serde_json::to_vec(v).unwrap();
+    line.push(b'\n');
+    fake.with(|d| d.logs.entry(proto::Kind::Verdicts as i32).or_default().push((format!("verdict-{}", v.job), line)));
+}
+
+/// The verdicts the service holds under each key asked come back, newest first and at most
+/// [`VERDICTS_PER_KEY`] each; a key it holds nothing under is absent; the keys go in calls of at most
+/// [`VERDICT_KEYS_PER_CALL`].
+#[test]
+fn verdicts_are_asked_by_key_in_bounded_calls() {
+    let (fake, address) = serve();
+    let dir = temp("verdicts-asked");
+    let (store, _time) = manual_store(&dir, &address);
+    let held = usize::try_from(VERDICTS_PER_KEY).unwrap() + 2;
+    for n in 0..held {
+        hold(&fake, &a_verdict("k1", &format!("job-{n}")));
+    }
+    hold(&fake, &a_verdict("k2", "job-x"));
+    let mut keys: Vec<String> = (0..VERDICT_KEYS_PER_CALL + 3).map(|n| format!("unknown-{n}")).collect();
+    keys.extend(["k1".to_string(), "k2".to_string()]);
+    let VerdictsRead::Found(found) = store.verdicts(&keys) else { panic!("{:?}", store.verdicts(&keys)) };
+    let jobs = |k: &str| found.get(k).map(|vs| vs.iter().map(|v| v.job.clone()).collect::<Vec<_>>());
+    let newest: Vec<String> = (2..held).rev().map(|n| format!("job-{n}")).collect();
+    assert_eq!(jobs("k1"), Some(newest), "newest first, at most the bound");
+    assert_eq!(jobs("k2"), Some(vec!["job-x".to_string()]));
+    assert_eq!(found.len(), 2, "an unknown key answers nothing: {found:?}");
+    let asked = fake.with(|d| d.asked.clone());
+    assert!(asked.iter().all(|a| a.len() <= VERDICT_KEYS_PER_CALL), "{:?}", asked.iter().map(Vec::len).collect::<Vec<_>>());
+    assert_eq!(asked.concat(), keys, "every key asked once, in order");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A service that answers more than it was asked is cut to the bound, and a key it answers that was
+/// never asked is dropped: the reader holds no more than it asked for.
+#[test]
+fn a_reply_past_its_bound_is_cut() {
+    let (fake, address) = serve();
+    let dir = temp("verdicts-cut");
+    let (store, _time) = manual_store(&dir, &address);
+    for n in 0..usize::try_from(VERDICTS_PER_KEY).unwrap() + 2 {
+        hold(&fake, &a_verdict("k1", &format!("job-{n}")));
+    }
+    hold(&fake, &a_verdict("k9", "job-x"));
+    fake.with(|d| d.overanswer = true);
+    let VerdictsRead::Found(found) = store.verdicts(&["k1".to_string()]) else { panic!() };
+    assert_eq!(found["k1"].len(), usize::try_from(VERDICTS_PER_KEY).unwrap(), "cut to the bound");
+    assert!(!found.contains_key("k9"), "a key never asked is dropped: {found:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A service that predates the call answers UNIMPLEMENTED, read as "read your own files"; a service
+/// that doesn't answer within the bound is Unanswered, so every leaf runs; a file store has no
+/// service to ask.
+#[test]
+fn an_older_or_silent_service_is_said_apart() {
+    let (fake, address) = serve();
+    let dir = temp("verdicts-older");
+    let bounds = Bounds { reply: 200, probe: 100, probe_max: 400 };
+    let time = crate::state_time::ManualTime::at(1_764_000_000_000);
+    let store = ServiceStore::with_time(files_in(&dir), address, bounds, Arc::new(time));
+    fake.with(|d| d.no_verdicts = true);
+    assert!(matches!(store.verdicts(&["k1".to_string()]), VerdictsRead::Unimplemented));
+    fake.with(|d| {
+        d.no_verdicts = false;
+        d.hang = true;
+    });
+    assert!(matches!(store.verdicts(&["k1".to_string()]), VerdictsRead::Unanswered));
+    let files = files_in(&dir);
+    assert!(matches!(files.verdicts(&["k1".to_string()]), VerdictsRead::NoService));
     let _ = std::fs::remove_dir_all(&dir);
 }

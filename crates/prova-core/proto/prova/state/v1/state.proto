@@ -53,6 +53,13 @@ service State {
   rpc List(ListRequest) returns (ListReply);
   // A log kind's records from a position on, in append order, then each new one as it lands.
   rpc Follow(FollowRequest) returns (stream Record);
+  // The verdicts the log holds under each verdict key asked (a verdict record's `key` field, never the
+  // append key), newest first, at most max_per_key each; the service may cap both lower. A key it holds
+  // nothing under is left out of the reply. The service serves it from an index it derives from the log
+  // (built as each verdict is appended, rebuilt from the log at start, its entries dropped with the
+  // log's retention). A service that predates this call answers UNIMPLEMENTED, and the reader reads its
+  // own files instead. A reader judges every record it is handed before it carries one.
+  rpc Verdicts(VerdictsRequest) returns (VerdictsReply);
 }
 
 message AppendRequest {
@@ -118,4 +125,21 @@ message Record {
   uint64 position = 1;
   string key = 2;
   bytes bytes = 3;
+}
+
+message VerdictsRequest {
+  // The verdict keys asked: the reader sends at most a bounded number in one call.
+  repeated string keys = 1;
+  // The most records to answer under one key; absent (0) lets the service choose.
+  uint32 max_per_key = 2;
+}
+
+message VerdictsReply {
+  repeated KeyVerdicts keys = 1;
+}
+
+message KeyVerdicts {
+  string key = 1;
+  // Each record as it was appended (one JSON line of prova's verdict record), newest first.
+  repeated bytes records = 2;
 }
