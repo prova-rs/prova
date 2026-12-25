@@ -649,9 +649,15 @@ local BASIS = {
   --            pinned spec sources, the barrier's rounds and the Playwright reader (src grew 1848 net lines since the
   --            last bank). Every layer stays above its floor (unit 33186, 74.92%; blackbox 28148, 78.23%; merged
   --            36675, 82.80%), so only the basis moves.
-  unit     = 44293,
-  blackbox = 35981,
-  merged   = 44293,
+  --            Re-banked 2026-12-25 for 0.30.48: unit and merged read 50980 (+15.1%) and blackbox 41576 (+15.5%). The
+  --            scheduled run was red on the basis alone from 12-20 at the latest, growing with the source (+9.5% then,
+  --            +15.1% on 12-25), after an empty report from 12-15 that was its own fault. The crates grew 13.4k net
+  --            lines since the last bank (watch, the verdict store and its wire, attest, package digests, lint floors,
+  --            redaction), so the population moved with the source, every layer alike. Every layer stays above its
+  --            floor (unit 37714, 73.98%; blackbox 33072, 79.55%; merged 46162, 90.55%), so only the basis moves.
+  unit     = 50980,
+  blackbox = 41576,
+  merged   = 50980,
 }
 
 --- How far the basis may drift before the percentages stop being comparable. Small on purpose:
