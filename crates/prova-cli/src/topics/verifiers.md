@@ -64,7 +64,10 @@ unleased — outliving the invocation is that verb's purpose (`prova down` reaps
 the fix as it would be run and whose it is, and doctor changes nothing (exit 1 on a warn). Its
 `stray-bundles` line counts app bundles gone from a temp root that macOS's LaunchServices still
 holds (a proof placing a signed `.app` under a fresh root leaves one each, Spotlight churn). `prova
-strays` lists them; `prova strays clear` unregisters them, no sudo. A gone path serves nothing.
+strays` lists them; `prova strays clear` unregisters them, no sudo. A gone path serves nothing. Its
+`spotlight-roots` line counts what Spotlight's index holds under each root a run writes (the temp
+roots, `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR`, this directory's `target/` and `.prova/var`):
+an indexed build tree is re-indexed at every write. Its fix is a Search Privacy entry, the person's.
 
 See also: `prova learn quality` (lanes, ratchets, standards) · `prova learn reports` (the artifact a conduct keeps) · `prova learn locks` · `prova learn running` (selection
 pushdown) · `prova learn record` (proving it actually ran)
