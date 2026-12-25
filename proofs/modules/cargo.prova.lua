@@ -345,15 +345,10 @@ prova.test("a workspace cargo cannot read says cargo's error, never that a modul
   t:expect(r.stdout, "never the misleading member error"):never():contains("is no workspace member's directory")
 end)
 
---- A host whose cargo has never fetched what the lock names (a crate version, a git checkout) can't read the graph
---- offline. That is no fault of the change, nor of the host: cargo fetches once, bounded, and the graph reads offline
---- again. The dependency here is a git one on a local repository, so the fetch reaches no network, and the run's
---- CARGO_HOME is empty, as a host's is before its first sweep of a new lock.
-prova.test("a lock naming what this host's cargo never fetched is fetched once, and the graph reads", {
-  requires = { "cargo", "cargo-nextest", "git" },
-  covers = "docs/plans/module-proofs.md#honesty-rules-beside-phase-2s",
-  timeout = "600s",
-}, function(t)
+--- A workspace whose lock names a git dependency on a local repository its run's cargo has never fetched: the lock is
+--- made under one CARGO_HOME, and the run reads under an empty one, as a host's is before its first sweep of a new lock.
+--- Answers the workspace, the upstream repository, and the empty CARGO_HOME.
+local function unfetched(t)
   local ws = t:use(workspace)
   local up = ws .. "/../upstream"
   fs.mkdir(up .. "/src")
@@ -364,7 +359,6 @@ prova.test("a lock naming what this host's cargo never fetched is fetched once, 
     shell.run(argv, { cwd = up, check = true })
   end
   fs.write(ws .. "/c/Cargo.toml", fs.read(ws .. "/c/Cargo.toml") .. 'up = { git = "file://' .. up .. '" }\n')
-  -- The lock is made under one CARGO_HOME; the run reads under an empty one, which has no checkout of `up`.
   local made, empty = ws .. "/../cargo-made", ws .. "/../cargo-empty"
   fs.mkdir(made)
   fs.mkdir(empty)
@@ -373,9 +367,36 @@ prova.test("a lock naming what this host's cargo never fetched is fetched once, 
   local offline = shell.run({ "cargo", "metadata", "--format-version", "1", "--locked", "--offline" },
     { cwd = ws, env = { CARGO_HOME = empty } })
   t:expect(offline.code, "the empty home can't read it offline, as the sweep's host couldn't"):never():equals(0)
+  return ws, up, empty
+end
+
+--- A host whose cargo has never fetched what the lock names (a crate version, a git checkout) can't read the graph
+--- offline. That is no fault of the change, nor of the host: cargo fetches once, bounded, and the graph reads offline
+--- again. The dependency is a git one on a local repository, so the fetch reaches no network.
+prova.test("a lock naming what this host's cargo never fetched is fetched once, and the graph reads", {
+  requires = { "cargo", "cargo-nextest", "git" },
+  covers = "docs/plans/module-proofs.md#honesty-rules-beside-phase-2s",
+  timeout = "600s",
+}, function(t)
+  local ws, _, empty = unfetched(t)
   local r = run(ws, "--format json", { CARGO_HOME = empty })
   t:expect(r.code, "fetched once, the graph reads and the run is green:\n" .. r.stdout):equals(0)
   t:expect(r.stdout, "never the graph's failure"):never():contains("cargo metadata failed")
+end)
+
+--- When that fetch fails too (a host with no network, a source gone), the run says the fetch's own words beside the
+--- offline read's, so a red names what the host couldn't reach, never only the registry the offline read blamed.
+prova.test("a fetch that fails too is said in its own words beside the offline read's", {
+  requires = { "cargo", "cargo-nextest", "git" },
+  covers = "docs/plans/module-proofs.md#honesty-rules-beside-phase-2s",
+  timeout = "600s",
+}, function(t)
+  local ws, up, empty = unfetched(t)
+  shell.run({ "rm", "-rf", up }, { check = true })
+  local r = run(ws, "--format json", { CARGO_HOME = empty })
+  t:expect(r.code, "the graph can't be read:\n" .. r.stdout):never():equals(0)
+  t:expect(r.stdout, "the offline read's failure first"):contains("cargo metadata failed")
+  t:expect(r.stdout, "and the fetch's own"):contains("cargo fetch --locked failed")
 end)
 
 --- A conduct that writes no junit because the host interrupted a call (ld's "errno=4 (Interrupted system call)" on a

@@ -1045,24 +1045,37 @@ local GLOBAL_INPUTS = { "Cargo.lock", "Cargo.toml", "rust-toolchain", "rust-tool
 local METADATA = { "cargo", "metadata", "--format-version", "1", "--locked", "--offline" }
 
 -- One fetch of what the lock names, when the offline read finds this host's cargo never had it (a crate version a
--- newer lock names, a git checkout): bounded inside the graph's own wait, and never a lock update (--locked).
+-- newer lock names, a git checkout): bounded by its own 300 s, and never a lock update (--locked).
 cargo.GRAPH_FETCH_TIMEOUT = "300s"
 
 local function graph()
   local meta = run(METADATA)
+  -- cargo's own `error:` line, else its first.
+  local function headline(said)
+    return said:match("[^\n]*error:[^\n]*") or said:match("[^\n]+") or "no output"
+  end
+  local fetch_said
   if meta.code ~= 0 then
     -- Offline, cargo reads only its own cache: a host that never fetched what the lock names can't read the graph,
     -- which is neither the change's fault nor the host's. Fetch once, then read offline again.
-    -- A fetch past its bound raises; caught, it is a fetch that didn't answer, and the read's own error is said.
+    -- A fetch past its bound raises; caught, it is a fetch that didn't answer, said as that.
     local ok, fetched = pcall(shell.run, { "cargo", "fetch", "--locked" },
       { cwd = prova.root, merge_stderr = false, timeout = cargo.GRAPH_FETCH_TIMEOUT })
-    if ok and fetched.code == 0 then meta = run(METADATA) end
+    if ok and fetched.code == 0 then
+      meta = run(METADATA)
+    elseif ok then
+      fetch_said = "cargo fetch --locked failed: " .. headline(fetched.stderr or fetched.stdout or "")
+    else
+      fetch_said = "cargo fetch --locked failed: no answer within " .. cargo.GRAPH_FETCH_TIMEOUT
+        .. " (" .. headline(tostring(fetched)) .. ")"
+    end
   end
   if meta.code ~= 0 then
-    -- cargo's own `error:` line first, so whoever keys on a failure's first line reads cargo's words.
+    -- The offline read's own line first, so whoever keys on a failure's first line reads cargo's words, then the
+    -- fetch's, so a host that can't reach a source says so rather than only what the offline read blamed.
     local said = meta.stderr or meta.stdout or ""
-    local headline = said:match("[^\n]*error:[^\n]*") or said:match("[^\n]+") or "no output"
-    return nil, "cargo metadata failed: " .. headline .. "\n" .. tail(said, 8)
+    local fetch = fetch_said and (fetch_said .. "\n") or ""
+    return nil, "cargo metadata failed: " .. headline(said) .. "\n" .. fetch .. tail(said, 8)
   end
   local m = json.decode(meta.stdout)
   local pkgs, local_ids = {}, {}
