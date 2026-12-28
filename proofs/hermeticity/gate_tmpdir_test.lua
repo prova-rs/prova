@@ -112,3 +112,21 @@ prova.test("a host file this build can't read refuses the run by name, and a key
   t:expect(later.code, later.stderr):equals(0)
   t:expect(later.stderr, "the unknown key is said"):contains("`later` is no key this prova reads")
 end)
+
+prova.test("a host file's root that isn't there takes the default, said once, and one that can't be written is refused", {
+  proves = "where the host file's scratch_root is absent (its volume unmounted) the run goes on in the default TMPDIR with one WARN, its children told so and saying nothing; a root that is there and isn't a directory still ends the run as host infra (exit 2)",
+}, function(t)
+  local gone = t:tempdir("host-root-gone") .. "/unmounted/scratch"
+  local r = eval_by_file(t, 'scratch_root = "' .. gone .. '"\n', 'return shell.run("printf %s/%s \\"$TMPDIR\\" \\"${PROVA_GATE_TMPDIR_SETTLED-unset}\\"").stdout')
+  t:expect(r.code, r.stdout .. r.stderr):equals(0)
+  t:expect(r.stderr, "the fallback is said"):contains("is absent: using the default")
+  t:expect(r.stdout:find(gone, 1, true), "TMPDIR is not the absent root:\n" .. r.stdout):is_nil()
+  t:expect(r.stdout, "its children are told the run settled on the default"):contains("/default")
+  local _, warned = r.stderr:gsub("is absent: using the default", "")
+  t:expect(warned, "said once:\n" .. r.stderr):equals(1)
+  local file_root = t:tempdir("host-root-file") .. "/not-a-dir"
+  fs.write(file_root, "x")
+  local refused = eval_by_file(t, 'scratch_root = "' .. file_root .. '"\n', 'return "ran"')
+  t:expect(refused.code, refused.stdout .. refused.stderr):equals(2)
+  t:expect(refused.stderr, "names why"):contains("is not a directory")
+end)

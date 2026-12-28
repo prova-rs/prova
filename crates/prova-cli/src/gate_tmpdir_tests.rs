@@ -135,3 +135,18 @@ fn a_host_file_names_its_root_and_refuses_what_it_cant_read() {
         assert!(refused.contains(says) && refused.contains("host.toml"), "{text}: {refused}");
     }
 }
+
+/// A root that isn't there is told apart from one that is there and can't hold a dir: only the first is absent, which a
+/// host file's root answers with the default.
+#[test]
+fn only_a_root_that_isnt_there_reads_as_absent() {
+    let root = Root::new("absent");
+    let gone = root.path().join("unmounted");
+    let absent = probed(&gone, "scratch_root in host.toml: ", Duration::from_secs(5)).expect_err("no root");
+    assert!(absent.absent, "{}", absent.why);
+    let file = root.path().join("a-file");
+    std::fs::write(&file, b"x").expect("a file");
+    let there = probed(&file, "scratch_root in host.toml: ", Duration::from_secs(5)).expect_err("not a dir");
+    assert!(!there.absent, "{}", there.why);
+    assert!(there.why.contains("is not a directory"), "{}", there.why);
+}

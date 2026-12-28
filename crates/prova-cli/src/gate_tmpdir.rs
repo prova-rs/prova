@@ -23,6 +23,8 @@
 //! (`~/.config/prova/host.toml`) names the root for a run whose env names none, with the same probe, refusal and reap.
 //! The env still wins. A run that settled hands its children [`SETTLED`], so a child never reads the file and probes
 //! the root again.
+//! The file's root is a preference, where an env's is an order: one that isn't there (its volume unplugged) takes the
+//! default, said once, and one that is there and can't be written is refused.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -36,6 +38,19 @@ pub(crate) const ENV: &str = "PROVA_GATE_TMPDIR";
 
 /// Handed to every child of a run that settled its TMPDIR: the dir it settled. A child with it reads no host file.
 pub(crate) const SETTLED: &str = "PROVA_GATE_TMPDIR_SETTLED";
+
+/// What names a root the env gives, before its path in every refusal.
+const ENV_BY: &str = "PROVA_GATE_TMPDIR=";
+
+/// What [`SETTLED`] says when the host file's root was absent and the run took the default.
+const DEFAULT: &str = "default";
+
+/// Why a root can't hold the run's dir, ready to print, and whether the root is simply not there.
+#[derive(Debug)]
+struct Unusable {
+    absent: bool,
+    why: String,
+}
 
 /// The host file's schema this build reads (rule 8): a file that says none is schema 1.
 const HOST_SCHEMA: i64 = 1;
@@ -87,14 +102,25 @@ impl Drop for GateDir {
 /// every child, or `Err(why)`, ready to print, when the root isn't usable.
 pub(crate) fn settle() -> Result<Option<GateDir>, String> {
     let named = match std::env::var_os(ENV).filter(|v| !v.is_empty()) {
-        Some(root) => Some((PathBuf::from(root), format!("{ENV}="))),
+        Some(root) => Some((PathBuf::from(root), ENV_BY.to_string())),
         None if std::env::var_os(SETTLED).is_some_and(|v| !v.is_empty()) => None,
         None => host_root()?,
     };
     let Some((root, by)) = named else {
         return Ok(None);
     };
-    let (dir, claimed) = probed(&root, &by, PROBE)?;
+    let (dir, claimed) = match probed(&root, &by, PROBE) {
+        Ok(probed) => probed,
+        // The host file's root is a standing preference, and its volume may be unplugged (a laptop's AIML): the run
+        // takes the default, says so once, and hands its children the same answer so none says it again. A root the
+        // env names, or one that is there and can't be written, is still refused.
+        Err(Unusable { absent: true, .. }) if by != ENV_BY => {
+            prova_core::errln!("prova: WARN: {by}{} is absent: using the default", root.display());
+            std::env::set_var(SETTLED, DEFAULT);
+            return Ok(None);
+        }
+        Err(Unusable { why, .. }) => return Err(why),
+    };
     // Before any thread of the run's own: the probe's thread has answered, and nothing else has started. The reap's
     // thread starts after, below.
     std::env::set_var("TMPDIR", format!("{}/", dir.display()));
@@ -151,13 +177,12 @@ fn host_root_of(text: &str, file: &Path) -> Result<(Option<PathBuf>, Vec<String>
 }
 
 /// The run's dir in `root`, named by `by`, probed within `within`, and the dead runs' dirs it claimed for its reap.
-fn probed(root: &Path, by: &str, within: Duration) -> Result<(PathBuf, Vec<PathBuf>), String> {
+fn probed(root: &Path, by: &str, within: Duration) -> Result<(PathBuf, Vec<PathBuf>), Unusable> {
     let fix = "mount the volume (and answer any access prompt on the host), or unset it in the host's gate env or file";
     if !root.is_absolute() {
-        return Err(format!(
-            "{by}{} is not an absolute path: name the gate scratch root by its full path",
-            root.display()
-        ));
+        let why =
+            format!("{by}{} is not an absolute path: name the gate scratch root by its full path", root.display());
+        return Err(Unusable { absent: false, why });
     }
     let me = std::process::id();
     let dir = root.join(format!("{PREFIX}{me:x}"));
@@ -168,15 +193,29 @@ fn probed(root: &Path, by: &str, within: Duration) -> Result<(PathBuf, Vec<PathB
     });
     match rx.recv_timeout(within) {
         Ok(Ok(claimed)) => Ok((dir, claimed)),
-        Ok(Err(e)) => Err(format!("{by}{} isn't usable: {e}; {fix}", root.display())),
-        Err(_) => Err(format!("{by}{} didn't answer a write within {}s; {fix}", root.display(), within.as_secs())),
+        Ok(Err(e)) => Err(Unusable {
+            absent: e.kind() == std::io::ErrorKind::NotFound,
+            why: format!("{by}{} isn't usable: {e}; {fix}", root.display()),
+        }),
+        Err(_) => Err(Unusable {
+            absent: false,
+            why: format!("{by}{} didn't answer a write within {}s; {fix}", root.display(), within.as_secs()),
+        }),
     }
 }
 
 /// Claim the dead runs' dirs, then make the run's own and write to it: what was claimed, for the reap.
 fn probe(root: &Path, dir: &Path, me: u32) -> std::io::Result<Vec<PathBuf>> {
-    if !root.is_dir() {
-        return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no such directory (is its volume mounted?)"));
+    // Only a root that isn't there reads as NotFound, which a host file's root answers with the default: one that is
+    // there and isn't a directory is refused.
+    match std::fs::metadata(root) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(std::io::Error::new(e.kind(), "no such directory (is its volume mounted?)"));
+        }
+        Ok(meta) if !meta.is_dir() => {
+            return Err(std::io::Error::other("it is there, and is not a directory"));
+        }
+        _ => {}
     }
     let claimed = claim_dead(root, me, gone);
     // 0700 whatever the umask: under 0277 a plain create is 0500 and the probe's own write is refused.

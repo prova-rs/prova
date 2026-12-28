@@ -119,7 +119,10 @@ cost on a no_log volume (MB14M3, 2026-12-28). So `scratch_root` in `$XDG_CONFIG_
 (`~/.config/prova/host.toml`) names the root for a run whose env names none, with the same four rules below. The env
 still wins. A run that settled hands its children `PROVA_GATE_TMPDIR_SETTLED`, the dir it settled, and a child with it
 reads no file, so the root is still probed once. The file is schema 1 when it says none (rule 8): a key this build
-doesn't know is a WARN on stderr, and a higher `schema` is refused by name, as host infra.
+doesn't know is a WARN on stderr, and a higher `schema` is refused by name, as host infra. The file's root is a standing
+preference, unlike one an env names: where it isn't there (a laptop's external volume unplugged), the run says so once
+and takes the default, and its children are told (`PROVA_GATE_TMPDIR_SETTLED=default`). A root that is there and can't
+be written is still refused.
 
 ```toml
 scratch_root = "/Volumes/AIML/prova/scratch"   # must already exist, on a volume this host alone writes
