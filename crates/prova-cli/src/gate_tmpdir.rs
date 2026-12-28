@@ -154,7 +154,10 @@ fn host_root_of(text: &str, file: &Path) -> Result<(Option<PathBuf>, Vec<String>
 fn probed(root: &Path, by: &str, within: Duration) -> Result<(PathBuf, Vec<PathBuf>), String> {
     let fix = "mount the volume (and answer any access prompt on the host), or unset it in the host's gate env or file";
     if !root.is_absolute() {
-        return Err(format!("{by}{} is not an absolute path: name the gate scratch root by its full path", root.display()));
+        return Err(format!(
+            "{by}{} is not an absolute path: name the gate scratch root by its full path",
+            root.display()
+        ));
     }
     let me = std::process::id();
     let dir = root.join(format!("{PREFIX}{me:x}"));
