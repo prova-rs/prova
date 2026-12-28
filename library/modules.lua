@@ -47,6 +47,28 @@ net = {}
 ---@return integer
 function net.free_port() end
 
+---@class prova.Cidr
+---@field network string   # the network address, host bits masked off
+---@field bits integer     # the prefix length
+---@field version integer  # 4 or 6
+---@field prefix string    # `network/bits`, as `tostring` gives it
+local Cidr = {}
+--- Whether an address, or a block lying wholly within this one, is inside it. Never across
+--- families. Takes an address, a CIDR, or another `net.cidr`.
+---@param other string|prova.Cidr
+---@return boolean
+function Cidr:contains(other) end
+--- Whether the two blocks share any address. Never across families.
+---@param other string|prova.Cidr
+---@return boolean
+function Cidr:overlaps(other) end
+
+--- A CIDR block from an address (a /32 or /128) or `network/bits`, IPv4 or IPv6, host bits masked
+--- off: `net.cidr("100.94.224.0/19"):contains("100.94.224.191")`. Raises on anything else.
+---@param s string
+---@return prova.Cidr
+function net.cidr(s) end
+
 ------------------------------------------------------------------------------------------
 -- fs
 ------------------------------------------------------------------------------------------

@@ -8,6 +8,8 @@
 
 # Exact: the first release that had it.
 [since]
+"Cidr:contains" = "next"
+"Cidr:overlaps" = "next"
 "Double.new" = "0.3.0"
 "Watch:states" = "0.30.34"
 "Watch:stop" = "0.30.34"
@@ -73,6 +75,7 @@
 "measure.floor" = "0.30.32"
 "measure.ratchet" = "0.30.13"
 "measure.record" = "0.30.13"
+"net.cidr" = "next"
 "net.free_port" = "0.1.0"
 "prova.CargoBuildOpts.args" = "0.30.16"
 "prova.CargoBuildOpts.timeout" = "0.30.16"
@@ -87,6 +90,11 @@
 "prova.CargoOverrun.room" = "0.30.20"
 "prova.CargoOverrun.whose" = "0.30.20"
 "prova.CargoOverrun.why" = "0.30.20"
+"prova.Cidr" = "next"
+"prova.Cidr.bits" = "next"
+"prova.Cidr.network" = "next"
+"prova.Cidr.prefix" = "next"
+"prova.Cidr.version" = "next"
 "prova.JunitMarker" = "0.30.33"
 "prova.JunitMarker.anchor" = "0.30.33"
 "prova.JunitMarker.at" = "0.30.33"

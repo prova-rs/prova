@@ -136,6 +136,17 @@ handlers + a request journal; see [`mocks-proxies-drivers.md`](mocks-proxies-dri
 plus `archetect.render{...}`/`verify{...}`, a bundled package (always present in the standalone
 binary).
 
+<!-- claim: net-cidr -->
+`net.cidr(s)` parses an address (a /32 or /128) or `network/bits`, IPv4 or IPv6, masking host bits
+off (`10.1.2.3/8` is `10.0.0.0/8`), and raises on anything else.
+- **Fields:** `network`, `bits`, `version` (4 or 6), and `prefix`, the canonical `network/bits`
+  that `tostring` also gives.
+- **`:contains(x)`:** true for an address, or a block lying wholly within it.
+- **`:overlaps(x)`:** true when two blocks share any address.
+
+Both take an address, a CIDR, or another `net.cidr`, and are false across families. Two blocks with
+the same network and prefix are equal.
+
 **There is no `db` module.** Server databases are packages — `require("postgres")`,
 `require("mysql")` — following the resource grammar: `X.client(...)` attaches to something
 running; `X.container(ctx, opts?)` provisions ephemerally and returns

@@ -51,6 +51,7 @@ mod format_names {
 }
 
 mod cassette;
+mod cidr;
 mod date;
 mod ingest;
 /// `io.open`, taken again when the open was interrupted (EINTR).
@@ -1047,6 +1048,10 @@ fn make_net(lua: &Lua) -> mlua::Result<Table> {
             Ok(port)
         })?,
     )?;
+
+    // net.cidr(s) → a CIDR block: an address (a /32 or /128) or `network/bits`, IPv4 or IPv6, host
+    // bits masked off. The proof side of addresses, routes and allocation blocks.
+    net.set("cidr", lua.create_function(|_, s: String| cidr::Cidr::parse(&s).map_err(mlua::Error::RuntimeError))?)?;
 
     Ok(net)
 }
