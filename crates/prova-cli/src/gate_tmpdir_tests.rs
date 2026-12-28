@@ -29,7 +29,7 @@ impl Drop for Root {
 fn a_reap_that_never_ends_holds_neither_the_probe_nor_the_run() {
     let root = Root::new("stalled");
     std::fs::create_dir(root.path().join("prova-7ffffffe")).expect("a dead run's dir");
-    let (dir, claimed) = probed(root.path(), Duration::from_secs(5)).expect("the probe answers");
+    let (dir, claimed) = probed(root.path(), "PROVA_GATE_TMPDIR=", Duration::from_secs(5)).expect("the probe answers");
     assert!(!root.path().join("prova-7ffffffe").exists(), "the dead run's dir is claimed by its rename");
     assert_eq!(claimed.len(), 1, "{claimed:?}");
 
@@ -59,7 +59,7 @@ fn what_was_claimed_is_removed_and_the_runs_own_dir_is_fresh() {
     std::fs::create_dir(&own).expect("a dead run's dir with this pid");
     std::fs::write(own.join("left"), "by the dead run").expect("its leavings");
     std::fs::create_dir(root.path().join("prova-7ffffffe")).expect("a dead run's dir");
-    let (dir, claimed) = probed(root.path(), Duration::from_secs(5)).expect("the probe answers");
+    let (dir, claimed) = probed(root.path(), "PROVA_GATE_TMPDIR=", Duration::from_secs(5)).expect("the probe answers");
     assert_eq!(dir, own);
     assert!(!own.join("left").exists(), "the run's dir is its own, not the dead run's");
     assert_eq!(claimed.len(), 2, "{claimed:?}");
@@ -111,4 +111,27 @@ fn each_dead_runs_dir_is_claimed_once() {
     let unique: std::collections::BTreeSet<&PathBuf> = claimed.iter().collect();
     assert_eq!(unique.len(), claimed.len(), "no claim is said twice");
     assert_eq!(claimed.len(), usize::try_from(DEAD).expect("fits"), "each dead run's dir, once");
+}
+
+/// A host file names the root, a missing key names none, and a key this build doesn't know is a WARN, never a refusal.
+/// A newer schema, a schema that isn't a number, and a root that isn't a path are refused by name.
+#[test]
+fn a_host_file_names_its_root_and_refuses_what_it_cant_read() {
+    let file = Path::new("/h/.config/prova/host.toml");
+    let (root, warns) = host_root_of("scratch_root = \"/Volumes/AIML/prova/scratch\"\n", file).expect("it reads");
+    assert_eq!((root, warns.len()), (Some(PathBuf::from("/Volumes/AIML/prova/scratch")), 0));
+    assert_eq!(host_root_of("", file).expect("empty reads"), (None, Vec::new()));
+    let (root, warns) = host_root_of("schema = 1\nscratch_root = \"/r\"\nlater = true\n", file).expect("it reads");
+    assert_eq!(root, Some(PathBuf::from("/r")));
+    assert!(warns.len() == 1 && warns[0].contains("`later`"), "{warns:?}");
+    for (text, says) in [
+        ("schema = 2\nscratch_root = \"/r\"\n", "is schema 2"),
+        ("schema = \"one\"\n", "schema is"),
+        ("scratch_root = 3\n", "scratch_root is 3"),
+        ("scratch_root = \"\"\n", "scratch_root is"),
+        ("scratch_root = \"/r\n", "isn't TOML"),
+    ] {
+        let refused = host_root_of(text, file).expect_err(text);
+        assert!(refused.contains(says) && refused.contains("host.toml"), "{text}: {refused}");
+    }
 }

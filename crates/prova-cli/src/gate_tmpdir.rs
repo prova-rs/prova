@@ -16,6 +16,13 @@
 //! so a big one can't fail every gate on its host (the Studio, 2026-12-23: a dead run's 29,142 files took the probe's
 //! 10 s on 13 gates at once, at load 40 on 28 cores). A dir another run has claimed is its own until that run is gone,
 //! so two runs never remove the same one.
+//!
+//! **A host's own file names it for every run.** An env reaches only the runs its setter starts: a gate's did, while a
+//! session's hand run and `prova mcp` settled in `/var/folders`, where the same churn cost fseventsd 6.5 times the CPU
+//! of a no_log volume (MB14M3, 2026-12-28). So `scratch_root` in the host's `$XDG_CONFIG_HOME/prova/host.toml`
+//! (`~/.config/prova/host.toml`) names the root for a run whose env names none, with the same probe, refusal and reap.
+//! The env still wins. A run that settled hands its children [`SETTLED`], so a child never reads the file and probes
+//! the root again.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -26,6 +33,12 @@ use std::time::Duration;
 mod tests;
 
 pub(crate) const ENV: &str = "PROVA_GATE_TMPDIR";
+
+/// Handed to every child of a run that settled its TMPDIR: the dir it settled. A child with it reads no host file.
+pub(crate) const SETTLED: &str = "PROVA_GATE_TMPDIR_SETTLED";
+
+/// The host file's schema this build reads (rule 8): a file that says none is schema 1.
+const HOST_SCHEMA: i64 = 1;
 
 /// The probe's own bound: a healthy volume answers a small write and fsync in milliseconds, and a stalled one
 /// (a TCC prompt) never does, so the gate is told within this rather than at its conduct bound.
@@ -73,13 +86,19 @@ impl Drop for GateDir {
 /// Settle the run's TMPDIR from `PROVA_GATE_TMPDIR`: `Ok(None)` when unset, `Ok(Some(dir))` with `TMPDIR` set for
 /// every child, or `Err(why)`, ready to print, when the root isn't usable.
 pub(crate) fn settle() -> Result<Option<GateDir>, String> {
-    let Some(root) = std::env::var_os(ENV).filter(|v| !v.is_empty()).map(PathBuf::from) else {
+    let named = match std::env::var_os(ENV).filter(|v| !v.is_empty()) {
+        Some(root) => Some((PathBuf::from(root), format!("{ENV}="))),
+        None if std::env::var_os(SETTLED).is_some_and(|v| !v.is_empty()) => None,
+        None => host_root()?,
+    };
+    let Some((root, by)) = named else {
         return Ok(None);
     };
-    let (dir, claimed) = probed(&root, PROBE)?;
+    let (dir, claimed) = probed(&root, &by, PROBE)?;
     // Before any thread of the run's own: the probe's thread has answered, and nothing else has started. The reap's
     // thread starts after, below.
     std::env::set_var("TMPDIR", format!("{}/", dir.display()));
+    std::env::set_var(SETTLED, &dir);
     // The root is probed once, by the run the host started. A child (a nested prova above all) takes the TMPDIR it is
     // handed, inside the root, and never probes the root again: on a loaded host one stall of the volume otherwise made
     // every nested run in a proof end as tmpdir infra, and its row red on the host rather than its subject (Studio,
@@ -88,14 +107,54 @@ pub(crate) fn settle() -> Result<Option<GateDir>, String> {
     Ok(Some(GateDir::reaping(dir, claimed, Box::new(|path| drop(std::fs::remove_dir_all(path))))))
 }
 
-/// The run's dir in `root`, probed within `within`, and the dead runs' dirs it claimed for its reap.
-fn probed(root: &Path, within: Duration) -> Result<(PathBuf, Vec<PathBuf>), String> {
-    let fix = "mount the volume (and answer any access prompt on the host), or unset it in the host's gate env";
-    if !root.is_absolute() {
+/// The root this host's own file names for every run ([`HOST_SCHEMA`]), and what names it, or None where there is no
+/// file or it names none. A file that can't be read, isn't TOML, or says a newer schema is refused by name.
+fn host_root() -> Result<Option<(PathBuf, String)>, String> {
+    let Ok(layout) = prova_core::layout::XdgSystemLayout::new() else { return Ok(None) };
+    use prova_core::layout::SystemLayout as _;
+    let file = layout.config_dir().join("host.toml");
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{} can't be read: {e}", file.display())),
+    };
+    let (root, warns) = host_root_of(&text, &file)?;
+    for warn in warns {
+        prova_core::errln!("prova: WARN: {warn}");
+    }
+    Ok(root.map(|root| (root, format!("scratch_root in {}: ", file.display()))))
+}
+
+/// What `text`, the host file at `file`, names as the scratch root, and a WARN for each key this build doesn't know.
+fn host_root_of(text: &str, file: &Path) -> Result<(Option<PathBuf>, Vec<String>), String> {
+    let at = file.display();
+    let table: toml::Table = text.parse().map_err(|e| format!("{at} isn't TOML: {e}"))?;
+    let schema = match table.get("schema") {
+        None => 1,
+        Some(toml::Value::Integer(n)) => *n,
+        Some(other) => return Err(format!("{at}: schema is {other}, where a whole number is read")),
+    };
+    if schema > HOST_SCHEMA {
         return Err(format!(
-            "{ENV}={} is not an absolute path: name the gate scratch root by its full path",
-            root.display()
+            "{at} is schema {schema}, and this prova reads schema {HOST_SCHEMA}: install a newer prova, \
+             or write it as schema {HOST_SCHEMA}"
         ));
+    }
+    let warns = (table.keys().filter(|key| !matches!(key.as_str(), "schema" | "scratch_root")))
+        .map(|key| format!("{at}: `{key}` is no key this prova reads, so it is skipped"))
+        .collect();
+    match table.get("scratch_root") {
+        None => Ok((None, warns)),
+        Some(toml::Value::String(root)) if !root.is_empty() => Ok((Some(PathBuf::from(root)), warns)),
+        Some(other) => Err(format!("{at}: scratch_root is {other}, where a directory's full path is read")),
+    }
+}
+
+/// The run's dir in `root`, named by `by`, probed within `within`, and the dead runs' dirs it claimed for its reap.
+fn probed(root: &Path, by: &str, within: Duration) -> Result<(PathBuf, Vec<PathBuf>), String> {
+    let fix = "mount the volume (and answer any access prompt on the host), or unset it in the host's gate env or file";
+    if !root.is_absolute() {
+        return Err(format!("{by}{} is not an absolute path: name the gate scratch root by its full path", root.display()));
     }
     let me = std::process::id();
     let dir = root.join(format!("{PREFIX}{me:x}"));
@@ -106,8 +165,8 @@ fn probed(root: &Path, within: Duration) -> Result<(PathBuf, Vec<PathBuf>), Stri
     });
     match rx.recv_timeout(within) {
         Ok(Ok(claimed)) => Ok((dir, claimed)),
-        Ok(Err(e)) => Err(format!("{ENV}={} isn't usable: {e}; {fix}", root.display())),
-        Err(_) => Err(format!("{ENV}={} didn't answer a write within {}s; {fix}", root.display(), within.as_secs())),
+        Ok(Err(e)) => Err(format!("{by}{} isn't usable: {e}; {fix}", root.display())),
+        Err(_) => Err(format!("{by}{} didn't answer a write within {}s; {fix}", root.display(), within.as_secs())),
     }
 }
 

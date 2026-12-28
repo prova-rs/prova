@@ -110,9 +110,22 @@ A gate host can keep its gates' scratch off a drive it must protect. The Studio'
 a root in `PROVA_GATE_TMPDIR` (Herald's `[env]`). Each run then gets its own short dir inside the root, named
 `prova-<pid hex>` so a socket path stays under macOS's 104 bytes, as `TMPDIR` for every child. The root must be on a
 volume this host alone writes, and be prova's alone: a dead run's dir is reaped by its pid being gone on this host, so
-another host's live run there would read as dead. Only `prova-` names are reaped. It is env-only for the same reasons
-as `PROVA_VAR_DIR`: it is a host's fact, never a project's. Four rules, proven in
-`proofs/hermeticity/gate_tmpdir_test.lua`:
+another host's live run there would read as dead. Only `prova-` names are reaped. It is a host's fact, never a
+project's, as `PROVA_VAR_DIR` is, so no manifest names it.
+
+**A host's own file names it for every run.** An env reaches only the runs its setter starts: a gate's did, while a
+session's hand run and `prova mcp` settled in `/var/folders`, where the same churn cost fseventsd 6.5 times the CPU it
+cost on a no_log volume (MB14M3, 2026-12-28). So `scratch_root` in `$XDG_CONFIG_HOME/prova/host.toml`
+(`~/.config/prova/host.toml`) names the root for a run whose env names none, with the same four rules below. The env
+still wins. A run that settled hands its children `PROVA_GATE_TMPDIR_SETTLED`, the dir it settled, and a child with it
+reads no file, so the root is still probed once. The file is schema 1 when it says none (rule 8): a key this build
+doesn't know is a WARN on stderr, and a higher `schema` is refused by name, as host infra.
+
+```toml
+scratch_root = "/Volumes/AIML/prova/scratch"   # must already exist, on a volume this host alone writes
+```
+
+Four rules, proven in `proofs/hermeticity/gate_tmpdir_test.lua`:
 
 1. **The root must already be there.** An unmounted volume's mount point is never created on the drive under it.
 2. **Probed before anything runs.** A write and an fsync, with their own 10 s deadline. A root that isn't there or
