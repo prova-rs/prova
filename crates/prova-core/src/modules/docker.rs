@@ -1154,8 +1154,12 @@ fn log_text(log: LogOutput) -> String {
 }
 
 /// Split "postgres:16-alpine" -> ("postgres", "16-alpine"); default tag "latest". A ':' that is
-/// part of a registry host:port (has a '/' after it) is not a tag separator.
+/// part of a registry host:port (has a '/' after it) is not a tag separator. A digest goes where the tag
+/// would, and names the image by itself: "redis:7@sha256:ab" -> ("redis", "sha256:ab"), as `docker pull` asks.
 fn split_image(image: &str) -> (String, String) {
+    if let Some((named, digest)) = image.split_once('@') {
+        return (split_image(named).0, digest.to_string());
+    }
     match image.rsplit_once(':') {
         Some((name, tag)) if !tag.contains('/') => (name.to_string(), tag.to_string()),
         _ => (image.to_string(), "latest".to_string()),
