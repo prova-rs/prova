@@ -58,19 +58,22 @@ async fn volumes_of(client: &Docker, id: &str) -> Vec<String> {
     inspected.mounts.unwrap_or_default().into_iter().filter_map(|m| m.name).collect()
 }
 
-/// Whether the daemon still holds `volume`, asked until it doesn't or `within` passes (the `Drop`
-/// backstop removes it in a child of its own, so its answer comes a moment later).
-async fn held_after(client: &Docker, volume: &str, within: Duration) -> bool {
-    let until = Instant::now() + within;
-    loop {
+/// How far apart a daemon is asked again, while a removal it was handed lands.
+const ASKED_EVERY: Duration = Duration::from_millis(200);
+
+/// Whether the daemon still holds `volume`, asked up to `asks` times, [`ASKED_EVERY`] apart (the `Drop`
+/// backstop removes it in a child of its own, so its answer comes a moment later). Bounded by its count,
+/// so it reads no clock.
+async fn held_after(client: &Docker, volume: &str, asks: usize) -> bool {
+    for ask in 0..=asks {
         if client.inspect_volume(volume).await.is_err() {
             return false;
         }
-        if Instant::now() >= until {
-            return true;
+        if ask < asks {
+            tokio::time::sleep(ASKED_EVERY).await;
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    true
 }
 
 /// The containers of `image`, running or not.
@@ -83,16 +86,17 @@ async fn containers_of(client: &Docker, image: &str) -> Vec<String> {
     listed.into_iter().filter_map(|c| c.id).collect()
 }
 
-/// Every container of `image` gone, asked until none is left or `within` passes.
-async fn none_left(client: &Docker, image: &str, within: Duration) -> Vec<String> {
-    let until = Instant::now() + within;
-    loop {
-        let left = containers_of(client, image).await;
-        if left.is_empty() || Instant::now() >= until {
-            return left;
+/// Every container of `image` gone, asked up to `asks` times, [`ASKED_EVERY`] apart: what is left at the last.
+async fn none_left(client: &Docker, image: &str, asks: usize) -> Vec<String> {
+    let mut left = containers_of(client, image).await;
+    for _ in 0..asks {
+        if left.is_empty() {
+            break;
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio::time::sleep(ASKED_EVERY).await;
+        left = containers_of(client, image).await;
     }
+    left
 }
 
 async fn remove_image(client: &Docker, image: &str) {
@@ -127,12 +131,12 @@ fn a_removed_container_takes_its_volumes_and_says_it_is_provas() {
         let volumes = volumes_of(&client, &stopped.id).await;
         assert_eq!(volumes.len(), 1, "one anonymous volume: {volumes:?}");
         stop(&mut stopped).await;
-        assert!(!held_after(&client, &volumes[0], Duration::ZERO).await, "stopped: its volume went with it");
+        assert!(!held_after(&client, &volumes[0], 0).await, "stopped: its volume went with it");
 
         let dropped = start(spec_of(&image, 0), &silent()).await.expect("started");
         let volumes = volumes_of(&client, &dropped.id).await;
         drop(dropped);
-        assert!(!held_after(&client, &volumes[0], Duration::from_secs(20)).await, "dropped: its volume went with it");
+        assert!(!held_after(&client, &volumes[0], 100).await, "dropped: its volume went with it");
 
         remove_image(&client, &image).await;
     });
@@ -153,7 +157,7 @@ fn a_start_that_gives_up_leaves_no_container() {
         let refused = start(spec_of(&image, 99), &silent()).await;
         assert!(refused.is_err(), "spoiled past its retries, it gives up");
         drop(refused);
-        let left = none_left(&client, &image, Duration::from_secs(20)).await;
+        let left = none_left(&client, &image, 100).await;
         assert!(left.is_empty(), "no container of it left: {left:?}");
         remove_image(&client, &image).await;
     });
