@@ -1264,6 +1264,11 @@ fn execute_collected(
         emit_finished(reporter, &mut summary, &late);
         summary.duration = config.clock().now_mono().saturating_since(started);
         summary.dep_info_elsewhere = crate::cargo_deps::watched(lua);
+        // What a killed run left in the daemon, taken away once an hour by whichever run ends first.
+        #[cfg(feature = "docker")]
+        if let Some(said) = crate::modules::docker::reap::after_run(config.clock()).await {
+            crate::console::write_err(format_args!("{said}"), true);
+        }
     });
     Ok(summary)
 }

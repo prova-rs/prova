@@ -162,3 +162,29 @@ fn a_start_that_gives_up_leaves_no_container() {
         remove_image(&client, &image).await;
     });
 }
+
+/// A network prova makes is prova's by its label, made either way: `docker.network` through the
+/// daemon's API, and a topology's `ctx.network` through the CLI. Its stop takes it away.
+/// SEEN RED with networks made unlabelled: a leaked one was nothing a reaper could match.
+#[test]
+fn a_network_prova_makes_says_it_is_provas() {
+    assert_eq!(network_options("n").labels.get(MADE_LABEL).map(String::as_str), Some("1"), "docker.network");
+    if !crate::docker_runs_linux_containers() {
+        crate::errln!("skipping: docker is not available");
+        return;
+    }
+    let lua = mlua::Lua::new();
+    let managed = create_managed_network(&lua).expect("a network");
+    let name = managed.borrow::<Network>().expect("a network").name.clone();
+    runtime().block_on(async {
+        let client = connect().await.expect("a daemon");
+        let inspected = client
+            .inspect_network(&name, None::<bollard::network::InspectNetworkOptions<String>>)
+            .await
+            .expect("inspected");
+        let labels = inspected.labels.unwrap_or_default();
+        assert_eq!(labels.get(MADE_LABEL).map(String::as_str), Some("1"), "ctx.network");
+        let _ = client.remove_network(&name).await;
+    });
+    managed.borrow_mut::<Network>().expect("a network").removed = true;
+}

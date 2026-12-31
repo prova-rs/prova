@@ -98,11 +98,11 @@ impl UserData for Container {
     }
 }
 
-/// Remove `container`, once: a second `:stop` is a no-op.
+/// Remove `container`, once: a second `:stop` is a no-op. A removal the daemon refused leaves it
+/// unstopped, so the `Drop` backstop tries once more.
 async fn stop(container: &mut Container) {
     if !container.stopped {
-        container.stopped = true;
-        let _ = container.client.remove_container(&container.id, Some(removal())).await;
+        container.stopped = container.client.remove_container(&container.id, Some(removal())).await.is_ok();
     }
 }
 
@@ -113,9 +113,13 @@ fn removal() -> RemoveContainerOptions {
     RemoveContainerOptions { force: true, v: true, ..Default::default() }
 }
 
-/// The label on everything prova makes in the daemon: each container it runs and each image it
-/// builds. What reaps them matches this, never a name, since other work shares the daemon.
+/// The label on everything prova makes in the daemon: each container it runs, each image it builds
+/// and each network it makes. What reaps them matches this, never a name, since other work shares
+/// the daemon.
 pub(crate) const MADE_LABEL: &str = "dev.prova.made";
+
+#[path = "docker_reap.rs"]
+pub(crate) mod reap;
 
 /// A user-defined bridge network from `docker.network` — a handle with a `name` field and an
 /// async teardown (`stop`) that removes the network. Blessed pattern: `ctx:manage(net)`, which
@@ -425,6 +429,7 @@ fn build_fn(lua: &Lua, progress: &super::Arc<dyn super::Progress>) -> mlua::Resu
 }
 
 async fn build(spec: BuildSpec) -> mlua::Result<String> {
+    reap::used();
     let mut cmd = tokio::process::Command::new("docker");
     // The dockerfile is context-relative (Docker's rule); the CLI wants a path it can open, so
     // join it back onto the context for -f.
@@ -571,18 +576,21 @@ fn network_fn(lua: &Lua) -> mlua::Result<Function> {
             super::runtime_only("docker.network")?;
             let name = name?.unwrap_or_else(unique_network_name);
             let client = connect().await?;
-            client
-                .create_network(CreateNetworkOptions {
-                    name: name.clone(),
-                    driver: "bridge".to_string(),
-                    check_duplicate: true,
-                    ..Default::default()
-                })
-                .await
-                .map_err(derr)?;
+            client.create_network(network_options(&name)).await.map_err(derr)?;
             lua.create_userdata(Network { client, name, removed: false })
         }
     })
+}
+
+/// What `docker.network` asks the daemon for: a bridge of this name, prova's by its label.
+fn network_options(name: &str) -> CreateNetworkOptions<String> {
+    CreateNetworkOptions {
+        name: name.to_owned(),
+        driver: "bridge".to_string(),
+        check_duplicate: true,
+        labels: HashMap::from([(MADE_LABEL.to_string(), "1".to_string())]),
+        ..Default::default()
+    }
 }
 
 /// Mint a managed user-defined bridge network **synchronously** — shelling out to
@@ -592,9 +600,10 @@ fn network_fn(lua: &Lua) -> mlua::Result<Function> {
 /// it returns is the identical `Network` handle `docker.network()` yields — `.name`, async
 /// `stop()`, and the `Drop` backstop — so `ctx:manage`/scope teardown reaps it exactly the same.
 pub(crate) fn create_managed_network(lua: &Lua) -> mlua::Result<AnyUserData> {
+    reap::used();
     let name = unique_network_name();
     let output = std::process::Command::new("docker")
-        .args(["network", "create", "--driver", "bridge", &name])
+        .args(["network", "create", "--driver", "bridge", "--label", &format!("{MADE_LABEL}=1"), &name])
         .output()
         .map_err(derr)?;
     if !output.status.success() {
@@ -805,6 +814,7 @@ pub(crate) static PORT_BIND_FAILURES: AtomicU64 = AtomicU64::new(0);
 /// Negotiation costs one `/version` round-trip and degrades safely: if it fails, keep the
 /// default client rather than turning a working daemon into a hard error.
 async fn connect() -> mlua::Result<Docker> {
+    reap::used();
     let client = local_client().map_err(derr)?;
     match client.negotiate_version().await {
         Ok(negotiated) => Ok(negotiated),
