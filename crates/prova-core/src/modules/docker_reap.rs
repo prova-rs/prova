@@ -12,6 +12,12 @@
 //!   a network with a container on it.
 //! - **The decision is pure** ([`reaped`], [`due`]), handed the time; the host lists, removes, and
 //!   bounds the whole pass by [`PASS_WITHIN`].
+//! - **No volume is matched.** The daemon gives an anonymous volume no label of its container's, so
+//!   none reads as prova's. A container prova removes takes its volumes with it (`v: true`), and so
+//!   does every container this pass removes; a volume left by a container removed before that, or
+//!   by hand, is never reaped here.
+//! - **It runs before the run returns,** so once an hour a host's one run that takes the pass
+//!   carries up to [`PASS_WITHIN`] more.
 
 use std::collections::HashSet;
 use std::time::Duration;
