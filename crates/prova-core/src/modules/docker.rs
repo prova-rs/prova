@@ -41,7 +41,7 @@ impl Drop for Container {
             // Last-resort, fire-and-forget removal so a container never leaks even if cleanup
             // was skipped. bollard can't run in a sync Drop, so shell out for just this net.
             let _ = std::process::Command::new("docker")
-                .args(["rm", "-f", &self.id])
+                .args(["rm", "--force", "--volumes", &self.id])
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .spawn();
@@ -91,22 +91,31 @@ impl UserData for Container {
                 Ok(out)
             }
         });
-        methods.add_async_method_mut("stop", |_, mut this, ()| {
-            let client = this.client.clone();
-            let id = this.id.clone();
-            let already = this.stopped;
-            this.stopped = true;
-            async move {
-                if !already {
-                    let _ = client
-                        .remove_container(&id, Some(RemoveContainerOptions { force: true, ..Default::default() }))
-                        .await;
-                }
-                Ok(())
-            }
+        methods.add_async_method_mut("stop", |_, mut this, ()| async move {
+            stop(&mut this).await;
+            Ok(())
         });
     }
 }
+
+/// Remove `container`, once: a second `:stop` is a no-op.
+async fn stop(container: &mut Container) {
+    if !container.stopped {
+        container.stopped = true;
+        let _ = container.client.remove_container(&container.id, Some(removal())).await;
+    }
+}
+
+/// How prova removes a container it made: forced, and with its anonymous volumes. Removed alone, a
+/// container whose image declares a `VOLUME` (postgres, redis, minio) leaves that volume behind on
+/// every run, held by nothing.
+fn removal() -> RemoveContainerOptions {
+    RemoveContainerOptions { force: true, v: true, ..Default::default() }
+}
+
+/// The label on everything prova makes in the daemon: each container it runs and each image it
+/// builds. What reaps them matches this, never a name, since other work shares the daemon.
+pub(crate) const MADE_LABEL: &str = "dev.prova.made";
 
 /// A user-defined bridge network from `docker.network` — a handle with a `name` field and an
 /// async teardown (`stop`) that removes the network. Blessed pattern: `ctx:manage(net)`, which
@@ -420,6 +429,7 @@ async fn build(spec: BuildSpec) -> mlua::Result<String> {
     // The dockerfile is context-relative (Docker's rule); the CLI wants a path it can open, so
     // join it back onto the context for -f.
     cmd.arg("build").arg("-f").arg(std::path::Path::new(&spec.context).join(&spec.dockerfile)).arg("-t").arg(&spec.tag);
+    cmd.arg("--label").arg(format!("{MADE_LABEL}=1"));
     for (k, v) in &spec.buildargs {
         cmd.arg("--build-arg").arg(format!("{k}={v}"));
     }
@@ -887,6 +897,7 @@ fn container_config(spec: &Spec) -> Config<String> {
             ..Default::default()
         }),
         networking_config,
+        labels: Some(HashMap::from([(MADE_LABEL.to_string(), "1".to_string())])),
         ..Default::default()
     }
 }
@@ -913,12 +924,20 @@ async fn start(spec: Spec, progress: &super::Arc<dyn super::Progress>) -> mlua::
     // published still fails promptly and says so.
     const BACKOFF: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(2)];
     let attempts = BACKOFF.len() + 1;
-    let mut id = String::new();
-    let mut ports = HashMap::new();
+    let mut made: Option<Container> = None;
     for attempt in 1..=attempts {
         let created =
             client.create_container(None::<CreateContainerOptions<String>>, config.clone()).await.map_err(derr)?;
-        id = created.id;
+        // Held from its creation: a return before it is handed over drops it, and its `Drop` removes it.
+        let container = made.insert(Container {
+            client: client.clone(),
+            id: created.id,
+            ports: HashMap::new(),
+            requested: requested.clone(),
+            alias: spec.alias.clone(),
+            stopped: false,
+        });
+        let id = container.id.clone();
         // BETWEEN create and start: the container must see its files at boot, and a started
         // container has already read them (docs/design/agent-ergonomics.md#containerized-mounts).
         if !spec.files.is_empty() {
@@ -960,7 +979,7 @@ async fn start(spec: Spec, progress: &super::Arc<dyn super::Progress>) -> mlua::
             scan.bound_empty = requested.iter().copied().collect();
             scan.found.clear();
         }
-        ports = scan.found;
+        container.ports = scan.found;
         if scan.bound_empty.is_empty() {
             // Recovering on a later attempt means the runtime botched an earlier one. Record it:
             // the caller sees a working container and would otherwise never learn this happened.
@@ -981,18 +1000,11 @@ async fn start(spec: Spec, progress: &super::Arc<dyn super::Progress>) -> mlua::
             )));
         }
         // Discard the unusable container before trying again, so a retry cannot leak one.
-        let _ = client.remove_container(&id, Some(RemoveContainerOptions { force: true, ..Default::default() })).await;
+        stop(container).await;
+        made = None;
         tokio::time::sleep(BACKOFF[attempt - 1]).await;
     }
-
-    let container = Container {
-        client: client.clone(),
-        id: id.clone(),
-        ports,
-        requested,
-        alias: spec.alias.clone(),
-        stopped: false,
-    };
+    let container = made.ok_or_else(|| derr("docker.run: no attempt was made"))?;
 
     if let Some(wait) = spec.wait {
         wait_ready(&container, &wait, progress, &spec.image).await?;
@@ -1139,6 +1151,10 @@ fn split_image(image: &str) -> (String, String) {
         _ => (image.to_string(), "latest".to_string()),
     }
 }
+
+#[cfg(test)]
+#[path = "docker_made_tests.rs"]
+mod made_tests;
 
 #[cfg(test)]
 mod tests {
