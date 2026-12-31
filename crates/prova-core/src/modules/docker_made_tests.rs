@@ -188,3 +188,27 @@ fn a_network_prova_makes_says_it_is_provas() {
     });
     managed.borrow_mut::<Network>().expect("a network").removed = true;
 }
+
+/// An image the reaper decided goes is removed by id even when it carries two tags, as a cached build tagged again
+/// under a second name does: by id alone, the daemon refuses it, and it would never go.
+/// SEEN RED with the removal unforced: "must be forced - image is referenced in multiple repositories".
+#[test]
+fn an_image_tagged_twice_goes_by_its_id() {
+    if !crate::docker_runs_linux_containers() {
+        crate::errln!("skipping: docker is not available");
+        return;
+    }
+    runtime().block_on(async {
+        let client = connect().await.expect("a daemon");
+        let image = volume_image("twice").await;
+        let id = client.inspect_image(&image).await.expect("inspected").id.expect("an id");
+        let second = format!("prova-made-twice-{}", std::process::id());
+        let opts = bollard::image::TagImageOptions { repo: second.clone(), tag: "again".to_string() };
+        client.tag_image(&image, Some(opts)).await.expect("tagged again");
+        let removed = client.remove_image(&id, Some(super::reap::image_removal()), None).await;
+        let gone = client.inspect_image(&id).await.is_err();
+        remove_image(&client, &image).await;
+        remove_image(&client, &format!("{second}:again")).await;
+        assert!(removed.is_ok() && gone, "removed by id: {removed:?}");
+    });
+}

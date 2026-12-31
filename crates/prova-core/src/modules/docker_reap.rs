@@ -175,7 +175,7 @@ fn secs(at: i64) -> Wall {
 /// Lists what prova made, decides, removes it, and prunes the old build cache.
 async fn pass(now: Wall) -> Option<String> {
     use bollard::container::ListContainersOptions;
-    use bollard::image::{ListImagesOptions, RemoveImageOptions};
+    use bollard::image::ListImagesOptions;
     use bollard::network::{InspectNetworkOptions, ListNetworksOptions};
     use std::collections::HashMap;
 
@@ -225,10 +225,7 @@ async fn pass(now: Wall) -> Option<String> {
     for m in reaped(&made, now, &POLICY) {
         let gone = match m.kind {
             Kind::Container => bounded(client.remove_container(&m.id, Some(super::removal()))).await.is_some(),
-            Kind::Image => {
-                let opts = RemoveImageOptions { force: false, noprune: false };
-                bounded(client.remove_image(&m.id, Some(opts), None)).await.is_some()
-            }
+            Kind::Image => bounded(client.remove_image(&m.id, Some(image_removal()), None)).await.is_some(),
             Kind::Network => bounded(client.remove_network(&m.id)).await.is_some(),
         };
         if gone {
@@ -248,6 +245,13 @@ async fn pass(now: Wall) -> Option<String> {
             cache.map(|said| format!("; build cache: {said}")).unwrap_or_default()
         )
     })
+}
+
+/// How the pass removes an image it decided goes: by id, forced, since an image tagged more than once (a cached build
+/// tagged again under a second name) is refused by id otherwise, and would never go. Forcing takes nothing in use: an
+/// image any container was made from, running or not, is in use and never reaches here.
+pub(crate) fn image_removal() -> bollard::image::RemoveImageOptions {
+    bollard::image::RemoveImageOptions { force: true, noprune: false }
 }
 
 /// The build cache past [`CACHE_OLDER_THAN`] and beyond [`CACHE_KEEP`], by the CLI (the builder is
