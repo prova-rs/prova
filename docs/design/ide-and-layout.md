@@ -151,8 +151,11 @@ made under prova's cache dir (`$XDG_CACHE_HOME/prova/git-template`). A `git init
 git's own template into each new `.git`: about 18 paths, the sample hooks, `description` and `info/exclude`. fseventsd
 keeps every distinct path it is told of, and a suite that makes a repository per case paid for them on each: 15% of the
 new paths one sweep made on MB16 (2027-01-01). The two directories stay, so a suite that writes `.git/hooks/<name>`
-without making the directory still works. A caller's own `GIT_TEMPLATE_DIR`, empty included, is left as it is. A cache
-that can't hold the template is a WARN naming its path, and git keeps its own. Proven in
+without making the directory still works. A caller's own `GIT_TEMPLATE_DIR`, empty included, is left as it is. The
+variable outranks `init.templateDir`, so a person's own template is not used under a run either; set
+`GIT_TEMPLATE_DIR` to it to keep it. A template dir holding anything else is refused by that path, never used, since git
+would copy it into every repository. That, or a cache that can't hold the template, is a WARN naming the path, and git
+keeps its own. Proven in
 `proofs/hermeticity/git_template_test.lua`.
 
 #### `PROVA_VAR_DIR` — an escape hatch, not a preference

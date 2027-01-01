@@ -49,3 +49,17 @@ fn a_cache_that_cant_hold_it_is_said_by_its_path() {
     let why = made(&file.join("git-template")).expect_err("a file stands where the template goes");
     assert!(why.contains(&file.display().to_string()), "{why}");
 }
+
+#[test]
+fn a_template_holding_anything_else_is_refused_by_its_path() {
+    let root = Root::new("dropped");
+    let dir = root.path().join("git-template");
+    made(&dir).expect("made");
+    let dropped = dir.join("hooks").join("pre-commit");
+    std::fs::write(&dropped, "#!/bin/sh\n").expect("write");
+    let why = made(&dir).expect_err("a hook someone dropped in would reach every repository");
+    assert!(why.contains(&dropped.display().to_string()), "{why}");
+    std::fs::remove_file(&dropped).expect("remove");
+    std::fs::write(dir.join("description"), "").expect("write");
+    assert!(made(&dir).expect_err("a file beside hooks/ and info/").contains("description"));
+}
