@@ -23,7 +23,10 @@ pub(crate) fn settle() {
     if std::env::var_os(ENV).is_some() {
         return;
     }
-    let Ok(layout) = prova_core::layout::XdgSystemLayout::new() else { return };
+    let layout = match prova_core::layout::XdgSystemLayout::new() {
+        Ok(layout) => layout,
+        Err(why) => return prova_core::errln!("prova: WARN: git keeps its own template: no cache dir: {why}"),
+    };
     use prova_core::layout::SystemLayout as _;
     match made(&layout.cache_dir().join("git-template")) {
         Ok(dir) => std::env::set_var(ENV, dir),
@@ -31,11 +34,26 @@ pub(crate) fn settle() {
     }
 }
 
-/// `dir` as a template of empty `hooks/` and `info/` directories, made where it isn't yet.
+/// `dir` as a template of empty `hooks/` and `info/` directories, made where it isn't yet. One that holds anything
+/// else is refused by that path, never used: git would copy it into every repository a run makes.
 fn made(dir: &Path) -> Result<PathBuf, String> {
     for part in ["hooks", "info"] {
         let at = dir.join(part);
         std::fs::create_dir_all(&at).map_err(|e| format!("{} can't be made: {e}", at.display()))?;
+    }
+    for (at, allowed) in
+        [(dir.to_path_buf(), &["hooks", "info"][..]), (dir.join("hooks"), &[]), (dir.join("info"), &[])]
+    {
+        let entries = std::fs::read_dir(&at).map_err(|e| format!("{} can't be read: {e}", at.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("{} can't be read: {e}", at.display()))?;
+            if !allowed.iter().any(|a| entry.file_name() == *a) {
+                return Err(format!(
+                    "{} isn't prova's: remove it, and the template is made again",
+                    entry.path().display()
+                ));
+            }
+        }
     }
     Ok(dir.to_path_buf())
 }
