@@ -725,6 +725,20 @@ local function write_unheld(path, rows, why)
   fs.write(path, table.concat(out, "\n"))
 end
 
+--- An account saying each of `rows` has no verdict because the leg that ran them wrote none, with `why`: a red, the
+--- leg's own, so the rows the other leg ran keep their verdicts beside it.
+local function write_unaccounted(path, rows, why)
+  local out = { '<testsuites name="prova-no-account">' }
+  for _, key in ipairs(sorted(rows)) do
+    local row = rows[key]
+    out[#out + 1] = string.format('<testsuite name="%s" tests="1"><testcase name="%s" classname="%s">'
+      .. '<error type="no account" message="%s"/></testcase></testsuite>', xml(row.suite), xml(row.name),
+      xml(row.suite), xml(why))
+  end
+  out[#out + 1] = "</testsuites>"
+  fs.write(path, table.concat(out, "\n"))
+end
+
 --- How long nextest says the run at `path` took, in seconds, or nil.
 local function ran_for(path)
   return tonumber(fs.read(path):match("<testsuites[^>]-%stime=\"([%d%.]+)\""))
@@ -789,7 +803,13 @@ local function in_legs(argv, opts, extra, held)
     io.stderr:write(string.format("prova.cargo: the hold waited %.0f s and had no capacity, so %d test(s) never ran\n",
       os.time() - started, held_count))
   elseif not fs.exists(artifact) then
-    return second
+    -- The held leg wrote no account: its rows are said with its own exit and words, and the first leg's account
+    -- stands beside them, never lost with it.
+    local said = (second.stderr and second.stderr ~= "") and second.stderr or (second.stdout or "")
+    write_unaccounted(artifact, theirs, string.format("the held leg exited %s and wrote no account:\n%s",
+      tostring(second.code), tail(said, 20)))
+    io.stderr:write(string.format("prova.cargo: the held leg exited %s and wrote no account, so %d test(s) have no "
+      .. "verdict\n", tostring(second.code), held_count))
   else
     local ran = ran_for(artifact) or 0
     io.stderr:write(string.format("prova.cargo: the hold waited %s, then %d test(s) ran in %.0f s\n",

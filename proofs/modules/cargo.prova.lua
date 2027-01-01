@@ -1268,6 +1268,8 @@ end)
 --- hold logs what it is handed. A hold with no capacity loses its own rows alone; a run with none of them asks for
 --- nothing; a first leg that stops at a red never asks; and a row neither leg ran is refused by name. The run's record
 --- says what each held leg waited for its hold, then held it, and over how many rows: a run that asked for none says none.
+--- A held leg that exits with no account of its own loses its rows alone, named with its words, and the first leg's
+--- stand (seen at a gate: the unheld leg's 2928 rows read as zero cases once the held leg wrote none).
 local GROUPED = [=[
 local cargo = require("prova.cargo")
 cargo.configure{ hold = { os.getenv("PROVA_TEST_HOLD"), "--" }, hold_groups = { os.getenv("PROVA_TEST_GROUP") or "db" } }
@@ -1342,6 +1344,10 @@ for _, case in ipairs({
     goes_on = true, red = "broke", says = "seen before it broke" },
   { case = "a row neither leg ran is refused by name", holds = 1, body = 'exec "$@" -- --skip db_two',
     red = "grouped tests::db_two", says = "were run by neither leg" },
+  { case = "a held leg that writes no account loses its own rows alone, said in its words", holds = 1,
+    body = "echo 'hold: refused by its own check' >&2; exit 1",
+    red = "the held leg exited 1 and wrote no account", says = "hold: refused by its own check",
+    plain_passes = true },
   { case = "a group no test is given is refused by name", holds = 0, env = { PROVA_TEST_GROUP = "bd" },
     red = "hold_groups names bd", says = "no override of profile prova" },
   { case = "its wait ends inside the runner's own end", holds = 1, ends = 1200 + 60 + 300, says = LISTED,
@@ -1391,6 +1397,9 @@ prova.test("a hold for named groups: " .. case.case, {
     t:expect(r.code, "green:\n" .. r.stdout):equals(0)
   end
   if case.red then t:expect(r.stdout, "the red, by name"):contains(case.red) end
+  if case.plain_passes then
+    t:expect(r.stdout, "the first leg's account stands"):matches('"outcome":"passed","path":"the plain row\'s claim"')
+  end
   local _, infra = r.stdout:gsub('"cause":"infra"', "")
   if case.infra then
     t:expect(infra, "the whole account is the host's:\n" .. r.stdout):gte(1)
