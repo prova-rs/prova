@@ -144,6 +144,17 @@ Four rules, proven in `proofs/hermeticity/gate_tmpdir_test.lua`:
 4. **Location only.** Durability rows still flush for real there, so their timings are that volume's. A cost model
    takes its numbers from the live measurement, never from gate rows.
 
+#### `GIT_TEMPLATE_DIR` — a new repository takes no sample hooks
+
+Every run hands its children a `GIT_TEMPLATE_DIR` that holds empty `hooks/` and `info/` directories and nothing else,
+made under prova's cache dir (`$XDG_CACHE_HOME/prova/git-template`). A `git init` or `git clone` otherwise copies
+git's own template into each new `.git`: about 18 paths, the sample hooks, `description` and `info/exclude`. fseventsd
+keeps every distinct path it is told of, and a suite that makes a repository per case paid for them on each: 15% of the
+new paths one sweep made on MB16 (2027-01-01). The two directories stay, so a suite that writes `.git/hooks/<name>`
+without making the directory still works. A caller's own `GIT_TEMPLATE_DIR`, empty included, is left as it is. A cache
+that can't hold the template is a WARN naming its path, and git keeps its own. Proven in
+`proofs/hermeticity/git_template_test.lua`.
+
 #### `PROVA_VAR_DIR` — an escape hatch, not a preference
 
 Some source trees cannot be written to at all: read-only checkouts, Nix and Bazel sandboxes. For those,

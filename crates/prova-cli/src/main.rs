@@ -22,6 +22,7 @@ mod annotations;
 mod bounded;
 mod broker;
 mod gate_tmpdir;
+mod git_template;
 // `claims` moved to prova-core (`prova_core::ledger::claims`) so an embedding host can
 // read what a project owes; the CLI is one renderer over that ledger, not its owner.
 use prova_core::ledger::claims;
@@ -536,6 +537,9 @@ fn main_body() -> ExitCode {
         return crate::exit::config();
     }
     var::announce();
+
+    // Every git a run starts copies no sample hooks into a new repository (git_template), before any thread of its own.
+    git_template::settle();
 
     // A gate's scratch where its host says (gate_tmpdir): settled before any thread of the run's own, refused by name.
     let _gate_dir = match gate_tmpdir::settle() {
